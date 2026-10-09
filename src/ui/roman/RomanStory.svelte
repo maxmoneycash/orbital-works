@@ -109,6 +109,12 @@
   /** Past the Earth chapters the story needs the model; say so while it is on its way, or if it failed. */
   const modelNote = $derived(t >= CHAPTERS.arrive[0] - 0.2 && t < CHAPTERS.end[1] && stageCover(t) < 0.5 ? uiStore.romanModel : 'ready');
 
+  // Recording: the recorder's place applies at once, not on the next animation frame.
+  $effect(() => {
+    const d = uiStore.romanStoryDrive;
+    if (d != null) t = d;
+  });
+
   let endSince = 0;
   function tick(now: number, last: number) {
     const dt = Math.min(0.1, (now - last) / 1000);

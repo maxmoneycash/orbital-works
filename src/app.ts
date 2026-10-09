@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { flushSync } from 'svelte';
 import type { Satellite } from './types';
 import { TargetLock, ViewMode } from './types';
 import { defaultConfig } from './config';
@@ -389,22 +390,27 @@ export class App {
   private exposeRecorder() {
     document.documentElement.classList.add('recording');
     let simTime = 0;
-    const paint = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
     (window as unknown as { __rec: unknown }).__rec = {
       hold: (on = true) => {
         const was = this.held;
         this.held = on;
         if (was && !on) { this.clock.getDelta(); this.animate(); }
       },
-      frame: async (t: number | null, dt = 1 / 60) => {
+      // Everything is drawn here, synchronously, with no wait on the page's
+      // own frames: a recording tab in the background (where the browser
+      // throttles animation frames) renders as fast as one in front.
+      frame: (t: number | null, dt = 1 / 60) => {
         if (t != null) { uiStore.romanStoryDrive = t; uiStore.romanStoryT = t; }
         simTime += dt;
+        // The words and the story's state, applied now.
+        flushSync();
+        flushSync();
         // CSS animations follow the recording's clock, not the wall's.
         for (const a of document.getAnimations()) { a.pause(); a.currentTime = simTime * 1000; }
-        await new Promise<void>((r) => requestAnimationFrame(() => r()));
         this.forcedDt = dt;
         this.animate();
-        await paint();
+        uiStore.onRecordFrame?.();
+        flushSync();
       },
       release: () => { uiStore.romanStoryDrive = null; },
       /** Whether the observatory's model is in, so recording can start. */

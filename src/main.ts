@@ -28,7 +28,8 @@ app.init();
 if (import.meta.env.DEV) (window as unknown as { __app: App }).__app = app;
 
 // ── Service Worker registration ──
-if ('serviceWorker' in navigator) {
+// Not while recording video: a cached build would be recorded instead of this one.
+if ('serviceWorker' in navigator && !new URLSearchParams(location.search).has('record')) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js', { scope: '/' });
   });

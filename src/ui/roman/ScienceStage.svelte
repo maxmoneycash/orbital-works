@@ -38,8 +38,11 @@
     };
     raf = requestAnimationFrame(loop);
     addEventListener('resize', resize);
+    // Recording draws the stage with each stepped frame, not on the page's own frames.
+    uiStore.onRecordFrame = () => { if (stage) on = stage.render(uiStore.romanStoryT, stageCover(uiStore.romanStoryT)); };
     return () => {
       alive = false;
+      uiStore.onRecordFrame = null;
       cancelAnimationFrame(raf);
       removeEventListener('resize', resize);
       stage?.dispose();
