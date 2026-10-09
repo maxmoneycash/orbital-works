@@ -157,6 +157,8 @@ class UIStore {
   romanStoryStart = 0;
   /** How far the story has been scrolled, in screens (set by the story's page each frame). */
   romanStoryT = 0;
+  /** Recording: the story is put at this `t` directly, with no easing and no scroll. */
+  romanStoryDrive = $state<number | null>(null);
   /**
    * Where the camera is in the story, when that differs from the scroll: with
    * reduced motion the camera holds one shot per chapter (set by the story's page).

@@ -10,7 +10,8 @@ import { CloudLayer } from './scene/cloud-layer';
 import { MoonScene } from './scene/moon-scene';
 import { SunScene } from './scene/sun-scene';
 import { DeepSpaceLayer, TRACKER_VIEW } from './scene/deep-space';
-import { RomanStory } from './scene/roman-story';
+import { RomanStory, stageCover } from './scene/roman-story';
+import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
 import { SatelliteManager } from './scene/satellite-manager';
@@ -377,6 +378,42 @@ export class App {
     this.mcChannel.port1.onmessage = () => this.animate();
     this.clock.start();
     this.animate();
+    if (new URLSearchParams(location.search).has('record')) this.exposeRecorder();
+  }
+
+  /**
+   * window.__rec, for rendering video: hold() stops the frame loop; frame(t,
+   * dt) puts the story at `t` screens, advances everything by `dt` seconds,
+   * draws one frame, and resolves once the page has painted it.
+   */
+  private exposeRecorder() {
+    document.documentElement.classList.add('recording');
+    let simTime = 0;
+    const paint = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    (window as unknown as { __rec: unknown }).__rec = {
+      hold: (on = true) => {
+        const was = this.held;
+        this.held = on;
+        if (was && !on) { this.clock.getDelta(); this.animate(); }
+      },
+      frame: async (t: number | null, dt = 1 / 60) => {
+        if (t != null) { uiStore.romanStoryDrive = t; uiStore.romanStoryT = t; }
+        simTime += dt;
+        // CSS animations follow the recording's clock, not the wall's.
+        for (const a of document.getAnimations()) { a.pause(); a.currentTime = simTime * 1000; }
+        await new Promise<void>((r) => requestAnimationFrame(() => r()));
+        this.forcedDt = dt;
+        this.animate();
+        await paint();
+      },
+      release: () => { uiStore.romanStoryDrive = null; },
+      /** Whether the observatory's model is in, so recording can start. */
+      ready: () => !!this.deepSpace.orbit.model,
+      /** The recording's clock, in seconds: a resumed recording picks up where it was. */
+      setTime: (s: number) => { simTime = s; },
+      /** End the story the way a reader does, scrolling past its end, and hand over to the tracker. */
+      exit: () => { uiStore.romanStoryDrive = null; uiStore.onExitStory?.('end'); },
+    };
   }
 
   private setLoading(progress: number, msg: string) {
@@ -1005,6 +1042,7 @@ export class App {
       uiStore.romanStoryActive = false;
       uiStore.romanView = null;
       if (this.bloomDefault >= 0) this.postProcessing.bloomStrength = this.bloomDefault;
+      this.postProcessing.setAO(false);
       this.renderer.toneMappingExposure = 1.0;
       this.camera.setViewOffsetX(0);
       const p = this.storyPose;
@@ -1483,8 +1521,16 @@ export class App {
   private passListFrame = 0;
   private mcChannel = new MessageChannel();
   private lastFrameTime = 0;
+  /**
+   * Recording: with `?record` in the URL the page can be held, and then
+   * stepped one frame at a time at a fixed time step (window.__rec), so a
+   * video renders smoothly however long each frame takes to capture.
+   */
+  private held = false;
+  private forcedDt: number | null = null;
 
   private scheduleNextFrame() {
+    if (this.held) return;
     if (this.fpsLimit === 0) {
       this.mcChannel.port2.postMessage(null);
     } else if (this.fpsLimit < 0) {
@@ -1515,7 +1561,8 @@ export class App {
     }
     this.scheduleNextFrame();
 
-    const dt = this.clock.getDelta();
+    const dt = this.forcedDt ?? this.clock.getDelta();
+    this.forcedDt = null;
 
     if (timeStore.warping) {
       timeStore.tickWarp();
@@ -1826,8 +1873,12 @@ export class App {
       if (deepOn) {
         const storyOn = uiStore.romanStoryActive;
         const t = uiStore.romanStoryT;
-        this.deepSpace.update(epochToUnix(epoch) * 1000, gmstDeg * DEG2RAD, dt, window.innerWidth, window.innerHeight,
-          storyOn ? this.story.view(t) : TRACKER_VIEW);
+        const storyView = storyOn ? this.story.view(t) : TRACKER_VIEW;
+        this.deepSpace.update(epochToUnix(epoch) * 1000, gmstDeg * DEG2RAD, dt, window.innerWidth, window.innerHeight, storyView);
+        // Contact shade on the hardware, close in, on screens with room for it;
+        // not through the x-ray, which draws its own edges.
+        const ao = storyOn && t > 3.3 && !uiStore.isMobile && (storyView.model?.xray ?? 0) < 0.02;
+        this.postProcessing.setAO(ao, 0.6 * MODEL_SCALE);
         if ((this.liveCssClock += dt) > 1) {
           this.liveCssClock = 0;
           const css = getComputedStyle(document.documentElement).getPropertyValue('--live').trim();
@@ -1991,7 +2042,8 @@ export class App {
         ? (activePlanet?.bloom !== false)
         : (BODIES[this.activeLock]?.bloom !== false);
       this.postProcessing.setBloomEnabled(this.bloomEnabled && bloomForBody && !this.orreryCtrl.isOrreryMode);
-      this.postProcessing.render();
+      // Under a fully drawn science stage the scene is not seen: skip its frame.
+      if (!(uiStore.romanStoryActive && stageCover(uiStore.romanStoryT) >= 0.999)) this.postProcessing.render();
     } else {
       // Update 2D map
       this.mapRenderer.update({ epoch, gmstDeg, cfg: this.cfg, satellites: this.satellites, hoveredSat: this.hoveredSat, selectedSats: this.selectedSats, cam2dZoom: this.camera.zoom2d, camera2d: this.camera2d });

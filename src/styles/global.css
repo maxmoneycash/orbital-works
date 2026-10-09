@@ -5,6 +5,30 @@
   font-display: swap;
 }
 
+/* The Roman story's faces (SIL Open Font License): Instrument Serif for its
+   headings, Geist for its text. Latin subsets, self-hosted. */
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('/fonts/instrument-serif-normal-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('/fonts/instrument-serif-italic-latin.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/geist-var-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   /* How much vertical space the floating mobile nav reserves at the bottom of
@@ -97,3 +121,6 @@ html, body {
   overscroll-behavior: none; touch-action: none;
 }
 canvas { display: block; }
+
+/* Recording (?record): frames are stepped, not timed, so nothing may ease on the wall clock. */
+html.recording *, html.recording *::before, html.recording *::after { transition: none !important; }

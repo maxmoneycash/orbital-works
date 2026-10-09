@@ -4,17 +4,24 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import type { AntiAliasing } from '../graphics';
 
 export class PostProcessing {
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private smaaPass: SMAAPass;
+  /**
+   * Ambient occlusion, made on first use: the soft contact shade where parts
+   * meet, which is most of what makes close-up hardware read as physical.
+   * Off unless asked for (the Roman story's close shots).
+   */
+  private aoPass: GTAOPass | null = null;
 
   constructor(
     renderer: THREE.WebGLRenderer,
-    scene: THREE.Scene,
-    camera: THREE.Camera
+    private scene: THREE.Scene,
+    private camera: THREE.Camera
   ) {
     this.composer = new EffectComposer(renderer);
     this.composer.addPass(new RenderPass(scene, camera));
@@ -49,6 +56,23 @@ export class PostProcessing {
 
   render() {
     this.composer.render();
+  }
+
+  /** Ambient occlusion over `radius` world units, or off. */
+  setAO(on: boolean, radius = 0.01) {
+    if (!on) { if (this.aoPass) this.aoPass.enabled = false; return; }
+    if (!this.aoPass) {
+      const size = new THREE.Vector2();
+      this.composer.renderer.getSize(size);
+      this.aoPass = new GTAOPass(this.scene, this.camera, size.x, size.y);
+      this.aoPass.output = GTAOPass.OUTPUT.Default;
+      this.composer.insertPass(this.aoPass, 1);
+      this.composer.setSize(size.x, size.y);
+    }
+    this.aoPass.enabled = true;
+    this.aoPass.blendIntensity = 1;
+    this.aoPass.updateGtaoMaterial({ radius, distanceExponent: 1.6, thickness: radius * 0.6, scale: 1.15, samples: 16 });
+    this.aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
   }
 
   setBloomEnabled(on: boolean) {

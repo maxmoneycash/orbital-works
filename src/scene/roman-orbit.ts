@@ -172,7 +172,7 @@ function stream(opts: { n: number; lane: (i: number) => THREE.Vector3; dir: THRE
   const frag = (round: boolean) => `
     uniform vec3 uColor; uniform float uOpacity; varying float vA;
     void main() {
-      float a = vA * uOpacity${round ? ' * smoothstep(0.5, 0.1, length(gl_PointCoord - 0.5))' : ''};
+      float a = vA * uOpacity${round ? ' * (1.0 - smoothstep(0.1, 0.5, length(gl_PointCoord - 0.5)))' : ''};
       if (a < 0.003) discard;
       gl_FragColor = vec4(uColor * a, a);
     }`;
@@ -221,12 +221,16 @@ export class RomanInOrbit {
   private xrayMat: THREE.ShaderMaterial;
   /** The light's front as it travels in: a bright point leading the lit path. */
   private front: THREE.Sprite;
-  private sunLight = new THREE.DirectionalLight(0xfff1de, 3.4);
-  /** Sky above, a warm floor below: shade that still reads, as in a studio. */
-  private sky = new THREE.HemisphereLight(0xc4d4ee, 0x2b2622, 1.1);
-  private fill = new THREE.DirectionalLight(0xd6e0f0, 0.55);
+  /**
+   * L2 light: one hard Sun and black. The shade gets only a trace of fill
+   * (light the observatory bounces onto itself), so the Sun's shadows read
+   * as they would in a photograph, and the blankets glitter where it hits.
+   */
+  private sunLight = new THREE.DirectionalLight(0xfff4e6, 5.6);
+  private sky = new THREE.HemisphereLight(0xc4d4ee, 0x1a1714, 0.24);
+  private fill = new THREE.DirectionalLight(0xd6e0f0, 0.2);
   /** A cool edge from behind, so silhouettes read against black. */
-  private rim = new THREE.DirectionalLight(0xb4ccf0, 0.9);
+  private rim = new THREE.DirectionalLight(0xb4ccf0, 0.75);
 
   private sunlight: Stream;
   private downlink: Stream | null = null;
@@ -279,7 +283,7 @@ export class RomanInOrbit {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     this.front = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
-    this.front.scale.setScalar(1.6);
+    this.front.scale.setScalar(0.55);
     this.front.renderOrder = 20;
     this.front.visible = false;
     this.body.add(this.front);
@@ -296,7 +300,7 @@ export class RomanInOrbit {
     this.body.add(this.sunlight.obj);
 
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.setScalar(2048);
+    this.sunLight.shadow.mapSize.setScalar(Math.min(window.innerWidth, window.innerHeight) < 600 ? 2048 : 4096);
     Object.assign(this.sunLight.shadow.camera, { left: -0.22, right: 0.22, top: 0.22, bottom: -0.22, near: 0.4, far: 1.8 });
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.0006;
@@ -532,7 +536,11 @@ export class RomanInOrbit {
     // from behind; reflections turned with the model.
     const size = MODEL_SCALE * LENGTH;
     this.sunLight.position.copy(o.draw).addScaledVector(o.toSun, size * 4);
-    this.fill.position.copy(o.camera.position);
+    // Cut open, the interior is in the shield's shade: a work light from
+    // above the viewer's shoulder shows the hardware, as a cutaway would.
+    const right = this.tmp.set(1, 0, 0).applyQuaternion(o.camera.quaternion);
+    this.fill.position.copy(o.camera.position).addScaledVector(o.camera.up, size * 0.6).addScaledVector(right, -size * 0.35);
+    this.fill.intensity = 0.2 + 1.1 * s.cut;
     this.rim.position.copy(o.draw).multiplyScalar(2).sub(o.camera.position).addScaledVector(o.camera.up, size * 2);
     this.sky.position.copy(o.draw).add(new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.getWorldQuaternion(this.tmpQ)));
     this.body.getWorldQuaternion(this.tmpQ);
@@ -544,7 +552,7 @@ export class RomanInOrbit {
     // Streams.
     const motion = this.reducedMotion ? 0.25 : 1;
     this.sunlight.u.uTime.value += dt * motion;
-    this.sunlight.u.uOpacity.value = 0.85 * s.sun;
+    this.sunlight.u.uOpacity.value = 0.45 * s.sun;
     this.sunlight.obj.visible = s.sun > 0.01;
     if (this.downlink) {
       this.downlink.u.uTime.value += dt * motion;
@@ -556,7 +564,7 @@ export class RomanInOrbit {
     const L = this.light!;
     L.setResolution(o.w, o.h);
     const lit = s.light >= 0.999 ? L.length : s.light * L.length;
-    const seen = Math.max(s.cut > 0.2 ? 0.55 : 0, s.xray > 0.5 ? 0.95 : 0);
+    const seen = Math.max(s.cut > 0.2 ? 0.95 : 0, s.xray > 0.5 ? 0.95 : 0);
     L.set(lit, false, Math.min(1, s.light * 8) * seen);
     L.tick(dt * motion, lit, 0.6 * s.photons);
     // The front: leading the light in, gone once it has arrived.
@@ -564,7 +572,7 @@ export class RomanInOrbit {
     this.front.visible = going;
     if (going) {
       L.at(lit, this.front.position);
-      (this.front.material as THREE.SpriteMaterial).opacity = Math.min(1, s.light * 20) * Math.min(1, (1 - s.light) * 20);
+      (this.front.material as THREE.SpriteMaterial).opacity = 0.7 * Math.min(1, s.light * 20) * Math.min(1, (1 - s.light) * 20);
     }
     this.paintExposure(s);
     // The x-ray material is already compiled for every twin: swapping to it costs nothing.

@@ -10,7 +10,6 @@
  */
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { foilNormalMap } from '../scene/spacecraft-render';
 
 export const MODEL_URL = `${import.meta.env.BASE_URL}models/roman.glb`;
 export const LENGTH = 12.7;
@@ -95,33 +94,107 @@ function solarCells(): THREE.Texture {
   return t;
 }
 
+/** The crumpled-foil texture (scripts/roman/make_textures.py): normal x and y in R and G, roughness in B. */
+let mliTex: THREE.Texture | null = null;
+function mliTexture(): THREE.Texture {
+  if (mliTex) return mliTex;
+  mliTex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}models/tex/mli.webp`);
+  mliTex.wrapS = mliTex.wrapT = THREE.RepeatWrapping;
+  mliTex.colorSpace = THREE.NoColorSpace;
+  mliTex.anisotropy = 8;
+  return mliTex;
+}
+
+interface BlanketOpts {
+  /** Metres per tile of crumpled foil. */
+  tile: number;
+  /** How far the facets tip the surface. */
+  crinkle: number;
+  /** Metres between quilting seams. */
+  seam: number;
+  /** A lining of another colour on the faces that look inward (the barrel's black interior). */
+  inner?: { color: number; rough: number; metal: number };
+}
+
 /**
- * Blankets that are one colour outside and another inside: the barrel is
- * silver-grey MLI over a matte black interior, the visor silver over glossy
- * black. A face is "inside" when its normal points at the part's own axis,
- * judged in the part's local space so it still holds in the exploded view.
+ * Multi-layer insulation: crumpled foil, quilted in panels and taped at the
+ * seams. The foil is mapped by position, three ways, at a fixed size in
+ * metres, so a 4 m panel and a 10 cm bracket crinkle alike whatever their
+ * UVs; each facet tips the surface and carries its own roughness, so the
+ * Sun breaks into the glitter real blankets have. `uObjScale` (set per
+ * mesh) turns the part's own units into metres.
+ *
+ * With `inner`, faces whose normal points at the part's own axis (judged in
+ * its local space, so it still holds in the exploded view) take the lining's
+ * colour instead: a cutaway can lift that off black while it is cut.
  */
-function twoSided(m: THREE.MeshStandardMaterial, inner: number, innerRough: number, innerMetal: number) {
-  const col = new THREE.Color(inner);
-  // Exposed so a cutaway can lift the lining off black while it is cut.
-  m.userData.inner = col;
-  m.userData.innerBase = col.clone();
+function blanket(m: THREE.MeshStandardMaterial, o: BlanketOpts) {
+  const inner = o.inner ? new THREE.Color(o.inner.color) : null;
+  if (inner) { m.userData.inner = inner; m.userData.innerBase = inner.clone(); }
+  const scale = new THREE.Vector3(1, 1, 1);
+  m.userData.objScale = scale;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uInner = { value: col };
+    sh.uniforms.uMli = { value: mliTexture() };
+    sh.uniforms.uObjScale = { value: scale };
+    if (inner) sh.uniforms.uInner = { value: inner };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vInner;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInner = dot(objectNormal.xz, transformed.xz) < 0.0 ? 1.0 : 0.0;');
+      .replace('#include <common>', '#include <common>\nuniform vec3 uObjScale;\nvarying vec3 vBPos;\nvarying vec3 vBNrm;\nvarying float vInner;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vBPos = transformed * uObjScale;
+        vBNrm = objectNormal / uObjScale;
+        vInner = dot(objectNormal.xz, transformed.xz) < 0.0 ? 1.0 : 0.0;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uInner;\nvarying float vInner;')
-      .replace('#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        if (vInner > 0.5) {
-          diffuseColor.rgb = uInner;
-          metalnessFactor = ${innerMetal.toFixed(3)};
-          roughnessFactor = ${innerRough.toFixed(3)};
+      .replace('#include <common>', `#include <common>
+        uniform mat3 normalMatrix;
+        uniform sampler2D uMli;
+        ${inner ? 'uniform vec3 uInner;' : ''}
+        varying vec3 vBPos;
+        varying vec3 vBNrm;
+        varying float vInner;
+        // A raised seam: the slope of a narrow ridge on each line of a grid.
+        float seamSlope(float x, float pitch) {
+          float s = (fract(x / pitch + 0.5) - 0.5) * pitch;
+          const float w = 0.012;
+          return s / w * exp(-s * s / (2.0 * w * w));
+        }
+        float seamOn(float x, float pitch) {
+          float s = (fract(x / pitch + 0.5) - 0.5) * pitch;
+          return exp(-s * s / (2.0 * 0.012 * 0.012));
+        }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          vec3 n0 = normalize(vBNrm);
+          vec3 w = pow(abs(n0), vec3(4.0));
+          w /= dot(w, vec3(1.0));
+          vec3 p = vBPos / ${o.tile.toFixed(3)};
+          vec4 tx = texture2D(uMli, p.zy), ty = texture2D(uMli, p.xz + 0.37), tz = texture2D(uMli, p.xy + 0.71);
+          vec2 dx = tx.rg * 2.0 - 1.0, dy = ty.rg * 2.0 - 1.0, dz = tz.rg * 2.0 - 1.0;
+          vec3 d = w.x * vec3(0.0, dx.y, dx.x) + w.y * vec3(dy.x, 0.0, dy.y) + w.z * vec3(dz.x, dz.y, 0.0);
+          // Seams run along the face, not through it.
+          const float P = ${o.seam.toFixed(3)};
+          vec3 sl = vec3(seamSlope(vBPos.x, P), seamSlope(vBPos.y, P), seamSlope(vBPos.z, P)) * (1.0 - w);
+          vec3 on = vec3(seamOn(vBPos.x, P), seamOn(vBPos.y, P), seamOn(vBPos.z, P)) * (1.0 - w);
+          float seam = clamp(max(on.x, max(on.y, on.z)), 0.0, 1.0);
+          vec3 nObj = normalize(n0 + d * ${o.crinkle.toFixed(3)} + sl * 0.1);
+          normal = normalize(normalMatrix * nObj);
+          #ifdef DOUBLE_SIDED
+            normal *= faceDirection;
+          #endif
+          float r = w.x * tx.b + w.y * ty.b + w.z * tz.b;
+          // Each facet's own roughness, as much as the foil is crinkled.
+          roughnessFactor = clamp(roughnessFactor * mix(1.0, 0.45 + r * 1.6, ${Math.min(1, o.crinkle * 2.5).toFixed(3)}) + seam * 0.35, 0.04, 1.0);
+          // Seam tape: a duller, slightly darker strip.
+          diffuseColor.rgb *= 1.0 - seam * 0.35;
+          metalnessFactor *= 1.0 - seam * 0.3;
+          ${inner ? `if (vInner > 0.5) {
+            diffuseColor.rgb = uInner;
+            metalnessFactor = ${o.inner!.metal.toFixed(3)};
+            roughnessFactor = ${o.inner!.rough.toFixed(3)};
+            normal = normalize(vNormal) * faceDirection;
+          }` : ''}
         }`);
   };
-  m.customProgramCacheKey = () => `roman-two-sided-${inner}-${innerRough}`;
+  m.customProgramCacheKey = () => `roman-blanket-${o.tile}-${o.crinkle}-${o.seam}-${o.inner?.color ?? 'none'}-${o.inner?.rough ?? ''}`;
   return m;
 }
 
@@ -132,10 +205,9 @@ function twoSided(m: THREE.MeshStandardMaterial, inner: number, innerRough: numb
  */
 const PATCHES = new Map<string, (m: THREE.MeshStandardMaterial) => void>();
 
-function author(src: THREE.Material, foil: THREE.Texture, sky: RomanModel['sky']): THREE.Material {
+function author(src: THREE.Material, sky: RomanModel['sky']): THREE.Material {
   const name = src.name;
   const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ name, ...o });
-  const crinkle = (k: number) => ({ normalMap: foil, normalScale: new THREE.Vector2(k, k) });
   switch (name) {
     // Silver-grey, low-sheen crinkled MLI: the barrel, bus and instruments.
     // Roman's flight blankets are silver, not the gold of the Blender source:
@@ -144,13 +216,14 @@ function author(src: THREE.Material, foil: THREE.Texture, sky: RomanModel['sky']
     // (bus, lower sun shade). Recorded in roman_dims.py CORRECTIONS.
     case 'MLI_Silver':
     case 'MLI_Gold':
-      return std({ color: 0xc9cbce, metalness: 0.85, roughness: 0.4, ...crinkle(0.32) });
+      PATCHES.set(name, (m) => blanket(m, { tile: 1.6, crinkle: 0.3, seam: 1.15 }));
+      return std({ color: 0xd2d4d8, metalness: 0.92, roughness: 0.3 });
     case 'MLI_Barrel':
-      PATCHES.set(name, (m) => twoSided(m, 0x060607, 0.92, 0));
-      return std({ color: 0xb7b9bc, metalness: 0.8, roughness: 0.42, ...crinkle(0.3) });
+      PATCHES.set(name, (m) => blanket(m, { tile: 1.1, crinkle: 0.13, seam: 1.7, inner: { color: 0x060607, rough: 0.92, metal: 0 } }));
+      return std({ color: 0xc8cacd, metalness: 0.9, roughness: 0.32 });
     case 'Visor':
-      PATCHES.set(name, (m) => twoSided(m, 0x040405, 0.18, 0.1));
-      return std({ color: 0xc2c4c7, metalness: 0.75, roughness: 0.38, ...crinkle(0.22) });
+      PATCHES.set(name, (m) => blanket(m, { tile: 1.2, crinkle: 0.1, seam: 2.3, inner: { color: 0x040405, rough: 0.18, metal: 0.1 } }));
+      return std({ color: 0xd6d8db, metalness: 0.88, roughness: 0.3 });
     case 'HGA_Carbon':
       return std({ color: 0x2b2d31, metalness: 0.2, roughness: 0.62 });
     case 'Filter':
@@ -158,15 +231,18 @@ function author(src: THREE.Material, foil: THREE.Texture, sky: RomanModel['sky']
     case 'Mirror':
       return std({ color: 0xf3f1ea, metalness: 1, roughness: 0.035 });
     case 'SolarArray':
-      return std({ map: solarCells(), metalness: 0.25, roughness: 0.3, envMapIntensity: 1.3 });
+      // Cover glass over the cells: a clean specular sheen on dark blue.
+      return std({ map: solarCells(), metalness: 0.35, roughness: 0.16, envMapIntensity: 1.7 });
     case 'Baffle_Black':
       return std({ color: 0x050506, metalness: 0, roughness: 0.95 });
     case 'Composite':
-      return std({ color: 0x24272c, metalness: 0.15, roughness: 0.58 });
+      // Carbon-fibre tube and panel: near-black with a resin sheen.
+      return std({ color: 0x1d2024, metalness: 0.3, roughness: 0.38 });
     case 'Structure_White':
-      return std({ color: 0x9fa2a6, metalness: 0, roughness: 0.6 });
+      return std({ color: 0xc2c4c7, metalness: 0, roughness: 0.55 });
     case 'Radiator':
-      return std({ color: 0xa4a7ac, metalness: 0.15, roughness: 0.42 });
+      // White radiator paint: diffuse, bright, barely glossy.
+      return std({ color: 0xe4e5e7, metalness: 0, roughness: 0.5 });
     case 'ULE_Glass':
       return std({ color: 0xb9c0c5, metalness: 0.05, roughness: 0.32 });
     case 'Detector': {
@@ -218,9 +294,7 @@ export function loadRomanModel(): Promise<RomanModel> {
 
 function index(gltf: GLTF): RomanModel {
   const root = gltf.scene;
-  const foil = foilNormalMap().clone();
-  foil.repeat.set(6, 6);
-  foil.needsUpdate = true;
+  root.updateMatrixWorld(true);
 
   const sky: RomanModel['sky'] = {
     map: { value: null }, vp: { value: new THREE.Matrix4() }, gain: { value: 0 },
@@ -237,7 +311,7 @@ function index(gltf: GLTF): RomanModel {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const src = mesh.material as THREE.Material;
-    if (!shared.has(src.name)) shared.set(src.name, author(src, foil, sky));
+    if (!shared.has(src.name)) shared.set(src.name, author(src, sky));
     const base = shared.get(src.name)!;
     // Detectors share one program and one set of uniforms; everything else
     // gets its own copy so selection can dim and cut parts independently.
@@ -245,6 +319,8 @@ function index(gltf: GLTF): RomanModel {
     else {
       const m = base.clone() as THREE.MeshStandardMaterial;
       PATCHES.get(src.name)?.(m);
+      // Blankets map their foil in metres: the part's own scale, as built.
+      if (m.userData.objScale) mesh.getWorldScale(m.userData.objScale as THREE.Vector3);
       // The element wheel is a lightweight metal disc, not painted structure.
       if (mesh.userData.part === 'WFI.ElementWheel') { m.color.set(0x5b5e63); m.metalness = 0.8; m.roughness = 0.34; }
       mesh.material = m;

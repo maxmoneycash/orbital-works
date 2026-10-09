@@ -49,7 +49,7 @@ export const CHAPTERS: Chapter[] = [
     id: 'focal', nav: 'The detectors',
     title: 'Where the image lands',
     body: [
-      'Each outline was a detector: a 4096 × 4096 H4RG-10 infrared array, sixteen million pixels, held near −178 °C. Eighteen of them make the focal plane.',
+      'Each outline was a detector: a 4096 × 4096 H4RG-10 infrared array, sixteen million pixels, held near −183 °C. Eighteen of them make the focal plane.',
       'They sit in an arch because the telescope’s image is sharpest in a ring around its centre. Above them, an eleven-slot wheel turns filters, a grism or a prism into the beam.',
     ],
     next: 'Follow the light back out',
@@ -98,7 +98,7 @@ export const CHAPTERS: Chapter[] = [
       items: [
         { value: '−7 °C', celsius: -7, label: 'Primary mirror', tag: 'PUB' },
         { value: '−55 °C', celsius: -55, label: 'Aft optics', tag: 'PUB' },
-        { value: '−178 °C', celsius: -178, label: 'Detectors', tag: 'PUB' },
+        { value: '−183 °C', celsius: -183, label: 'Detectors', tag: 'PUB' },
       ],
     },
     next: 'Power and data',

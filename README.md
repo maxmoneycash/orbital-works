@@ -20,14 +20,27 @@ orbit, and opens on NASA's newest space telescope.
 ## What's in it
 
 **Roman Space Telescope.** The landing page is a scroll-driven story about
-NASA's Nancy Grace Roman Space Telescope, launched 30 August 2026. Scroll and
-the camera follows Roman's real trajectory from Earth out past the Moon to its
-orbit around L2 (JPL Horizons), arrives at the observatory, unfolds it in the
-order and at the times it deployed, sweeps an X-ray through the telescope to
-follow starlight down the mirrors, builds an image on the eighteen detectors,
-sends it home over the dish to whichever ground station can see Roman right
-now, and takes the observatory apart. Scrolling back plays it in reverse, and
-reduced-motion settings hold each shot still.
+NASA's Nancy Grace Roman Space Telescope, launched 30 August 2026, in three
+acts.
+
+- *The observatory.* The camera follows Roman's real trajectory from Earth
+  out past the Moon toward L2 (JPL Horizons), arrives at the observatory,
+  unfolds it in the order and at the times it deployed, turns it to the Sun
+  and takes it apart.
+- *How it works.* The telescope is cut open and starlight is followed down
+  its five reflections to the eighteen detectors, through the filter wheel
+  (each band drawn across the spectrum); the coronagraph digs a dark hole
+  beside a star; the dish sends 1.4 TB a day home to whichever station can
+  see Roman right now.
+- *What it will see.* NASA's first-photons frame from the Wide Field
+  Instrument; one Roman pointing on Andromeda filled with the 218 Hubble
+  infrared fields it equals; the Galactic bulge, a frame every 12.1 minutes;
+  a microlensing event drawn from the lens equation, with the light curve
+  and the planet's blip computed by ray shooting; a generated cosmic web;
+  and a simulated deep field with the Hubble Ultra Deep Field to scale.
+
+Scrolling back plays it all in reverse, and reduced-motion settings hold each
+shot still. `?record` steps it a frame at a time for video.
 
 ![The Roman story: an X-ray view of starlight landing on the eighteen detectors, and the observatory taken apart](docs/screenshots/roman.webp)
 
@@ -162,8 +175,19 @@ decoded by its volunteer ground stations.
 Roman facts, photos consulted and deployment timeline: NASA
 ([roman.gsfc.nasa.gov](https://roman.gsfc.nasa.gov/interactive/),
 [science.nasa.gov/mission/roman-space-telescope](https://science.nasa.gov/mission/roman-space-telescope/)),
-STScI and NTRS papers cited in `scripts/roman/roman_dims.py`. Not endorsed by NASA.
-Overpass Mono (SIL OFL 1.1).
+STScI and NTRS papers cited in `scripts/roman/roman_dims.py`. Survey plans and
+yields: the Roman Observations Time Allocation Committee's report
+([arXiv:2505.10574](https://arxiv.org/abs/2505.10574)), Penny et al. 2019,
+Johnson et al. 2020. Not endorsed by NASA.
+
+Pictures in the story (public domain, NASA media guidelines): the first-photons
+test frame, NASA Goddard / Tyler Desjardins (STScI); the simulated Roman
+pointing on Andromeda, NASA, STScI and B. F. Williams (University of
+Washington); the simulated bulge field, Matthew Penny (LSU); the simulated
+deep field, Nicole Drakos et al. (UC Santa Cruz), via NASA's Scientific
+Visualization Studio.
+
+Type: Overpass Mono, Instrument Serif and Geist (SIL OFL 1.1).
 
 Textures: [NASA SVS CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/),
 [Solar System Scope](https://www.solarsystemscope.com/textures/).

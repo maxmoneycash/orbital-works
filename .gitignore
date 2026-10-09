@@ -35,3 +35,6 @@ PRODUCT.md
 .impeccable/review/
 .impeccable/decision/
 .impeccable/surfaces/
+
+# A frozen build the story video is rendered from
+dist-rec/

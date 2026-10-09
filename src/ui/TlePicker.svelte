@@ -10,6 +10,47 @@
 
   onMount(() => { uiStore.planetCanvasEl = canvasEl; });
 
+  /**
+   * The dock's tools, in groups. Each names itself (a tooltip and the
+   * button's accessible name), says when it is on, and what it does.
+   */
+  interface Tool { tip: string; icon: string; on?: () => boolean; off?: () => boolean; run: () => void }
+  const toggle = (k: 'satDatabaseOpen' | 'designerOpen' | 'censusOpen' | 'telemetryOpen' | 'constellationOpen' | 'phasedArrayOpen' | 'waveformOpen' | 'selectionWindowOpen' | 'passesWindowOpen' | 'rotatorOpen' | 'viewWindowOpen' | 'timeWindowOpen' | 'observerWindowOpen' | 'feedbackWindowOpen' | 'settingsOpen'): Tool['run'] => () => { uiStore[k] = !uiStore[k]; };
+  const GROUPS: { label: string; tools: Tool[] }[] = [
+    { label: 'Find', tools: [
+      { tip: 'Search satellites · Ctrl F', icon: ICON_SEARCH, run: () => { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } },
+      { tip: 'Command palette · Ctrl K', icon: ICON_COMMAND, run: () => { uiStore.commandPaletteOpen = true; } },
+    ] },
+    { label: 'View', tools: [
+      { tip: '2D / 3D · M', icon: '', off: () => uiStore.orreryMode || uiStore.viewMode === ViewMode.VIEW_SKY, run: () => uiStore.onToggleViewMode?.() },
+      { tip: 'Sky view · S', icon: ICON_SKY, on: () => uiStore.viewMode === ViewMode.VIEW_SKY, off: () => !observerStore.isSet || uiStore.orreryMode, run: () => uiStore.onToggleSkyView?.() },
+    ] },
+    { label: 'Explore', tools: [
+      { tip: 'Orbital census', icon: ICON_CENSUS, on: () => uiStore.censusOpen, run: toggle('censusOpen') },
+      { tip: 'Live telemetry', icon: ICON_TELEMETRY, on: () => uiStore.telemetryOpen, run: toggle('telemetryOpen') },
+      { tip: 'Constellation', icon: ICON_SHELLS, on: () => uiStore.constellationOpen, run: toggle('constellationOpen') },
+    ] },
+    { label: 'Track', tools: [
+      { tip: 'Selection', icon: ICON_SELECTION, on: () => uiStore.selectionWindowOpen, run: toggle('selectionWindowOpen') },
+      { tip: 'Passes · P', icon: ICON_PASSES, on: () => uiStore.passesWindowOpen, run: toggle('passesWindowOpen') },
+      { tip: 'Rotator · R', icon: ICON_RADAR, on: () => uiStore.rotatorOpen, run: toggle('rotatorOpen') },
+      { tip: 'Observer · O', icon: ICON_OBSERVER, on: () => uiStore.observerWindowOpen, run: toggle('observerWindowOpen') },
+      { tip: 'Time', icon: ICON_TIME, on: () => uiStore.timeWindowOpen, run: toggle('timeWindowOpen') },
+      { tip: 'View', icon: ICON_VIEW, on: () => uiStore.viewWindowOpen, run: toggle('viewWindowOpen') },
+    ] },
+    { label: 'Engineering', tools: [
+      { tip: 'SatNOGS database', icon: ICON_DATABASE, on: () => uiStore.satDatabaseOpen, run: toggle('satDatabaseOpen') },
+      { tip: 'Designer', icon: ICON_DESIGNER, on: () => uiStore.designerOpen, run: toggle('designerOpen') },
+      { tip: 'Phased array', icon: ICON_ARRAY, on: () => uiStore.phasedArrayOpen, run: toggle('phasedArrayOpen') },
+      { tip: 'Waveform', icon: ICON_WAVEFORM, on: () => uiStore.waveformOpen, run: toggle('waveformOpen') },
+    ] },
+    { label: 'App', tools: [
+      { tip: 'Feedback · F', icon: ICON_FEEDBACK, on: () => uiStore.feedbackWindowOpen, run: toggle('feedbackWindowOpen') },
+      { tip: 'Settings', icon: ICON_SETTINGS, on: () => uiStore.settingsOpen, run: toggle('settingsOpen') },
+      { tip: 'Help', icon: ICON_HELP, run: () => { uiStore.infoModalOpen = true; } },
+    ] },
+  ];
+
   let sourceLabel = $derived.by(() => {
     const n = sourcesStore.enabledSources.length;
     if (n === 0) return 'No sources';
@@ -19,192 +60,175 @@
 </script>
 
 <div class="toolbar">
-  <button class="planet-btn" title="Solar System Explorer" onclick={() => uiStore.onPlanetButtonClick?.()}>
+  <button class="planet-btn" title="Solar System Explorer" aria-label="Solar System Explorer" onclick={() => uiStore.onPlanetButtonClick?.()}>
     <canvas bind:this={canvasEl} width="56" height="56"></canvas>
   </button>
 
-  <div class="toolbar-row">
-    <!-- Data sources -->
-    <div class="btn-group">
-      <button class="source-btn" class:active={uiStore.dataSourcesOpen} title="Data Sources (D)" onclick={() => uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen}>
-        <span class="source-icon">{@html ICON_DATA_SOURCES}</span>
-        <span class="source-label" class:no-sources={sourcesStore.enabledSources.length === 0}>{sourceLabel}</span>
-      </button>
-    </div>
-
-    <div class="separator"></div>
-
-    <!-- Search group -->
-    <div class="btn-group">
-      <button class="icon-btn" title="Search Satellite (Ctrl+F)" onclick={() => { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; }}>
-        {@html ICON_SEARCH}
-      </button>
-      <button class="icon-btn" title="Command Palette (Ctrl+K)" onclick={() => uiStore.commandPaletteOpen = true}>
-        {@html ICON_COMMAND}
-      </button>
-    </div>
-
-    <div class="separator"></div>
-
-    <!-- View toggle -->
-    <div class="btn-group">
-      <button class="icon-btn" title="Toggle 2D / 3D (M)" disabled={uiStore.orreryMode || uiStore.viewMode === ViewMode.VIEW_SKY} onclick={() => uiStore.onToggleViewMode?.()}>
-        {@html uiStore.viewMode === ViewMode.VIEW_3D ? ICON_2D : ICON_3D}
-      </button>
-      <button class="icon-btn" title="Sky View (S)" class:active={uiStore.viewMode === ViewMode.VIEW_SKY} disabled={!observerStore.isSet || uiStore.orreryMode} onclick={() => uiStore.onToggleSkyView?.()}>
-        {@html ICON_SKY}
-      </button>
-    </div>
-
-    <div class="separator"></div>
-
-    <!-- Windows group -->
-    <div class="btn-group">
-      <button class="icon-btn" class:active={uiStore.satDatabaseOpen} title="SatNOGS Database" onclick={() => uiStore.satDatabaseOpen = !uiStore.satDatabaseOpen}>
-        {@html ICON_DATABASE}
-      </button>
-      <button class="icon-btn" class:active={uiStore.designerOpen} title="Designer" onclick={() => uiStore.designerOpen = !uiStore.designerOpen}>
-        {@html ICON_DESIGNER}
-      </button>
-      <button class="icon-btn" class:active={uiStore.romanStoryActive} title="Roman Space Telescope: the story" onclick={() => uiStore.onEnterStory?.(0)}>
-        {@html ICON_TELESCOPE}
-      </button>
-      <button class="icon-btn" class:active={uiStore.censusOpen} title="Orbital census: everything in orbit" onclick={() => (uiStore.censusOpen = !uiStore.censusOpen)}>
-        {@html ICON_CENSUS}
-      </button>
-      <button class="icon-btn" class:active={uiStore.telemetryOpen} title="Live telemetry: frames from ground stations" onclick={() => (uiStore.telemetryOpen = !uiStore.telemetryOpen)}>
-        {@html ICON_TELEMETRY}
-      </button>
-      <button class="icon-btn" class:active={uiStore.constellationOpen} title="Constellation" onclick={() => uiStore.constellationOpen = !uiStore.constellationOpen}>
-        {@html ICON_SHELLS}
-      </button>
-      <button class="icon-btn" class:active={uiStore.phasedArrayOpen} title="Phased Array" onclick={() => uiStore.phasedArrayOpen = !uiStore.phasedArrayOpen}>
-        {@html ICON_ARRAY}
-      </button>
-      <button class="icon-btn" class:active={uiStore.waveformOpen} title="Waveform" onclick={() => uiStore.waveformOpen = !uiStore.waveformOpen}>
-        {@html ICON_WAVEFORM}
-      </button>
-      <button class="icon-btn" class:active={uiStore.selectionWindowOpen} title="Selection" onclick={() => uiStore.selectionWindowOpen = !uiStore.selectionWindowOpen}>
-        {@html ICON_SELECTION}
-      </button>
-      <button class="icon-btn" class:active={uiStore.passesWindowOpen} title="Passes (P)" onclick={() => uiStore.passesWindowOpen = !uiStore.passesWindowOpen}>
-        {@html ICON_PASSES}
-      </button>
-      <button class="icon-btn" class:active={uiStore.rotatorOpen} title="Rotator (R)" onclick={() => uiStore.rotatorOpen = !uiStore.rotatorOpen}>
-        {@html ICON_RADAR}
-      </button>
-      <button class="icon-btn" class:active={uiStore.viewWindowOpen} title="View" onclick={() => uiStore.viewWindowOpen = !uiStore.viewWindowOpen}>
-        {@html ICON_VIEW}
-      </button>
-      <button class="icon-btn" class:active={uiStore.timeWindowOpen} title="Time Control" onclick={() => uiStore.timeWindowOpen = !uiStore.timeWindowOpen}>
-        {@html ICON_TIME}
-      </button>
-      <button class="icon-btn" class:active={uiStore.observerWindowOpen} title="Observer (O)" onclick={() => uiStore.observerWindowOpen = !uiStore.observerWindowOpen}>
-        {@html ICON_OBSERVER}
-      </button>
-      <button class="icon-btn" class:active={uiStore.feedbackWindowOpen} title="Feedback (F)" onclick={() => uiStore.feedbackWindowOpen = !uiStore.feedbackWindowOpen}>
-        {@html ICON_FEEDBACK}
-      </button>
-      <button class="icon-btn" class:active={uiStore.settingsOpen} title="Settings" onclick={() => uiStore.settingsOpen = !uiStore.settingsOpen}>
-        {@html ICON_SETTINGS}
-      </button>
-      <button class="icon-btn" title="Help" onclick={() => uiStore.infoModalOpen = true}>
-        {@html ICON_HELP}
-      </button>
-    </div>
+  <div class="dock" role="toolbar" aria-label="Tools">
+    <!-- The Roman story, the app's front door, gets a named pill. -->
+    <button class="feature" class:active={uiStore.romanStoryActive} data-tip="The Roman Space Telescope story" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
+      <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
+    </button>
+    <span class="sep" aria-hidden="true"></span>
+    <button class="source-btn" class:active={uiStore.dataSourcesOpen} data-tip="Data sources · D" aria-label="Data sources" onclick={() => uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen}>
+      <span class="source-icon">{@html ICON_DATA_SOURCES}</span>
+      <span class="source-label" class:no-sources={sourcesStore.enabledSources.length === 0}>{sourceLabel}</span>
+    </button>
+    {#each GROUPS as g (g.label)}
+      <span class="sep" aria-hidden="true"></span>
+      <div class="group" role="group" aria-label={g.label}>
+        {#each g.tools as tool (tool.tip)}
+          <button class="icon-btn" class:active={tool.on?.()} data-tip={tool.tip} aria-label={tool.tip} aria-pressed={tool.on ? !!tool.on() : undefined} disabled={tool.off?.()} onclick={tool.run}>
+            {#if tool.icon}{@html tool.icon}{:else}{@html uiStore.viewMode === ViewMode.VIEW_3D ? ICON_2D : ICON_3D}{/if}
+          </button>
+        {/each}
+      </div>
+    {/each}
   </div>
 </div>
 
 <style>
   .toolbar {
     position: absolute;
-    bottom: 10px;
-    right: 10px;
+    bottom: 12px;
+    right: 12px;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 6px;
+    gap: 8px;
   }
-  .toolbar-row {
+  /* One glass bar: blurred, lit from above, floating on a soft shadow. */
+  .dock {
     display: flex;
     align-items: center;
     gap: 2px;
-    padding: 4px;
-    border-radius: 14px;
-    border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-    background: color-mix(in srgb, var(--ui-bg) 72%, transparent);
-    -webkit-backdrop-filter: blur(16px) saturate(1.5);
-    backdrop-filter: blur(16px) saturate(1.5);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    padding: 5px;
+    border-radius: 18px;
+    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    background: color-mix(in srgb, var(--ui-bg) 66%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(1.6);
+    backdrop-filter: blur(22px) saturate(1.6);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent),
+      0 1px 2px rgba(0, 0, 0, 0.3),
+      0 16px 44px rgba(0, 0, 0, 0.5);
   }
-  /* Same fallback as the mobile nav — a translucent bar with no blur behind it
-     is unreadable over the globe. */
+  /* A translucent bar with no blur behind it is unreadable over the globe. */
   @supports not (backdrop-filter: blur(4px)) {
-    .toolbar-row { background: var(--ui-bg); }
+    .dock { background: var(--ui-bg); }
   }
-  .btn-group {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-  }
-  .separator {
+  .group { display: flex; align-items: center; gap: 1px; }
+  .sep {
     width: 1px;
-    height: 18px;
-    background: var(--border);
-    margin: 0 3px;
+    height: 20px;
+    margin: 0 5px;
+    background: linear-gradient(transparent, color-mix(in srgb, var(--border) 90%, transparent), transparent);
   }
 
-  .icon-btn {
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 9px;
-    color: var(--text-faint);
+  .icon-btn, .source-btn, .feature {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 27px;
-    height: 27px;
+    height: 34px;
     padding: 0;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    background: none;
+    color: var(--text-faint);
+    font-family: inherit;
     cursor: pointer;
-    position: relative;
-    transition: color .16s ease, background-color .16s ease;
+    transition: color .18s ease, background-color .18s ease, border-color .18s ease;
   }
-  @media (prefers-reduced-motion: reduce) { .icon-btn { transition: none; } }
-  .icon-btn:hover { color: var(--text-dim); background: color-mix(in srgb, var(--text) 8%, transparent); }
-  /* Seated pill rather than a 2px underline tick — same active treatment as the
-     mobile nav, and it stays legible against a moving globe behind the blur. */
+  .icon-btn { width: 34px; }
+  .icon-btn :global(svg) {
+    width: 15px;
+    height: 15px;
+    transition: transform .28s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .icon-btn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .icon-btn:hover :global(svg) { transform: translateY(-1px) scale(1.08); }
+  .icon-btn:active :global(svg) { transform: scale(0.94); }
+  /* On: a seated accent pill with a dot beneath, legible over a moving globe. */
   .icon-btn.active {
     color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  .icon-btn.active::before {
+    content: '';
+    position: absolute;
+    bottom: 3px;
+    left: 50%;
+    width: 3px;
+    height: 3px;
+    margin-left: -1.5px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
   }
   .icon-btn:disabled { color: var(--text-ghost); cursor: default; opacity: 0.4; }
   .icon-btn:disabled:hover { color: var(--text-ghost); background: none; }
-  .icon-btn :global(svg) { width: 13px; height: 13px; }
+  .icon-btn:disabled:hover :global(svg) { transform: none; }
+  .icon-btn:focus-visible, .source-btn:focus-visible, .feature:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 1px; }
 
-  .source-btn {
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 9px;
-    color: var(--text-faint);
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 27px;
-    padding: 0 9px;
-    cursor: pointer;
-    font-size: 12px;
-    font-family: inherit;
-    position: relative;
-  }
-  .source-btn:hover { color: var(--text-dim); background: color-mix(in srgb, var(--text) 8%, transparent); }
-  .source-btn.active {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-  }
+  .source-btn { gap: 6px; padding: 0 11px; font-size: 12px; }
+  .source-btn:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+  .source-btn.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .source-icon { display: flex; align-items: center; }
-  .source-icon :global(svg) { width: 13px; height: 13px; }
+  .source-icon :global(svg) { width: 15px; height: 15px; }
   .source-label { white-space: nowrap; margin-top: 2px; }
   .source-label.no-sources { color: var(--danger); }
+
+  .feature {
+    gap: 8px;
+    padding: 0 14px 0 12px;
+    color: var(--text);
+    font-size: 12.5px;
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+  .feature :global(svg) { width: 15px; height: 15px; }
+  .feature span { margin-top: 2px; letter-spacing: 0.02em; }
+  .feature .live { width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 10px var(--live, #44ff44); }
+  .feature:hover { background: color-mix(in srgb, var(--text) 11%, transparent); border-color: color-mix(in srgb, var(--live, #44ff44) 40%, transparent); }
+  .feature.active { color: var(--accent); }
+
+  /* Names, on hover or keyboard focus, after a beat: a glass chip above. */
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 12px);
+    left: 50%;
+    z-index: 2;
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    background: color-mix(in srgb, var(--ui-bg) 94%, transparent);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    color: var(--text);
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, 4px);
+    transition: opacity .14s ease, transform .22s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  [data-tip]:hover::after, [data-tip]:focus-visible::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    transition-delay: .32s;
+  }
+  /* At the right end the chip anchors right, so it stays on screen. */
+  .group:last-child [data-tip]::after { left: auto; right: 0; transform: translate(0, 4px); }
+  .group:last-child [data-tip]:hover::after, .group:last-child [data-tip]:focus-visible::after { transform: translate(0, 0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .icon-btn, .icon-btn :global(svg), [data-tip]::after { transition: none; }
+    .icon-btn:hover :global(svg) { transform: none; }
+  }
 
   .planet-btn {
     background: none;
@@ -217,18 +241,20 @@
     align-items: center;
     justify-content: center;
     align-self: flex-end;
-    margin-right: 6px;
-    margin-bottom: 14px;
+    margin-right: 8px;
+    margin-bottom: 12px;
   }
   .planet-btn canvas {
     width: 36px;
     height: 36px;
-    transition: filter 0.15s;
+    transition: filter 0.15s, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
     display: block;
   }
-  .planet-btn:hover canvas { filter: brightness(1.4); }
+  .planet-btn:hover canvas { filter: brightness(1.4); transform: scale(1.06); }
 
-  @media (max-width: 600px) {
+  @media (max-width: 1100px) {
     .source-label { display: none; }
+    .icon-btn { width: 30px; }
+    .sep { margin: 0 3px; }
   }
 </style>

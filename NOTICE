@@ -68,6 +68,14 @@ Changes made in this version:
     stations, served through a cached Vercel function, with the receiving
     station, the satellite and the downlink drawn on the globe.
 
+  - Rebuilt the Roman story in three acts with a science stage: NASA's
+    first-photons frame and simulated images (public domain, credited in
+    the story), a microlensing event from the lens equation, a coronagraph
+    dark hole and a generated cosmic web; a cutaway of the telescope with
+    physically lit internals, crinkled-foil blanket materials, ambient
+    occlusion, new typography (Instrument Serif, Geist; SIL OFL 1.1), a
+    story navigation, a redesigned dock, and a frame-stepped recording mode.
+
 ------------------------------------------------------------------------------
 Third-party data and assets
 ------------------------------------------------------------------------------

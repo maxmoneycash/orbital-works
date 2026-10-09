@@ -109,12 +109,15 @@
     align-items: stretch;
     padding: 5px;
     gap: 2px;
-    border-radius: 16px;
-    border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-    background: color-mix(in srgb, var(--ui-bg) 72%, transparent);
-    -webkit-backdrop-filter: blur(16px) saturate(1.5);
-    backdrop-filter: blur(16px) saturate(1.5);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    border-radius: 20px;
+    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    background: color-mix(in srgb, var(--ui-bg) 66%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(1.6);
+    backdrop-filter: blur(22px) saturate(1.6);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent),
+      0 1px 2px rgba(0, 0, 0, 0.3),
+      0 16px 44px rgba(0, 0, 0, 0.5);
   }
   /* Blur is expensive and, on a browser without it, a 72%-opaque bar over a
      moving globe is unreadable. Fall back to the opaque panel colour. */
@@ -130,24 +133,29 @@
     gap: 3px;
     background: none;
     border: none;
-    border-radius: 11px;
+    border-radius: 15px;
     color: var(--text-faint);
     cursor: pointer;
     padding: 5px 0;
     min-width: 0;
-    transition: color .16s ease, background-color .16s ease;
+    position: relative;
+    -webkit-tap-highlight-color: transparent;
+    transition: color .18s ease, background-color .18s ease;
   }
+  .nav-tab :global(svg) { transition: transform .28s cubic-bezier(0.16, 1, 0.3, 1); }
+  .nav-tab:active :global(svg) { transform: scale(0.9); }
   @media (prefers-reduced-motion: reduce) { .nav-tab { transition: none; } }
   /* The active tab reads as a seated pill, which survives a busy globe behind
      the blur far better than a colour change on a 20px icon does. */
   .nav-tab.active {
     color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .nav-tab:hover:not(.active) { color: var(--text-dim); background: color-mix(in srgb, var(--text) 7%, transparent); }
   .nav-icon { display: flex; align-items: center; justify-content: center; }
   .nav-icon :global(svg) { width: 20px; height: 20px; }
-  .nav-label { font-size: 9.5px; letter-spacing: 0.4px; }
+  .nav-label { font-size: 9.5px; letter-spacing: 0.04em; }
 
   .more-menu {
     display: flex;

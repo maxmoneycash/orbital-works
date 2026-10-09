@@ -88,7 +88,7 @@ export const SUBSYSTEMS: Subsystem[] = [
      fact('Gimballed', 'HGA_GIMBALLED'), fact('Boom length', 'HGA_BOOM_LEN', 'm')]),
 
   S('WIDE_FIELD_INSTRUMENT', 'Wide Field Instrument', 'Instruments',
-    'Roman’s main camera: eighteen 4096 × 4096 infrared detectors in an arch, 300 megapixels, at about −178 °C. An eleven-slot wheel just ahead of them turns filters, a grism or a prism into the beam.',
+    'Roman’s main camera: eighteen 4096 × 4096 infrared detectors in an arch, 300 megapixels, at about −183 °C. An eleven-slot wheel just ahead of them turns filters, a grism or a prism into the beam.',
     [fact('H4RG-10 detectors', 'WFI_DETECTORS'), stated('Pixel scale', '0.11″', 'PUB', 'roman.gsfc.nasa.gov/science/WFI_technical.html'),
      stated('Field of view', '0.281 deg²', 'PUB', 'roman.gsfc.nasa.gov/science/WFI_technical.html'),
      stated('Wavelengths', '0.48–2.3 µm', 'PUB', 'roman.gsfc.nasa.gov/science/WFI_technical.html'),
