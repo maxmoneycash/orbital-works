@@ -184,7 +184,6 @@
       window.scrollTo(0, was * unit);
       raw = was;
       measureAvoid();
-      measureThumb();
     };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') uiStore.onExitStory?.('skip'); };
     const pushed = opened++ > 0;
@@ -232,20 +231,6 @@
     void chapter;
     if (!uiStore.romanStoryActive) return;
     const id = requestAnimationFrame(measureAvoid);
-    return () => cancelAnimationFrame(id);
-  });
-
-  // The navigation's highlight slides to the act under way.
-  const actEls: HTMLButtonElement[] = [];
-  let thumb = $state({ x: 0, w: 0 });
-  function measureThumb() {
-    const el = actEls[act];
-    if (!el) return;
-    thumb = { x: el.offsetLeft, w: el.offsetWidth };
-  }
-  $effect(() => {
-    void act;
-    const id = requestAnimationFrame(measureThumb);
     return () => cancelAnimationFrame(id);
   });
 
@@ -464,9 +449,8 @@
         <i aria-hidden="true"></i><span>Roman</span>
       </button>
       <div class="acts">
-        <span class="thumb" style="transform: translateX({thumb.x}px); width: {thumb.w}px" aria-hidden="true"></span>
         {#each ACTS as a, i (a.id)}
-          <button type="button" class="act" class:on={i === act} bind:this={actEls[i]} aria-current={i === act ? 'step' : undefined} onclick={() => go(a.from)}>
+          <button type="button" class="act" class:on={i === act} aria-current={i === act ? 'step' : undefined} onclick={() => go(a.from)}>
             <span class="n">{['I', 'II', 'III'][i]}</span><span class="lbl">{a.label}</span>
             <i class="bar" aria-hidden="true"><b style="transform: scaleX({actFill(a.from, a.to)})"></b></i>
           </button>
@@ -617,17 +601,19 @@
     font: italic 400 22px/1 var(--serif); color: var(--ink); letter-spacing: -0.01em;
   }
   .mark i { width: 7px; height: 7px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 12px var(--live, #44ff44); }
-  .acts { position: relative; display: flex; align-items: stretch; padding: 4px; gap: 2px; }
-  .thumb {
-    position: absolute; left: 0; top: 4px; bottom: 4px; border-radius: 999px;
-    background: rgba(242, 241, 236, 0.09); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), width 0.55s cubic-bezier(0.16, 1, 0.3, 1);
-  }
+  .acts { position: relative; z-index: 0; display: flex; align-items: stretch; padding: 4px; gap: 2px; }
   .act {
     position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 14px; border: 0; border-radius: 999px;
     background: none; cursor: pointer; color: var(--ink-3); font: 500 13px/1 var(--sans); letter-spacing: -0.005em; white-space: nowrap;
     transition: color 0.3s;
   }
+  /* The act under way is seated on a soft pill, which fades between acts. */
+  .act::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: -1;
+    background: rgba(242, 241, 236, 0.09); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    opacity: 0; transform: scale(0.94); transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .act.on::before { opacity: 1; transform: none; }
   .act .n { font: 500 10px/1 var(--mono); letter-spacing: 0.08em; color: rgba(242, 241, 236, 0.38); transition: color 0.3s; }
   .act:hover { color: var(--ink-2); }
   .act.on { color: var(--ink); }
@@ -738,7 +724,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .cue i, .model-note .breathe, .nav, .hero .line > span, .hero .eyebrow, .hero .body, .hero .cue { animation: none; }
-    .steps li, .ticks i, .skip, .thumb, .band { transition: none; }
+    .steps li, .ticks i, .skip, .act::before, .band { transition: none; }
   }
   .reduce .line > span { transform: none; }
   .reduce .body { transform: none; }
