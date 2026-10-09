@@ -1,0 +1,12 @@
+frames/
+tex/
+*.blend
+*.blend1
+*.npy
+traj.json
+orbit_cams.json
+two_d/fonts/
+two_d/fonts.conf
+two_d/fccache/
+two_d/sheets/
+__pycache__/
