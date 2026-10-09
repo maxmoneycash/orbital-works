@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { CHAPTERS } from '../../scene/roman-story';
 import { LENS, A_PLANET, A_STAR } from './lens-curve';
-import { M31_CHIPS, M31_HUBBLE, M31_FOCUS } from './sky-data';
+import { M31_CHIPS, M31_HUBBLE, FIRST_LIGHT_INSET } from './sky-data';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -449,13 +449,13 @@ export class ScienceStage {
     const p = prog(t, 'first');
     const sweep = r(p, 0.02, 0.38);
     const k = r(p, 0.5, 0.98);
-    const v: ImageView = { cx: mix(0.5, M31_FOCUS.firstInset[0], k), cy: mix(0.5, M31_FOCUS.firstInset[1], k), zoom: lmix(1.02, 3.3, k) };
+    const v: ImageView = { cx: mix(0.5, FIRST_LIGHT_INSET[0], k), cy: mix(0.5, FIRST_LIGHT_INSET[1], k), zoom: lmix(1.02, 3.3, k) };
     const d = this.drawImage('first', v, f, S, seed, { sweep: sweep >= 0.999 ? 1 : sweep });
     if (!d) return;
     const g = this.ann;
     g.globalAlpha = this.alpha * span(p, 0.7, 0.8, 1.2, 1.3);
     // On the donut's ring, up and to the right of its centre.
-    const x = d.m.x(M31_FOCUS.firstInset[0]), y = d.m.y(M31_FOCUS.firstInset[1]);
+    const x = d.m.x(FIRST_LIGHT_INSET[0]), y = d.m.y(FIRST_LIGHT_INSET[1]);
     const h = 0.12 * d.im.w * d.m.k;
     this.callout(x + h * 0.5, y - h * 0.5, x + h * 1.1, y - h * 1.0, 'One star, far from focus', 'the dark centre is the secondary mirror’s shadow');
   }

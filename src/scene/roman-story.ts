@@ -160,8 +160,8 @@ export class RomanStory {
       return this.world(h.clone().multiplyScalar(0.5), Math.max(40, h.length() * 1.55) * tall, hero.clone().lerp(wide, lean));
     };
     return [
-      // Wide screens open closer on Earth; a phone keeps all of it across its width.
-      [0, this.world(V(0, 0, 0), this.aspect < 1 ? 13 : 9, hero)],
+      // Wide screens open closer on Earth, set right of the title; a phone keeps all of it across its width.
+      [0, this.aspect < 1 ? this.world(V(0, 0, 0), 13, hero) : this.world(new THREE.Vector3().crossVectors(V(0, 1, 0), hero).normalize().multiplyScalar(-1.25), 9, hero)],
       [1.2, this.world(V(0, 0, 0), 30, hero)],
       [1.9, follow(1.9, 0.35)],
       [2.5, follow(2.5, 0.7)],

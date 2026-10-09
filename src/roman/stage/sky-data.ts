@@ -22,7 +22,5 @@ export const M31_CHIPS: [number, number, number, number][] = [
 const CHIP_W = 0.1421, CHIP_H = 0.2308;
 export const M31_HUBBLE = { cx: 0.4238, cy: 0.4014, w: CHIP_W * (136 / 450.6), h: CHIP_H * (123 / 450.6) };
 
-export const M31_FOCUS = {
-  /** The zoomed star in NASA's first-photons frame (first-light.webp), its inset's centre. */
-  firstInset: [0.783, 0.6725] as [number, number],
-};
+/** The zoomed star in NASA's first-photons frame (first-light.webp): its inset's centre. */
+export const FIRST_LIGHT_INSET: [number, number] = [0.783, 0.6725];
