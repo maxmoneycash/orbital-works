@@ -15,6 +15,8 @@ import { RomanStory, stageCover } from './scene/roman-story';
 import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
+import { CommandLayer } from './scene/command-layer';
+import { gameStore, appEnv } from './stores/game.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
 import { satColorGl } from './constants';
@@ -79,6 +81,10 @@ export class App {
   private deepSpace!: DeepSpaceLayer;
   private census!: CensusLayer;
   private telemetry!: TelemetryLayer;
+  /** Command, the game: its pieces on the globe. */
+  private command!: CommandLayer;
+  private commandWasOn = false;
+  private commandFocus = 0;
   private censusWasOn = false;
   private censusDown: { x: number; y: number; t: number } | null = null;
   private censusHoverAt = 0;
@@ -586,6 +592,9 @@ export class App {
       this.camera.setTargetAngles(Math.atan2(e.x, e.z), THREE.MathUtils.clamp(Math.asin(e.y / r), -1.2, 1.2));
       this.camera.setTargetDistance(THREE.MathUtils.clamp(this.camera.distance, 6.5, 11));
     };
+    // Command, the game.
+    this.command = new CommandLayer(overlay);
+    this.scene3d.add(this.command.group);
     this.hookCensusInput();
     this.story = new RomanStory(this.deepSpace);
     this.deepSpace.load().then(() => {
@@ -1082,7 +1091,8 @@ export class App {
     };
     try {
       const q = new URLSearchParams(location.search);
-      if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
+      if (q.has('command')) gameStore.open();
+      else if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
 
@@ -1551,6 +1561,16 @@ export class App {
     }
   }
 
+  /** Open the game on the whole Earth, from far enough out to see an orbit. */
+  private enterCommand() {
+    if (this.lockedSat) this.exitSatLock();
+    if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
+    if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
+    this.clearSelection();
+    this.activeLock = TargetLock.EARTH;
+    this.camera.setTargetDistance(uiStore.isMobile ? 16 : 8);
+  }
+
   private animate() {
     // Gate: skip if fired too early (MessageChannel precision phase)
     if (this.fpsLimit > 0) {
@@ -1682,11 +1702,12 @@ export class App {
         ? (window.innerHeight * 0.35 + 66) / 2
         : 0;
       // In the story the words sit low: frame the scene above them.
-      this.camera.setViewOffsetY(uiStore.romanStoryActive ? window.innerHeight * 0.16 : sheetOffset);
+      this.camera.setViewOffsetY(uiStore.romanStoryActive ? window.innerHeight * 0.16 : gameStore.phase !== 'off' ? window.innerHeight * 0.2 : sheetOffset);
     } else {
       // On a wide screen the story's words sit left: frame the scene right of
       // centre. The census window sits right: frame it left of centre.
-      this.camera.setViewOffsetX(uiStore.romanStoryActive ? -window.innerWidth * 0.11 : this.census.group.visible ? 175 : 0);
+      // The game's panel sits left too.
+      this.camera.setViewOffsetX(uiStore.romanStoryActive ? -window.innerWidth * 0.11 : gameStore.phase !== 'off' ? -190 : this.census.group.visible ? 175 : 0);
     }
 
     // Update sky-view camera origin + ground disc + grid
@@ -1861,6 +1882,25 @@ export class App {
       uiStore.telemetryActive && !uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible,
       gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
 
+    // Command, the game: it runs on this clock and draws on this globe.
+    const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
+    if (commandOn !== this.commandWasOn) {
+      this.commandWasOn = commandOn;
+      if (commandOn) this.enterCommand();
+    }
+    if (commandOn) gameStore.tick(epochToUnix(epoch));
+    if (commandOn && gameStore.sim && gameStore.focus !== this.commandFocus) {
+      // Turn the globe to the satellite, so what just happened is in view.
+      this.commandFocus = gameStore.focus;
+      const sp = gameStore.sim.satPos, r = Math.hypot(sp.x, sp.y, sp.z);
+      if (r > 0) {
+        const lat = Math.asin(sp.z / r) * RAD2DEG, lon = Math.atan2(sp.y, sp.x) * RAD2DEG - gmstDeg - this.cfg.earthRotationOffset;
+        const e = latLonToSurface(lat, lon, 0, 0), er = e.length();
+        this.camera.setTargetAngles(Math.atan2(e.x, e.z), THREE.MathUtils.clamp(Math.asin(e.y / er), -1.2, 1.2));
+      }
+    }
+    this.command.update(gameStore, appEnv.gmst, gmstDeg, this.cfg.earthRotationOffset, this.camera3d, commandOn && this.viewMode === ViewMode.VIEW_3D && earthMode);
+
     if (this.viewMode === ViewMode.VIEW_3D || isSkyView) {
       // Update 3D scene (sky view shares the 3D scene but hides ground objects)
       if (!this.orreryCtrl.isOrreryMode && !isSkyView) {
@@ -1874,7 +1914,7 @@ export class App {
       }
 
       // Deep space: out beyond the Moon, so not in sky view or the orrery.
-      const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible;
+      const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible && gameStore.phase === 'off';
       this.deepSpace.setVisible(deepOn);
       if (deepOn) {
         const storyOn = uiStore.romanStoryActive;
@@ -1888,7 +1928,7 @@ export class App {
         if ((this.liveCssClock += dt) > 1) {
           this.liveCssClock = 0;
           const css = getComputedStyle(document.documentElement).getPropertyValue('--live').trim();
-          if (css) { this.deepSpace.setLive(css); this.telemetry.setColor(css); }
+          if (css) { this.deepSpace.setLive(css); this.telemetry.setColor(css); this.command.setColor(css); }
         }
         if (storyOn) {
           // Close to the observatory, bloom gentler: silver would bloom out.
@@ -2033,7 +2073,7 @@ export class App {
             this.beamConeRenderer.hide();
           }
 
-          if (uiStore.romanStoryActive) this.markerManager.hide();
+          if (uiStore.romanStoryActive || gameStore.phase !== 'off') this.markerManager.hide();
           else this.markerManager.update(gmstDeg, this.cfg.earthRotationOffset, this.camera3d, this.camera.distance);
         } else {
           this.markerManager.hide();

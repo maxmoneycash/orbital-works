@@ -1,0 +1,464 @@
+/**
+ * Command: the game's rules, with no rendering and no imports, so it runs the
+ * same in the app, in a forecast and in a Node check.
+ *
+ * The board is the real Earth. Orbits are circular two-body orbits; ground
+ * stations and sites turn with the planet; a satellite can only be given
+ * orders, and can only send pictures home, while one of its stations sees it.
+ * The same rule binds the other side.
+ */
+
+const RE = 6371.0;
+const MU = 398600.4418;
+const D2R = Math.PI / 180;
+const R2D = 180 / Math.PI;
+
+export interface Vec { x: number; y: number; z: number }
+export interface Place { id: string; name: string; lat: number; lon: number; note?: string }
+/** A circular orbit: height, tilt, where it crosses the equator going north, and where along it the satellite was at t0. */
+export interface Orbit { altKm: number; incDeg: number; raanDeg: number; u0Deg: number; t0: number }
+
+/** Real ground-station sites the player can lease. */
+export const STATIONS: Place[] = [
+  { id: 'svalbard', name: 'Svalbard', lat: 78.23, lon: 15.39, note: 'Arctic' },
+  { id: 'inuvik', name: 'Inuvik', lat: 68.32, lon: -133.55, note: 'Arctic Canada' },
+  { id: 'hawaii', name: 'South Point', lat: 19.01, lon: -155.66, note: 'Hawaii' },
+  { id: 'hartebeesthoek', name: 'Hartebeesthoek', lat: -25.89, lon: 27.69, note: 'South Africa' },
+  { id: 'awarua', name: 'Awarua', lat: -46.53, lon: 168.38, note: 'New Zealand' },
+  { id: 'punta', name: 'Punta Arenas', lat: -53.0, lon: -70.85, note: 'Southern Chile' },
+];
+
+/** The other side's sites: sea platforms and ice camps, far from any coast. */
+export const SITES: Place[] = [
+  { id: 'tern', name: 'Tern', lat: 2.0, lon: -150.0, note: 'Platform, central Pacific' },
+  { id: 'gannet', name: 'Gannet', lat: -15.0, lon: 75.0, note: 'Platform, Indian Ocean' },
+  { id: 'petrel', name: 'Petrel', lat: -35.0, lon: -20.0, note: 'Platform, South Atlantic' },
+  { id: 'shearwater', name: 'Shearwater', lat: 40.0, lon: 170.0, note: 'Platform, North Pacific' },
+  { id: 'auk', name: 'Auk', lat: 50.0, lon: -35.0, note: 'Platform, North Atlantic' },
+  { id: 'skua', name: 'Skua', lat: -75.0, lon: 100.0, note: 'Ice station, Antarctica' },
+  { id: 'fulmar', name: 'Fulmar', lat: 82.0, lon: -150.0, note: 'Ice camp, Arctic Ocean' },
+];
+
+/** The other side's control ships. Its inspector takes orders only over these. */
+export const HOSTILE_STATIONS: Place[] = [
+  { id: 'ship-a', name: 'Control ship Rook', lat: 10.0, lon: 62.0 },
+  { id: 'ship-b', name: 'Control ship Jackdaw', lat: -28.0, lon: -105.0 },
+];
+
+export const RULES = {
+  /** A station sees a satellite once it is this high above the horizon. */
+  maskDeg: 10,
+  /** The camera can swing this far off straight down. */
+  offNadirDeg: 50,
+  /** A site is lit enough to photograph when the Sun is this high there. */
+  sunDeg: 5,
+  /** Pictures the satellite can hold until its next contact. */
+  memory: 2,
+  /** Sites to bring home to win. */
+  goal: 4,
+  /** Mission length, hours. */
+  hours: 36,
+  /** Height change per burn, km, and what it costs. */
+  burnKm: 25,
+  burnDv: 14,
+  startDv: 70,
+  minAlt: 350,
+  maxAlt: 900,
+  /** Dazzling works inside this range, km; three hits finish the camera. */
+  dazzleKm: 60,
+  sensorHits: 3,
+  /** The inspector: how far behind it appears, how far off your height it flies to close, how near it parks. */
+  spawnGapDeg: 9,
+  chaseKm: 60,
+  parkDeg: 0.22,
+  /** Times it can chase you again after you move. */
+  chases: 2,
+} as const;
+
+export type Tone = 'info' | 'good' | 'bad' | 'quiet';
+export interface LogEntry { t: number; text: string; tone: Tone }
+export type OrderKind = 'raise' | 'lower' | 'shutter-close' | 'shutter-open';
+export interface Order { kind: OrderKind; issued: number }
+export type SiteState = 'open' | 'stored' | 'home';
+export type InspectorMode = 'dormant' | 'chase' | 'shadow' | 'dry';
+export type Outcome = 'won' | 'lost-sensor' | 'lost-time' | null;
+
+export interface Env {
+  /** Greenwich sidereal angle at a Unix time, radians. */
+  gmst: (unix: number) => number;
+  /** Unit vector to the Sun in the inertial frame at a Unix time. */
+  sun: (unix: number) => Vec;
+}
+
+/** Good to a degree or so: enough for a check outside the app, which supplies its own. */
+export const defaultEnv: Env = {
+  gmst: (unix) => {
+    const d = unix / 86400 - 10957.5; // days from J2000
+    return (((280.46061837 + 360.98564736629 * d) % 360 + 360) % 360) * D2R;
+  },
+  sun: (unix) => {
+    const d = unix / 86400 - 10957.5;
+    const g = (357.529 + 0.98560028 * d) * D2R;
+    const L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * D2R;
+    const e = 23.439 * D2R;
+    return { x: Math.cos(L), y: Math.cos(e) * Math.sin(L), z: Math.sin(e) * Math.sin(L) };
+  },
+};
+
+export const meanMotion = (altKm: number) => Math.sqrt(MU / Math.pow(RE + altKm, 3));
+export const periodMin = (altKm: number) => (2 * Math.PI) / meanMotion(altKm) / 60;
+const wrap180 = (deg: number) => ((deg + 180) % 360 + 360) % 360 - 180;
+
+export function phaseDeg(o: Orbit, t: number) { return o.u0Deg + meanMotion(o.altKm) * (t - o.t0) * R2D; }
+
+export function orbitPos(o: Orbit, t: number, out: Vec = { x: 0, y: 0, z: 0 }): Vec {
+  const u = phaseDeg(o, t) * D2R, i = o.incDeg * D2R, O = o.raanDeg * D2R, a = RE + o.altKm;
+  const cu = Math.cos(u), su = Math.sin(u), cO = Math.cos(O), sO = Math.sin(O), ci = Math.cos(i), si = Math.sin(i);
+  out.x = a * (cO * cu - sO * su * ci);
+  out.y = a * (sO * cu + cO * su * ci);
+  out.z = a * (su * si);
+  return out;
+}
+
+export function groundPos(p: Place, gmst: number, out: Vec = { x: 0, y: 0, z: 0 }): Vec {
+  const th = gmst + p.lon * D2R, cl = Math.cos(p.lat * D2R);
+  out.x = RE * cl * Math.cos(th);
+  out.y = RE * cl * Math.sin(th);
+  out.z = RE * Math.sin(p.lat * D2R);
+  return out;
+}
+
+/** Height of a satellite above a place's horizon, degrees. */
+export function elevationDeg(sat: Vec, g: Vec) {
+  const dx = sat.x - g.x, dy = sat.y - g.y, dz = sat.z - g.z;
+  const d = Math.hypot(dx, dy, dz);
+  return Math.asin((dx * g.x + dy * g.y + dz * g.z) / (d * RE)) * R2D;
+}
+
+/** How far off straight down the satellite must look to see a place, degrees; 180 when the Earth is in the way. */
+export function offNadirDeg(sat: Vec, g: Vec) {
+  const dx = g.x - sat.x, dy = g.y - sat.y, dz = g.z - sat.z;
+  // The place must have the satellite above its own horizon, or the line of sight runs through the planet.
+  if (-(dx * g.x + dy * g.y + dz * g.z) <= 0) return 180;
+  const d = Math.hypot(dx, dy, dz), s = Math.hypot(sat.x, sat.y, sat.z);
+  return Math.acos(Math.min(1, -(dx * sat.x + dy * sat.y + dz * sat.z) / (d * s))) * R2D;
+}
+
+export const sunElevationDeg = (g: Vec, sun: Vec) => Math.asin((g.x * sun.x + g.y * sun.y + g.z * sun.z) / RE) * R2D;
+export const rangeKm = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+/** The launch plane: crossing the equator southbound at about 10:30 local, so the day side is well lit. */
+export function launchOrbit(altKm: number, incDeg: number, t0: number, env: Env): Orbit {
+  const s = env.sun(t0);
+  const ra = Math.atan2(s.y, s.x) * R2D;
+  return { altKm, incDeg, raanDeg: ((ra + 157.5) % 360 + 360) % 360, u0Deg: 0, t0 };
+}
+
+export interface Config { altKm: number; incDeg: number; stations: string[] }
+
+/** A stretch of time something is in view, or the moment a picture can be taken. */
+export interface Window { kind: 'contact' | 'site' | 'hostile'; id: string; name: string; start: number; end: number }
+
+export class Sim {
+  readonly env: Env;
+  readonly t0: number;
+  readonly deadline: number;
+  readonly stations: Place[];
+  t: number;
+  orbit: Orbit;
+  dv: number = RULES.startDv;
+  shutterOpen = true;
+  hits = 0;
+  stored: string[] = [];
+  sites: Record<string, SiteState> = {};
+  orders: Order[] = [];
+  /** The station in view now, if any. */
+  contact: Place | null = null;
+  /** The site under the camera now, if any (for drawing). */
+  imaging: Place | null = null;
+  imagingUntil = 0;
+  log: LogEntry[] = [];
+  outcome: Outcome = null;
+  /** Counts up whenever an orbit changes, so forecasts know to refresh. */
+  rev = 0;
+  /** Set when something happens that the player should stop and read. */
+  alert = 0;
+
+  inspector: {
+    mode: InspectorMode; orbit: Orbit; targetAlt: number; chasesLeft: number; retask: boolean;
+    contact: Place | null; seen: number; rangeKm: number; closing: boolean;
+  };
+  threat: boolean;
+
+  private inRange: Record<string, boolean> = {};
+  private pSat: Vec = { x: 0, y: 0, z: 0 };
+  private pIns: Vec = { x: 0, y: 0, z: 0 };
+  private g: Vec = { x: 0, y: 0, z: 0 };
+
+  constructor(cfg: Config, t0: number, env: Env = defaultEnv, threat = true) {
+    this.env = env;
+    this.t0 = this.t = t0;
+    this.deadline = t0 + RULES.hours * 3600;
+    this.stations = STATIONS.filter((s) => cfg.stations.includes(s.id));
+    this.orbit = launchOrbit(cfg.altKm, cfg.incDeg, t0, env);
+    for (const s of SITES) { this.sites[s.id] = 'open'; this.inRange[s.id] = false; }
+    this.threat = threat;
+    this.inspector = {
+      mode: 'dormant', orbit: { ...this.orbit }, targetAlt: cfg.altKm, chasesLeft: RULES.chases, retask: false,
+      contact: null, seen: 0, rangeKm: Infinity, closing: false,
+    };
+    orbitPos(this.orbit, t0, this.pSat);
+    this.say('Lookout-1 is in orbit. Camera open, surveying on every lit pass.', 'info');
+  }
+
+  get home() { return SITES.filter((s) => this.sites[s.id] === 'home').length; }
+  get satPos(): Vec { return this.pSat; }
+  get inspectorPos(): Vec { return this.pIns; }
+  get inspectorActive() { return this.inspector.mode !== 'dormant'; }
+
+  private say(text: string, tone: Tone) {
+    this.log.push({ t: this.t, text, tone });
+    if (this.log.length > 60) this.log.shift();
+  }
+
+  /** Queue an order. It reaches the satellite at the next contact. */
+  order(kind: OrderKind) {
+    if (this.outcome) return;
+    // One pending change of each sort: a second shutter order replaces the first, burns add up.
+    if (kind === 'shutter-close' || kind === 'shutter-open') this.orders = this.orders.filter((o) => o.kind !== 'shutter-close' && o.kind !== 'shutter-open');
+    this.orders.push({ kind, issued: this.t });
+  }
+
+  cancel(index: number) { this.orders.splice(index, 1); }
+
+  /** Run the clock forward to `t`, in steps short enough not to miss a pass. */
+  advanceTo(t: number) {
+    let guard = 0;
+    while (!this.outcome && this.t < t && guard++ < 20000) this.step(Math.min(10, t - this.t));
+  }
+
+  private applyOrders() {
+    for (const o of this.orders) {
+      if (o.kind === 'shutter-close') { if (this.shutterOpen) { this.shutterOpen = false; this.say('Order received: camera cover closed.', 'info'); } }
+      else if (o.kind === 'shutter-open') { if (!this.shutterOpen) { this.shutterOpen = true; this.say('Order received: camera cover open.', 'info'); } }
+      else {
+        const dir = o.kind === 'raise' ? 1 : -1;
+        const alt = this.orbit.altKm + dir * RULES.burnKm;
+        if (this.dv < RULES.burnDv) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
+        if (alt < RULES.minAlt || alt > RULES.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); continue; }
+        this.orbit = { ...this.orbit, altKm: alt, u0Deg: phaseDeg(this.orbit, this.t) % 360, t0: this.t };
+        this.dv -= RULES.burnDv;
+        this.rev++;
+        this.say(`Burn complete. Now at ${alt} km.`, 'info');
+        if (this.inspector.mode === 'chase' || this.inspector.mode === 'shadow') this.inspector.retask = true;
+      }
+    }
+    this.orders = [];
+  }
+
+  private step(dt: number) {
+    this.t += dt;
+    const t = this.t, gmst = this.env.gmst(t), sun = this.env.sun(t);
+    orbitPos(this.orbit, t, this.pSat);
+
+    // The other side's inspector.
+    const ins = this.inspector;
+    if (ins.mode !== 'dormant') {
+      orbitPos(ins.orbit, t, this.pIns);
+      const before = ins.rangeKm;
+      ins.rangeKm = rangeKm(this.pSat, this.pIns);
+      ins.closing = ins.rangeKm < before - 1e-6;
+      let seen: Place | null = null;
+      for (const h of HOSTILE_STATIONS) if (elevationDeg(this.pIns, groundPos(h, gmst, this.g)) >= RULES.maskDeg) { seen = h; break; }
+      ins.contact = seen;
+      if (seen && ins.retask && ins.mode !== 'dry') {
+        ins.retask = false;
+        if (ins.chasesLeft > 0) {
+          ins.chasesLeft--;
+          ins.seen++;
+          this.startChase();
+          this.say(`The inspector burned over ${seen.name}. It is coming after you again.`, 'bad');
+          this.alert++;
+        } else {
+          ins.mode = 'dry';
+          this.say('The inspector passed its control ship and did not move. It looks out of propellant.', 'good');
+          this.alert++;
+        }
+      }
+      if (ins.mode === 'chase') {
+        const gap = wrap180(phaseDeg(this.orbit, t) - phaseDeg(ins.orbit, t));
+        if (Math.abs(gap) <= RULES.parkDeg && Math.abs(ins.targetAlt - this.orbit.altKm) < 1) {
+          ins.orbit = { ...ins.orbit, altKm: ins.targetAlt, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
+          ins.mode = 'shadow';
+          this.rev++;
+          this.say(`The inspector has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. Any picture you take now will be dazzled.`, 'bad');
+          this.alert++;
+        } else if (Math.abs(gap) <= RULES.parkDeg) {
+          // It arrived where you used to be: it has to hear from its ship before it can follow.
+          ins.orbit = { ...ins.orbit, altKm: ins.targetAlt, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
+          ins.mode = 'shadow';
+          ins.retask = true;
+          this.rev++;
+        }
+      }
+    }
+
+    // Contact with one of your stations: orders go up, pictures come down.
+    let seen: Place | null = null;
+    for (const s of this.stations) if (elevationDeg(this.pSat, groundPos(s, gmst, this.g)) >= RULES.maskDeg) { seen = s; break; }
+    if (seen && !this.contact) this.say(`Contact: ${seen.name}.`, 'quiet');
+    this.contact = seen;
+    if (seen) {
+      if (this.orders.length) this.applyOrders();
+      if (this.stored.length) {
+        const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
+        for (const id of this.stored) this.sites[id] = 'home';
+        this.stored = [];
+        this.say(`${names.join(' and ')} downlinked over ${seen.name}. ${this.home} of ${RULES.goal} home.`, 'good');
+        if (this.threat && ins.mode === 'dormant') this.spawnInspector();
+        if (this.home >= RULES.goal) { this.outcome = 'won'; this.alert++; return; }
+      }
+    }
+
+    // Sites passing under the camera.
+    if (this.imaging && t > this.imagingUntil) this.imaging = null;
+    for (const s of SITES) {
+      const g = groundPos(s, gmst, this.g);
+      const inR = offNadirDeg(this.pSat, g) <= RULES.offNadirDeg;
+      const was = this.inRange[s.id];
+      this.inRange[s.id] = inR;
+      if (!inR || was || this.sites[s.id] !== 'open') continue;
+      if (sunElevationDeg(g, sun) < RULES.sunDeg) { this.say(`Passed ${s.name} in the dark. No picture.`, 'quiet'); continue; }
+      if (!this.shutterOpen) { this.say(`Passed ${s.name} with the cover closed. No picture.`, 'quiet'); continue; }
+      if (this.hits >= RULES.sensorHits) continue;
+      if (ins.mode !== 'dormant' && ins.rangeKm <= RULES.dazzleKm && ins.mode !== 'dry') {
+        this.hits++;
+        this.say(`Dazzled over ${s.name}. The picture is lost and the camera is damaged (${this.hits} of ${RULES.sensorHits}).`, 'bad');
+        this.alert++;
+        if (this.hits >= RULES.sensorHits) { this.outcome = 'lost-sensor'; return; }
+        continue;
+      }
+      if (this.stored.length >= RULES.memory) { this.say(`Passed ${s.name} with memory full. No picture.`, 'bad'); continue; }
+      this.stored.push(s.id);
+      this.sites[s.id] = 'stored';
+      this.imaging = s;
+      this.imagingUntil = t + 90;
+      this.say(`Picture of ${s.name} taken. Holding it until the next contact.`, 'good');
+    }
+
+    if (t >= this.deadline && !this.outcome) { this.outcome = 'lost-time'; this.alert++; }
+  }
+
+  private spawnInspector() {
+    const ins = this.inspector, t = this.t;
+    ins.targetAlt = this.orbit.altKm;
+    ins.orbit = { altKm: this.orbit.altKm - RULES.chaseKm, incDeg: this.orbit.incDeg, raanDeg: this.orbit.raanDeg, u0Deg: phaseDeg(this.orbit, t) - RULES.spawnGapDeg, t0: t };
+    ins.mode = 'chase';
+    orbitPos(ins.orbit, t, this.pIns);
+    ins.rangeKm = rangeKm(this.pSat, this.pIns);
+    this.rev++;
+    this.say('An uncatalogued object has moved into your orbital plane, below and behind you. It is closing.', 'bad');
+    this.alert++;
+  }
+
+  /** The inspector sets off for where you are now: lower and faster if it is behind, higher and slower if ahead. */
+  private startChase() {
+    const ins = this.inspector, t = this.t;
+    const gap = wrap180(phaseDeg(this.orbit, t) - phaseDeg(ins.orbit, t));
+    ins.targetAlt = this.orbit.altKm;
+    ins.orbit = { ...ins.orbit, altKm: this.orbit.altKm - Math.sign(gap || 1) * RULES.chaseKm, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
+    ins.mode = 'chase';
+    this.rev++;
+  }
+
+  /** When the inspector will reach you if neither side changes anything, or null. */
+  inspectorEta(): number | null {
+    const ins = this.inspector;
+    if (ins.mode !== 'chase') return null;
+    const gap = wrap180(phaseDeg(this.orbit, this.t) - phaseDeg(ins.orbit, this.t));
+    const rate = (meanMotion(ins.orbit.altKm) - meanMotion(this.orbit.altKm)) * R2D; // deg/s it gains
+    if (gap * rate <= 0) return null;
+    return this.t + Math.max(0, (Math.abs(gap) - RULES.parkDeg)) / Math.abs(rate);
+  }
+
+  /**
+   * What is coming over the next `hours`, if nothing changes: your contacts,
+   * lit passes over sites still to get, and the inspector's contacts with its ships.
+   */
+  lookahead(hours: number, step = 20): Window[] {
+    const out: Window[] = [];
+    const open: Record<string, Window | undefined> = {};
+    const sat: Vec = { x: 0, y: 0, z: 0 }, ins: Vec = { x: 0, y: 0, z: 0 }, g: Vec = { x: 0, y: 0, z: 0 };
+    const mark = (key: string, on: boolean, t: number, make: () => Window) => {
+      const w = open[key];
+      if (on && !w) { open[key] = make(); out.push(open[key]!); }
+      else if (on && w) w.end = t;
+      else if (!on && w) open[key] = undefined;
+    };
+    const end = Math.min(this.t + hours * 3600, this.deadline);
+    for (let t = this.t; t <= end; t += step) {
+      const gmst = this.env.gmst(t), sun = this.env.sun(t);
+      orbitPos(this.orbit, t, sat);
+      for (const s of this.stations) {
+        mark('c' + s.id, elevationDeg(sat, groundPos(s, gmst, g)) >= RULES.maskDeg, t, () => ({ kind: 'contact', id: s.id, name: s.name, start: t, end: t }));
+      }
+      for (const s of SITES) {
+        if (this.sites[s.id] !== 'open') continue;
+        groundPos(s, gmst, g);
+        mark('s' + s.id, offNadirDeg(sat, g) <= RULES.offNadirDeg && sunElevationDeg(g, sun) >= RULES.sunDeg, t, () => ({ kind: 'site', id: s.id, name: s.name, start: t, end: t }));
+      }
+      if (this.inspector.mode === 'chase' || this.inspector.mode === 'shadow') {
+        orbitPos(this.inspector.orbit, t, ins);
+        for (const h of HOSTILE_STATIONS) {
+          mark('h' + h.id, elevationDeg(ins, groundPos(h, gmst, g)) >= RULES.maskDeg, t, () => ({ kind: 'hostile', id: h.id, name: h.name, start: t, end: t }));
+        }
+      }
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+}
+
+export interface Forecast {
+  /** Sites this orbit photographs and brings home inside the mission, in order. */
+  sites: { id: string; name: string; at: number }[];
+  /** Sites it never photographs, and why. */
+  missed: { id: string; name: string; why: 'dark' | 'out of reach' | 'not in time' }[];
+  contacts: number;
+  /** Longest wait between contacts, minutes. */
+  longestGapMin: number;
+  firstContactMin: number | null;
+}
+
+/** Fly a build with nobody interfering, to show what it can do before launch. */
+export function forecast(cfg: Config, t0: number, env: Env = defaultEnv): Forecast {
+  const sim = new Sim(cfg, t0, env, false);
+  const at: Record<string, number> = {};
+  let contacts = 0, was = false, last = t0, gap = 0, first: number | null = null;
+  const everLit: Record<string, boolean> = {}, everNear: Record<string, boolean> = {};
+  const sat: Vec = { x: 0, y: 0, z: 0 }, g: Vec = { x: 0, y: 0, z: 0 };
+  const goal = sim.deadline;
+  for (let t = t0; t < goal; t += 30) {
+    // Run without the win condition ending things early: count everything it could bring home.
+    (sim as unknown as { outcome: Outcome }).outcome = null;
+    sim.advanceTo(t);
+    for (const s of SITES) if (sim.sites[s.id] === 'home' && at[s.id] == null) at[s.id] = t;
+    const now = !!sim.contact;
+    if (now && !was) { contacts++; gap = Math.max(gap, t - last); if (first == null) first = (t - t0) / 60; }
+    if (now) last = t;
+    was = now;
+    const gmst = env.gmst(t), sun = env.sun(t);
+    orbitPos(sim.orbit, t, sat);
+    for (const s of SITES) {
+      groundPos(s, gmst, g);
+      if (sunElevationDeg(g, sun) >= RULES.sunDeg) everLit[s.id] = true;
+      if (offNadirDeg(sat, g) <= RULES.offNadirDeg) everNear[s.id] = true;
+    }
+  }
+  gap = Math.max(gap, goal - last);
+  const sites = SITES.filter((s) => at[s.id] != null).map((s) => ({ id: s.id, name: s.name, at: at[s.id] })).sort((a, b) => a.at - b.at);
+  const missed = SITES.filter((s) => at[s.id] == null).map((s) => ({
+    id: s.id, name: s.name,
+    why: (!everLit[s.id] ? 'dark' : !everNear[s.id] ? 'out of reach' : 'not in time') as 'dark' | 'out of reach' | 'not in time',
+  }));
+  return { sites, missed, contacts, longestGapMin: gap / 60, firstContactMin: first };
+}

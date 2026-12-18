@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gameStore } from '../stores/game.svelte';
   import { onMount } from 'svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
@@ -68,6 +69,10 @@
     <!-- The Roman story, the app's front door, gets a named pill. -->
     <button class="feature" class:active={uiStore.romanStoryActive} data-tip="The Roman Space Telescope story" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
       <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
+    </button>
+    <!-- Command, the game: the same globe, played. -->
+    <button class="feature" data-tip="Command: a space operations game" aria-label="Command: a space operations game" onclick={() => gameStore.open()}>
+      {@html ICON_RADAR}<span>Command</span>
     </button>
     <span class="sep" aria-hidden="true"></span>
     <button class="source-btn" class:active={uiStore.dataSourcesOpen} data-tip="Data sources · D" aria-label="Data sources" onclick={() => uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen}>

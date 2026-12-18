@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { gameStore } from '../stores/game.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import {
@@ -16,6 +17,7 @@
 
   const moreItems: { id: string; label: string; icon: string }[] = [
     { id: 'roman', label: 'Roman telescope', icon: ICON_TELESCOPE },
+    { id: 'command', label: 'Command, the game', icon: ICON_RADAR },
     { id: 'census', label: 'Orbital census', icon: ICON_CENSUS },
     { id: 'telemetry', label: 'Live telemetry', icon: ICON_TELEMETRY },
     { id: 'designer', label: 'Designer', icon: ICON_DESIGNER },
@@ -46,6 +48,7 @@
   function onMoreItem(id: string) {
     // Roman is not a sheet: the camera flies out to it.
     if (id === 'roman') { uiStore.closeMobileSheet(); uiStore.onEnterStory?.(0); return; }
+    if (id === 'command') { uiStore.closeMobileSheet(); gameStore.open(); return; }
     uiStore.openMobileSheet(id);
   }
 </script>

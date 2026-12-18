@@ -26,6 +26,7 @@ const app = new App();
 app.init();
 // Dev only: the running app, for poking at from the console.
 if (import.meta.env.DEV) (window as unknown as { __app: App }).__app = app;
+if (import.meta.env.DEV) import('./stores/game.svelte').then((m) => { (window as unknown as { __game: unknown }).__game = m.gameStore; });
 
 // ── Service Worker registration ──
 // Not while recording video: a cached build would be recorded instead of this one.
