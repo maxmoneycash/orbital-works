@@ -14,6 +14,7 @@
   const s = $derived(g.snap);
   const f = $derived(g.forecast);
   const TIMELINE_S = 3 * 3600;
+  let timelineW = $state(660);
 
   $effect(() => {
     const on = g.phase !== 'off';
@@ -121,11 +122,21 @@
   const lanes = $derived.by(() => {
     if (!s) return [];
     const inView = s.windows.filter((w) => w.end > s.t && w.start < s.t + TIMELINE_S);
-    const lane = (kind: 'contact' | 'site' | 'hostile') => inView.filter((w) => w.kind === kind).map((w) => ({
-      name: w.name,
-      left: Math.max(0, (w.start - s.t) / TIMELINE_S) * 100,
-      width: Math.max(0.6, (Math.min(w.end, s.t + TIMELINE_S) - Math.max(w.start, s.t)) / TIMELINE_S * 100),
-    }));
+    // A name that would run into the one before it in the lane is left off; its bar stays.
+    const stripPx = Math.max(120, timelineW - 96 - 28);
+    const lane = (kind: 'contact' | 'site' | 'hostile') => {
+      let lastEnd = -Infinity;
+      return inView.filter((w) => w.kind === kind).map((w) => {
+        const name = w.name.replace('Control ship ', '');
+        const left = Math.max(0, (w.start - s.t) / TIMELINE_S) * 100;
+        const width = Math.max(0.6, (Math.min(w.end, s.t + TIMELINE_S) - Math.max(w.start, s.t)) / TIMELINE_S * 100);
+        const end = left > 84, lw = ((name.length * 6.6 + 8) / stripPx) * 100;
+        const from = end ? left + width - lw : left;
+        const label = from > lastEnd;
+        if (label) lastEnd = from + lw;
+        return { name, left, width, end, label };
+      });
+    };
     const out = [{ id: 'contact', label: 'Your stations', bars: lane('contact') }, { id: 'site', label: 'Lit passes', bars: lane('site') }];
     if (s.inspector && s.inspector.mode !== 'dry') out.push({ id: 'hostile', label: 'Their ships', bars: lane('hostile') });
     return out;
@@ -266,13 +277,13 @@
 
       {#if g.phase === 'ops'}
         <footer class="deck">
-          <div class="timeline" aria-hidden="true">
+          <div class="timeline" aria-hidden="true" bind:clientWidth={timelineW}>
             {#each lanes as lane (lane.id)}
               <div class="lane {lane.id}">
                 <span class="name">{lane.label}</span>
                 <div class="strip">
                   {#each lane.bars as b, i (i)}
-                    <i style="left: {b.left}%; width: {b.width}%" class:end={b.left > 84}><em>{b.name.replace('Control ship ', '')}</em></i>
+                    <i style="left: {b.left}%; width: {b.width}%" class:end={b.end}>{#if b.label}<em>{b.name}</em>{/if}</i>
                   {/each}
                 </div>
               </div>
