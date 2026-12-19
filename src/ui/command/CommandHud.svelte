@@ -5,7 +5,7 @@
    * While it is open the tracker's windows and dock step aside.
    */
   import { onDestroy } from 'svelte';
-  import { gameStore, SPEEDS, RULES, STATIONS, SITES } from '../../stores/game.svelte';
+  import { gameStore, SPEEDS, RULES, STATIONS, SITES, SHARE_URL } from '../../stores/game.svelte';
   import { periodMin } from '../../game/sim';
   import { timeStore } from '../../stores/time.svelte';
   import { uiStore } from '../../stores/ui.svelte';
@@ -35,12 +35,89 @@
   }
 
   const ORDER_LABEL = { 'raise': `Raise ${RULES.burnKm} km`, 'lower': `Lower ${RULES.burnKm} km`, 'shutter-close': 'Close the cover', 'shutter-open': 'Open the cover' } as const;
-  const WHY = { 'dark': 'in the dark all mission', 'out of reach': 'never under the camera', 'not in time': 'no contact in time' } as const;
+  const WHY = { 'dark': 'Dark all mission', 'out of reach': 'Never under the camera', 'not in time': 'No contact in time' } as const;
   const STATE_WORD = { open: '', stored: 'on board', home: 'home' } as const;
 
   const burnsLeft = $derived(s ? Math.floor(s.dv / RULES.burnDv) : 0);
   const wantsClosed = $derived(s ? (s.orders.find((o) => o.kind === 'shutter-close' || o.kind === 'shutter-open')?.kind ?? (s.shutterOpen ? 'shutter-open' : 'shutter-close')) === 'shutter-close' : false);
   const waiting = $derived(s && !s.contact && s.nextContact ? `${s.nextContact.name} in ${clock(s.nextContact.at - s.t)}` : null);
+  const burnPending = $derived(!!s?.orders.some((o) => o.kind === 'raise' || o.kind === 'lower'));
+
+  /** The forecast's misses, one clause per reason: "Never under the camera: Tern, Shearwater." */
+  const missLine = $derived.by(() => {
+    if (!f?.missed.length) return '';
+    const by = new Map<keyof typeof WHY, string[]>();
+    for (const m of f.missed) by.set(m.why, [...(by.get(m.why) ?? []), m.name]);
+    return [...by].map(([why, names]) => `${WHY[why]}: ${names.join(', ')}.`).join(' ');
+  });
+
+  /** Where the inspector gets its orders, and what that means for you. */
+  const shipLine = $derived.by(() => {
+    const ins = s?.inspector;
+    if (!s || !ins) return '';
+    const next = ins.nextContact;
+    if (!next) return 'No control ship in sight for hours.';
+    const ship = next.name.replace('Control ship ', ''), now = next.at <= s.t, wait = clock(next.at - s.t);
+    if (ins.retask) return now ? `Hearing from ${ship} now.` : `It cannot follow you until it passes ${ship}, in ${wait}.`;
+    return now ? `Taking orders from ${ship} now.` : `Next takes orders over ${ship} in ${wait}.`;
+  });
+
+  /** One line on what to do now, for a player who has not worked the inspector out yet. */
+  const advice = $derived.by((): { text: string; mark: 'burn' | 'cover' | 'skip' | null } | null => {
+    if (!s || s.outcome) return null;
+    const ins = s.inspector;
+    const threat = ins && ins.mode !== 'dry' ? ins : null;
+    const near = !!threat && threat.rangeKm <= RULES.dazzleKm;
+    if (threat && burnPending) return near && !s.contact && !wantsClosed ? { text: 'Until the burn goes up, close the cover to keep the camera safe.', mark: 'cover' } : null;
+    if (threat && near) {
+      if (threat.mode === 'shadow' && !threat.retask) {
+        if (burnsLeft === 0) return wantsClosed ? null : { text: 'No propellant left. Keep the cover closed over lit sites.', mark: 'cover' };
+        return wantsClosed ? { text: 'Safe while covered, but blind. A burn shakes it off.', mark: 'burn' } : { text: 'Burn to slip away, or close the cover before the next lit site.', mark: 'burn' };
+      }
+      return wantsClosed ? null : { text: `Still inside ${RULES.dazzleKm} km. Cover the camera until it drifts off.`, mark: 'cover' };
+    }
+    if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0 && s.contact) {
+      const after = s.windows.find((w) => w.kind === 'contact' && w.start > s.t);
+      return { text: `Orders go up now, while ${s.contact} sees you. ${after ? `Next chance: ${after.name} in ${clock(after.start - s.t)}.` : 'No later contact in sight.'}`, mark: 'burn' };
+    }
+    // Nothing close enough to dazzle it: a covered camera is only losing pictures.
+    if (wantsClosed) return { text: s.contact ? 'The camera is covered. Open it now, while you can send orders.' : `The camera is covered and takes no pictures. Open it${waiting ? `; it goes up at ${waiting}` : ''}.`, mark: 'cover' };
+    if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0) return { text: 'Every burn sends it back to its ships to plan a new chase.', mark: null };
+    if (threat) return null;
+    if (s.stored.length >= RULES.memory && !s.contact && waiting) return { text: `Memory full until ${waiting}.`, mark: 'skip' };
+    if (!ins && s.home === 0 && s.stored.length === 0) return { text: 'Your satellite shoots lit sites by itself. Skip ahead with Next event.', mark: 'skip' };
+    return null;
+  });
+
+  // Share the result: the phone's share sheet where there is one, the clipboard elsewhere.
+  let shared = $state('');
+  async function share() {
+    if (!s) return;
+    const text = s.outcome === 'won'
+      ? `I brought ${RULES.goal} sites home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
+      : s.outcome === 'lost-sensor'
+        ? `A hostile inspector blinded my satellite with ${s.home} of ${RULES.goal} sites home. Can you do better?`
+        : `${RULES.hours} hours, ${s.home} of ${RULES.goal} sites home. Can you do better?`;
+    const data = { title: 'Command, on Orbital Works', text, url: SHARE_URL };
+    try {
+      if (navigator.share && uiStore.isMobile) { await navigator.share(data); return; }
+      await navigator.clipboard.writeText(`${text} ${SHARE_URL}`);
+      shared = 'Copied';
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
+      shared = 'Could not copy';
+    }
+    setTimeout(() => (shared = ''), 2200);
+  }
+
+  /** Space skips to the next event, unless a control has the focus and wants the key itself. */
+  function onKey(e: KeyboardEvent) {
+    if (g.phase !== 'ops' || e.key !== ' ' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = document.activeElement;
+    if (el && el !== document.body && el.tagName !== 'CANVAS') return;
+    e.preventDefault();
+    g.skip();
+  }
   const lanes = $derived.by(() => {
     if (!s) return [];
     const inView = s.windows.filter((w) => w.end > s.t && w.start < s.t + TIMELINE_S);
@@ -57,7 +134,8 @@
   const verdict = $derived.by(() => {
     if (!s?.outcome) return null;
     if (s.outcome === 'won') return { title: 'Four sites home.', body: `The pictures came down in ${span(s.elapsed / 60)}, with ${s.dv} m/s of propellant left and ${RULES.sensorHits - s.hits} of ${RULES.sensorHits} camera lives.` };
-    if (s.outcome === 'lost-sensor') return { title: 'The camera is gone.', body: `Three dazzled passes burned it out with ${s.home} of ${RULES.goal} sites home. Close the cover or move away before the inspector parks beside you.` };
+    if (s.outcome === 'lost-sensor') return { title: 'The camera is gone.', body: `Three dazzled passes burned it out with ${s.home} of ${RULES.goal} sites home. Next time, burn or close the cover during the contact when the inspector first shows up.` };
+    if (!s.shutterOpen) return { title: 'Out of time.', body: `${RULES.hours} hours passed with ${s.home} of ${RULES.goal} sites home, and the camera ended the mission covered. Open it again once the inspector is clear.` };
     return { title: 'Out of time.', body: `${RULES.hours} hours passed with ${s.home} of ${RULES.goal} sites home. A steeper, higher orbit reaches more sites; a second station brings pictures down sooner.` };
   });
 
@@ -66,6 +144,8 @@
     timeStore.jumpToNow();
   }
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 {#if g.phase !== 'off'}
   <div class="command-game" class:mobile={uiStore.isMobile}>
@@ -99,9 +179,7 @@
         <div class="forecast" aria-live="polite">
           {#if f}
             <p class="lead"><b>{f.sites.length} of {SITES.length}</b> sites come home if nobody interferes <abbr class="est" title="Estimated by flying this orbit forward {RULES.hours} hours with no opposition">EST</abbr></p>
-            {#if f.missed.length}
-              <p class="miss">{#each f.missed as m, i (m.id)}{i ? '; ' : ''}{m.name} {WHY[m.why]}{/each}.</p>
-            {/if}
+            {#if missLine}<p class="miss">{missLine}</p>{/if}
             <p class="miss">{f.contacts} contacts, longest wait {span(f.longestGapMin)}.</p>
           {:else}
             <p class="miss">Choose at least one station.</p>
@@ -111,11 +189,14 @@
         <button type="button" class="cta" disabled={!g.stations.length} onclick={() => g.launch()}>Launch<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg></button>
       </section>
     {:else if s}
-      <section class="panel" aria-label="Mission">
+      <section class="panel mission" aria-label="Mission">
         {#if verdict}
           <div class="title">{verdict.title}</div>
           <p class="body">{verdict.body}</p>
-          <button type="button" class="cta" onclick={() => g.restart()}>Fly it again<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg></button>
+          <div class="after">
+            <button type="button" class="cta" onclick={() => g.restart()}>Fly it again<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg></button>
+            <button type="button" class="ghost" onclick={share}>{shared || 'Share'}</button>
+          </div>
         {:else}
           <div class="score">
             <p class="fig"><b>{s.home}</b><span>of {RULES.goal} sites home</span></p>
@@ -148,25 +229,27 @@
                 <p>Out of propellant and drifting. It can no longer follow you.</p>
               {:else}
                 <p>
-                  {#if ins.mode === 'shadow' && ins.rangeKm <= RULES.dazzleKm}Holding {Math.round(ins.rangeKm)} km from you. Any picture you take will be dazzled.
+                  {#if ins.mode === 'shadow' && ins.rangeKm <= RULES.dazzleKm && !ins.retask}Holding {Math.round(ins.rangeKm)} km from you. It dazzles the camera over every lit site.
+                  {:else if ins.mode === 'chase' && ins.retask}{Math.round(ins.rangeKm).toLocaleString('en-US')} km. Its chase is aimed at your old orbit.
                   {:else if ins.eta != null}{Math.round(ins.rangeKm).toLocaleString('en-US')} km and closing. It reaches you in {clock(ins.eta - s.t)}.
-                  {:else}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, {ins.closing ? 'closing' : 'falling behind'}.{/if}
+                  {:else}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, {ins.closing ? 'closing' : 'drifting away'}.{/if}
                 </p>
-                <p class="dim">{ins.nextContact ? (ins.nextContact.at <= s.t ? `Taking orders from ${ins.nextContact.name.replace('Control ship ', '')} now.` : `Next takes orders over ${ins.nextContact.name.replace('Control ship ', '')} in ${clock(ins.nextContact.at - s.t)}.`) : 'No control ship in sight for hours.'}{ins.seen ? ` Chased you ${ins.seen === 1 ? 'once' : ins.seen + ' times'}.` : ''}</p>
+                <p class="dim">{shipLine}{ins.seen ? ` Chased you ${ins.seen === 1 ? 'once' : ins.seen + ' times'}.` : ''}</p>
               {/if}
             </div>
           {/if}
 
           <div class="orders">
+            {#if advice}<p class="advice" aria-live="polite">{advice.text}</p>{/if}
             <div class="row">
-              <button type="button" class="ghost" disabled={burnsLeft === 0 || s.altKm + RULES.burnKm > RULES.maxAlt} onclick={() => g.order('raise')}>{ORDER_LABEL.raise}</button>
-              <button type="button" class="ghost" disabled={burnsLeft === 0 || s.altKm - RULES.burnKm < RULES.minAlt} onclick={() => g.order('lower')}>{ORDER_LABEL.lower}</button>
-              <button type="button" class="ghost" onclick={() => g.order(wantsClosed ? 'shutter-open' : 'shutter-close')}>{wantsClosed ? ORDER_LABEL['shutter-open'] : ORDER_LABEL['shutter-close']}</button>
+              <button type="button" class="ghost" class:suggest={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm + RULES.burnKm > RULES.maxAlt} onclick={() => g.order('raise')}>{ORDER_LABEL.raise}</button>
+              <button type="button" class="ghost" class:suggest={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm - RULES.burnKm < RULES.minAlt} onclick={() => g.order('lower')}>{ORDER_LABEL.lower}</button>
+              <button type="button" class="ghost" class:suggest={advice?.mark === 'cover'} onclick={() => g.order(wantsClosed ? 'shutter-open' : 'shutter-close')}>{wantsClosed ? ORDER_LABEL['shutter-open'] : ORDER_LABEL['shutter-close']}</button>
             </div>
             {#if s.orders.length}
               <ul class="queue">
                 {#each s.orders as o, i (i)}
-                  <li><span>{ORDER_LABEL[o.kind]}</span><small>{s.contact ? 'going up now' : waiting ?? 'no contact in sight'}</small>
+                  <li><span>{ORDER_LABEL[o.kind]}</span><small>{s.contact ? 'going up now' : waiting ? `at ${waiting}` : 'no contact in sight'}</small>
                     <button type="button" class="x" aria-label="Cancel: {ORDER_LABEL[o.kind]}" onclick={() => g.cancelOrder(i)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button></li>
                 {/each}
               </ul>
@@ -189,7 +272,7 @@
                 <span class="name">{lane.label}</span>
                 <div class="strip">
                   {#each lane.bars as b, i (i)}
-                    <i style="left: {b.left}%; width: {b.width}%"><em>{b.name.replace('Control ship ', '')}</em></i>
+                    <i style="left: {b.left}%; width: {b.width}%" class:end={b.left > 84}><em>{b.name.replace('Control ship ', '')}</em></i>
                   {/each}
                 </div>
               </div>
@@ -202,7 +285,7 @@
                 <button type="button" class:on={!timeStore.warping && g.speed === m} aria-pressed={g.speed === m} onclick={() => g.setSpeed(m)}>{m}×</button>
               {/each}
             </div>
-            <button type="button" class="cta" disabled={timeStore.warping} onclick={() => g.skip()}>Next event<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg></button>
+            <button type="button" class="cta" class:nudge={advice?.mark === 'skip'} title="Next event (Space)" disabled={timeStore.warping} onclick={() => g.skip()}>Next event<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg></button>
           </div>
         </footer>
       {/if}
@@ -310,6 +393,14 @@
   .orders { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hair); }
   .orders .row { display: flex; flex-wrap: wrap; gap: 8px; }
   .orders .ghost { background: none; font-size: 12px; }
+  .orders .ghost.suggest:not(:disabled) { border-color: var(--ink-2); }
+  .advice { margin-bottom: 10px !important; color: var(--ink); text-wrap: pretty; animation: arrive 0.4s var(--ease) both; }
+  .after { display: flex; gap: 8px; margin-top: 16px; }
+  .after .cta { flex: 1; }
+  .after .ghost { min-height: 40px; padding: 0 16px; }
+  /* The one thing to press when there is nothing else to do: a slow breath, not a blink. */
+  .cta.nudge:not(:disabled) { animation: nudge 2.6s var(--ease) infinite; }
+  @keyframes nudge { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--live) 22%, transparent); } }
   .queue { margin-top: 8px !important; }
   .queue li { display: grid; grid-template-columns: auto minmax(0, 1fr) 24px; align-items: center; column-gap: 10px; padding: 3px 0 3px 10px; border-left: 1px solid var(--ink-3); }
   .queue small { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -335,6 +426,8 @@
   .lane.contact .strip i { background: var(--live); }
   .lane.hostile .strip i { background: var(--danger); }
   .lane .strip em { position: absolute; left: 0; bottom: 6px; font-style: normal; font-size: 10.5px; line-height: 1; color: var(--ink-2); white-space: nowrap; }
+  /* A window starting near the end of the strip reads leftward, so its name stays inside. */
+  .lane .strip i.end em { left: auto; right: 0; }
   .axis { height: 18px; }
   .axis b { position: absolute; top: 4px; font-weight: 400; font-size: 10px; color: var(--ink-3); padding-left: 5px; border-left: 1px solid var(--hair); line-height: 12px; }
   .clock { display: flex; align-items: center; gap: 12px; }
@@ -352,8 +445,15 @@
   .mobile .deck { left: 16px; right: 16px; bottom: calc(46% + 10px); justify-content: flex-end; }
   .mobile .timeline { display: none; }
   .mobile .station { padding: 10px 0; }
+  /* On the sheet, what needs a decision comes first: the threat, the hint and the orders, then the readouts. */
+  .mobile .mission { display: flex; flex-direction: column; }
+  .mobile .mission .threat { order: 1; }
+  .mobile .mission .orders { order: 2; }
+  .mobile .mission .facts { order: 3; }
+  .mobile .mission .sites { order: 4; }
+  .mobile .mission .log { order: 5; }
   .mobile .ghost, .mobile .speeds button { min-height: 44px; }
-  .mobile .cta { min-height: 46px; }
+  .mobile .cta, .mobile .after .ghost { min-height: 46px; }
   /* The launch button stays in reach while the build scrolls under it. */
   .mobile .panel > .cta { position: sticky; bottom: 0; box-shadow: 0 0 0 14px rgba(8, 8, 8, 0.86); }
   .mobile .log li, .mobile .miss, .mobile .threat .dim, .mobile .queue small, .mobile .station small, .mobile .sites small, .mobile .facts small { font-size: 12.5px; }
@@ -361,7 +461,7 @@
   .mobile .queue li { grid-template-columns: auto minmax(0, 1fr) 44px; }
 
   @media (prefers-reduced-motion: reduce) {
-    .panel, .threat { animation: none; }
+    .panel, .threat, .advice, .cta.nudge { animation: none; }
     .cta, .cta svg, .ghost { transition: none; }
   }
 </style>

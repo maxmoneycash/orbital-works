@@ -11,6 +11,7 @@
   },
   "rewrites": [
     { "source": "/s", "destination": "/api/s" },
+    { "source": "/command", "destination": "/command.html" },
     { "source": "/((?!api/|s$).*)", "destination": "/index.html" }
   ],
   "headers": [

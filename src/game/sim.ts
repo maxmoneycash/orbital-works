@@ -291,7 +291,7 @@ export class Sim {
           ins.orbit = { ...ins.orbit, altKm: ins.targetAlt, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
           ins.mode = 'shadow';
           this.rev++;
-          this.say(`The inspector has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. Any picture you take now will be dazzled.`, 'bad');
+          this.say(`The inspector has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. It will dazzle your camera over every lit site.`, 'bad');
           this.alert++;
         } else if (Math.abs(gap) <= RULES.parkDeg) {
           // It arrived where you used to be: it has to hear from its ship before it can follow.

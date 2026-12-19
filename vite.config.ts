@@ -2,6 +2,8 @@ import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -83,6 +85,33 @@ export default defineConfig({
         return html
           .replace(/%VITE_TEXTURE_QUALITY%/g, process.env.VITE_TEXTURE_QUALITY || '')
           .replace(/__SITE_URL__/g, siteUrl);
+      },
+    },
+    {
+      // A second copy of the page for orbital-works.vercel.app/command (see the
+      // rewrite in vercel.json), so a shared link to the game gets the game's
+      // own title, description and card. The app reads the path and opens it.
+      name: 'command-page',
+      apply: 'build',
+      writeBundle(options) {
+        const dir = options.dir || 'dist';
+        const src = path.join(dir, 'index.html');
+        if (!fs.existsSync(src)) return;
+        const title = 'Command: run a satellite on the live Earth';
+        const desc = 'A space operations game on the real globe. Launch an imaging satellite, talk to it only when your ground stations can see it, and outwit a hostile inspector. Free, in your browser.';
+        const meta = (attr: string, key: string, value: string) => (html: string) =>
+          html.replace(new RegExp(`(<meta ${attr}="${key}" content=")[^"]*(")`), `$1${value}$2`);
+        const steps = [
+          (html: string) => html.replace(/<title>[^<]*<\/title>/, `<title>${title} · Orbital Works</title>`),
+          meta('name', 'description', desc),
+          meta('property', 'og:title', title),
+          meta('property', 'og:description', desc),
+          meta('property', 'og:image', `${siteUrl}/command-og.jpg`),
+          meta('property', 'og:url', `${siteUrl}/command`),
+          // The story's display faces are not used by the game.
+          (html: string) => html.replace(/\s*<link rel="preload" href="\/fonts\/(instrument-serif|geist)[^>]*>/g, ''),
+        ];
+        fs.writeFileSync(path.join(dir, 'command.html'), steps.reduce((html, step) => step(html), fs.readFileSync(src, 'utf8')));
       },
     },
     {

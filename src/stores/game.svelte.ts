@@ -17,6 +17,18 @@ export const appEnv: Env = {
   sun: (unix) => sunDirectionECI(unixToEpoch(unix)),
 };
 
+/** Swap the path without a reload, dropping the `?command` that may have opened the game. */
+function setPath(path: string) {
+  try {
+    const q = new URLSearchParams(location.search);
+    q.delete('command');
+    const search = q.toString();
+    if (location.pathname !== path || location.search.includes('command')) history.replaceState(history.state, '', path + (search ? `?${search}` : '') + location.hash);
+  } catch { /* no history API: the link just stays as it was */ }
+}
+
+export const SHARE_URL = 'https://orbital-works.vercel.app/command';
+
 export type Phase = 'off' | 'build' | 'ops' | 'over';
 export const SPEEDS = [1, 60, 600] as const;
 
@@ -59,6 +71,7 @@ class GameStore {
   private lastSnap = 0;
   private forecastTimer = 0;
   private savedClock: { multiplier: number; paused: boolean } | null = null;
+  private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.incDeg, stations: [...this.stations] }; }
   /** The orbit the build would launch into, for the globe's preview. */
@@ -68,6 +81,8 @@ class GameStore {
     if (this.phase !== 'off') return;
     this.savedClock = { multiplier: timeStore.multiplier, paused: timeStore.paused };
     this.toBuild();
+    // The address bar carries the game, so it can be copied and sent as it is.
+    setPath('/command');
   }
 
   private toBuild() {
@@ -86,6 +101,7 @@ class GameStore {
     this.snap = null;
     if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
     this.savedClock = null;
+    setPath('/');
   }
 
   setBuild(patch: { altKm?: number; incDeg?: number }) {
@@ -133,7 +149,12 @@ class GameStore {
     if (!sim || this.phase !== 'ops' || timeStore.warping) return;
     const now = sim.t;
     let target = Infinity;
-    for (const w of sim.lookahead(12, 30)) if (w.start > now + 90) { target = w.start; break; }
+    // Only windows where something can happen: every contact; a lit site the camera
+    // can still shoot; one of their ships when the inspector is waiting on orders.
+    const counts = (w: Window) => w.kind === 'contact'
+      || (w.kind === 'site' && sim.shutterOpen && sim.stored.length < RULES.memory)
+      || (w.kind === 'hostile' && sim.inspector.retask);
+    for (const w of this.windowsFor(sim)) if (w.start > now + 90 && counts(w)) { target = w.start; break; }
     const eta = sim.inspectorEta();
     if (eta != null && eta > now + 90) target = Math.min(target, eta);
     if (!isFinite(target)) target = now + 1800;
@@ -162,13 +183,27 @@ class GameStore {
     this.publish(false);
   }
 
+  /**
+   * The windows ahead, far enough to span the longest wait between contacts.
+   * They change only when an orbit or the list of sites still to get does, so
+   * they are reflown on those changes and every two minutes of game time.
+   */
+  private windowsFor(sim: Sim): Window[] {
+    const key = `${sim.rev}|${sim.home}|${sim.stored.length}|${sim.inspector.mode}`;
+    const c = this.winCache;
+    if (c && c.sim === sim && c.key === key && sim.t >= c.t && sim.t - c.t < 120) return c.list;
+    const list = sim.lookahead(16, 30);
+    this.winCache = { sim, key, t: sim.t, list };
+    return list;
+  }
+
   private publish(force: boolean) {
     const sim = this.sim;
     if (!sim) return;
     const now = performance.now();
     if (!force && now - this.lastSnap < 200) return;
     this.lastSnap = now;
-    const windows = sim.lookahead(8, 30);
+    const windows = this.windowsFor(sim);
     const next = (kind: Window['kind']) => {
       const w = windows.find((x) => x.kind === kind && x.end > sim.t);
       return w ? { name: w.name, at: w.start } : null;

@@ -1091,7 +1091,7 @@ export class App {
     };
     try {
       const q = new URLSearchParams(location.search);
-      if (q.has('command')) gameStore.open();
+      if (q.has('command') || /^\/command\/?$/.test(location.pathname)) gameStore.open();
       else if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
@@ -1973,7 +1973,8 @@ export class App {
       });
 
       // The story keeps the sky clear for Roman; the census draws every object itself.
-      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible);
+      // The game keeps the globe to its own two satellites.
+      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible && gameStore.phase === 'off');
       uiStore.earthTogglesVisible = earthMode && !isSkyView;
       uiStore.satTogglesVisible = earthMode || isSkyView;
       // Hide 2D marker labels in 3D mode

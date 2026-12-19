@@ -56,6 +56,8 @@ function ringTexture(): THREE.Texture {
 const toScene = (v: Vec, out: THREE.Vector3) => out.set(v.x, v.z, -v.y).divideScalar(DRAW_SCALE);
 
 interface Chip { el: HTMLDivElement; text: string; tone: string }
+/** A chip's box on screen, px. */
+interface Rect { l: number; t: number; r: number; b: number }
 
 export class CommandLayer {
   readonly group = new THREE.Group();
@@ -184,8 +186,13 @@ export class CommandLayer {
 
   private hideChip(id: string) { const c = this.chips.get(id); if (c) c.el.style.display = 'none'; }
 
-  /** Put a chip beside a world point; hide it behind the Earth, off screen, or under the HUD. */
-  private place(el: HTMLDivElement, world: THREE.Vector3, camera: THREE.Camera, onSurface: boolean, dx = 12, dy = -8) {
+  /**
+   * Put a chip beside a world point; hide it behind the Earth, off screen, under
+   * the HUD, or over a chip placed earlier this frame (callers place the most
+   * important names first). `collide: false` skips that last test, for the two
+   * satellites' chips, which stack on purpose.
+   */
+  private place(el: HTMLDivElement, world: THREE.Vector3, camera: THREE.Camera, onSurface: boolean, dx = 12, dy = -8, collide = true, under: Rect | null = null): Rect | null {
     const toCam = this.w.copy(camera.position).sub(world);
     let hidden = onSurface ? world.dot(toCam) <= 0 : false;
     if (!onSurface) {
@@ -196,13 +203,25 @@ export class CommandLayer {
     const s = this.v.copy(world).project(camera);
     const W = this.host.clientWidth, H = this.host.clientHeight;
     const x = (s.x + 1) / 2 * W, y = (1 - s.y) / 2 * H;
-    if (hidden || s.z > 1 || x < 0 || x > W - 40 || y < 56 || y > H - 10) { el.style.display = 'none'; return; }
-    // Never draw a name over the panel, the timeline or the clock.
-    const l = x + dx, t = y + dy, r = l + el.textContent!.length * 7 + 14, b = t + 19;
-    for (const a of this.avoid) if (l < a.right + 6 && r > a.left - 6 && t < a.bottom + 4 && b > a.top - 4) { el.style.display = 'none'; return; }
+    if (hidden || s.z > 1 || x < 0 || x > W || y < 56 || y > H - 10) { el.style.display = 'none'; return null; }
+    // Near the right edge a name reads leftward from its point, so it stays on screen.
+    const w = el.textContent!.length * 7 + 14;
+    let l = x + dx, t = y + dy;
+    if (l + w > W - 8) l = x - Math.abs(dx) - w;
+    // A name that would land on `under` (your satellite's) stacks beneath it instead.
+    if (under && l < under.r + 4 && l + w > under.l - 4 && t < under.b + 2 && t + 19 > under.t - 2) { l = under.l; t = under.b + 2; }
+    const r = l + w, b = t + 19;
+    if (l < 8) { el.style.display = 'none'; return null; }
+    // Never draw a name over the panel, the timeline or the clock, or over another name.
+    for (const a of this.avoid) if (l < a.right + 6 && r > a.left - 6 && t < a.bottom + 4 && b > a.top - 4) { el.style.display = 'none'; return null; }
+    if (collide) for (const p of this.placed) if (l < p.r + 4 && r > p.l - 4 && t < p.b + 2 && b > p.t - 2) { el.style.display = 'none'; return null; }
+    const rect = { l, t, r, b };
+    this.placed.push(rect);
     el.style.display = '';
-    el.style.transform = `translate(${Math.round(x + dx)}px, ${Math.round(y + dy)}px)`;
+    el.style.transform = `translate(${Math.round(l)}px, ${Math.round(t)}px)`;
+    return rect;
   }
+  private placed: Rect[] = [];
 
   private fillRing(l: THREE.LineLoop, o: Orbit) {
     const arr = (l.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
@@ -273,6 +292,7 @@ export class CommandLayer {
       this.avoidAt = now;
       this.avoid = [...document.querySelectorAll('.command-game .panel, .command-game .timeline, .command-game .clock, .command-game .top .ghost')].map((e) => e.getBoundingClientRect());
     }
+    this.placed.length = 0;
     const px = camera.position.length() * 0.0016;
     const orbit = sim ? sim.orbit : game.previewOrbit!;
     const chosen = sim ? sim.stations.map((s) => s.id) : game.stations;
@@ -280,6 +300,12 @@ export class CommandLayer {
     // Your orbit.
     const key = `${orbit.altKm}|${orbit.incDeg}|${orbit.raanDeg.toFixed(3)}`;
     if (key !== this.ringKey) { this.ringKey = key; this.fillRing(this.ring, orbit); }
+
+    // The two satellites' names go down first, so they win any overlap; the inspector's sits under yours.
+    const satPos = sim ? toScene(orbitPos(sim.orbit, sim.t, this.p), new THREE.Vector3()) : null;
+    const insPos = sim?.inspectorActive ? toScene(orbitPos(sim.inspector.orbit, sim.t, this.p), new THREE.Vector3()) : null;
+    const satRect = sim && satPos ? this.place(this.chip('sat', 'Lookout-1', 'ink'), satPos, camera, false, 14, -9, false) : null;
+    if (sim && insPos) this.place(this.chip('ins', sim.inspector.mode === 'dry' ? 'Inspector · drifting' : 'Inspector', 'danger'), insPos, camera, false, 14, 10, false, satRect);
 
     // Stations: the ones you lease carry their reach; the rest are offered faintly while building.
     for (const s of STATIONS) {
@@ -296,9 +322,14 @@ export class CommandLayer {
         const inContact = sim?.contact?.id === s.id;
         (m.reach.material as THREE.LineBasicMaterial).opacity = inContact ? 0.9 : 0.35;
       }
-      if (m.mark.visible) this.place(this.chip('st-' + s.id, s.name, on ? 'live' : 'dim'), m.mark.getWorldPosition(this.v).clone(), camera, true, 12, 4);
-      else this.hideChip('st-' + s.id);
     }
+    // Names: your stations, then the sites, then the stations on offer.
+    const stationChip = (s: Place) => {
+      const m = this.stationMarks.get(s.id)!;
+      if (m.mark.visible) this.place(this.chip('st-' + s.id, s.name, chosen.includes(s.id) ? 'live' : 'dim'), m.mark.getWorldPosition(this.v).clone(), camera, true, 12, 4);
+      else this.hideChip('st-' + s.id);
+    };
+    for (const s of STATIONS) if (chosen.includes(s.id)) stationChip(s);
 
     // Sites.
     for (const s of SITES) {
@@ -312,8 +343,9 @@ export class CommandLayer {
       const text = state === 'home' ? `${s.name} · home` : state === 'stored' ? `${s.name} · on board` : s.name;
       this.place(this.chip('si-' + s.id, text, state === 'home' ? 'live' : missed ? 'dim' : 'ink'), m.getWorldPosition(this.v).clone(), camera, true, 12, -8);
     }
+    for (const s of STATIONS) if (!chosen.includes(s.id)) stationChip(s);
 
-    if (!sim) {
+    if (!sim || !satPos) {
       this.sat.visible = this.ins.visible = this.insRing.visible = this.link.visible = this.shot.visible = this.threat.visible = this.track.visible = false;
       for (const m of this.hostileMarks.values()) m.visible = false;
       for (const h of HOSTILE_STATIONS) this.hideChip('ho-' + h.id);
@@ -322,11 +354,9 @@ export class CommandLayer {
     }
 
     // Your satellite, and the ground ahead of it.
-    const satPos = toScene(orbitPos(sim.orbit, sim.t, this.p), new THREE.Vector3());
     this.sat.visible = true;
     this.sat.position.copy(satPos);
     this.sat.scale.setScalar(px * 13);
-    this.place(this.chip('sat', 'Lookout-1', 'ink'), satPos, camera, false, 14, -9);
     this.track.visible = true;
     if (Math.abs(sim.t - this.trackAt) > 45 || this.trackKey !== key) { this.trackAt = sim.t; this.trackKey = key; this.fillTrack(sim.orbit, sim.t, gmst, offsetDeg); }
 
@@ -354,17 +384,14 @@ export class CommandLayer {
         this.place(this.chip('ho-' + h.id, h.name, 'danger'), m.getWorldPosition(this.v).clone(), camera, true, 12, 4);
       } else this.hideChip('ho-' + h.id);
     }
-    if (active) {
+    if (active && insPos) {
       const io = sim.inspector.orbit;
       const ik = `${io.altKm}|${io.incDeg}|${io.raanDeg.toFixed(3)}`;
       if (ik !== this.insRingKey) { this.insRingKey = ik; this.fillRing(this.insRing, io); }
-      const insPos = toScene(orbitPos(io, sim.t, this.p), new THREE.Vector3());
       this.ins.position.copy(insPos);
       this.ins.scale.setScalar(px * 11);
       const near = sim.inspector.rangeKm < 600 && sim.inspector.mode !== 'dry';
       if (near) setSeg(this.threat, satPos, insPos); else this.threat.visible = false;
-      // Close together the two chips would sit on each other: the inspector's goes below.
-      this.place(this.chip('ins', sim.inspector.mode === 'dry' ? 'Inspector · drifting' : 'Inspector', 'danger'), insPos, camera, false, 14, 10);
     } else {
       this.threat.visible = false;
       this.hideChip('ins');
