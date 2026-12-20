@@ -156,9 +156,12 @@
       : s.outcome === 'won'
       ? `I won ${g.scenario.name} on Orbital Works: ${R.goal} targets home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
       : `${s.home} of ${R.goal} targets home before ${s.outcome === 'lost-sensor' ? 'a hostile inspector blinded my satellite' : 'time ran out'}. Can you do better?`;
+    // The link sets up the same mission, build and launch moment, so a friend flies the same sky.
+    const url = g.challengeUrl();
+    const dare = s.outcome === 'won' ? ' Same orbit, same sky: can you beat it?' : '';
     try {
-      if (navigator.share && uiStore.isMobile) { await navigator.share({ title: 'Command, on Orbital Works', text, url: SHARE_URL }); return; }
-      await navigator.clipboard.writeText(`${text} ${SHARE_URL}`);
+      if (navigator.share && uiStore.isMobile) { await navigator.share({ title: `${g.scenario.name}, on Orbital Works`, text: text + dare, url }); return; }
+      await navigator.clipboard.writeText(`${text}${dare} ${url}`);
       shared = 'Copied';
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') return;
@@ -255,7 +258,7 @@
       {@render career()}
     {:else if g.phase === 'off'}
       {#each SCENARIOS as sc (sc.id)}
-        {@const locked = c.level < sc.level}
+        {@const locked = c.level < sc.level && g.challenged !== sc.id}
         {@const best = g.wins[sc.id]}
         <button class="mission" disabled={locked} onclick={() => g.open(sc.id)}>
           <span class="row">

@@ -15,7 +15,7 @@ import { RomanStory, stageCover } from './scene/roman-story';
 import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
-import { gameStore, GAME_NORADS, LOOKOUT_NORAD } from './stores/game.svelte';
+import { gameStore, GAME_NORADS, LOOKOUT_NORAD, readChallenge } from './stores/game.svelte';
 import { careerStore } from './stores/career.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
@@ -1094,7 +1094,9 @@ export class App {
     careerStore.start();
     try {
       const q = new URLSearchParams(location.search);
-      if (q.has('command') || /^\/command\/?$/.test(location.pathname)) gameStore.open();
+      const challenge = readChallenge(q);
+      if (challenge) gameStore.openChallenge(challenge);
+      else if (q.has('command') || /^\/command\/?$/.test(location.pathname)) gameStore.open();
       else if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };

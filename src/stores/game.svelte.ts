@@ -35,13 +35,29 @@ export const appEnv: Env = {
 };
 
 /** Swap the path without a reload, dropping the `?command` that may have opened the game. */
-function setPath(path: string) {
+/** A challenge link's fields: the mission, the build and the launch moment. */
+const CHALLENGE_KEYS = ['m', 'alt', 'inc', 'st', 't'];
+
+function setPath(path: string, keepChallenge = false) {
   try {
     const q = new URLSearchParams(location.search);
     q.delete('command');
+    if (!keepChallenge) for (const k of CHALLENGE_KEYS) q.delete(k);
     const search = q.toString();
-    if (location.pathname !== path || location.search.includes('command')) history.replaceState(history.state, '', path + (search ? `?${search}` : '') + location.hash);
+    const next = path + (search ? `?${search}` : '') + location.hash;
+    if (next !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', next);
   } catch { /* no history API: the link just stays as it was */ }
+}
+
+/** A challenge read from a link: the mission, the build and the launch moment someone flew. */
+export interface Challenge { id: string; altKm?: number; incDeg?: number; stations?: string[]; t?: number }
+
+export function readChallenge(q: URLSearchParams): Challenge | null {
+  const id = q.get('m');
+  if (!id || !SCENARIOS.some((x) => x.id === id)) return null;
+  const num = (k: string, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined; };
+  const stations = (q.get('st') ?? '').split(',').filter((s) => STATIONS.some((x) => x.id === s));
+  return { id, altKm: num('alt', 400, 800), incDeg: num('inc', 30, 98), stations: stations.length ? stations : undefined, t: num('t', 1.5e9, 4e9) };
 }
 
 export const SHARE_URL = 'https://orbital-works.vercel.app/command';
@@ -171,8 +187,41 @@ class GameStore {
     this.snap = null;
     if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
     this.savedClock = null;
+    if (this.challengeTime) { this.challengeTime = false; timeStore.jumpToNow(); }
     this.sync();
     setPath('/');
+  }
+
+  /**
+   * Open a challenge from a link: its mission, its build, and the clock set to
+   * the moment it launched, so the same sky is flown again. A link opens any
+   * mission, locked or not: it is an invitation.
+   */
+  openChallenge(c: Challenge) {
+    if (this.phase === 'ops' || this.phase === 'over') this.close();
+    const prior = this.savedClock ?? { multiplier: timeStore.multiplier, paused: timeStore.paused };
+    if (c.t) { timeStore.paused = true; timeStore.epoch = unixToEpoch(c.t); this.challengeTime = true; }
+    this.challenged = c.id;
+    this.open(c.id);
+    // Leaving the game gives back the clock as it was before the link moved it.
+    this.savedClock = prior;
+    if (c.altKm) this.altKm = Math.round(c.altKm / 25) * 25;
+    if (c.incDeg) this.incDeg = Math.round(c.incDeg);
+    if (c.stations) this.stations = c.stations.slice(0, this.stationLimit);
+    this.refreshForecast();
+    // The address bar keeps the challenge, so a reload flies the same one.
+    try { history.replaceState(history.state, '', this.challengeUrl().replace(/^https?:\/\/[^/]+/, '')); } catch { /* no history API */ }
+  }
+  /** The mission a link invited this visitor to, which opens whatever their level. */
+  challenged = $state<string | null>(null);
+  /** A link moved the clock to its launch moment; leaving the game brings it back to now. */
+  private challengeTime = false;
+
+  /** A link that sets up this mission again exactly: mission, build and launch moment. */
+  challengeUrl(): string {
+    const q = new URLSearchParams({ m: this.scenario.id, alt: String(this.altKm), st: this.stations.join(','), t: String(Math.round(this.sim?.t0 ?? this.buildT0)) });
+    if (!this.isRendezvous) q.set('inc', String(this.incDeg));
+    return `${SHARE_URL}?${q.toString().replace(/%2C/g, ',')}`;
   }
 
   /** Choose the mission to plan. */
