@@ -110,6 +110,15 @@ export interface Scenario {
   targets?: RendezvousTarget[];
   /** Rendezvous: times the target burns away when its control ships see you closing. */
   evade?: number;
+  /** Hours to win inside for gold and for silver; any win is bronze. Set from the balance bots' win times (about their fastest quarter, and their median). */
+  medals?: [number, number];
+}
+
+export type Medal = 'gold' | 'silver' | 'bronze';
+/** The medal a win in so many seconds earns on a mission. */
+export function medalFor(sc: Scenario, seconds: number): Medal {
+  const [gold, silver] = sc.medals ?? [Infinity, Infinity];
+  return seconds <= gold * 3600 ? 'gold' : seconds <= silver * 3600 ? 'silver' : 'bronze';
 }
 
 /** An evading target runs when you are this close along the orbit and closing. */
@@ -131,25 +140,25 @@ const MORE_SHIPS: Place[] = [
 ];
 
 export const SCENARIOS: Scenario[] = [
-  { id: 'first-watch', name: 'First watch', level: 1,
+  { id: 'first-watch', medals: [14, 19], name: 'First watch', level: 1,
     brief: 'Photograph 4 of the 7 targets and bring the pictures home within 36 h. Orders go up and pictures come down only while one of your stations sees LOOKOUT-1.' },
-  { id: 'refuel', name: 'Refuel', level: 2, kind: 'rendezvous', incDeg: 82, rules: { hours: 24, startDv: 70 },
+  { id: 'refuel', medals: [8, 12], name: 'Refuel', level: 2, kind: 'rendezvous', incDeg: 82, rules: { hours: 24, startDv: 70 },
     targets: [{ id: 'depot', name: 'DEPOT-1', norad: 99003, aheadDeg: 30, altKm: 575 }],
     brief: 'DEPOT-1 is 30° ahead of you in your own plane, at 575 km. Get alongside it within 24 h: lower is faster, so drop below it to catch up, then climb to stop beside it.' },
-  { id: 'short-notice', name: 'Short notice', level: 3, spawn: 'contact', rules: { hours: 16, goal: 3, startDv: 56 },
+  { id: 'short-notice', medals: [10, 13.5], name: 'Short notice', level: 3, spawn: 'contact', rules: { hours: 16, goal: 3, startDv: 56 },
     brief: '3 targets in 16 h. The inspector is already up: it starts hunting at your first contact, before you have a picture.' },
-  { id: 'assembly', name: 'Assembly', level: 4, kind: 'rendezvous', incDeg: 82, rules: { hours: 36, startDv: 126 },
+  { id: 'assembly', medals: [14, 18], name: 'Assembly', level: 4, kind: 'rendezvous', incDeg: 82, rules: { hours: 36, startDv: 126 },
     targets: [
       { id: 'module', name: 'MODULE-A', norad: 99004, aheadDeg: 25, altKm: 525 },
       { id: 'core', name: 'CORE', norad: 99005, aheadDeg: 60, altKm: 575 },
     ],
     brief: 'Collect MODULE-A, 25° ahead at 525 km, then bring it to CORE, 60° ahead at 575 km, within 36 h. With the module aboard every burn costs twice as much.' },
-  { id: 'lone-station', name: 'Lone station', level: 5, stations: 1, rules: { memory: 3 },
+  { id: 'lone-station', medals: [15, 19], name: 'Lone station', level: 5, stations: 1, rules: { memory: 3 },
     brief: 'One ground station and room for 3 pictures. Bring 4 targets home within 36 h.' },
-  { id: 'intercept', name: 'Intercept', level: 6, kind: 'rendezvous', incDeg: 82, evade: 4, ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { hours: 30, startDv: 98 },
+  { id: 'intercept', medals: [11.5, 17], name: 'Intercept', level: 6, kind: 'rendezvous', incDeg: 82, evade: 4, ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { hours: 30, startDv: 98 },
     targets: [{ id: 'object-b', name: 'OBJECT B', norad: 99006, aheadDeg: 40, altKm: 550 }],
     brief: 'OBJECT B, their reconnaissance satellite, is 40° ahead at 550 km. Get alongside it within 30 h. Four control ships watch it: when one sees you closing it burns away, four times at most.' },
-  { id: 'hunted', name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
+  { id: 'hunted', medals: [14.5, 19], name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
     brief: 'Four control ships, so it hears new orders often. It hunts from your first contact, and two dazzles finish the camera. Bring 4 home within 36 h.' },
 ];
 

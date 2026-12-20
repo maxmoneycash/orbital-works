@@ -15,7 +15,7 @@
   import Checkbox from './shared/Checkbox.svelte';
   import Slider from './shared/Slider.svelte';
   import { ICON_RADAR } from './shared/icons';
-  import { gameStore, RULES, SCENARIOS, STATIONS, SITES, SHARE_URL, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
+  import { gameStore, RULES, SCENARIOS, STATIONS, SITES, SHARE_URL, medalFor, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
@@ -139,14 +139,22 @@
     if (!s?.outcome) return null;
     if (s.rv || g.isRendezvous) {
       const last = g.scenario.targets?.at(-1)?.name ?? 'the target';
-      if (s.outcome === 'won') return { title: 'Mission complete', body: `Alongside ${last} in ${span(s.elapsed / 60)}, with ${s.dv} m/s left.` };
+      if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `Alongside ${last} in ${span(s.elapsed / 60)}, with ${s.dv} m/s left.${medalLine(s.elapsed)}` };
       return { title: 'Out of time', body: `${R.hours} h ran out${s.rv ? ` ${Math.abs(s.rv.gapDeg).toFixed(1)}° from ${s.rv.name}` : ''}. Start further below it to close faster, and send the plan's burns at the contact it names.` };
     }
-    if (s.outcome === 'won') return { title: 'Mission complete', body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.` };
+    if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.${medalLine(s.elapsed)}` };
     if (s.outcome === 'lost-sensor') return { title: 'Camera lost', body: `Dazzled ${R.sensorHits} times with ${s.home} of ${R.goal} home. Burn or close the cover during the contact when ${OBJECT_NAME} first shows up.` };
     if (!s.shutterOpen) return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home and the camera covered. Open it again once ${OBJECT_NAME} is clear.` };
     return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home. A steeper, higher orbit reaches more targets${g.stationLimit > 1 ? '; a second station brings pictures down sooner' : ', and a station near a pole sees it more often'}.` };
   });
+
+  /** What the next medal up would have taken. */
+  function medalLine(sec: number) {
+    const m = g.scenario.medals;
+    if (!m) return '';
+    const got = medalFor(g.scenario, sec);
+    return got === 'gold' ? '' : ` Gold is under ${m[0]} h${got === 'bronze' ? `, silver under ${m[1]} h` : ''}.`;
+  }
 
   // Share the result: the phone's share sheet where there is one, the clipboard elsewhere.
   let shared = $state('');
@@ -268,7 +276,7 @@
           <span class="row">
             <span class="name">{sc.name}</span>
             {#if locked}<span class="pill">Level {sc.level}</span>
-            {:else if best != null}<span class="pill won">won · {took(best)}</span>{/if}
+            {:else if best != null}<span class="pill won">{medalFor(sc, best)} · {took(best)}</span>{/if}
           </span>
           <span class="how">{sc.brief}</span>
         </button>
@@ -276,6 +284,7 @@
     {:else if g.phase === 'build'}
       <div class="vt plain">{g.scenario.name}</div>
       <p class="brief">{g.scenario.brief}</p>
+      {#if g.scenario.medals}<p class="note">{`Gold under ${g.scenario.medals[0]} h · silver under ${g.scenario.medals[1]} h${g.wins[g.scenario.id] != null ? ` · your best ${took(g.wins[g.scenario.id])}` : ''}`}</p>{/if}
 
       <div class="sec">Orbit</div>
       {#if g.isRendezvous}

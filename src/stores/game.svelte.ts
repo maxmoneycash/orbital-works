@@ -8,7 +8,7 @@
  * Selection window, the info card, orbits and passes all work on them), and
  * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
+import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
@@ -440,4 +440,4 @@ class GameStore {
 }
 
 export const gameStore = new GameStore();
-export { RULES, SCENARIOS, STATIONS, SITES };
+export { RULES, SCENARIOS, STATIONS, SITES, medalFor };

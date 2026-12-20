@@ -14,7 +14,7 @@ import { timeStore } from './time.svelte';
 import { observerStore } from './observer.svelte';
 import { beamStore } from './beam.svelte';
 import { sourcesStore } from './sources.svelte';
-import { gameStore, SCENARIOS } from './game.svelte';
+import { gameStore, SCENARIOS, medalFor } from './game.svelte';
 import { epochToUnix } from '../astro/epoch';
 import { ViewMode } from '../types';
 
@@ -145,6 +145,9 @@ export const STEPS: Step[] = [
   mission('lone-station', 4, 400, 'One ground station, room for three pictures.'),
   mission('intercept', 4, 450, 'Catch a satellite that runs when its ships see you closing.'),
   mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
+  { id: 'gold', chapter: 4, xp: 200, title: 'Win gold', hint: 'Win any mission fast enough for gold. Each mission says what gold takes.',
+    show: () => gameStore.open(),
+    check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold') },
 ];
 
 /** XP at which each level starts: level 1 at 0. */
