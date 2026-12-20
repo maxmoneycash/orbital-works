@@ -73,6 +73,7 @@
     modal = false,
     noPad = false,
     footerPadding = '',
+    rememberOpen = true,
     children,
   }: {
     title?: string;
@@ -87,6 +88,8 @@
     modal?: boolean;
     noPad?: boolean;
     footerPadding?: string;
+    /** Restore and save whether the window was open. Off for a window its owner opens and closes. */
+    rememberOpen?: boolean;
     children: any;
   } = $props();
 
@@ -104,7 +107,7 @@
   let rightOffset = 0; // distance from right viewport edge to window's right edge
 
   // Restore open/closed state from localStorage (skip for modals — they're controlled externally)
-  if (!modal) {
+  if (!modal && rememberOpen) {
     const key = id || title;
     if (key) {
       const saved = localStorage.getItem(`${WIN_PREFIX}${key}_open`);
@@ -268,7 +271,7 @@
       zIndex = ++topZ;
     }
     prevOpen = open;
-    if (winKey && !modal) localStorage.setItem(sKey('open'), String(open));
+    if (winKey && !modal && rememberOpen) localStorage.setItem(sKey('open'), String(open));
   });
 
   // External bring-to-front trigger — track focus value change

@@ -1,13 +1,29 @@
 /**
- * Command, the game: what the HUD reads and the buttons call.
+ * Command, the game, played on the tracker itself.
  *
  * The rules live in `game/sim.ts`. This store owns one running `Sim`, drives
- * it from the app's clock, and publishes a snapshot a few times a second.
+ * it from the app's clock, and publishes a snapshot a few times a second for
+ * the Mission window. The game adds nothing to the screen of its own: its
+ * satellites go into the tracker's catalogue as ordinary element sets (so the
+ * Selection window, the info card, orbits and passes all work on them), and
+ * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, RULES, STATIONS, SITES, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
+import { Sim, forecast, launchOrbit, orbitOmm, RULES, STATIONS, SITES, HOSTILE_STATIONS, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
+import { parseOMM } from '../astro/propagator';
+import type { Marker, Satellite } from '../types';
 import { timeStore } from './time.svelte';
+import { uiStore } from './ui.svelte';
+
+/** Catalogue numbers for the game's satellites, in the range no real object uses. */
+export const LOOKOUT_NORAD = 99001;
+export const OBJECT_NORAD = 99002;
+export const GAME_NORADS = new Set([LOOKOUT_NORAD, OBJECT_NORAD]);
+export const LOOKOUT_NAME = 'LOOKOUT-1';
+export const OBJECT_NAME = 'OBJECT A';
+/** The marker groups the game fills (declared in config.ts). */
+export const GAME_MARKER_GROUPS = ['game-stations', 'game-targets', 'game-imaged', 'game-ships'] as const;
 
 const D2R = Math.PI / 180;
 
@@ -64,8 +80,19 @@ class GameStore {
   snap = $state<Snapshot | null>(null);
   speed = $state<number>(60);
 
-  /** The running game, for the 3D layer. Not reactive: read it every frame. */
+  /** The Mission window, on wide screens (phones use the sheet). */
+  windowOpen = $state(false);
+
+  /** The running game. Not reactive: read it every frame. */
   sim: Sim | null = null;
+  /** The game's satellites as catalogue entries, and a counter the app watches. Not reactive. */
+  satellites: Satellite[] = [];
+  satsRev = 0;
+  /** The game's places, by marker group, and a counter the app watches. Not reactive. */
+  markers: Record<string, Marker[]> = Object.fromEntries(GAME_MARKER_GROUPS.map((g) => [g, [] as Marker[]]));
+  markersRev = 0;
+  private satsKey = '';
+  private markersKey = '';
   /** Counts up when the globe should turn to the satellite: at launch, and when something happens to it. */
   focus = 0;
   private lastSnap = 0;
@@ -74,15 +101,22 @@ class GameStore {
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.incDeg, stations: [...this.stations] }; }
-  /** The orbit the build would launch into, for the globe's preview. */
-  get previewOrbit(): Orbit | null { return this.phase === 'build' ? launchOrbit(this.altKm, this.incDeg, this.buildT0, appEnv) : null; }
 
+  /** Open the Mission window; with no mission under way, start a build. */
   open() {
+    this.windowOpen = true;
+    if (uiStore.isMobile) uiStore.openMobileSheet('command');
     if (this.phase !== 'off') return;
     this.savedClock = { multiplier: timeStore.multiplier, paused: timeStore.paused };
     this.toBuild();
     // The address bar carries the game, so it can be copied and sent as it is.
     setPath('/command');
+  }
+
+  /** The window was closed: a build or a finished mission ends with it; a mission under way keeps flying. */
+  windowClosed() {
+    this.windowOpen = false;
+    if (this.phase === 'build' || this.phase === 'over') this.close();
   }
 
   private toBuild() {
@@ -93,14 +127,19 @@ class GameStore {
     this.buildT0 = epochToUnix(timeStore.epoch);
     this.phase = 'build';
     this.refreshForecast();
+    this.sync();
+    this.focus++;
   }
 
+  /** End the game: its satellites leave the catalogue and its markers come off the globe. */
   close() {
+    if (this.phase === 'off') return;
     this.phase = 'off';
     this.sim = null;
     this.snap = null;
     if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
     this.savedClock = null;
+    this.sync();
     setPath('/');
   }
 
@@ -121,6 +160,43 @@ class GameStore {
 
   private refreshForecast() {
     this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv) : null;
+    this.sync();
+  }
+
+  /** Bring the catalogue entries and markers up to date, when anything they show has changed. */
+  private sync() {
+    const sim = this.sim, phase = this.phase;
+    // Satellites: the planned orbit while building, then whatever is flying.
+    const satsKey = phase === 'off' ? ''
+      : phase === 'build' ? `b|${this.altKm}|${this.incDeg}|${this.buildT0}`
+      : sim ? `s|${sim.rev}|${sim.inspectorActive}` : '';
+    if (satsKey !== this.satsKey) {
+      this.satsKey = satsKey;
+      const list: Satellite[] = [];
+      const add = (o: Orbit, name: string, norad: number) => { const s = parseOMM(orbitOmm(o, name, norad)); if (s) list.push(s); };
+      if (phase === 'build') add(launchOrbit(this.altKm, this.incDeg, this.buildT0, appEnv), LOOKOUT_NAME, LOOKOUT_NORAD);
+      else if (sim && phase !== 'off') {
+        add(sim.orbit, LOOKOUT_NAME, LOOKOUT_NORAD);
+        if (sim.inspectorActive) add(sim.inspector.orbit, OBJECT_NAME, OBJECT_NORAD);
+      }
+      this.satellites = list;
+      this.satsRev++;
+    }
+    // Places: your stations, the sites still to get, the ones you have, their ships.
+    const state = (id: string): SiteState => sim?.sites[id] ?? 'open';
+    const markersKey = phase === 'off' ? '' : `${phase}|${this.stations.join()}|${SITES.map((s) => state(s.id)).join()}`;
+    if (markersKey !== this.markersKey) {
+      this.markersKey = markersKey;
+      const on = phase !== 'off';
+      const pin = (p: { name: string; lat: number; lon: number }): Marker => ({ name: p.name, lat: p.lat, lon: p.lon });
+      this.markers = {
+        'game-stations': on ? STATIONS.filter((s) => this.stations.includes(s.id)).map(pin) : [],
+        'game-targets': on ? SITES.filter((s) => state(s.id) === 'open').map(pin) : [],
+        'game-imaged': on ? SITES.filter((s) => state(s.id) !== 'open').map(pin) : [],
+        'game-ships': on && phase !== 'build' ? HOSTILE_STATIONS.map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
+      };
+      this.markersRev++;
+    }
   }
 
   launch() {
@@ -130,6 +206,7 @@ class GameStore {
     this.focus++;
     this.setSpeed(60);
     this.publish(true);
+    this.sync();
   }
 
   restart() { this.toBuild(); }
@@ -141,6 +218,8 @@ class GameStore {
   }
 
   order(kind: OrderKind) { this.sim?.order(kind); this.publish(true); }
+  /** Give up the mission under way and plan a new one. */
+  abandon() { if (this.phase === 'ops' || this.phase === 'over') this.toBuild(); }
   cancelOrder(i: number) { this.sim?.cancel(i); this.publish(true); }
 
   /** Jump to just before the next thing worth watching. */
@@ -176,11 +255,15 @@ class GameStore {
       timeStore.epoch = unixToEpoch(sim.t);
       this.setSpeed(1);
       this.focus++;
+      // Whatever just happened is in the Mission window: bring it back if it was closed.
+      if (!uiStore.isMobile) this.windowOpen = true;
       if (sim.outcome) { this.phase = 'over'; timeStore.paused = true; }
       this.publish(true);
+      this.sync();
       return;
     }
     this.publish(false);
+    this.sync();
   }
 
   /**

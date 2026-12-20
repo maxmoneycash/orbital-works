@@ -15,8 +15,7 @@ import { RomanStory, stageCover } from './scene/roman-story';
 import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
-import { CommandLayer } from './scene/command-layer';
-import { gameStore, appEnv } from './stores/game.svelte';
+import { gameStore, GAME_NORADS, LOOKOUT_NORAD } from './stores/game.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
 import { satColorGl } from './constants';
@@ -81,9 +80,10 @@ export class App {
   private deepSpace!: DeepSpaceLayer;
   private census!: CensusLayer;
   private telemetry!: TelemetryLayer;
-  /** Command, the game: its pieces on the globe. */
-  private command!: CommandLayer;
-  private commandWasOn = false;
+  /** Command, the game: its satellites are catalogue entries, its places are markers. */
+  private gameSats: Satellite[] = [];
+  private gameSatsRev = -1;
+  private gameMarkersRev = -1;
   private commandFocus = 0;
   private censusWasOn = false;
   private censusDown: { x: number; y: number; t: number } | null = null;
@@ -592,9 +592,6 @@ export class App {
       this.camera.setTargetAngles(Math.atan2(e.x, e.z), THREE.MathUtils.clamp(Math.asin(e.y / r), -1.2, 1.2));
       this.camera.setTargetDistance(THREE.MathUtils.clamp(this.camera.distance, 6.5, 11));
     };
-    // Command, the game.
-    this.command = new CommandLayer(overlay);
-    this.scene3d.add(this.command.group);
     this.hookCensusInput();
     this.story = new RomanStory(this.deepSpace);
     this.deepSpace.load().then(() => {
@@ -752,8 +749,10 @@ export class App {
       }
     }
 
+    // The game's satellites stay in the catalogue whatever sources are loaded.
+    for (const s of this.gameSats) byNorad.set(s.noradId, s);
     const deduped = Array.from(byNorad.values());
-    const dupsRemoved = total - deduped.length;
+    const dupsRemoved = total - (deduped.length - this.gameSats.length);
 
     // Preserve selection by NORAD ID
     const oldSelectedNorads = new Set<number>();
@@ -1561,14 +1560,31 @@ export class App {
     }
   }
 
-  /** Open the game on the whole Earth, from far enough out to see an orbit. */
-  private enterCommand() {
-    if (this.lockedSat) this.exitSatLock();
-    if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
-    if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
-    this.clearSelection();
-    this.activeLock = TargetLock.EARTH;
-    this.camera.setTargetDistance(uiStore.isMobile ? 16 : 8);
+  /**
+   * Put the game's satellites in the catalogue, replacing the last copies.
+   * Each orbit change brings a new element set; selection and the camera lock
+   * carry over to the new copy, and a satellite seen for the first time is
+   * selected, so its card, its orbit and its passes show at once.
+   */
+  private setGameSatellites(list: Satellite[]) {
+    const old = new Map(this.gameSats.map((s) => [s.noradId, s]));
+    this.satellites = this.satellites.filter((s) => !GAME_NORADS.has(s.noradId)).concat(list);
+    for (const id of GAME_NORADS) this.satByNorad.delete(id);
+    for (const s of list) this.satByNorad.set(s.noradId, s);
+    let changed = false;
+    for (const prev of old.values()) {
+      const next = list.find((s) => s.noradId === prev.noradId);
+      if (this.selectedSats.delete(prev)) { changed = true; if (next) this.selectedSats.add(next); }
+      if (this.lockedSat === prev) { if (next) this.lockedSat = next; else this.exitSatLock(); }
+      if (this.hoveredSat === prev) this.hoveredSat = null;
+    }
+    for (const s of list) if (!old.has(s.noradId)) { this.selectedSats.add(s); uiStore.lastAddedSatNoradId = s.noradId; changed = true; }
+    if (changed) this.selectedSatsVersion++;
+    this.gameSats = list;
+    this.orbitRenderer.precomputeOrbits(this.satellites, this.timeSystem.currentEpoch);
+    sourcesStore.totalSats = this.satellites.length;
+    uiStore.satCount = this.satellites.length;
+    if (uiStore.passesWindowOpen) uiStore.onRequestPasses?.();
   }
 
   private animate() {
@@ -1702,12 +1718,11 @@ export class App {
         ? (window.innerHeight * 0.35 + 66) / 2
         : 0;
       // In the story the words sit low: frame the scene above them.
-      this.camera.setViewOffsetY(uiStore.romanStoryActive ? window.innerHeight * 0.16 : gameStore.phase !== 'off' ? window.innerHeight * 0.2 : sheetOffset);
+      this.camera.setViewOffsetY(uiStore.romanStoryActive ? window.innerHeight * 0.16 : sheetOffset);
     } else {
       // On a wide screen the story's words sit left: frame the scene right of
       // centre. The census window sits right: frame it left of centre.
-      // The game's panel sits left too.
-      this.camera.setViewOffsetX(uiStore.romanStoryActive ? -window.innerWidth * 0.11 : gameStore.phase !== 'off' ? -190 : this.census.group.visible ? 175 : 0);
+      this.camera.setViewOffsetX(uiStore.romanStoryActive ? -window.innerWidth * 0.11 : this.census.group.visible ? 175 : 0);
     }
 
     // Update sky-view camera origin + ground disc + grid
@@ -1882,24 +1897,34 @@ export class App {
       uiStore.telemetryActive && !uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible,
       gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
 
-    // Command, the game: it runs on this clock and draws on this globe.
+    // Command, the game: it runs on this clock, its satellites are in this catalogue.
     const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
-    if (commandOn !== this.commandWasOn) {
-      this.commandWasOn = commandOn;
-      if (commandOn) this.enterCommand();
-    }
     if (commandOn) gameStore.tick(epochToUnix(epoch));
-    if (commandOn && gameStore.sim && gameStore.focus !== this.commandFocus) {
-      // Turn the globe to the satellite, so what just happened is in view.
+    if (gameStore.satsRev !== this.gameSatsRev) {
+      this.gameSatsRev = gameStore.satsRev;
+      this.setGameSatellites(gameStore.satellites);
+    }
+    if (gameStore.markersRev !== this.gameMarkersRev) {
+      this.gameMarkersRev = gameStore.markersRev;
+      for (const [id, markers] of Object.entries(gameStore.markers)) {
+        this.markerManager.updateGroupMarkers(id, markers);
+        this.markerManager.setGroupVisible(id, markers.length > 0 && (uiStore.markerVisibility[id] ?? true));
+      }
+    }
+    // Render coordinates back to the inertial frame; zero until its first position.
+    const lookoutAt = this.satByNorad.get(LOOKOUT_NORAD)?.currentPos;
+    if (commandOn && lookoutAt && lookoutAt.lengthSq() > 0 && gameStore.focus !== this.commandFocus) {
+      // Turn the globe to the satellite, so what just happened is in view; from
+      // far out, come in to the distance the tracker arrives at after the story.
       this.commandFocus = gameStore.focus;
-      const sp = gameStore.sim.satPos, r = Math.hypot(sp.x, sp.y, sp.z);
-      if (r > 0) {
+      if (this.activeLock !== TargetLock.SAT && this.camera.distance > 14) { this.activeLock = TargetLock.EARTH; this.camera.setTargetDistance(12); }
+      const sp = { x: lookoutAt.x, y: -lookoutAt.z, z: lookoutAt.y }, r = Math.hypot(sp.x, sp.y, sp.z);
+      if (this.activeLock !== TargetLock.SAT) {
         const lat = Math.asin(sp.z / r) * RAD2DEG, lon = Math.atan2(sp.y, sp.x) * RAD2DEG - gmstDeg - this.cfg.earthRotationOffset;
         const e = latLonToSurface(lat, lon, 0, 0), er = e.length();
         this.camera.setTargetAngles(Math.atan2(e.x, e.z), THREE.MathUtils.clamp(Math.asin(e.y / er), -1.2, 1.2));
       }
     }
-    this.command.update(gameStore, appEnv.gmst, gmstDeg, this.cfg.earthRotationOffset, this.camera3d, commandOn && this.viewMode === ViewMode.VIEW_3D && earthMode);
 
     if (this.viewMode === ViewMode.VIEW_3D || isSkyView) {
       // Update 3D scene (sky view shares the 3D scene but hides ground objects)
@@ -1914,7 +1939,7 @@ export class App {
       }
 
       // Deep space: out beyond the Moon, so not in sky view or the orrery.
-      const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible && gameStore.phase === 'off';
+      const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible;
       this.deepSpace.setVisible(deepOn);
       if (deepOn) {
         const storyOn = uiStore.romanStoryActive;
@@ -1928,7 +1953,7 @@ export class App {
         if ((this.liveCssClock += dt) > 1) {
           this.liveCssClock = 0;
           const css = getComputedStyle(document.documentElement).getPropertyValue('--live').trim();
-          if (css) { this.deepSpace.setLive(css); this.telemetry.setColor(css); this.command.setColor(css); }
+          if (css) { this.deepSpace.setLive(css); this.telemetry.setColor(css); }
         }
         if (storyOn) {
           // Close to the observatory, bloom gentler: silver would bloom out.
@@ -1973,8 +1998,7 @@ export class App {
       });
 
       // The story keeps the sky clear for Roman; the census draws every object itself.
-      // The game keeps the globe to its own two satellites.
-      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible && gameStore.phase === 'off');
+      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible);
       uiStore.earthTogglesVisible = earthMode && !isSkyView;
       uiStore.satTogglesVisible = earthMode || isSkyView;
       // Hide 2D marker labels in 3D mode
@@ -2074,7 +2098,7 @@ export class App {
             this.beamConeRenderer.hide();
           }
 
-          if (uiStore.romanStoryActive || gameStore.phase !== 'off') this.markerManager.hide();
+          if (uiStore.romanStoryActive) this.markerManager.hide();
           else this.markerManager.update(gmstDeg, this.cfg.earthRotationOffset, this.camera3d, this.camera.distance);
         } else {
           this.markerManager.hide();

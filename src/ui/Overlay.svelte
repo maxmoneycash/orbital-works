@@ -21,7 +21,7 @@
   import RomanStory from './roman/RomanStory.svelte';
   import CensusPanel from './census/CensusPanel.svelte';
   import TelemetryPanel from './telemetry/TelemetryPanel.svelte';
-  import CommandHud from './command/CommandHud.svelte';
+  import MissionWindow from './MissionWindow.svelte';
   import DesignerWindow from './DesignerWindow.svelte';
   import PhasedArrayWindow from './PhasedArrayWindow.svelte';
   import WaveformWindow from './WaveformWindow.svelte';
@@ -64,6 +64,7 @@
   <TimeWindow />
   <ViewWindow />
   <SelectionWindow />
+  <MissionWindow />
   <DataSourcesWindow />
   <PassesWindow />
   <PolarPlot />
@@ -85,7 +86,6 @@
   <RomanStory />
   <CensusPanel />
   <TelemetryPanel />
-  <CommandHud />
 </div>
 
 <style>

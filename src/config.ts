@@ -38,6 +38,11 @@ export const defaultConfig: AppConfig = {
         { name: 'Wallops Island', lat: 37.9330, lon: -75.4790 },
       ],
     },
+    // Command, the game, fills these while a mission is planned or flying.
+    { id: 'game-stations', label: 'Your stations', color: '#66aaff', defaultVisible: true, markers: [] },
+    { id: 'game-targets', label: 'Targets', color: '#eeeeee', defaultVisible: true, markers: [] },
+    { id: 'game-imaged', label: 'Brought home', color: '#44ff44', defaultVisible: true, markers: [] },
+    { id: 'game-ships', label: 'Control ships', color: '#ff6666', defaultVisible: true, markers: [] },
   ]
 };
 

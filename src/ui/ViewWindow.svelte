@@ -10,6 +10,10 @@
   import { settingsStore } from '../stores/settings.svelte';
   import { findMatchingPreset, getPresetSettings } from '../graphics';
   import { defaultConfig } from '../config';
+  import { gameStore } from '../stores/game.svelte';
+
+  // The game's marker groups are listed only while a mission is planned or flying.
+  const markerGroups = $derived(defaultConfig.markerGroups.filter(g => g.id !== 'observer' && (gameStore.phase !== 'off' || !g.id.startsWith('game-'))));
 
   let utcTitle = $derived(settingsStore.isUtc ? 'Switch to local time' : 'Switch to UTC');
 
@@ -124,10 +128,10 @@
     {/if}
 
     {#if uiStore.earthTogglesVisible}
-      {#if defaultConfig.markerGroups.some(g => g.id !== 'observer')}
+      {#if markerGroups.length}
         <div class="section">
           <div class="section-header">Markers</div>
-          {#each defaultConfig.markerGroups.filter(g => g.id !== 'observer') as group}
+          {#each markerGroups as group}
             <label class="toggle-label" title={group.label}>
               <Checkbox
                 checked={uiStore.markerVisibility[group.id] ?? false}

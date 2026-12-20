@@ -70,8 +70,8 @@
     <button class="feature" class:active={uiStore.romanStoryActive} data-tip="The Roman Space Telescope story" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
       <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
     </button>
-    <!-- Command, the game: the same globe, played. -->
-    <button class="feature" data-tip="Command: a space operations game" aria-label="Command: a space operations game" onclick={() => gameStore.open()}>
+    <!-- Command, the game: played on this tracker, in one more window. -->
+    <button class="feature" class:active={gameStore.phase !== 'off'} data-tip="Command: a space operations game" aria-label="Command: a space operations game" onclick={() => gameStore.open()}>
       {@html ICON_RADAR}<span>Command</span>
     </button>
     <span class="sep" aria-hidden="true"></span>

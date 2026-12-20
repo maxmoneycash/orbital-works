@@ -2,20 +2,26 @@
  * Command: the game's rules, with no rendering and no imports, so it runs the
  * same in the app, in a forecast and in a Node check.
  *
- * The board is the real Earth. Orbits are circular two-body orbits; ground
- * stations and sites turn with the planet; a satellite can only be given
- * orders, and can only send pictures home, while one of its stations sees it.
- * The same rule binds the other side.
+ * The board is the real Earth. Orbits are near-circular and flown by SGP4,
+ * the propagator the tracker runs on every catalogued satellite, from element
+ * sets the game writes itself; so the game's satellites are ordinary entries
+ * in the tracker's catalogue and sit exactly where the rules say they are.
+ * Ground stations and sites turn with the planet; a satellite can only be
+ * given orders, and can only send pictures home, while one of its stations
+ * sees it. The same rule binds the other side.
  */
+import { json2satrec, sgp4, type SatRec } from 'satellite.js';
 
 const RE = 6371.0;
+/** Equatorial radius the catalogue uses for heights, km. */
+const RE_EQ = 6378.137;
 const MU = 398600.4418;
 const D2R = Math.PI / 180;
 const R2D = 180 / Math.PI;
 
 export interface Vec { x: number; y: number; z: number }
 export interface Place { id: string; name: string; lat: number; lon: number; note?: string }
-/** A circular orbit: height, tilt, where it crosses the equator going north, and where along it the satellite was at t0. */
+/** A near-circular orbit's mean elements at t0: height, tilt, where it crosses the equator going north, and where along it the satellite was. */
 export interface Orbit { altKm: number; incDeg: number; raanDeg: number; u0Deg: number; t0: number }
 
 /** Real ground-station sites the player can lease. */
@@ -105,14 +111,68 @@ export const defaultEnv: Env = {
   },
 };
 
-export const meanMotion = (altKm: number) => Math.sqrt(MU / Math.pow(RE + altKm, 3));
+export const meanMotion = (altKm: number) => Math.sqrt(MU / Math.pow(RE_EQ + altKm, 3));
 export const periodMin = (altKm: number) => (2 * Math.PI) / meanMotion(altKm) / 60;
 const wrap180 = (deg: number) => ((deg + 180) % 360 + 360) % 360 - 180;
+const wrap360 = (deg: number) => ((deg % 360) + 360) % 360;
 
-export function phaseDeg(o: Orbit, t: number) { return o.u0Deg + meanMotion(o.altKm) * (t - o.t0) * R2D; }
+/** The element set for an orbit, as an OMM record: what the catalogue loads, and what SGP4 flies. */
+export function orbitOmm(o: Orbit, name: string, norad: number): Record<string, unknown> {
+  return {
+    OBJECT_NAME: name,
+    OBJECT_ID: `2026-${String(norad % 1000).padStart(3, '0')}A`,
+    EPOCH: new Date(Math.round(o.t0 * 1000)).toISOString(),
+    MEAN_MOTION: (meanMotion(o.altKm) * 86400) / (2 * Math.PI),
+    ECCENTRICITY: 0.0001,
+    INCLINATION: o.incDeg,
+    RA_OF_ASC_NODE: wrap360(o.raanDeg),
+    ARG_OF_PERICENTER: 0,
+    MEAN_ANOMALY: wrap360(o.u0Deg),
+    EPHEMERIS_TYPE: 0,
+    CLASSIFICATION_TYPE: 'U',
+    NORAD_CAT_ID: norad,
+    ELEMENT_SET_NO: 999,
+    REV_AT_EPOCH: 0,
+    BSTAR: 0,
+    MEAN_MOTION_DOT: 0,
+    MEAN_MOTION_DDOT: 0,
+  };
+}
+
+/** Each orbit's SGP4 record and its secular rates, deg/s: how fast it runs along, and how fast its plane turns. */
+interface Flown { rec: SatRec; epoch: number; uRate: number; nodeRate: number }
+const flown = new WeakMap<Orbit, Flown>();
+function fly(o: Orbit): Flown {
+  let f = flown.get(o);
+  if (!f) {
+    const omm = orbitOmm(o, 'orbit', 99999);
+    const rec = json2satrec(omm as never) as SatRec & { mdot: number; argpdot: number; nodedot: number };
+    // SGP4's rates are radians a minute.
+    f = { rec, epoch: Date.parse(omm.EPOCH as string) / 1000, uRate: ((rec.mdot + rec.argpdot) * R2D) / 60, nodeRate: (rec.nodedot * R2D) / 60 };
+    flown.set(o, f);
+  }
+  return f;
+}
+
+/** Where along its orbit the satellite is, degrees from the northbound equator crossing (mean, unwrapped). */
+export function phaseDeg(o: Orbit, t: number) { return o.u0Deg + fly(o).uRate * (t - o.t0); }
+/** How fast it runs along its orbit, degrees a second. */
+export const phaseRate = (o: Orbit) => fly(o).uRate;
+/** Where the orbit crosses the equator going north at time t, degrees. */
+export function raanDeg(o: Orbit, t: number) { return o.raanDeg + fly(o).nodeRate * (t - o.t0); }
+
+/** The same path from time t on, with some elements changed: a burn, or a new chase. */
+export function reanchor(o: Orbit, t: number, patch: Partial<Orbit> = {}): Orbit {
+  return { ...o, raanDeg: wrap360(raanDeg(o, t)), u0Deg: wrap360(phaseDeg(o, t)), t0: t, ...patch };
+}
 
 export function orbitPos(o: Orbit, t: number, out: Vec = { x: 0, y: 0, z: 0 }): Vec {
-  const u = phaseDeg(o, t) * D2R, i = o.incDeg * D2R, O = o.raanDeg * D2R, a = RE + o.altKm;
+  const f = fly(o);
+  const r = sgp4(f.rec, (t - f.epoch) / 60);
+  const p = r && typeof r.position === 'object' ? r.position : null;
+  if (p) { out.x = p.x; out.y = p.y; out.z = p.z; return out; }
+  // SGP4 refused (it should not, for these orbits): fall back to the circle.
+  const u = phaseDeg(o, t) * D2R, i = o.incDeg * D2R, O = raanDeg(o, t) * D2R, a = RE_EQ + o.altKm;
   const cu = Math.cos(u), su = Math.sin(u), cO = Math.cos(O), sO = Math.sin(O), ci = Math.cos(i), si = Math.sin(i);
   out.x = a * (cO * cu - sO * su * ci);
   out.y = a * (sO * cu + cO * su * ci);
@@ -246,7 +306,7 @@ export class Sim {
         const alt = this.orbit.altKm + dir * RULES.burnKm;
         if (this.dv < RULES.burnDv) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
         if (alt < RULES.minAlt || alt > RULES.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); continue; }
-        this.orbit = { ...this.orbit, altKm: alt, u0Deg: phaseDeg(this.orbit, this.t) % 360, t0: this.t };
+        this.orbit = reanchor(this.orbit, this.t, { altKm: alt });
         this.dv -= RULES.burnDv;
         this.rev++;
         this.say(`Burn complete. Now at ${alt} km.`, 'info');
@@ -288,14 +348,14 @@ export class Sim {
       if (ins.mode === 'chase') {
         const gap = wrap180(phaseDeg(this.orbit, t) - phaseDeg(ins.orbit, t));
         if (Math.abs(gap) <= RULES.parkDeg && Math.abs(ins.targetAlt - this.orbit.altKm) < 1) {
-          ins.orbit = { ...ins.orbit, altKm: ins.targetAlt, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
+          ins.orbit = reanchor(ins.orbit, t, { altKm: ins.targetAlt });
           ins.mode = 'shadow';
           this.rev++;
           this.say(`The inspector has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. It will dazzle your camera over every lit site.`, 'bad');
           this.alert++;
         } else if (Math.abs(gap) <= RULES.parkDeg) {
           // It arrived where you used to be: it has to hear from its ship before it can follow.
-          ins.orbit = { ...ins.orbit, altKm: ins.targetAlt, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
+          ins.orbit = reanchor(ins.orbit, t, { altKm: ins.targetAlt });
           ins.mode = 'shadow';
           ins.retask = true;
           this.rev++;
@@ -352,7 +412,7 @@ export class Sim {
   private spawnInspector() {
     const ins = this.inspector, t = this.t;
     ins.targetAlt = this.orbit.altKm;
-    ins.orbit = { altKm: this.orbit.altKm - RULES.chaseKm, incDeg: this.orbit.incDeg, raanDeg: this.orbit.raanDeg, u0Deg: phaseDeg(this.orbit, t) - RULES.spawnGapDeg, t0: t };
+    ins.orbit = reanchor(this.orbit, t, { altKm: this.orbit.altKm - RULES.chaseKm, u0Deg: wrap360(phaseDeg(this.orbit, t) - RULES.spawnGapDeg) });
     ins.mode = 'chase';
     orbitPos(ins.orbit, t, this.pIns);
     ins.rangeKm = rangeKm(this.pSat, this.pIns);
@@ -366,7 +426,7 @@ export class Sim {
     const ins = this.inspector, t = this.t;
     const gap = wrap180(phaseDeg(this.orbit, t) - phaseDeg(ins.orbit, t));
     ins.targetAlt = this.orbit.altKm;
-    ins.orbit = { ...ins.orbit, altKm: this.orbit.altKm - Math.sign(gap || 1) * RULES.chaseKm, u0Deg: phaseDeg(ins.orbit, t) % 360, t0: t };
+    ins.orbit = reanchor(ins.orbit, t, { altKm: this.orbit.altKm - Math.sign(gap || 1) * RULES.chaseKm });
     ins.mode = 'chase';
     this.rev++;
   }
@@ -376,7 +436,7 @@ export class Sim {
     const ins = this.inspector;
     if (ins.mode !== 'chase') return null;
     const gap = wrap180(phaseDeg(this.orbit, this.t) - phaseDeg(ins.orbit, this.t));
-    const rate = (meanMotion(ins.orbit.altKm) - meanMotion(this.orbit.altKm)) * R2D; // deg/s it gains
+    const rate = phaseRate(ins.orbit) - phaseRate(this.orbit); // deg/s it gains
     if (gap * rate <= 0) return null;
     return this.t + Math.max(0, (Math.abs(gap) - RULES.parkDeg)) / Math.abs(rate);
   }
