@@ -161,7 +161,9 @@
   let shared = $state('');
   async function share() {
     if (!s) return;
-    const text = s.outcome === 'won' && g.isRendezvous
+    const text = s.outcome !== 'won' && g.isRendezvous
+      ? `${R.hours} hours weren't enough to catch ${s.rv?.name ?? 'the target'} on ${g.scenario.name}. Can you do it?`
+      : s.outcome === 'won' && g.isRendezvous
       ? `I won ${g.scenario.name} on Orbital Works: alongside ${g.scenario.targets?.at(-1)?.name} in ${span(s.elapsed / 60)}, steering only when a ground station could see me.`
       : s.outcome === 'won'
       ? `I won ${g.scenario.name} on Orbital Works: ${R.goal} targets home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
@@ -246,7 +248,7 @@
       <span class="name">Daily · {dsc?.name}</span>
       <span class="how">{dbest != null ? `Won in ${took(dbest)}. A faster run keeps the better time.` : `Launch ${new Date(d.t * 1000).toISOString().slice(11, 16)} UTC today, the same sky for everyone.`}</span>
     </div>
-    <Button size="xs" onclick={() => c.flyDaily()}>Fly</Button>
+    <Button size="xs" disabled={g.phase === 'ops'} title={g.phase === 'ops' ? 'Finish or abandon the mission under way first' : 'Fly today’s challenge'} onclick={() => c.flyDaily()}>Fly</Button>
     <span class="pill" class:won={dbest != null}>{dbest != null ? 'won' : `+${DAILY_XP}`}</span>
   </div>
 
@@ -382,7 +384,7 @@
       <div class="sats">
         <button class="sat" onclick={() => show(LOOKOUT_NORAD)} title="Select and follow {LOOKOUT_NAME}">{LOOKOUT_NAME}</button>
         {#if s.inspector}<button class="sat hostile" onclick={() => show(OBJECT_NORAD)} title="Select and follow {OBJECT_NAME}">{OBJECT_NAME}</button>{/if}
-        {#if s.rv}<button class="sat" onclick={() => show(s.rv!.norad)} title="Select and follow {s.rv.name}">{s.rv.name}</button>{/if}
+        {#if s.rv && s.outcome !== 'won'}<button class="sat" onclick={() => show(s.rv!.norad)} title="Select and follow {s.rv.name}">{s.rv.name}</button>{/if}
       </div>
 
       {#if s.rv && !verdict}

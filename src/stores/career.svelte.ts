@@ -212,16 +212,23 @@ class CareerStore {
     try { localStorage.setItem(KEY, JSON.stringify({ done: this.done, bonus: this.bonus, dailies: this.dailies })); } catch { /* private window */ }
   }
 
+  /** The daily being flown, so a win after midnight UTC still counts for the day it was. */
+  private flying: { key: string; id: string; t: number } | null = null;
+
   /** Fly today's challenge. */
   flyDaily() {
     const d = dailyFor();
+    this.flying = d;
     gameStore.openChallenge({ id: d.id, t: d.t });
   }
 
   /** A win that was today's challenge: keep the time, and the first one of the day earns XP. */
   private checkDaily() {
-    const w = gameStore.lastWin, d = dailyFor();
-    if (!w || w.id !== d.id || w.t0 !== d.t) return;
+    const w = gameStore.lastWin;
+    if (!w) return;
+    // Today's, or the one being flown since before midnight (also when opened from a shared link).
+    const d = [dailyFor(), this.flying].find((x) => x && x.id === w.id && x.t === w.t0);
+    if (!d) return;
     const prev = this.dailies[d.key];
     if (prev != null && prev <= w.took) return;
     const before = this.level;

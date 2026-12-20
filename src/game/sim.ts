@@ -672,7 +672,7 @@ export class Sim {
   plan(windows: Window[]): RvPlan | null {
     const rv = this.rv, o = this.targetOrbit;
     if (!rv || !o || this.outcome) return null;
-    const key = `${this.rev}|${Math.floor(this.t / 60)}|${this.orders.length}|${this.dv}`;
+    const key = `${this.rev}|${Math.floor(this.t / 60)}|${this.orders.length}|${this.dv}|${this.contact?.id ?? ''}`;
     if (this.planCache?.key === key) return this.planCache.plan;
     const plan = this.makePlan(windows, o);
     this.planCache = { key, plan };
@@ -722,9 +722,11 @@ export class Sim {
     const asPlan = (x: typeof options[number]): RvPlan => ({ kind: 'approach', at: c1, station: first.name, altKm: x.A, arriveAt: x.eta, arriveStation: null, dv: x.dv });
     const inTime = options.filter((x) => x.eta < this.deadline - margin);
     const hold = inTime.find((x) => Math.abs(x.A - alt) < 1);
+    // Nothing arrives inside the mission: no plan, and the window says so.
+    if (!inTime.length && !options.some((x) => x.eta < this.deadline)) return null;
     const approach = hold ? asPlan(hold)
       : inTime.length ? asPlan(inTime.reduce((a, b) => (b.dv < a.dv || (b.dv === a.dv && b.eta < a.eta) ? b : a)))
-      : asPlan(options.reduce((a, b) => (Math.abs(b.rate) > Math.abs(a.rate) ? b : a)));
+      : asPlan(options.filter((x) => x.eta < this.deadline).reduce((a, b) => (b.eta < a.eta ? b : a)));
     // An arrival lined up with a pass, if one comes within two hours of the approach's estimate: the
     // stretch of time the target is within reach at that height, and whether a station sees that orbit then.
     let best: RvPlan | null = null, bestScore = Infinity;

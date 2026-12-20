@@ -174,6 +174,11 @@ class GameStore {
   private toBuild() {
     this.sim = null;
     this.snap = null;
+    // A challenge, flown again or abandoned and re-planned, keeps its launch moment.
+    if (this.challengeT != null && this.challenged === this.scenario.id) {
+      if (timeStore.warping) timeStore.togglePause(); // cancels the warp
+      timeStore.epoch = unixToEpoch(this.challengeT);
+    }
     // Hold the clock while building, so the forecast is for the moment of launch.
     timeStore.paused = true;
     this.buildT0 = epochToUnix(timeStore.epoch);
@@ -192,6 +197,8 @@ class GameStore {
     if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
     this.savedClock = null;
     if (this.challengeTime) { this.challengeTime = false; timeStore.jumpToNow(); }
+    this.challenged = null;
+    this.challengeT = null;
     this.sync();
     setPath('/');
   }
@@ -202,11 +209,16 @@ class GameStore {
    * mission, locked or not: it is an invitation.
    */
   openChallenge(c: Challenge) {
-    if (this.phase === 'ops' || this.phase === 'over') this.close();
     const prior = this.savedClock ?? { multiplier: timeStore.multiplier, paused: timeStore.paused };
+    // Ending a mission under way here must not start a jump back to now: the clock is about to be set.
+    if (this.phase === 'ops' || this.phase === 'over') { this.challengeTime = false; this.close(); }
+    if (timeStore.warping) timeStore.togglePause(); // cancels the warp
     if (c.t) { timeStore.paused = true; timeStore.epoch = unixToEpoch(c.t); this.challengeTime = true; }
     this.challenged = c.id;
-    this.open(c.id);
+    this.challengeT = c.t ?? null;
+    // Planning already: change mission and plan again at the challenge's moment. Otherwise start planning.
+    if (this.phase === 'build') { this.pick(c.id); this.toBuild(); this.windowOpen = true; if (uiStore.isMobile) uiStore.openMobileSheet('command'); }
+    else this.open(c.id);
     // Leaving the game gives back the clock as it was before the link moved it.
     this.savedClock = prior;
     if (c.altKm) this.altKm = Math.round(c.altKm / 25) * 25;
@@ -220,6 +232,8 @@ class GameStore {
   challenged = $state<string | null>(null);
   /** A link moved the clock to its launch moment; leaving the game brings it back to now. */
   private challengeTime = false;
+  /** The challenge's launch moment, kept for flying it again. */
+  private challengeT: number | null = null;
 
   /** A link that sets up this mission again exactly: mission, build and launch moment. */
   challengeUrl(): string {
