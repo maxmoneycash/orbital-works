@@ -15,7 +15,7 @@
   import Checkbox from './shared/Checkbox.svelte';
   import Slider from './shared/Slider.svelte';
   import { ICON_RADAR } from './shared/icons';
-  import { gameStore, RULES, STATIONS, SITES, SHARE_URL, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
+  import { gameStore, RULES, SCENARIOS, STATIONS, SITES, SHARE_URL, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
@@ -23,6 +23,8 @@
 
   const g = gameStore;
   const c = careerStore;
+  /** This mission's rules. */
+  const R = $derived(g.rules);
   const s = $derived(g.snap);
   const f = $derived(g.forecast);
 
@@ -42,10 +44,12 @@
   let lastPhase = g.phase;
   $effect(() => {
     const phase = g.phase;
-    if (phase !== lastPhase) view = phase === 'off' ? 'career' : 'mission';
+    if (phase !== lastPhase && lastPhase === 'off') view = 'mission';
     lastPhase = phase;
   });
-  function toMission() { view = 'mission'; if (g.phase === 'off') g.open(); }
+  function toMission() { view = 'mission'; }
+  /** 21 h 4 min, for a best time. */
+  const took = (sec: number) => span(sec / 60);
 
   // The chapters: the one being taught is open; others open on a click.
   let expanded = $state(new Set<number>());
@@ -81,7 +85,7 @@
   const ORDER_LABEL = { 'raise': `Raise ${RULES.burnKm} km`, 'lower': `Lower ${RULES.burnKm} km`, 'shutter-close': 'Close cover', 'shutter-open': 'Open cover' } as const;
   const WHY = { 'dark': 'dark all mission', 'out of reach': 'never under the camera', 'not in time': 'no contact in time' } as const;
 
-  const burnsLeft = $derived(s ? Math.floor(s.dv / RULES.burnDv) : 0);
+  const burnsLeft = $derived(s ? Math.floor(s.dv / R.burnDv) : 0);
   const wantsClosed = $derived(s ? (s.orders.find((o) => o.kind === 'shutter-close' || o.kind === 'shutter-open')?.kind ?? (s.shutterOpen ? 'shutter-open' : 'shutter-close')) === 'shutter-close' : false);
   const waiting = $derived(s && !s.contact && s.nextContact ? `${s.nextContact.name} in ${clock(s.nextContact.at - s.t)}` : null);
   const burnPending = $derived(!!s?.orders.some((o) => o.kind === 'raise' || o.kind === 'lower'));
@@ -109,14 +113,14 @@
     if (!s || s.outcome) return null;
     const ins = s.inspector;
     const threat = ins && ins.mode !== 'dry' ? ins : null;
-    const near = !!threat && threat.rangeKm <= RULES.dazzleKm;
+    const near = !!threat && threat.rangeKm <= R.dazzleKm;
     if (threat && burnPending) return near && !s.contact && !wantsClosed ? { text: 'Until the burn goes up, close the cover to keep the camera safe.', mark: 'cover' } : null;
     if (threat && near) {
       if (threat.mode === 'shadow' && !threat.retask) {
         if (burnsLeft === 0) return wantsClosed ? null : { text: 'No propellant left. Keep the cover closed over lit targets.', mark: 'cover' };
         return wantsClosed ? { text: 'Safe while covered, but blind. A burn shakes it off.', mark: 'burn' } : { text: 'Burn to slip away, or close the cover before the next lit target.', mark: 'burn' };
       }
-      return wantsClosed ? null : { text: `Still inside ${RULES.dazzleKm} km. Cover the camera until it drifts off.`, mark: 'cover' };
+      return wantsClosed ? null : { text: `Still inside ${R.dazzleKm} km. Cover the camera until it drifts off.`, mark: 'cover' };
     }
     if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0 && s.contact) {
       const after = s.windows.find((w) => w.kind === 'contact' && w.start > s.t);
@@ -125,17 +129,17 @@
     if (wantsClosed) return { text: s.contact ? 'The camera is covered. Open it now, while you can send orders.' : `The camera is covered and takes no pictures. Open it${waiting ? `; it goes up at ${waiting}` : ''}.`, mark: 'cover' };
     if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0) return { text: 'Every burn sends it back to its ships to plan a new chase.', mark: null };
     if (threat) return null;
-    if (s.stored.length >= RULES.memory && !s.contact && waiting) return { text: `Memory full until ${waiting}.`, mark: 'skip' };
+    if (s.stored.length >= R.memory && !s.contact && waiting) return { text: `Memory full until ${waiting}.`, mark: 'skip' };
     if (!ins && s.home === 0 && s.stored.length === 0) return { text: 'The camera shoots lit targets by itself. Run the clock, or jump with Next event.', mark: 'skip' };
     return null;
   });
 
   const verdict = $derived.by(() => {
     if (!s?.outcome) return null;
-    if (s.outcome === 'won') return { title: 'Mission complete', body: `${RULES.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${RULES.sensorHits - s.hits} of ${RULES.sensorHits} camera lives.` };
-    if (s.outcome === 'lost-sensor') return { title: 'Camera lost', body: `Dazzled ${RULES.sensorHits} times with ${s.home} of ${RULES.goal} home. Burn or close the cover during the contact when ${OBJECT_NAME} first shows up.` };
-    if (!s.shutterOpen) return { title: 'Out of time', body: `${RULES.hours} h ran out with ${s.home} of ${RULES.goal} home and the camera covered. Open it again once ${OBJECT_NAME} is clear.` };
-    return { title: 'Out of time', body: `${RULES.hours} h ran out with ${s.home} of ${RULES.goal} home. A steeper, higher orbit reaches more targets; a second station brings pictures down sooner.` };
+    if (s.outcome === 'won') return { title: 'Mission complete', body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.` };
+    if (s.outcome === 'lost-sensor') return { title: 'Camera lost', body: `Dazzled ${R.sensorHits} times with ${s.home} of ${R.goal} home. Burn or close the cover during the contact when ${OBJECT_NAME} first shows up.` };
+    if (!s.shutterOpen) return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home and the camera covered. Open it again once ${OBJECT_NAME} is clear.` };
+    return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home. A steeper, higher orbit reaches more targets${g.stationLimit > 1 ? '; a second station brings pictures down sooner' : ', and a station near a pole sees it more often'}.` };
   });
 
   // Share the result: the phone's share sheet where there is one, the clipboard elsewhere.
@@ -143,8 +147,8 @@
   async function share() {
     if (!s) return;
     const text = s.outcome === 'won'
-      ? `I brought ${RULES.goal} targets home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
-      : `${s.home} of ${RULES.goal} targets home before ${s.outcome === 'lost-sensor' ? 'a hostile inspector blinded my satellite' : 'time ran out'}. Can you do better?`;
+      ? `I won ${g.scenario.name} on Orbital Works: ${R.goal} targets home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
+      : `${s.home} of ${R.goal} targets home before ${s.outcome === 'lost-sensor' ? 'a hostile inspector blinded my satellite' : 'time ran out'}. Can you do better?`;
     try {
       if (navigator.share && uiStore.isMobile) { await navigator.share({ title: 'Command, on Orbital Works', text, url: SHARE_URL }); return; }
       await navigator.clipboard.writeText(`${text} ${SHARE_URL}`);
@@ -173,7 +177,7 @@
     <div class="foot"><span class="hint">Steps complete when you do them.</span><span class="hint">{c.done.length} of {STEPS.length}</span></div>
   {:else if g.phase === 'build'}
     <div class="foot">
-      <span class="hint">{LOOKOUT_NAME} · {RULES.hours} h mission</span>
+      <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
       <Button size="sm" active disabled={!g.stations.length} onclick={() => g.launch()}>Launch</Button>
     </div>
   {:else if g.phase === 'ops'}
@@ -184,7 +188,10 @@
   {:else if g.phase === 'over'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={share}>{shared || 'Share'}</Button>
-      <Button size="sm" active onclick={() => g.restart()}>Fly again</Button>
+      <span class="pair">
+        <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
+        <Button size="sm" active onclick={() => g.restart()}>Fly again</Button>
+      </span>
     </div>
   {/if}
 {/snippet}
@@ -216,7 +223,8 @@
             <span class="name">{step.title}</span>
             {#if !done}<span class="how">{step.hint}</span>{/if}
           </div>
-          {#if !done && step.show}<Button size="xs" onclick={() => step.show?.()}>Show</Button>{/if}
+          {#if !done && step.level && c.level < step.level}<span class="pill">Level {step.level}</span>
+          {:else if !done && step.show}<Button size="xs" onclick={() => step.show?.()}>Show</Button>{/if}
           <span class="pill">+{step.xp}</span>
         </div>
       {/each}
@@ -229,15 +237,27 @@
     {#if view === 'career'}
       {@render career()}
     {:else if g.phase === 'off'}
-      <p class="note">No mission planned.</p>
+      {#each SCENARIOS as sc (sc.id)}
+        {@const locked = c.level < sc.level}
+        {@const best = g.wins[sc.id]}
+        <button class="mission" disabled={locked} onclick={() => g.open(sc.id)}>
+          <span class="row">
+            <span class="name">{sc.name}</span>
+            {#if locked}<span class="pill">Level {sc.level}</span>
+            {:else if best != null}<span class="pill won">won · {took(best)}</span>{/if}
+          </span>
+          <span class="how">{sc.brief}</span>
+        </button>
+      {/each}
     {:else if g.phase === 'build'}
-      <p class="brief">Photograph {RULES.goal} of the {SITES.length} targets and bring the pictures home within {RULES.hours} h. Orders go up and pictures come down only while one of your stations sees {LOOKOUT_NAME}.</p>
+      <div class="vt plain">{g.scenario.name}</div>
+      <p class="brief">{g.scenario.brief}</p>
 
       <div class="sec">Orbit</div>
       <Slider label="Altitude" value={g.altKm} display="{g.altKm} km · {periodMin(g.altKm).toFixed(0)} min" min={400} max={800} step={25} oninput={(e) => g.setBuild({ altKm: +(e.currentTarget as HTMLInputElement).value })} />
       <Slider label="Inclination" value={g.incDeg} display="{g.incDeg}°" min={30} max={98} step={1} oninput={(e) => g.setBuild({ incDeg: +(e.currentTarget as HTMLInputElement).value })} />
 
-      <div class="sec">Stations <span>choose 2</span></div>
+      <div class="sec">Stations <span>choose {g.stationLimit}</span></div>
       {#each STATIONS as st (st.id)}
         {@const on = g.stations.includes(st.id)}
         <label class="row check">
@@ -247,7 +267,7 @@
         </label>
       {/each}
 
-      <div class="sec">Forecast <abbr class="est" title="Estimated by flying this orbit forward {RULES.hours} h with no opposition">EST</abbr></div>
+      <div class="sec">Forecast <abbr class="est" title="Estimated by flying this orbit forward {R.hours} h with no opposition">EST</abbr></div>
       {#if f}
         <div class="grid">
           <span class="dl">Targets home</span><span class="dv">{f.sites.length} of {SITES.length}</span>
@@ -267,14 +287,14 @@
       {/if}
 
       <div class="grid">
-        <span class="dl">Home</span><span class="dv strong">{s.home} of {RULES.goal}</span>
+        <span class="dl">Home</span><span class="dv strong">{s.home} of {R.goal}</span>
         {#if !verdict}
           <span class="dl">Link</span>
           <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
           <span class="dl">Altitude</span><span class="dv">{s.altKm} km</span>
           <span class="dl">Propellant</span><span class="dv">{s.dv} m/s · {burnsLeft} {burnsLeft === 1 ? 'burn' : 'burns'}</span>
-          <span class="dl">Camera</span><span class="dv" class:bad={s.hits > 0}>{s.shutterOpen ? 'open' : 'covered'} · {RULES.sensorHits - s.hits}/{RULES.sensorHits}</span>
-          <span class="dl">Memory</span><span class="dv">{s.stored.length} of {RULES.memory}</span>
+          <span class="dl">Camera</span><span class="dv" class:bad={s.hits > 0}>{s.shutterOpen ? 'open' : 'covered'} · {R.sensorHits - s.hits}/{R.sensorHits}</span>
+          <span class="dl">Memory</span><span class="dv">{s.stored.length} of {R.memory}</span>
         {/if}
       </div>
 
@@ -290,7 +310,7 @@
             <p>Out of propellant. It can no longer follow you.</p>
           {:else}
             <p>
-              {#if ins.mode === 'shadow' && ins.rangeKm <= RULES.dazzleKm && !ins.retask}{Math.round(ins.rangeKm)} km, holding. It dazzles the camera over every lit target.
+              {#if ins.mode === 'shadow' && ins.rangeKm <= R.dazzleKm && !ins.retask}{Math.round(ins.rangeKm)} km, holding. It dazzles the camera over every lit target.
               {:else if ins.mode === 'chase' && ins.retask}{Math.round(ins.rangeKm).toLocaleString('en-US')} km. Its chase is aimed at your old orbit.
               {:else if ins.eta != null}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, closing. Arrives in {clock(ins.eta - s.t)}.
               {:else}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, {ins.closing ? 'closing' : 'drifting away'}.{/if}
@@ -304,8 +324,8 @@
         <div class="sec">Orders</div>
         {#if advice}<p class="advice">{advice.text}</p>{/if}
         <div class="orders">
-          <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm + RULES.burnKm > RULES.maxAlt} onclick={() => g.order('raise')}>{ORDER_LABEL.raise}</Button>
-          <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm - RULES.burnKm < RULES.minAlt} onclick={() => g.order('lower')}>{ORDER_LABEL.lower}</Button>
+          <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm + R.burnKm > R.maxAlt} onclick={() => g.order('raise')}>{ORDER_LABEL.raise}</Button>
+          <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm - R.burnKm < R.minAlt} onclick={() => g.order('lower')}>{ORDER_LABEL.lower}</Button>
           <Button size="xs" active={advice?.mark === 'cover'} onclick={() => g.order(wantsClosed ? 'shutter-open' : 'shutter-close')}>{wantsClosed ? ORDER_LABEL['shutter-open'] : ORDER_LABEL['shutter-close']}</Button>
         </div>
         {#each s.orders as o, i (i)}
@@ -449,5 +469,17 @@
   .log .bad span { color: var(--danger-bright); }
 
   .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+  .pair { display: flex; align-items: center; gap: 6px; }
+
+  .mission {
+    display: flex; flex-direction: column; gap: 2px; width: 100%;
+    padding: 6px 0 7px; background: none; border: none; border-bottom: 1px solid var(--border);
+    font: inherit; text-align: left; color: inherit; cursor: pointer;
+  }
+  .mission:hover:not(:disabled) .name { color: var(--text-muted); }
+  .mission:disabled { cursor: default; }
+  .mission:disabled .name, .mission:disabled .how { opacity: 0.45; }
+  .pill.won { color: var(--live); }
+  .vt.plain { color: var(--text); margin-bottom: 2px; }
   .hint { font-size: 10px; color: var(--text-ghost); }
 </style>

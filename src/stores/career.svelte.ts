@@ -12,7 +12,8 @@
 import { uiStore } from './ui.svelte';
 import { timeStore } from './time.svelte';
 import { observerStore } from './observer.svelte';
-import { gameStore } from './game.svelte';
+import { gameStore, SCENARIOS } from './game.svelte';
+import { epochToUnix } from '../astro/epoch';
 import { ViewMode } from '../types';
 
 export interface Step {
@@ -25,6 +26,8 @@ export interface Step {
   show?: () => void;
   /** Whether it is done, read from the tracker's state; steps without one are marked by the code that does them. */
   check?: () => boolean;
+  /** Level it unlocks at, if not at once. */
+  level?: number;
 }
 
 export const CHAPTERS = ['Spotter', 'Tracker', 'Operator', 'Engineer', 'Commander'] as const;
@@ -44,6 +47,11 @@ function openPasses() {
   uiStore.onRequestPasses?.();
 }
 const selected = (id: number) => uiStore.selectedSatData.some((s) => s.noradId === id);
+/** A mission's step: win it. */
+function mission(id: string, chapter: number, xp: number, hint: string): Step {
+  const sc = SCENARIOS.find((x) => x.id === id)!;
+  return { id, chapter, xp, hint, level: sc.level, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null };
+}
 
 export const STEPS: Step[] = [
   // Spotter: see one satellite properly.
@@ -76,6 +84,9 @@ export const STEPS: Step[] = [
   { id: 'telemetry', chapter: 1, xp: 75, title: 'Hear a satellite', hint: 'Open live telemetry and catch a frame from a ground station.',
     show: () => open('telemetryOpen', 'telemetry'),
     check: () => uiStore.telemetryActive && uiStore.telemetryFocus != null },
+  { id: 'live-pass', chapter: 1, xp: 100, title: 'Catch a live pass', hint: 'With the clock on Now, be watching while one of your selected satellites is above you. The real sky sets the time.',
+    show: () => { timeStore.jumpToNow(); openPasses(); },
+    check: () => timeStore.isRealtime && uiStore.passesVisible && uiStore.passes.some((p) => timeStore.epoch >= p.aosEpoch && timeStore.epoch <= p.losEpoch) && Math.abs(epochToUnix(timeStore.epoch) - Date.now() / 1000) < 60 },
   { id: 'constellation', chapter: 1, xp: 50, title: 'Count the shells', hint: "Open Constellation: Starlink's licensed shells against what is up.",
     show: () => open('constellationOpen'),
     check: () => uiStore.constellationOpen },
@@ -116,13 +127,14 @@ export const STEPS: Step[] = [
   { id: 'launch', chapter: 4, xp: 100, title: 'Launch LOOKOUT-1', hint: 'Choose an orbit and two ground stations, then launch.',
     show: () => gameStore.open(),
     check: () => gameStore.phase === 'ops' || gameStore.phase === 'over' },
-  { id: 'first-watch', chapter: 4, xp: 400, title: 'Win First watch', hint: 'Bring 4 targets home with a hostile inspector on your tail.',
-    show: () => gameStore.open(),
-    check: () => gameStore.snap?.outcome === 'won' },
+  mission('first-watch', 4, 400, 'Bring 4 targets home with a hostile inspector on your tail.'),
+  mission('short-notice', 4, 300, 'Sixteen hours, and it hunts from your first contact.'),
+  mission('lone-station', 4, 400, 'One ground station, room for three pictures.'),
+  mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
 ];
 
 /** XP at which each level starts: level 1 at 0. */
-const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1850];
+const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000];
 export const MAX_XP = STEPS.reduce((a, s) => a + s.xp, 0);
 
 const KEY = 'orbital_career';

@@ -81,6 +81,41 @@ export const RULES = {
   chases: 2,
 } as const;
 
+export type Rules = { [K in keyof typeof RULES]: number };
+
+/** One mission: what changes from the rules, and who is hunting how early. */
+export interface Scenario {
+  id: string;
+  name: string;
+  /** Career level that unlocks it. */
+  level: number;
+  brief: string;
+  rules?: Partial<Rules>;
+  /** Ground stations the player may lease. */
+  stations?: number;
+  /** When the inspector appears: after the first pictures come down, or at the first contact. */
+  spawn?: 'downlink' | 'contact';
+  /** The other side's control ships, if not the usual two. */
+  ships?: Place[];
+}
+
+/** Two more control ships, for a side that means it. */
+const MORE_SHIPS: Place[] = [
+  { id: 'ship-c', name: 'Control ship Kestrel', lat: 38.0, lon: -42.0 },
+  { id: 'ship-d', name: 'Control ship Magpie', lat: 12.0, lon: 142.0 },
+];
+
+export const SCENARIOS: Scenario[] = [
+  { id: 'first-watch', name: 'First watch', level: 1,
+    brief: 'Photograph 4 of the 7 targets and bring the pictures home within 36 h. Orders go up and pictures come down only while one of your stations sees LOOKOUT-1.' },
+  { id: 'short-notice', name: 'Short notice', level: 3, spawn: 'contact', rules: { hours: 16, goal: 3, startDv: 56 },
+    brief: '3 targets in 16 h. The inspector is already up: it starts hunting at your first contact, before you have a picture.' },
+  { id: 'lone-station', name: 'Lone station', level: 5, stations: 1, rules: { memory: 3 },
+    brief: 'One ground station and room for 3 pictures. Bring 4 targets home within 36 h.' },
+  { id: 'hunted', name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
+    brief: 'Four control ships, so it hears new orders often. It hunts from your first contact, and two dazzles finish the camera. Bring 4 home within 36 h.' },
+];
+
 export type Tone = 'info' | 'good' | 'bad' | 'quiet';
 export interface LogEntry { t: number; text: string; tone: Tone }
 export type OrderKind = 'raise' | 'lower' | 'shutter-close' | 'shutter-open';
@@ -221,12 +256,17 @@ export interface Window { kind: 'contact' | 'site' | 'hostile'; id: string; name
 
 export class Sim {
   readonly env: Env;
+  /** This mission's rules. */
+  readonly r: Rules;
+  readonly scenario: Scenario;
+  /** The control ships the inspector takes orders over. */
+  readonly ships: Place[];
   readonly t0: number;
   readonly deadline: number;
   readonly stations: Place[];
   t: number;
   orbit: Orbit;
-  dv: number = RULES.startDv;
+  dv: number;
   shutterOpen = true;
   hits = 0;
   stored: string[] = [];
@@ -255,16 +295,20 @@ export class Sim {
   private pIns: Vec = { x: 0, y: 0, z: 0 };
   private g: Vec = { x: 0, y: 0, z: 0 };
 
-  constructor(cfg: Config, t0: number, env: Env = defaultEnv, threat = true) {
+  constructor(cfg: Config, t0: number, env: Env = defaultEnv, threat = true, scenario: Scenario = SCENARIOS[0]) {
     this.env = env;
+    this.scenario = scenario;
+    this.r = { ...RULES, ...scenario.rules };
+    this.ships = scenario.ships ?? HOSTILE_STATIONS;
+    this.dv = this.r.startDv;
     this.t0 = this.t = t0;
-    this.deadline = t0 + RULES.hours * 3600;
+    this.deadline = t0 + this.r.hours * 3600;
     this.stations = STATIONS.filter((s) => cfg.stations.includes(s.id));
     this.orbit = launchOrbit(cfg.altKm, cfg.incDeg, t0, env);
     for (const s of SITES) { this.sites[s.id] = 'open'; this.inRange[s.id] = false; }
     this.threat = threat;
     this.inspector = {
-      mode: 'dormant', orbit: { ...this.orbit }, targetAlt: cfg.altKm, chasesLeft: RULES.chases, retask: false,
+      mode: 'dormant', orbit: { ...this.orbit }, targetAlt: cfg.altKm, chasesLeft: this.r.chases, retask: false,
       contact: null, seen: 0, rangeKm: Infinity, closing: false,
     };
     orbitPos(this.orbit, t0, this.pSat);
@@ -303,11 +347,11 @@ export class Sim {
       else if (o.kind === 'shutter-open') { if (!this.shutterOpen) { this.shutterOpen = true; this.say('Order received: camera cover open.', 'info'); } }
       else {
         const dir = o.kind === 'raise' ? 1 : -1;
-        const alt = this.orbit.altKm + dir * RULES.burnKm;
-        if (this.dv < RULES.burnDv) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
-        if (alt < RULES.minAlt || alt > RULES.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); continue; }
+        const alt = this.orbit.altKm + dir * this.r.burnKm;
+        if (this.dv < this.r.burnDv) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
+        if (alt < this.r.minAlt || alt > this.r.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); continue; }
         this.orbit = reanchor(this.orbit, this.t, { altKm: alt });
-        this.dv -= RULES.burnDv;
+        this.dv -= this.r.burnDv;
         this.rev++;
         this.say(`Burn complete. Now at ${alt} km.`, 'info');
         if (this.inspector.mode === 'chase' || this.inspector.mode === 'shadow') this.inspector.retask = true;
@@ -329,7 +373,7 @@ export class Sim {
       ins.rangeKm = rangeKm(this.pSat, this.pIns);
       ins.closing = ins.rangeKm < before - 1e-6;
       let seen: Place | null = null;
-      for (const h of HOSTILE_STATIONS) if (elevationDeg(this.pIns, groundPos(h, gmst, this.g)) >= RULES.maskDeg) { seen = h; break; }
+      for (const h of this.ships) if (elevationDeg(this.pIns, groundPos(h, gmst, this.g)) >= this.r.maskDeg) { seen = h; break; }
       ins.contact = seen;
       if (seen && ins.retask && ins.mode !== 'dry') {
         ins.retask = false;
@@ -347,13 +391,13 @@ export class Sim {
       }
       if (ins.mode === 'chase') {
         const gap = wrap180(phaseDeg(this.orbit, t) - phaseDeg(ins.orbit, t));
-        if (Math.abs(gap) <= RULES.parkDeg && Math.abs(ins.targetAlt - this.orbit.altKm) < 1) {
+        if (Math.abs(gap) <= this.r.parkDeg && Math.abs(ins.targetAlt - this.orbit.altKm) < 1) {
           ins.orbit = reanchor(ins.orbit, t, { altKm: ins.targetAlt });
           ins.mode = 'shadow';
           this.rev++;
           this.say(`The inspector has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. It will dazzle your camera over every lit site.`, 'bad');
           this.alert++;
-        } else if (Math.abs(gap) <= RULES.parkDeg) {
+        } else if (Math.abs(gap) <= this.r.parkDeg) {
           // It arrived where you used to be: it has to hear from its ship before it can follow.
           ins.orbit = reanchor(ins.orbit, t, { altKm: ins.targetAlt });
           ins.mode = 'shadow';
@@ -365,8 +409,11 @@ export class Sim {
 
     // Contact with one of your stations: orders go up, pictures come down.
     let seen: Place | null = null;
-    for (const s of this.stations) if (elevationDeg(this.pSat, groundPos(s, gmst, this.g)) >= RULES.maskDeg) { seen = s; break; }
-    if (seen && !this.contact) this.say(`Contact: ${seen.name}.`, 'quiet');
+    for (const s of this.stations) if (elevationDeg(this.pSat, groundPos(s, gmst, this.g)) >= this.r.maskDeg) { seen = s; break; }
+    if (seen && !this.contact) {
+      this.say(`Contact: ${seen.name}.`, 'quiet');
+      if (this.threat && ins.mode === 'dormant' && this.scenario.spawn === 'contact') this.spawnInspector();
+    }
     this.contact = seen;
     if (seen) {
       if (this.orders.length) this.applyOrders();
@@ -374,9 +421,9 @@ export class Sim {
         const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
         for (const id of this.stored) this.sites[id] = 'home';
         this.stored = [];
-        this.say(`${names.join(' and ')} downlinked over ${seen.name}. ${this.home} of ${RULES.goal} home.`, 'good');
+        this.say(`${names.join(' and ')} downlinked over ${seen.name}. ${this.home} of ${this.r.goal} home.`, 'good');
         if (this.threat && ins.mode === 'dormant') this.spawnInspector();
-        if (this.home >= RULES.goal) { this.outcome = 'won'; this.alert++; return; }
+        if (this.home >= this.r.goal) { this.outcome = 'won'; this.alert++; return; }
       }
     }
 
@@ -384,21 +431,21 @@ export class Sim {
     if (this.imaging && t > this.imagingUntil) this.imaging = null;
     for (const s of SITES) {
       const g = groundPos(s, gmst, this.g);
-      const inR = offNadirDeg(this.pSat, g) <= RULES.offNadirDeg;
+      const inR = offNadirDeg(this.pSat, g) <= this.r.offNadirDeg;
       const was = this.inRange[s.id];
       this.inRange[s.id] = inR;
       if (!inR || was || this.sites[s.id] !== 'open') continue;
-      if (sunElevationDeg(g, sun) < RULES.sunDeg) { this.say(`Passed ${s.name} in the dark. No picture.`, 'quiet'); continue; }
+      if (sunElevationDeg(g, sun) < this.r.sunDeg) { this.say(`Passed ${s.name} in the dark. No picture.`, 'quiet'); continue; }
       if (!this.shutterOpen) { this.say(`Passed ${s.name} with the cover closed. No picture.`, 'quiet'); continue; }
-      if (this.hits >= RULES.sensorHits) continue;
-      if (ins.mode !== 'dormant' && ins.rangeKm <= RULES.dazzleKm && ins.mode !== 'dry') {
+      if (this.hits >= this.r.sensorHits) continue;
+      if (ins.mode !== 'dormant' && ins.rangeKm <= this.r.dazzleKm && ins.mode !== 'dry') {
         this.hits++;
-        this.say(`Dazzled over ${s.name}. The picture is lost and the camera is damaged (${this.hits} of ${RULES.sensorHits}).`, 'bad');
+        this.say(`Dazzled over ${s.name}. The picture is lost and the camera is damaged (${this.hits} of ${this.r.sensorHits}).`, 'bad');
         this.alert++;
-        if (this.hits >= RULES.sensorHits) { this.outcome = 'lost-sensor'; return; }
+        if (this.hits >= this.r.sensorHits) { this.outcome = 'lost-sensor'; return; }
         continue;
       }
-      if (this.stored.length >= RULES.memory) { this.say(`Passed ${s.name} with memory full. No picture.`, 'bad'); continue; }
+      if (this.stored.length >= this.r.memory) { this.say(`Passed ${s.name} with memory full. No picture.`, 'bad'); continue; }
       this.stored.push(s.id);
       this.sites[s.id] = 'stored';
       this.imaging = s;
@@ -412,7 +459,7 @@ export class Sim {
   private spawnInspector() {
     const ins = this.inspector, t = this.t;
     ins.targetAlt = this.orbit.altKm;
-    ins.orbit = reanchor(this.orbit, t, { altKm: this.orbit.altKm - RULES.chaseKm, u0Deg: wrap360(phaseDeg(this.orbit, t) - RULES.spawnGapDeg) });
+    ins.orbit = reanchor(this.orbit, t, { altKm: this.orbit.altKm - this.r.chaseKm, u0Deg: wrap360(phaseDeg(this.orbit, t) - this.r.spawnGapDeg) });
     ins.mode = 'chase';
     orbitPos(ins.orbit, t, this.pIns);
     ins.rangeKm = rangeKm(this.pSat, this.pIns);
@@ -426,7 +473,7 @@ export class Sim {
     const ins = this.inspector, t = this.t;
     const gap = wrap180(phaseDeg(this.orbit, t) - phaseDeg(ins.orbit, t));
     ins.targetAlt = this.orbit.altKm;
-    ins.orbit = reanchor(ins.orbit, t, { altKm: this.orbit.altKm - Math.sign(gap || 1) * RULES.chaseKm });
+    ins.orbit = reanchor(ins.orbit, t, { altKm: this.orbit.altKm - Math.sign(gap || 1) * this.r.chaseKm });
     ins.mode = 'chase';
     this.rev++;
   }
@@ -438,7 +485,7 @@ export class Sim {
     const gap = wrap180(phaseDeg(this.orbit, this.t) - phaseDeg(ins.orbit, this.t));
     const rate = phaseRate(ins.orbit) - phaseRate(this.orbit); // deg/s it gains
     if (gap * rate <= 0) return null;
-    return this.t + Math.max(0, (Math.abs(gap) - RULES.parkDeg)) / Math.abs(rate);
+    return this.t + Math.max(0, (Math.abs(gap) - this.r.parkDeg)) / Math.abs(rate);
   }
 
   /**
@@ -460,17 +507,17 @@ export class Sim {
       const gmst = this.env.gmst(t), sun = this.env.sun(t);
       orbitPos(this.orbit, t, sat);
       for (const s of this.stations) {
-        mark('c' + s.id, elevationDeg(sat, groundPos(s, gmst, g)) >= RULES.maskDeg, t, () => ({ kind: 'contact', id: s.id, name: s.name, start: t, end: t }));
+        mark('c' + s.id, elevationDeg(sat, groundPos(s, gmst, g)) >= this.r.maskDeg, t, () => ({ kind: 'contact', id: s.id, name: s.name, start: t, end: t }));
       }
       for (const s of SITES) {
         if (this.sites[s.id] !== 'open') continue;
         groundPos(s, gmst, g);
-        mark('s' + s.id, offNadirDeg(sat, g) <= RULES.offNadirDeg && sunElevationDeg(g, sun) >= RULES.sunDeg, t, () => ({ kind: 'site', id: s.id, name: s.name, start: t, end: t }));
+        mark('s' + s.id, offNadirDeg(sat, g) <= this.r.offNadirDeg && sunElevationDeg(g, sun) >= this.r.sunDeg, t, () => ({ kind: 'site', id: s.id, name: s.name, start: t, end: t }));
       }
       if (this.inspector.mode === 'chase' || this.inspector.mode === 'shadow') {
         orbitPos(this.inspector.orbit, t, ins);
-        for (const h of HOSTILE_STATIONS) {
-          mark('h' + h.id, elevationDeg(ins, groundPos(h, gmst, g)) >= RULES.maskDeg, t, () => ({ kind: 'hostile', id: h.id, name: h.name, start: t, end: t }));
+        for (const h of this.ships) {
+          mark('h' + h.id, elevationDeg(ins, groundPos(h, gmst, g)) >= this.r.maskDeg, t, () => ({ kind: 'hostile', id: h.id, name: h.name, start: t, end: t }));
         }
       }
     }
@@ -490,8 +537,8 @@ export interface Forecast {
 }
 
 /** Fly a build with nobody interfering, to show what it can do before launch. */
-export function forecast(cfg: Config, t0: number, env: Env = defaultEnv): Forecast {
-  const sim = new Sim(cfg, t0, env, false);
+export function forecast(cfg: Config, t0: number, env: Env = defaultEnv, scenario: Scenario = SCENARIOS[0]): Forecast {
+  const sim = new Sim(cfg, t0, env, false, scenario);
   const at: Record<string, number> = {};
   let contacts = 0, was = false, last = t0, gap = 0, first: number | null = null;
   const everLit: Record<string, boolean> = {}, everNear: Record<string, boolean> = {};
@@ -510,8 +557,8 @@ export function forecast(cfg: Config, t0: number, env: Env = defaultEnv): Foreca
     orbitPos(sim.orbit, t, sat);
     for (const s of SITES) {
       groundPos(s, gmst, g);
-      if (sunElevationDeg(g, sun) >= RULES.sunDeg) everLit[s.id] = true;
-      if (offNadirDeg(sat, g) <= RULES.offNadirDeg) everNear[s.id] = true;
+      if (sunElevationDeg(g, sun) >= sim.r.sunDeg) everLit[s.id] = true;
+      if (offNadirDeg(sat, g) <= sim.r.offNadirDeg) everNear[s.id] = true;
     }
   }
   gap = Math.max(gap, goal - last);

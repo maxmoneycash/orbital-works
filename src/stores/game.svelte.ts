@@ -8,7 +8,7 @@
  * Selection window, the info card, orbits and passes all work on them), and
  * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, orbitOmm, RULES, STATIONS, SITES, HOSTILE_STATIONS, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
+import { Sim, forecast, launchOrbit, orbitOmm, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
@@ -49,6 +49,12 @@ function savedOpen(): boolean {
   try { return localStorage.getItem('orbital_command_open') !== 'false'; } catch { return true; }
 }
 
+const WINS_KEY = 'orbital_command_wins';
+/** Each mission won, with the fastest time to win it in seconds. */
+function savedWins(): Record<string, number> {
+  try { const v = JSON.parse(localStorage.getItem(WINS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+}
+
 export type Phase = 'off' | 'build' | 'ops' | 'over';
 export const SPEEDS = [1, 60, 600] as const;
 
@@ -74,6 +80,10 @@ export interface Snapshot {
 
 class GameStore {
   phase = $state<Phase>('off');
+  /** The mission being planned or flown. */
+  scenario = $state<Scenario>(SCENARIOS[0]);
+  /** Missions won, and the fastest win of each, in seconds. */
+  wins = $state<Record<string, number>>(savedWins());
   // The build.
   altKm = $state(550);
   incDeg = $state(75);
@@ -105,12 +115,18 @@ class GameStore {
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.incDeg, stations: [...this.stations] }; }
+  /** This mission's rules. */
+  get rules(): Rules { return this.sim?.r ?? { ...RULES, ...this.scenario.rules }; }
+  /** Ground stations this mission allows. */
+  get stationLimit() { return this.scenario.stations ?? 2; }
 
-  /** Open the Mission window; with no mission under way, start a build. */
-  open() {
+  /** Open the Command window; with no mission under way, start planning one (the first, or the one named). */
+  open(id?: string) {
     this.windowOpen = true;
     if (uiStore.isMobile) uiStore.openMobileSheet('command');
+    if (this.phase === 'build' && id && id !== this.scenario.id) this.pick(id);
     if (this.phase !== 'off') return;
+    if (id) this.pick(id);
     this.savedClock = { multiplier: timeStore.multiplier, paused: timeStore.paused };
     this.toBuild();
     // The address bar carries the game, so it can be copied and sent as it is.
@@ -147,6 +163,15 @@ class GameStore {
     setPath('/');
   }
 
+  /** Choose the mission to plan. */
+  pick(id: string) {
+    const sc = SCENARIOS.find((x) => x.id === id);
+    if (!sc || this.phase === 'ops' || this.phase === 'over') return;
+    this.scenario = sc;
+    if (this.stations.length > this.stationLimit) this.stations = this.stations.slice(0, this.stationLimit);
+    if (this.phase === 'build') this.refreshForecast();
+  }
+
   setBuild(patch: { altKm?: number; incDeg?: number }) {
     if (patch.altKm != null) this.altKm = patch.altKm;
     if (patch.incDeg != null) this.incDeg = patch.incDeg;
@@ -157,13 +182,13 @@ class GameStore {
 
   toggleStation(id: string) {
     if (this.stations.includes(id)) this.stations = this.stations.filter((s) => s !== id);
-    else if (this.stations.length < 2) this.stations = [...this.stations, id];
-    else this.stations = [this.stations[1], id];
+    else if (this.stations.length < this.stationLimit) this.stations = [...this.stations, id];
+    else this.stations = [...this.stations.slice(1), id];
     this.refreshForecast();
   }
 
   private refreshForecast() {
-    this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv) : null;
+    this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv, this.scenario) : null;
     this.sync();
   }
 
@@ -188,7 +213,7 @@ class GameStore {
     }
     // Places: your stations, the sites still to get, the ones you have, their ships.
     const state = (id: string): SiteState => sim?.sites[id] ?? 'open';
-    const markersKey = phase === 'off' ? '' : `${phase}|${this.stations.join()}|${SITES.map((s) => state(s.id)).join()}`;
+    const markersKey = phase === 'off' ? '' : `${phase}|${this.scenario.id}|${this.stations.join()}|${SITES.map((s) => state(s.id)).join()}`;
     if (markersKey !== this.markersKey) {
       this.markersKey = markersKey;
       const on = phase !== 'off';
@@ -197,7 +222,7 @@ class GameStore {
         'game-stations': on ? STATIONS.filter((s) => this.stations.includes(s.id)).map(pin) : [],
         'game-targets': on ? SITES.filter((s) => state(s.id) === 'open').map(pin) : [],
         'game-imaged': on ? SITES.filter((s) => state(s.id) !== 'open').map(pin) : [],
-        'game-ships': on && phase !== 'build' ? HOSTILE_STATIONS.map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
+        'game-ships': on && phase !== 'build' ? (sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS).map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
       };
       this.markersRev++;
     }
@@ -205,7 +230,7 @@ class GameStore {
 
   launch() {
     if (this.phase !== 'build' || this.stations.length === 0) return;
-    this.sim = new Sim(this.config, this.buildT0, appEnv);
+    this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario);
     this.phase = 'ops';
     this.focus++;
     this.setSpeed(60);
@@ -235,7 +260,7 @@ class GameStore {
     // Only windows where something can happen: every contact; a lit site the camera
     // can still shoot; one of their ships when the inspector is waiting on orders.
     const counts = (w: Window) => w.kind === 'contact'
-      || (w.kind === 'site' && sim.shutterOpen && sim.stored.length < RULES.memory)
+      || (w.kind === 'site' && sim.shutterOpen && sim.stored.length < sim.r.memory)
       || (w.kind === 'hostile' && sim.inspector.retask);
     for (const w of this.windowsFor(sim)) if (w.start > now + 90 && counts(w)) { target = w.start; break; }
     const eta = sim.inspectorEta();
@@ -262,6 +287,13 @@ class GameStore {
       // Whatever just happened is in the Mission window: bring it back if it was closed.
       if (!uiStore.isMobile) this.windowOpen = true;
       if (sim.outcome) { this.phase = 'over'; timeStore.paused = true; }
+      if (sim.outcome === 'won') {
+        const id = sim.scenario.id, took = sim.t - sim.t0;
+        if (!(this.wins[id] <= took)) {
+          this.wins = { ...this.wins, [id]: took };
+          try { localStorage.setItem(WINS_KEY, JSON.stringify(this.wins)); } catch { /* private window */ }
+        }
+      }
       this.publish(true);
       this.sync();
       return;
@@ -322,4 +354,4 @@ class GameStore {
 }
 
 export const gameStore = new GameStore();
-export { RULES, STATIONS, SITES };
+export { RULES, SCENARIOS, STATIONS, SITES };
