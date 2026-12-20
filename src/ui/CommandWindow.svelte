@@ -82,7 +82,7 @@
     return h ? `${h} h ${m} min` : `${m} min`;
   }
 
-  const ORDER_LABEL = { 'raise': `Raise ${RULES.burnKm} km`, 'lower': `Lower ${RULES.burnKm} km`, 'shutter-close': 'Close cover', 'shutter-open': 'Open cover' } as const;
+  const ORDER_LABEL = { 'raise': `Raise ${RULES.burnKm} km`, 'lower': `Lower ${RULES.burnKm} km`, 'trim-up': `Trim +${RULES.trimKm} km`, 'trim-down': `Trim −${RULES.trimKm} km`, 'shutter-close': 'Close cover', 'shutter-open': 'Open cover' } as const;
   const WHY = { 'dark': 'dark all mission', 'out of reach': 'never under the camera', 'not in time': 'no contact in time' } as const;
 
   const burnsLeft = $derived(s ? Math.floor(s.dv / R.burnDv) : 0);
@@ -110,7 +110,7 @@
 
   /** One line on what to do now. */
   const advice = $derived.by((): { text: string; mark: 'burn' | 'cover' | 'skip' | null } | null => {
-    if (!s || s.outcome) return null;
+    if (!s || s.outcome || s.rv) return null;
     const ins = s.inspector;
     const threat = ins && ins.mode !== 'dry' ? ins : null;
     const near = !!threat && threat.rangeKm <= R.dazzleKm;
@@ -136,6 +136,11 @@
 
   const verdict = $derived.by(() => {
     if (!s?.outcome) return null;
+    if (s.rv || g.isRendezvous) {
+      const last = g.scenario.targets?.at(-1)?.name ?? 'the target';
+      if (s.outcome === 'won') return { title: 'Mission complete', body: `Alongside ${last} in ${span(s.elapsed / 60)}, with ${s.dv} m/s left.` };
+      return { title: 'Out of time', body: `${R.hours} h ran out${s.rv ? ` ${Math.abs(s.rv.gapDeg).toFixed(1)}° from ${s.rv.name}` : ''}. Start further below it to close faster, and send the plan's burns at the contact it names.` };
+    }
     if (s.outcome === 'won') return { title: 'Mission complete', body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.` };
     if (s.outcome === 'lost-sensor') return { title: 'Camera lost', body: `Dazzled ${R.sensorHits} times with ${s.home} of ${R.goal} home. Burn or close the cover during the contact when ${OBJECT_NAME} first shows up.` };
     if (!s.shutterOpen) return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home and the camera covered. Open it again once ${OBJECT_NAME} is clear.` };
@@ -146,7 +151,9 @@
   let shared = $state('');
   async function share() {
     if (!s) return;
-    const text = s.outcome === 'won'
+    const text = s.outcome === 'won' && g.isRendezvous
+      ? `I won ${g.scenario.name} on Orbital Works: alongside ${g.scenario.targets?.at(-1)?.name} in ${span(s.elapsed / 60)}, steering only when a ground station could see me.`
+      : s.outcome === 'won'
       ? `I won ${g.scenario.name} on Orbital Works: ${R.goal} targets home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
       : `${s.home} of ${R.goal} targets home before ${s.outcome === 'lost-sensor' ? 'a hostile inspector blinded my satellite' : 'time ran out'}. Can you do better?`;
     try {
@@ -161,6 +168,16 @@
   }
 
   const show = (norad: number) => uiStore.onLockCameraToSat?.(norad);
+  const BURNS = ['raise', 'lower', 'trim-up', 'trim-down'] as const;
+  /** 12.4° ahead, or 3.1° behind. */
+  const gapWords = (deg: number) => `${Math.abs(deg).toFixed(Math.abs(deg) < 10 ? 2 : 1)}° ${deg >= 0 ? 'ahead' : 'behind'}`;
+  /** Propellant a burn costs now (twice with a module aboard). */
+  const cost = (kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') => ((kind === 'raise' || kind === 'lower') ? R.burnDv : R.trimDv) * (s?.rv?.carrying ? 2 : 1);
+  const canBurn = (kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') => {
+    if (!s) return false;
+    const km = (kind === 'raise' || kind === 'lower') ? R.burnKm : R.trimKm, up = kind === 'raise' || kind === 'trim-up';
+    return s.dv >= cost(kind) && (up ? s.altKm + km <= R.maxAlt : s.altKm - km >= R.minAlt);
+  };
   const ROW_STATE = { open: '', stored: 'on board', home: 'home' } as const;
 </script>
 
@@ -254,8 +271,18 @@
       <p class="brief">{g.scenario.brief}</p>
 
       <div class="sec">Orbit</div>
-      <Slider label="Altitude" value={g.altKm} display="{g.altKm} km · {periodMin(g.altKm).toFixed(0)} min" min={400} max={800} step={25} oninput={(e) => g.setBuild({ altKm: +(e.currentTarget as HTMLInputElement).value })} />
-      <Slider label="Inclination" value={g.incDeg} display="{g.incDeg}°" min={30} max={98} step={1} oninput={(e) => g.setBuild({ incDeg: +(e.currentTarget as HTMLInputElement).value })} />
+      {#if g.isRendezvous}
+        <Slider label="Start altitude" value={g.altKm} display="{g.altKm} km · {periodMin(g.altKm).toFixed(0)} min" min={400} max={800} step={25} oninput={(e) => g.setBuild({ altKm: +(e.currentTarget as HTMLInputElement).value })} />
+        <div class="grid">
+          <span class="dl">Plane</span><span class="dv">{g.buildIncDeg}°, shared with {(g.scenario.targets ?? []).map((x) => x.name).join(' and ')}</span>
+          {#each g.scenario.targets ?? [] as x (x.id)}
+            <span class="dl">{x.name}</span><span class="dv">{gapWords(x.aheadDeg)} · {x.altKm} km</span>
+          {/each}
+        </div>
+      {:else}
+        <Slider label="Altitude" value={g.altKm} display="{g.altKm} km · {periodMin(g.altKm).toFixed(0)} min" min={400} max={800} step={25} oninput={(e) => g.setBuild({ altKm: +(e.currentTarget as HTMLInputElement).value })} />
+        <Slider label="Inclination" value={g.incDeg} display="{g.incDeg}°" min={30} max={98} step={1} oninput={(e) => g.setBuild({ incDeg: +(e.currentTarget as HTMLInputElement).value })} />
+      {/if}
 
       <div class="sec">Stations <span>choose {g.stationLimit}</span></div>
       {#each STATIONS as st (st.id)}
@@ -268,7 +295,16 @@
       {/each}
 
       <div class="sec">Forecast <abbr class="est" title="Estimated by flying this orbit forward {R.hours} h with no opposition">EST</abbr></div>
-      {#if f}
+      {#if f && g.isRendezvous}
+        {@const first = g.scenario.targets?.[0]}
+        <div class="grid">
+          <span class="dl">Closing</span><span class="dv">{f.closingDegMin != null ? `${(f.closingDegMin).toFixed(3)}°/min` : '—'}</span>
+          <span class="dl">Reach {first?.name}</span><span class="dv">{f.approachMin != null ? `about ${span(f.approachMin)}` : 'not closing'}</span>
+          <span class="dl">Contacts</span><span class="dv">{f.contacts}</span>
+          <span class="dl">Longest wait</span><span class="dv">{span(f.longestGapMin)}</span>
+        </div>
+        <p class="note">{f.approachMin == null ? `At this height it pulls away. Start below ${first?.name} to catch it.` : 'Lower is faster. Starting further below closes sooner but costs more to climb back.'}</p>
+      {:else if f}
         <div class="grid">
           <span class="dl">Targets home</span><span class="dv">{f.sites.length} of {SITES.length}</span>
           <span class="dl">Contacts</span><span class="dv">{f.contacts}</span>
@@ -286,6 +322,20 @@
         </div>
       {/if}
 
+      {#if s.rv}
+        {@const rv = s.rv}
+        <div class="grid">
+          <span class="dl">Target</span><span class="dv strong">{rv.name}{rv.total > 1 ? ` · ${rv.idx + 1} of ${rv.total}` : ''}</span>
+          {#if !verdict}
+            <span class="dl">Link</span>
+            <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
+            <span class="dl">Gap</span><span class="dv">{gapWords(rv.gapDeg)} · {Math.round(rv.rangeKm).toLocaleString('en-US')} km</span>
+            <span class="dl">Altitude</span><span class="dv">{s.altKm} km · it {rv.altKm} km</span>
+            <span class="dl">Closing</span><span class="dv">{rv.gapDeg * rv.closingDegMin > 0 ? `${Math.abs(rv.closingDegMin).toFixed(3)}°/min` : Math.abs(rv.closingDegMin) < 1e-4 ? 'holding' : 'pulling away'}</span>
+            <span class="dl">Propellant</span><span class="dv">{s.dv} m/s{rv.carrying ? ' · burns ×2' : ''}</span>
+          {/if}
+        </div>
+      {:else}
       <div class="grid">
         <span class="dl">Home</span><span class="dv strong">{s.home} of {R.goal}</span>
         {#if !verdict}
@@ -297,11 +347,33 @@
           <span class="dl">Memory</span><span class="dv">{s.stored.length} of {R.memory}</span>
         {/if}
       </div>
+      {/if}
 
       <div class="sats">
         <button class="sat" onclick={() => show(LOOKOUT_NORAD)} title="Select and follow {LOOKOUT_NAME}">{LOOKOUT_NAME}</button>
         {#if s.inspector}<button class="sat hostile" onclick={() => show(OBJECT_NORAD)} title="Select and follow {OBJECT_NAME}">{OBJECT_NAME}</button>{/if}
+        {#if s.rv}<button class="sat" onclick={() => show(s.rv!.norad)} title="Select and follow {s.rv.name}">{s.rv.name}</button>{/if}
       </div>
+
+      {#if s.rv && !verdict}
+        {@const p = s.rv.plan}
+        <div class="plan">
+          {#if s.orders.length}
+            <p>Burns queued: they go up {s.contact ? 'now' : waiting ? `at ${waiting}` : 'at the next contact'}.</p>
+          {:else if !p}
+            <p>No plan reaches {s.rv.name} with the propellant left, inside the mission.</p>
+          {:else if p.kind === 'match'}
+            <p>Match its height at {p.station}{p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ', now'} and you are alongside. {p.dv} m/s.</p>
+            <Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue the match</Button>
+          {:else if p.kind === 'arrive'}
+            <p>{Math.abs(p.altKm - s.altKm) < 1 ? `Hold ${p.altKm} km` : `At ${p.station}${p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ''}, go to ${p.altKm} km`}. The gap closes at {p.arriveStation} in {clock((p.arriveAt ?? s.t) - s.t)}; match its height there. {p.dv} m/s in all.</p>
+            {#if Math.abs(p.altKm - s.altKm) >= 1}<Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue it</Button>{/if}
+          {:else}
+            <p>No arrival in sight yet. Close fastest at {p.altKm} km{Math.abs(p.altKm - s.altKm) >= 1 ? `, from ${p.station}` : ''}: {s.rv.name} in about {clock((p.arriveAt ?? s.t) - s.t)}.</p>
+            {#if Math.abs(p.altKm - s.altKm) >= 1}<Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue it</Button>{/if}
+          {/if}
+        </div>
+      {/if}
 
       {#if s.inspector && !verdict}
         {@const ins = s.inspector}
@@ -324,9 +396,15 @@
         <div class="sec">Orders</div>
         {#if advice}<p class="advice">{advice.text}</p>{/if}
         <div class="orders">
+          {#if s.rv}
+            {#each BURNS as k (k)}
+              <Button size="xs" disabled={!canBurn(k)} onclick={() => g.order(k)}>{ORDER_LABEL[k]}</Button>
+            {/each}
+          {:else}
           <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm + R.burnKm > R.maxAlt} onclick={() => g.order('raise')}>{ORDER_LABEL.raise}</Button>
           <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm - R.burnKm < R.minAlt} onclick={() => g.order('lower')}>{ORDER_LABEL.lower}</Button>
           <Button size="xs" active={advice?.mark === 'cover'} onclick={() => g.order(wantsClosed ? 'shutter-open' : 'shutter-close')}>{wantsClosed ? ORDER_LABEL['shutter-open'] : ORDER_LABEL['shutter-close']}</Button>
+          {/if}
         </div>
         {#each s.orders as o, i (i)}
           <div class="row queued">
@@ -337,6 +415,16 @@
         {/each}
       {/if}
 
+      {#if s.rv || g.isRendezvous}
+        <div class="sec">Rendezvous</div>
+        {#each g.scenario.targets ?? [] as x, i (x.id)}
+          {@const state = s.outcome === 'won' || (s.rv && i < s.rv.idx) ? 'done' : s.rv && i === s.rv.idx ? 'next' : 'later'}
+          <div class="row target" class:home={state === 'done'}>
+            <span class="name">{x.name}</span>
+            <span class="pill">{state === 'done' ? 'alongside' : state === 'next' ? 'next' : 'then'}</span>
+          </div>
+        {/each}
+      {:else}
       <div class="sec">Targets</div>
       <div class="targets">
         {#each s.sites as site (site.id)}
@@ -346,6 +434,7 @@
           </div>
         {/each}
       </div>
+      {/if}
 
       <div class="sec">Log</div>
       <ol class="log">
@@ -444,6 +533,8 @@
   .sat.hostile { color: var(--danger-bright); }
 
   .threat { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--danger); }
+  .plan { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--accent); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .plan p { margin: 0; color: var(--text-dim); line-height: 1.45; }
   .threat p { margin: 0; color: var(--text-dim); line-height: 1.45; }
 
   .advice { margin: 0 0 6px; color: var(--text-dim); line-height: 1.45; }

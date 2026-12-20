@@ -128,13 +128,15 @@ export const STEPS: Step[] = [
     show: () => gameStore.open(),
     check: () => gameStore.phase === 'ops' || gameStore.phase === 'over' },
   mission('first-watch', 4, 400, 'Bring 4 targets home with a hostile inspector on your tail.'),
+  mission('refuel', 4, 250, 'Catch the depot ahead of you: lower is faster.'),
   mission('short-notice', 4, 300, 'Sixteen hours, and it hunts from your first contact.'),
+  mission('assembly', 4, 350, 'Collect a module and carry it to the core.'),
   mission('lone-station', 4, 400, 'One ground station, room for three pictures.'),
   mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
 ];
 
 /** XP at which each level starts: level 1 at 0. */
-const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000];
+const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000, 3700];
 export const MAX_XP = STEPS.reduce((a, s) => a + s.xp, 0);
 
 const KEY = 'orbital_career';

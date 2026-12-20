@@ -79,6 +79,11 @@ export const RULES = {
   parkDeg: 0.22,
   /** Times it can chase you again after you move. */
   chases: 2,
+  /** A trim burn: a small height change for the last stretch of a rendezvous. */
+  trimKm: 5,
+  trimDv: 3,
+  /** Alongside: this close along the orbit, at the same height, completes a rendezvous. */
+  dockDeg: 0.4,
 } as const;
 
 export type Rules = { [K in keyof typeof RULES]: number };
@@ -97,6 +102,21 @@ export interface Scenario {
   spawn?: 'downlink' | 'contact';
   /** The other side's control ships, if not the usual two. */
   ships?: Place[];
+  /** Imaging (the default) or rendezvous: meet the targets in your own plane, one after another. */
+  kind?: 'image' | 'rendezvous';
+  /** Rendezvous: the plane everyone shares, degrees. */
+  incDeg?: number;
+  /** Rendezvous: what to meet, in order, placed at launch relative to you. */
+  targets?: RendezvousTarget[];
+}
+
+export interface RendezvousTarget {
+  id: string;
+  name: string;
+  norad: number;
+  /** How far ahead of you along the orbit it is at launch, degrees (negative: behind). */
+  aheadDeg: number;
+  altKm: number;
 }
 
 /** Two more control ships, for a side that means it. */
@@ -108,8 +128,17 @@ const MORE_SHIPS: Place[] = [
 export const SCENARIOS: Scenario[] = [
   { id: 'first-watch', name: 'First watch', level: 1,
     brief: 'Photograph 4 of the 7 targets and bring the pictures home within 36 h. Orders go up and pictures come down only while one of your stations sees LOOKOUT-1.' },
+  { id: 'refuel', name: 'Refuel', level: 2, kind: 'rendezvous', incDeg: 82, rules: { hours: 24, startDv: 70 },
+    targets: [{ id: 'depot', name: 'DEPOT-1', norad: 99003, aheadDeg: 30, altKm: 575 }],
+    brief: 'DEPOT-1 is 30° ahead of you in your own plane, at 575 km. Get alongside it within 24 h: lower is faster, so drop below it to catch up, then climb to stop beside it.' },
   { id: 'short-notice', name: 'Short notice', level: 3, spawn: 'contact', rules: { hours: 16, goal: 3, startDv: 56 },
     brief: '3 targets in 16 h. The inspector is already up: it starts hunting at your first contact, before you have a picture.' },
+  { id: 'assembly', name: 'Assembly', level: 4, kind: 'rendezvous', incDeg: 82, rules: { hours: 36, startDv: 126 },
+    targets: [
+      { id: 'module', name: 'MODULE-A', norad: 99004, aheadDeg: 25, altKm: 525 },
+      { id: 'core', name: 'CORE', norad: 99005, aheadDeg: 60, altKm: 575 },
+    ],
+    brief: 'Collect MODULE-A, 25° ahead at 525 km, then bring it to CORE, 60° ahead at 575 km, within 36 h. With the module aboard every burn costs twice as much.' },
   { id: 'lone-station', name: 'Lone station', level: 5, stations: 1, rules: { memory: 3 },
     brief: 'One ground station and room for 3 pictures. Bring 4 targets home within 36 h.' },
   { id: 'hunted', name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
@@ -118,7 +147,7 @@ export const SCENARIOS: Scenario[] = [
 
 export type Tone = 'info' | 'good' | 'bad' | 'quiet';
 export interface LogEntry { t: number; text: string; tone: Tone }
-export type OrderKind = 'raise' | 'lower' | 'shutter-close' | 'shutter-open';
+export type OrderKind = 'raise' | 'lower' | 'trim-up' | 'trim-down' | 'shutter-close' | 'shutter-open';
 export interface Order { kind: OrderKind; issued: number }
 export type SiteState = 'open' | 'stored' | 'home';
 export type InspectorMode = 'dormant' | 'chase' | 'shadow' | 'dry';
@@ -251,6 +280,46 @@ export function launchOrbit(altKm: number, incDeg: number, t0: number, env: Env)
 
 export interface Config { altKm: number; incDeg: number; stations: string[] }
 
+/**
+ * A rendezvous plan: the orders to send at the next contact, and where they lead.
+ * `match`: take the target's height now and be alongside. `arrive`: sit at
+ * `altKm` until the gap closes at a later contact, then match there.
+ * `approach`: no arrival in sight yet; close as fast as the propellant allows.
+ */
+export interface RvPlan {
+  kind: 'match' | 'arrive' | 'approach';
+  at: number;
+  station: string;
+  altKm: number;
+  arriveAt: number | null;
+  arriveStation: string | null;
+  dv: number;
+}
+
+/** The burns that take a height to another: full burns, then trims. */
+export function burnsBetween(fromKm: number, toKm: number, r: Pick<Rules, 'burnKm' | 'trimKm'> = RULES): { kind: 'raise' | 'lower' | 'trim-up' | 'trim-down'; n: number }[] {
+  const d = toKm - fromKm, up = d > 0, k = Math.abs(d);
+  const big = Math.floor((k + 1e-6) / r.burnKm), small = Math.round((k - big * r.burnKm) / r.trimKm);
+  const out: { kind: 'raise' | 'lower' | 'trim-up' | 'trim-down'; n: number }[] = [];
+  if (big) out.push({ kind: up ? 'raise' : 'lower', n: big });
+  if (small) out.push({ kind: up ? 'trim-up' : 'trim-down', n: small });
+  return out;
+}
+
+/** How fast an orbit at a given height runs along, deg/s: cached, since the planner asks a lot. */
+const rateCache = new Map<string, number>();
+function rateAt(o: Orbit, altKm: number) {
+  const key = `${o.incDeg}|${altKm}`;
+  let v = rateCache.get(key);
+  if (v == null) { v = phaseRate({ ...o, altKm }); rateCache.set(key, v); }
+  return v;
+}
+
+/** A rendezvous target's orbit: your plane, its height, some way ahead of (or behind) you at launch. */
+export function targetOrbit(you: Orbit, x: RendezvousTarget): Orbit {
+  return { ...you, altKm: x.altKm, u0Deg: wrap360(you.u0Deg + x.aheadDeg) };
+}
+
 /** A stretch of time something is in view, or the moment a picture can be taken. */
 export interface Window { kind: 'contact' | 'site' | 'hostile'; id: string; name: string; start: number; end: number }
 
@@ -290,7 +359,11 @@ export class Sim {
   };
   threat: boolean;
 
+  /** A rendezvous mission: which target is next, where its orbit is, how far it is, and whether you carry the last one. */
+  rv: { idx: number; orbits: Orbit[]; rangeKm: number; gapDeg: number; carrying: boolean } | null = null;
+
   private inRange: Record<string, boolean> = {};
+  private pTgt: Vec = { x: 0, y: 0, z: 0 };
   private pSat: Vec = { x: 0, y: 0, z: 0 };
   private pIns: Vec = { x: 0, y: 0, z: 0 };
   private g: Vec = { x: 0, y: 0, z: 0 };
@@ -304,21 +377,36 @@ export class Sim {
     this.t0 = this.t = t0;
     this.deadline = t0 + this.r.hours * 3600;
     this.stations = STATIONS.filter((s) => cfg.stations.includes(s.id));
-    this.orbit = launchOrbit(cfg.altKm, cfg.incDeg, t0, env);
+    this.orbit = launchOrbit(cfg.altKm, scenario.kind === 'rendezvous' ? scenario.incDeg ?? cfg.incDeg : cfg.incDeg, t0, env);
     for (const s of SITES) { this.sites[s.id] = 'open'; this.inRange[s.id] = false; }
-    this.threat = threat;
+    this.threat = threat && scenario.kind !== 'rendezvous';
+    if (scenario.kind === 'rendezvous' && scenario.targets?.length) {
+      this.rv = { idx: 0, orbits: scenario.targets.map((x) => targetOrbit(this.orbit, x)), rangeKm: Infinity, gapDeg: 0, carrying: false };
+    }
     this.inspector = {
       mode: 'dormant', orbit: { ...this.orbit }, targetAlt: cfg.altKm, chasesLeft: this.r.chases, retask: false,
       contact: null, seen: 0, rangeKm: Infinity, closing: false,
     };
     orbitPos(this.orbit, t0, this.pSat);
-    this.say('Lookout-1 is in orbit. Camera open, surveying on every lit pass.', 'info');
+    if (this.rv) { this.measureTarget(t0); this.say(`Lookout-1 is in orbit, ${Math.round(this.rv.rangeKm).toLocaleString('en-US')} km from ${scenario.targets![0].name}.`, 'info'); }
+    else this.say('Lookout-1 is in orbit. Camera open, surveying on every lit pass.', 'info');
   }
 
   get home() { return SITES.filter((s) => this.sites[s.id] === 'home').length; }
   get satPos(): Vec { return this.pSat; }
   get inspectorPos(): Vec { return this.pIns; }
   get inspectorActive() { return this.inspector.mode !== 'dormant'; }
+  get targetPos(): Vec { return this.pTgt; }
+  /** The rendezvous target being flown to, if any. */
+  get target(): RendezvousTarget | null { return this.rv ? this.scenario.targets?.[this.rv.idx] ?? null : null; }
+  get targetOrbit(): Orbit | null { return this.rv ? this.rv.orbits[this.rv.idx] ?? null : null; }
+  /** How fast you gain on the target along the orbit, degrees a second (negative: it gains on you). */
+  get closingRate() { const o = this.targetOrbit; return o ? phaseRate(this.orbit) - phaseRate(o) : 0; }
+  /** What a burn costs now: twice as much with a module aboard. */
+  burnCost(kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') {
+    const base = kind === 'raise' || kind === 'lower' ? this.r.burnDv : this.r.trimDv;
+    return this.rv?.carrying ? base * 2 : base;
+  }
 
   private say(text: string, tone: Tone) {
     this.log.push({ t: this.t, text, tone });
@@ -346,12 +434,14 @@ export class Sim {
       if (o.kind === 'shutter-close') { if (this.shutterOpen) { this.shutterOpen = false; this.say('Order received: camera cover closed.', 'info'); } }
       else if (o.kind === 'shutter-open') { if (!this.shutterOpen) { this.shutterOpen = true; this.say('Order received: camera cover open.', 'info'); } }
       else {
-        const dir = o.kind === 'raise' ? 1 : -1;
-        const alt = this.orbit.altKm + dir * this.r.burnKm;
-        if (this.dv < this.r.burnDv) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
+        const dir = o.kind === 'raise' || o.kind === 'trim-up' ? 1 : -1;
+        const trim = o.kind === 'trim-up' || o.kind === 'trim-down';
+        const alt = this.orbit.altKm + dir * (trim ? this.r.trimKm : this.r.burnKm);
+        const cost = this.burnCost(o.kind);
+        if (this.dv < cost) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
         if (alt < this.r.minAlt || alt > this.r.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); continue; }
         this.orbit = reanchor(this.orbit, this.t, { altKm: alt });
-        this.dv -= this.r.burnDv;
+        this.dv -= cost;
         this.rev++;
         this.say(`Burn complete. Now at ${alt} km.`, 'info');
         if (this.inspector.mode === 'chase' || this.inspector.mode === 'shadow') this.inspector.retask = true;
@@ -416,7 +506,8 @@ export class Sim {
     }
     this.contact = seen;
     if (seen) {
-      if (this.orders.length) this.applyOrders();
+      // A burn moves the satellite onto its new orbit at once.
+      if (this.orders.length) { this.applyOrders(); orbitPos(this.orbit, t, this.pSat); }
       if (this.stored.length) {
         const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
         for (const id of this.stored) this.sites[id] = 'home';
@@ -425,6 +516,14 @@ export class Sim {
         if (this.threat && ins.mode === 'dormant') this.spawnInspector();
         if (this.home >= this.r.goal) { this.outcome = 'won'; this.alert++; return; }
       }
+    }
+
+    // A rendezvous: how far the target is, and whether you are alongside.
+    if (this.rv) {
+      this.measureTarget(t);
+      this.checkAlongside();
+      if (!this.outcome && t >= this.deadline) { this.outcome = 'lost-time'; this.alert++; }
+      return;
     }
 
     // Sites passing under the camera.
@@ -456,6 +555,29 @@ export class Sim {
     if (t >= this.deadline && !this.outcome) { this.outcome = 'lost-time'; this.alert++; }
   }
 
+  private measureTarget(t: number) {
+    const rv = this.rv!, o = rv.orbits[rv.idx];
+    if (!o) return;
+    orbitPos(o, t, this.pTgt);
+    rv.rangeKm = rangeKm(this.pSat, this.pTgt);
+    rv.gapDeg = wrap180(phaseDeg(o, t) - phaseDeg(this.orbit, t));
+  }
+
+  /** Same height and close along the orbit: alongside. The next target, or the win. */
+  private checkAlongside() {
+    const rv = this.rv!, o = rv.orbits[rv.idx], tgt = this.target;
+    if (!o || !tgt || Math.abs(this.orbit.altKm - o.altKm) >= 1 || Math.abs(rv.gapDeg) > this.r.dockDeg) return;
+    const km = Math.round(rv.rangeKm);
+    rv.idx++;
+    this.rev++;
+    this.alert++;
+    const next = this.target;
+    if (!next) { this.say(`Alongside ${tgt.name} at ${km} km. Docked: mission complete.`, 'good'); this.outcome = 'won'; return; }
+    rv.carrying = true;
+    this.say(`Alongside ${tgt.name} at ${km} km and docked. Now take it to ${next.name}; every burn costs twice as much.`, 'good');
+    this.measureTarget(this.t);
+  }
+
   private spawnInspector() {
     const ins = this.inspector, t = this.t;
     ins.targetAlt = this.orbit.altKm;
@@ -476,6 +598,82 @@ export class Sim {
     ins.orbit = reanchor(ins.orbit, t, { altKm: this.orbit.altKm - Math.sign(gap || 1) * this.r.chaseKm });
     ins.mode = 'chase';
     this.rev++;
+  }
+
+  /** Propellant to go from one height to another now. */
+  costBetween(fromKm: number, toKm: number) {
+    return burnsBetween(fromKm, toKm, this.r).reduce((a, b) => a + this.burnCost(b.kind) * b.n, 0);
+  }
+
+  /**
+   * The rendezvous plan from here, given the contacts ahead (from lookahead).
+   * Orders sent now go up at the next contact; the plan picks the height to
+   * sit at from then so the gap closes to nothing at a later contact, where
+   * matching the target's height leaves you alongside (mid-pass if the gap
+   * closes during one). Each plan is scored by minutes to arrival, plus 15 a
+   * m/s of propellant, plus an hour for any burn before the match, so a plan
+   * that already works holds.
+   */
+  plan(windows: Window[]): RvPlan | null {
+    const rv = this.rv, o = this.targetOrbit;
+    if (!rv || !o || this.outcome) return null;
+    const key = `${this.rev}|${Math.floor(this.t / 60)}|${this.orders.length}|${this.dv}`;
+    if (this.planCache?.key === key) return this.planCache.plan;
+    const plan = this.makePlan(windows, o);
+    this.planCache = { key, plan };
+    return plan;
+  }
+
+  private planCache: { key: string; plan: RvPlan | null } | null = null;
+
+  /** The first moment in [from, to] a station sees an orbit, or null: checked every 30 s, which a 10-minute pass cannot slip between. */
+  private firstContact(orbit: Orbit, from: number, to: number): { t: number; name: string } | null {
+    const p: Vec = { x: 0, y: 0, z: 0 }, g: Vec = { x: 0, y: 0, z: 0 };
+    for (let t = from; t <= to + 1e-6; t += 30) {
+      orbitPos(orbit, t, p);
+      const gmst = this.env.gmst(t);
+      for (const s of this.stations) if (elevationDeg(p, groundPos(s, gmst, g)) >= this.r.maskDeg) return { t, name: s.name };
+    }
+    return null;
+  }
+
+  private makePlan(windows: Window[], o: Orbit): RvPlan | null {
+    const rv = this.rv!;
+    const contacts = windows.filter((w) => w.kind === 'contact' && w.end > this.t);
+    if (!contacts.length) return null;
+    // Orders go up now if a station sees it now (whatever the cached passes say), else at the next pass.
+    const next = contacts.find((w) => w.start > this.t) ?? contacts[0];
+    const c1 = this.contact ? this.t + 15 : Math.max(this.t, next.start) + 15;
+    const first = { name: this.contact?.name ?? next.name };
+    const gap1 = rv.gapDeg - this.closingRate * (c1 - this.t);
+    const tol = this.r.dockDeg * 0.7, alt = this.orbit.altKm, tgtRate = rateAt(o, o.altKm);
+    if (Math.abs(gap1) <= tol) {
+      const dv = this.costBetween(alt, o.altKm);
+      return dv <= this.dv ? { kind: 'match', at: c1, station: first.name, altKm: o.altKm, arriveAt: c1, arriveStation: first.name, dv } : null;
+    }
+    let best: RvPlan | null = null, bestScore = Infinity, fastest: RvPlan | null = null, fastestRate = 0;
+    for (let A = this.r.minAlt; A <= this.r.maxAlt; A += this.r.trimKm) {
+      if (Math.abs(A - o.altKm) < 1) continue;
+      const rate = rateAt(o, A) - tgtRate;
+      if (rate * gap1 <= 0) continue;
+      const dv = this.costBetween(alt, A) + this.costBetween(A, o.altKm);
+      if (dv > this.dv) continue;
+      if (Math.abs(rate) > fastestRate) {
+        fastestRate = Math.abs(rate);
+        fastest = { kind: 'approach', at: c1, station: first.name, altKm: A, arriveAt: c1 + Math.abs(gap1) / Math.abs(rate), arriveStation: null, dv };
+      }
+      // The stretch of time it is within reach at this height, and whether a station sees the orbit flown at this height then.
+      const tIn = c1 + (Math.abs(gap1) - tol) / Math.abs(rate), tOut = c1 + (Math.abs(gap1) + tol) / Math.abs(rate);
+      if (tIn > this.deadline) continue;
+      const moved = Math.abs(A - alt) >= 1;
+      const flown = moved ? reanchor(this.orbit, c1, { altKm: A }) : this.orbit;
+      const hit = this.firstContact(flown, Math.max(tIn, c1), Math.min(tOut, this.deadline));
+      if (!hit) continue;
+      // Staying where you are is worth an hour over moving, so a working plan holds.
+      const score = (hit.t - this.t) / 60 + 15 * dv + (moved ? 60 : 0);
+      if (score < bestScore) { bestScore = score; best = { kind: 'arrive', at: c1, station: first.name, altKm: A, arriveAt: hit.t, arriveStation: hit.name, dv }; }
+    }
+    return best ?? fastest;
   }
 
   /** When the inspector will reach you if neither side changes anything, or null. */
@@ -509,7 +707,7 @@ export class Sim {
       for (const s of this.stations) {
         mark('c' + s.id, elevationDeg(sat, groundPos(s, gmst, g)) >= this.r.maskDeg, t, () => ({ kind: 'contact', id: s.id, name: s.name, start: t, end: t }));
       }
-      for (const s of SITES) {
+      if (!this.rv) for (const s of SITES) {
         if (this.sites[s.id] !== 'open') continue;
         groundPos(s, gmst, g);
         mark('s' + s.id, offNadirDeg(sat, g) <= this.r.offNadirDeg && sunElevationDeg(g, sun) >= this.r.sunDeg, t, () => ({ kind: 'site', id: s.id, name: s.name, start: t, end: t }));
@@ -534,11 +732,21 @@ export interface Forecast {
   /** Longest wait between contacts, minutes. */
   longestGapMin: number;
   firstContactMin: number | null;
+  /** Rendezvous: minutes to reach the first target staying at the starting height, or null if it is not closing. */
+  approachMin?: number | null;
+  /** Rendezvous: degrees a minute you gain on it at the starting height. */
+  closingDegMin?: number;
 }
 
 /** Fly a build with nobody interfering, to show what it can do before launch. */
 export function forecast(cfg: Config, t0: number, env: Env = defaultEnv, scenario: Scenario = SCENARIOS[0]): Forecast {
   const sim = new Sim(cfg, t0, env, false, scenario);
+  let approachMin: number | null | undefined, closingDegMin: number | undefined;
+  if (sim.rv) {
+    const rate = sim.closingRate, gap = sim.rv.gapDeg;
+    closingDegMin = rate * 60;
+    approachMin = gap * rate > 0 ? Math.max(0, Math.abs(gap) - sim.r.dockDeg) / Math.abs(rate) / 60 : null;
+  }
   const at: Record<string, number> = {};
   let contacts = 0, was = false, last = t0, gap = 0, first: number | null = null;
   const everLit: Record<string, boolean> = {}, everNear: Record<string, boolean> = {};
@@ -567,5 +775,5 @@ export function forecast(cfg: Config, t0: number, env: Env = defaultEnv, scenari
     id: s.id, name: s.name,
     why: (!everLit[s.id] ? 'dark' : !everNear[s.id] ? 'out of reach' : 'not in time') as 'dark' | 'out of reach' | 'not in time',
   }));
-  return { sites, missed, contacts, longestGapMin: gap / 60, firstContactMin: first };
+  return { sites, missed, contacts, longestGapMin: gap / 60, firstContactMin: first, approachMin, closingDegMin };
 }

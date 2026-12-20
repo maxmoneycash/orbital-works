@@ -8,7 +8,7 @@
  * Selection window, the info card, orbits and passes all work on them), and
  * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, orbitOmm, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
+import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
@@ -19,7 +19,8 @@ import { uiStore } from './ui.svelte';
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
 export const LOOKOUT_NORAD = 99001;
 export const OBJECT_NORAD = 99002;
-export const GAME_NORADS = new Set([LOOKOUT_NORAD, OBJECT_NORAD]);
+/** Every catalogue number the game may use: its satellite, the inspector, and the rendezvous targets. */
+export const GAME_NORADS = new Set([LOOKOUT_NORAD, OBJECT_NORAD, ...SCENARIOS.flatMap((x) => (x.targets ?? []).map((t) => t.norad))]);
 export const LOOKOUT_NAME = 'LOOKOUT-1';
 export const OBJECT_NAME = 'OBJECT A';
 /** The marker groups the game fills (declared in config.ts). */
@@ -76,6 +77,12 @@ export interface Snapshot {
   log: LogEntry[];
   windows: Window[];
   outcome: Outcome;
+  /** A rendezvous: the target, how far, how fast it closes, and the plan from here. */
+  rv: {
+    name: string; norad: number; idx: number; total: number; rangeKm: number; gapDeg: number;
+    closingDegMin: number; altKm: number; carrying: boolean; plan: RvPlan | null;
+    targets: { name: string; norad: number; state: 'done' | 'next' | 'later' }[];
+  } | null;
 }
 
 class GameStore {
@@ -114,11 +121,14 @@ class GameStore {
   private savedClock: { multiplier: number; paused: boolean } | null = null;
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
-  get config(): Config { return { altKm: this.altKm, incDeg: this.incDeg, stations: [...this.stations] }; }
+  get config(): Config { return { altKm: this.altKm, incDeg: this.buildIncDeg, stations: [...this.stations] }; }
   /** This mission's rules. */
   get rules(): Rules { return this.sim?.r ?? { ...RULES, ...this.scenario.rules }; }
   /** Ground stations this mission allows. */
   get stationLimit() { return this.scenario.stations ?? 2; }
+  get isRendezvous() { return this.scenario.kind === 'rendezvous'; }
+  /** The plane the build launches into: the mission's, for a rendezvous. */
+  get buildIncDeg() { return this.isRendezvous ? this.scenario.incDeg ?? this.incDeg : this.incDeg; }
 
   /** Open the Command window; with no mission under way, start planning one (the first, or the one named). */
   open(id?: string) {
@@ -197,16 +207,22 @@ class GameStore {
     const sim = this.sim, phase = this.phase;
     // Satellites: the planned orbit while building, then whatever is flying.
     const satsKey = phase === 'off' ? ''
-      : phase === 'build' ? `b|${this.altKm}|${this.incDeg}|${this.buildT0}`
-      : sim ? `s|${sim.rev}|${sim.inspectorActive}` : '';
+      : phase === 'build' ? `b|${this.scenario.id}|${this.altKm}|${this.buildIncDeg}|${this.buildT0}`
+      : sim ? `s|${sim.rev}|${sim.inspectorActive}|${sim.rv?.idx}` : '';
     if (satsKey !== this.satsKey) {
       this.satsKey = satsKey;
       const list: Satellite[] = [];
       const add = (o: Orbit, name: string, norad: number) => { const s = parseOMM(orbitOmm(o, name, norad)); if (s) list.push(s); };
-      if (phase === 'build') add(launchOrbit(this.altKm, this.incDeg, this.buildT0, appEnv), LOOKOUT_NAME, LOOKOUT_NORAD);
-      else if (sim && phase !== 'off') {
+      if (phase === 'build') {
+        const you = launchOrbit(this.altKm, this.buildIncDeg, this.buildT0, appEnv);
+        add(you, LOOKOUT_NAME, LOOKOUT_NORAD);
+        // A rendezvous shows what it is going to meet.
+        if (this.isRendezvous) for (const x of this.scenario.targets ?? []) add(targetOrbit(you, x), x.name, x.norad);
+      } else if (sim && phase !== 'off') {
         add(sim.orbit, LOOKOUT_NAME, LOOKOUT_NORAD);
         if (sim.inspectorActive) add(sim.inspector.orbit, OBJECT_NAME, OBJECT_NORAD);
+        // Targets not yet met; one met and carried is part of LOOKOUT-1 now.
+        if (sim.rv) sim.scenario.targets?.forEach((x, i) => { if (i >= sim.rv!.idx) add(sim.rv!.orbits[i], x.name, x.norad); });
       }
       this.satellites = list;
       this.satsRev++;
@@ -220,9 +236,9 @@ class GameStore {
       const pin = (p: { name: string; lat: number; lon: number }): Marker => ({ name: p.name, lat: p.lat, lon: p.lon });
       this.markers = {
         'game-stations': on ? STATIONS.filter((s) => this.stations.includes(s.id)).map(pin) : [],
-        'game-targets': on ? SITES.filter((s) => state(s.id) === 'open').map(pin) : [],
-        'game-imaged': on ? SITES.filter((s) => state(s.id) !== 'open').map(pin) : [],
-        'game-ships': on && phase !== 'build' ? (sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS).map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
+        'game-targets': on && !this.isRendezvous ? SITES.filter((s) => state(s.id) === 'open').map(pin) : [],
+        'game-imaged': on && !this.isRendezvous ? SITES.filter((s) => state(s.id) !== 'open').map(pin) : [],
+        'game-ships': on && phase !== 'build' && !this.isRendezvous ? (sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS).map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
       };
       this.markersRev++;
     }
@@ -250,6 +266,13 @@ class GameStore {
   /** Give up the mission under way and plan a new one. */
   abandon() { if (this.phase === 'ops' || this.phase === 'over') this.toBuild(); }
   cancelOrder(i: number) { this.sim?.cancel(i); this.publish(true); }
+  /** Queue the burns that take LOOKOUT-1 to a height (the plan's, or the target's). */
+  goTo(altKm: number) {
+    const sim = this.sim;
+    if (!sim || this.phase !== 'ops') return;
+    for (const b of burnsBetween(sim.orbit.altKm, altKm, sim.r)) for (let i = 0; i < b.n; i++) sim.order(b.kind);
+    this.publish(true);
+  }
 
   /** Jump to just before the next thing worth watching. */
   skip() {
@@ -349,6 +372,17 @@ class GameStore {
       log: sim.log.filter((l) => l.tone !== 'quiet').slice(-4),
       windows,
       outcome: sim.outcome,
+      rv: sim.rv ? (() => {
+        // After the last rendezvous, the one just met.
+        const rv = sim.rv!, targets = sim.scenario.targets ?? [], tgt = sim.target ?? targets[targets.length - 1];
+        return {
+          name: tgt.name, norad: tgt.norad, idx: Math.min(rv.idx, targets.length - 1), total: targets.length, rangeKm: rv.rangeKm, gapDeg: rv.gapDeg,
+          closingDegMin: sim.closingRate * 60, altKm: (sim.targetOrbit ?? rv.orbits[rv.orbits.length - 1]).altKm, carrying: rv.carrying,
+          // With orders already queued, the plan is whatever they do.
+          plan: sim.orders.length ? null : sim.plan(windows),
+          targets: targets.map((x, i) => ({ name: x.name, norad: x.norad, state: (i < rv.idx ? 'done' : i === rv.idx ? 'next' : 'later') as 'done' | 'next' | 'later' })),
+        };
+      })() : null,
     };
   }
 }
