@@ -45,6 +45,10 @@ function setPath(path: string) {
 
 export const SHARE_URL = 'https://orbital-works.vercel.app/command';
 
+function savedOpen(): boolean {
+  try { return localStorage.getItem('orbital_command_open') !== 'false'; } catch { return true; }
+}
+
 export type Phase = 'off' | 'build' | 'ops' | 'over';
 export const SPEEDS = [1, 60, 600] as const;
 
@@ -80,8 +84,8 @@ class GameStore {
   snap = $state<Snapshot | null>(null);
   speed = $state<number>(60);
 
-  /** The Mission window, on wide screens (phones use the sheet). */
-  windowOpen = $state(false);
+  /** The Command window, on wide screens (phones use the sheet): open on a first visit, then as it was left. */
+  windowOpen = $state(savedOpen());
 
   /** The running game. Not reactive: read it every frame. */
   sim: Sim | null = null;

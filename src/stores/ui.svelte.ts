@@ -99,7 +99,8 @@ class UIStore {
   settingsOpen = $state(false);
   observerWindowOpen = $state(false);
   timeWindowOpen = $state(true);
-  viewWindowOpen = $state(true);
+  // Rendering toggles: in the dock, not open by default. Command, Selection and Time are.
+  viewWindowOpen = $state(false);
   commandPaletteOpen = $state(false);
   commandPaletteSatMode = $state(false);
 

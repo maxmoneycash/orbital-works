@@ -22,6 +22,7 @@
   import { encodeDesign, decodeDesign } from '../data/design-share';
   import { loadHistory, saveDesign, removeDesign, type HistoryEntry } from '../data/design-history';
   import { track } from '@vercel/analytics';
+  import { careerStore } from '../stores/career.svelte';
 
   const EXAMPLES = [
     'Spots wildfires in their first ten minutes over the western US',
@@ -251,6 +252,7 @@
       const data = JSON.parse(buf.slice(i + SENTINEL.length));
       if (data.error) throw new Error(data.error);
       design = data.design as Design;
+      careerStore.mark('designer');
       dropped = data.dropped || 0;
       refine = '';
       tab = 'summary';

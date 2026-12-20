@@ -16,6 +16,7 @@ import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
 import { gameStore, GAME_NORADS, LOOKOUT_NORAD } from './stores/game.svelte';
+import { careerStore } from './stores/career.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
 import { satColorGl } from './constants';
@@ -1053,6 +1054,8 @@ export class App {
     };
     uiStore.onExitStory = (why) => {
       if (!uiStore.romanStoryActive) return;
+      // Read to the end: a step of the career.
+      if (why === 'end') careerStore.mark('roman');
       uiStore.romanStoryActive = false;
       uiStore.romanView = null;
       if (this.bloomDefault >= 0) this.postProcessing.bloomStrength = this.bloomDefault;
@@ -1088,6 +1091,7 @@ export class App {
       this.activeLock = TargetLock.EARTH;
       this.camera.setTargetDistance(12);
     };
+    careerStore.start();
     try {
       const q = new URLSearchParams(location.search);
       if (q.has('command') || /^\/command\/?$/.test(location.pathname)) gameStore.open();

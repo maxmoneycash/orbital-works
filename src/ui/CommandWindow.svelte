@@ -1,9 +1,13 @@
 <script lang="ts">
   /**
-   * Command, the game: its one window. Everything else it uses is the
-   * tracker's own: LOOKOUT-1 and OBJECT A are catalogue satellites (Selection,
-   * the info card, orbits, passes), the stations, targets and control ships
-   * are marker groups (View, Markers), and the clock is Time Control.
+   * Command: the game's one window, in two views.
+   *
+   * Career teaches the tracker as a game: steps in five chapters, each done by
+   * using one of the tracker's own tools, for XP and levels (career.svelte.ts).
+   * Mission runs the satellite operations game. Everything else either view
+   * uses is the tracker's own: LOOKOUT-1 and OBJECT A are catalogue satellites
+   * (Selection, the info card, orbits, passes), the stations, targets and
+   * control ships are marker groups (View, Markers), the clock is Time Control.
    */
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
@@ -15,8 +19,10 @@
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { careerStore, STEPS, CHAPTERS } from '../stores/career.svelte';
 
   const g = gameStore;
+  const c = careerStore;
   const s = $derived(g.snap);
   const f = $derived(g.forecast);
 
@@ -26,6 +32,37 @@
     const open = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen;
     if (wasOpen && !open) g.windowClosed();
     wasOpen = open;
+  });
+  // Whether the window is open is remembered between visits; it starts open.
+  $effect(() => { const open = g.windowOpen; try { localStorage.setItem('orbital_command_open', String(open)); } catch { /* private window */ } });
+  $effect(() => { if (uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen) c.unseen = false; });
+
+  // Career or Mission. A mission being planned or flown brings its view forward.
+  let view = $state<'career' | 'mission'>(g.phase === 'off' ? 'career' : 'mission');
+  let lastPhase = g.phase;
+  $effect(() => {
+    const phase = g.phase;
+    if (phase !== lastPhase) view = phase === 'off' ? 'career' : 'mission';
+    lastPhase = phase;
+  });
+  function toMission() { view = 'mission'; if (g.phase === 'off') g.open(); }
+
+  // The chapters: the one being taught is open; others open on a click.
+  let expanded = $state(new Set<number>());
+  const chapterOpen = (ch: number) => ch === c.chapter ? !expanded.has(-1 - ch) : expanded.has(ch);
+  function toggleChapter(ch: number) {
+    const key = ch === c.chapter ? -1 - ch : ch, next = new Set(expanded);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    expanded = next;
+  }
+  // A step just done is named for a few seconds.
+  let fresh = $state<{ title: string; xp: number } | null>(null);
+  $effect(() => {
+    const r = c.recent;
+    if (!r) return;
+    fresh = { title: STEPS.find((x) => x.id === r.id)?.title ?? '', xp: r.xp };
+    const t = setTimeout(() => (fresh = null), 6000);
+    return () => clearTimeout(t);
   });
 
   /** 1:20:05, or 42:10 under an hour. */
@@ -125,10 +162,16 @@
 
 {#snippet icon()}<span class="title-icon">{@html ICON_RADAR}</span>{/snippet}
 {#snippet headerExtra()}
-  {#if s && g.phase === 'ops'}<span class="hdr" title="Mission time left">{clock(s.left)}</span>{/if}
+  <div class="views">
+    {#if s && g.phase === 'ops'}<span class="hdr" title="Mission time left">{clock(s.left)}</span>{/if}
+    <Button size="xs" variant="ghost" active={view === 'career'} onclick={() => (view = 'career')}>Career</Button>
+    <Button size="xs" variant="ghost" active={view === 'mission'} onclick={toMission}>Mission</Button>
+  </div>
 {/snippet}
 {#snippet footer()}
-  {#if g.phase === 'build'}
+  {#if view === 'career'}
+    <div class="foot"><span class="hint">Steps complete when you do them.</span><span class="hint">{c.done.length} of {STEPS.length}</span></div>
+  {:else if g.phase === 'build'}
     <div class="foot">
       <span class="hint">{LOOKOUT_NAME} · {RULES.hours} h mission</span>
       <Button size="sm" active disabled={!g.stations.length} onclick={() => g.launch()}>Launch</Button>
@@ -146,9 +189,48 @@
   {/if}
 {/snippet}
 
+{#snippet career()}
+  {@const p = c.progress}
+  <div class="level">
+    <span class="lv">Level {c.level}</span>
+    <span class="xp">{p.toNext ? `${c.xp} / ${c.xp + p.toNext} XP` : `${c.xp} XP`}</span>
+  </div>
+  <div class="bar" role="progressbar" aria-label="XP into level {c.level}" aria-valuemin="0" aria-valuemax={p.span} aria-valuenow={p.into}><i style="width: {Math.min(100, (p.into / p.span) * 100)}%"></i></div>
+  {#if fresh}<p class="fresh">+{fresh.xp} XP · {fresh.title}</p>{/if}
+
+  {#each CHAPTERS as name, ch (name)}
+    {@const steps = STEPS.filter((x) => x.chapter === ch)}
+    {@const n = steps.filter((x) => c.done.includes(x.id)).length}
+    {@const isOpen = chapterOpen(ch)}
+    <button class="chapter" class:now={ch === c.chapter} class:complete={n === steps.length} aria-expanded={isOpen} onclick={() => toggleChapter(ch)}>
+      <span>{name}</span>
+      <span class="count">{n}/{steps.length}</span>
+      <svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={isOpen} aria-hidden="true"><polygon points="0,0 10,0 5,6"/></svg>
+    </button>
+    {#if isOpen}
+      {#each steps as step (step.id)}
+        {@const done = c.done.includes(step.id)}
+        <div class="step" class:done>
+          <Checkbox size="sm" checked={done} disabled />
+          <div class="what">
+            <span class="name">{step.title}</span>
+            {#if !done}<span class="how">{step.hint}</span>{/if}
+          </div>
+          {#if !done && step.show}<Button size="xs" onclick={() => step.show?.()}>Show</Button>{/if}
+          <span class="pill">+{step.xp}</span>
+        </div>
+      {/each}
+    {/if}
+  {/each}
+{/snippet}
+
 {#snippet content()}
   <div class="mw">
-    {#if g.phase === 'build'}
+    {#if view === 'career'}
+      {@render career()}
+    {:else if g.phase === 'off'}
+      <p class="note">No mission planned.</p>
+    {:else if g.phase === 'build'}
       <p class="brief">Photograph {RULES.goal} of the {SITES.length} targets and bring the pictures home within {RULES.hours} h. Orders go up and pictures come down only while one of your stations sees {LOOKOUT_NAME}.</p>
 
       <div class="sec">Orbit</div>
@@ -255,23 +337,52 @@
   </div>
 {/snippet}
 
-{#if g.phase !== 'off'}
-  {#if uiStore.isMobile}
-    <MobileSheet id="command" title="Mission" {icon} {headerExtra} {footer}>
-      {@render content()}
-    </MobileSheet>
-  {:else}
-    <DraggableWindow id="mission" title="Mission" {icon} {headerExtra} {footer} bind:open={g.windowOpen} rememberOpen={false} initialX={222} initialY={252}>
-      {@render content()}
-    </DraggableWindow>
-  {/if}
+{#if uiStore.isMobile}
+  <MobileSheet id="command" title="Command" {icon} {headerExtra} {footer}>
+    {@render content()}
+  </MobileSheet>
+{:else}
+  <DraggableWindow id="command" title="Command" {icon} {headerExtra} {footer} bind:open={g.windowOpen} rememberOpen={false} initialX={10} initialY={252}>
+    {@render content()}
+  </DraggableWindow>
 {/if}
 
 <style>
-  .mw { width: 268px; font-size: 11px; }
+  .mw { width: 300px; font-size: 11px; }
   @media (max-width: 767px) { .mw { width: 100%; font-size: 13px; } }
 
-  .hdr { margin-left: auto; margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  .views { display: flex; align-items: center; gap: 1px; margin-left: auto; margin-right: 8px; }
+  .hdr { margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+  .level { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .lv { font-size: 13px; color: var(--text); }
+  .xp { color: var(--text-ghost); font-variant-numeric: tabular-nums; }
+  .bar { height: 3px; margin: 6px 0 2px; background: var(--border); }
+  .bar i { display: block; height: 100%; background: var(--live); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+  .fresh { margin: 6px 0 0; color: var(--live); }
+
+  .chapter {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    margin-top: 10px; padding: 3px 0; background: none; border: none; border-bottom: 1px solid var(--border);
+    font: inherit; font-size: 10px; letter-spacing: 0.5px; text-transform: uppercase;
+    color: var(--text-ghost); cursor: pointer; text-align: left;
+  }
+  .chapter:hover { color: var(--text-dim); }
+  .chapter.now { color: var(--text-dim); }
+  .chapter .count { margin-left: auto; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+  .chapter.complete .count { color: var(--live); }
+  .chapter svg { transition: transform 0.15s; }
+  .chapter svg.rotated { transform: rotate(180deg); }
+
+  .step { display: flex; align-items: flex-start; gap: 6px; padding: 4px 0; }
+  .step :global(input), .step :global(.checkbox) { margin-top: 1px; }
+  .what { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+  .what .name { white-space: normal; }
+  .how { color: var(--text-ghost); line-height: 1.4; }
+  .step.done .name { color: var(--text-muted); }
+  .step .pill { margin-left: 0; }
+  .step.done .pill { color: var(--live); }
+  @media (prefers-reduced-motion: reduce) { .bar i, .chapter svg { transition: none; } }
 
   .brief { margin: 0 0 4px; color: var(--text-muted); line-height: 1.45; }
   .note { margin: 4px 0 0; color: var(--text-ghost); line-height: 1.45; }

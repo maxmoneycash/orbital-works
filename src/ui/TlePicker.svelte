@@ -1,5 +1,6 @@
 <script lang="ts">
   import { gameStore } from '../stores/game.svelte';
+  import { careerStore } from '../stores/career.svelte';
   import { onMount } from 'svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
@@ -70,9 +71,9 @@
     <button class="feature" class:active={uiStore.romanStoryActive} data-tip="The Roman Space Telescope story" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
       <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
     </button>
-    <!-- Command, the game: played on this tracker, in one more window. -->
-    <button class="feature" class:active={gameStore.phase !== 'off'} data-tip="Command: a space operations game" aria-label="Command: a space operations game" onclick={() => gameStore.open()}>
-      {@html ICON_RADAR}<span>Command</span>
+    <!-- Command: the career and the mission, in one window over this tracker. -->
+    <button class="feature" class:active={gameStore.windowOpen} data-tip="Command: career and missions" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
+      {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>
     </button>
     <span class="sep" aria-hidden="true"></span>
     <button class="source-btn" class:active={uiStore.dataSourcesOpen} data-tip="Data sources · D" aria-label="Data sources" onclick={() => uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen}>
