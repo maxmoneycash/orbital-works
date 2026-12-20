@@ -60,12 +60,13 @@
     expanded = next;
   }
   // A step just done is named for a few seconds.
-  let fresh = $state<{ title: string; xp: number } | null>(null);
+  let fresh = $state<{ title: string; xp: number; level: number | null; unlocked: string[] } | null>(null);
   $effect(() => {
     const r = c.recent;
     if (!r) return;
-    fresh = { title: STEPS.find((x) => x.id === r.id)?.title ?? '', xp: r.xp };
-    const t = setTimeout(() => (fresh = null), 6000);
+    fresh = { title: STEPS.find((x) => x.id === r.id)?.title ?? '', xp: r.xp, level: r.level, unlocked: r.unlocked };
+    // A level up stays a little longer: it may have opened a mission.
+    const t = setTimeout(() => (fresh = null), r.level ? 10000 : 6000);
     return () => clearTimeout(t);
   });
 
@@ -223,7 +224,10 @@
     <span class="xp">{p.toNext ? `${c.xp} / ${c.xp + p.toNext} XP` : `${c.xp} XP`}</span>
   </div>
   <div class="bar" role="progressbar" aria-label="XP into level {c.level}" aria-valuemin="0" aria-valuemax={p.span} aria-valuenow={p.into}><i style="width: {Math.min(100, (p.into / p.span) * 100)}%"></i></div>
-  {#if fresh}<p class="fresh">+{fresh.xp} XP · {fresh.title}</p>{/if}
+  {#if fresh}
+    <p class="fresh">+{fresh.xp} XP · {fresh.title}</p>
+    {#if fresh.level}<p class="fresh up">{`Level ${fresh.level}${fresh.unlocked.length ? ` · ${fresh.unlocked.join(' and ')} unlocked` : ''}`}</p>{/if}
+  {/if}
 
   {#each CHAPTERS as name, ch (name)}
     {@const steps = STEPS.filter((x) => x.chapter === ch)}
@@ -473,6 +477,7 @@
   .bar { height: 3px; margin: 6px 0 2px; background: var(--border); }
   .bar i { display: block; height: 100%; background: var(--live); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
   .fresh { margin: 6px 0 0; color: var(--live); }
+  .fresh.up { margin-top: 2px; color: var(--text); }
 
   .chapter {
     display: flex; align-items: center; gap: 6px; width: 100%;

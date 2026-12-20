@@ -156,7 +156,7 @@ const KEY = 'orbital_career';
 class CareerStore {
   done = $state<string[]>([]);
   /** The last step completed, for a moment, so the window can say so. */
-  recent = $state<{ id: string; xp: number; at: number } | null>(null);
+  recent = $state<{ id: string; xp: number; at: number; level: number | null; unlocked: string[] } | null>(null);
   /** A step was done while the window was shut: the dock's Command button says so until it opens. */
   unseen = $state(false);
   private timer = 0;
@@ -190,8 +190,12 @@ class CareerStore {
   mark(id: string) {
     const step = STEPS.find((s) => s.id === id);
     if (!step || this.done.includes(id)) return;
+    const before = this.level;
     this.done = [...this.done, id];
-    this.recent = { id, xp: step.xp, at: Date.now() };
+    // A new level, and the missions it opens.
+    const level = this.level > before ? this.level : null;
+    const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
+    this.recent = { id, xp: step.xp, at: Date.now(), level, unlocked };
     if (uiStore.isMobile ? uiStore.activeMobileSheet !== 'command' : !gameStore.windowOpen) this.unseen = true;
     try { localStorage.setItem(KEY, JSON.stringify({ done: this.done })); } catch { /* private window */ }
   }
