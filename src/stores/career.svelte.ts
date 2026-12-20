@@ -144,6 +144,7 @@ export const STEPS: Step[] = [
   mission('assembly', 4, 350, 'Collect a module and carry it to the core.'),
   mission('lone-station', 4, 400, 'One ground station, room for three pictures.'),
   mission('intercept', 4, 450, 'Catch a satellite that runs when its ships see you closing.'),
+  mission('blackout', 4, 450, 'Time your orders around two jamming ships.'),
   mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
   { id: 'gold', chapter: 4, xp: 200, title: 'Win gold', hint: 'Win any mission fast enough for gold. Each mission says what gold takes.',
     show: () => gameStore.open(),
@@ -154,6 +155,8 @@ export const STEPS: Step[] = [
 const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000, 3700, 4350];
 const levelStart = (l: number) => l <= LEVELS.length ? LEVELS[l - 1] : LEVELS[LEVELS.length - 1] + (l - LEVELS.length) * 750;
 export const MAX_XP = STEPS.reduce((a, s) => a + s.xp, 0);
+/** The missions dailies rotate through, in a fixed order so adding a mission does not reshuffle them. */
+const DAILY_POOL = ['first-watch', 'refuel', 'short-notice', 'assembly', 'lone-station', 'intercept', 'hunted'];
 /** XP for the first daily win of each day. */
 export const DAILY_XP = 100;
 
@@ -164,7 +167,7 @@ export const DAILY_XP = 100;
 export function dailyFor(date = new Date()): { key: string; id: string; t: number } {
   const key = date.toISOString().slice(0, 10);
   const day = Math.floor(Date.parse(key) / 86400000);
-  const id = SCENARIOS[(day * 5 + 3) % SCENARIOS.length].id;
+  const id = DAILY_POOL[(day * 5 + 3) % DAILY_POOL.length];
   const hour = (day * 7 + 4) % 24;
   return { key, id, t: Date.parse(key) / 1000 + hour * 3600 };
 }

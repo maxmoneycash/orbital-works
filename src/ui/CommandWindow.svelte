@@ -112,6 +112,7 @@
   /** One line on what to do now. */
   const advice = $derived.by((): { text: string; mark: 'burn' | 'cover' | 'skip' | null } | null => {
     if (!s || s.outcome || s.rv) return null;
+    if (s.jammed && s.orders.length) return { text: `${s.jammed.replace('Jammer ', '')} can see LOOKOUT-1: your orders wait until it loses sight.`, mark: null };
     const ins = s.inspector;
     const threat = ins && ins.mode !== 'dry' ? ins : null;
     const near = !!threat && threat.rangeKm <= R.dazzleKm;
@@ -369,7 +370,7 @@
         <span class="dl">Home</span><span class="dv strong">{s.home} of {R.goal}</span>
         {#if !verdict}
           <span class="dl">Link</span>
-          <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
+          <span class="dv" class:live={!!s.contact && !s.jammed} class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact} · jammed` : s.contact) : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
           <span class="dl">Altitude</span><span class="dv">{s.altKm} km</span>
           <span class="dl">Propellant</span><span class="dv">{s.dv} m/s · {burnsLeft} {burnsLeft === 1 ? 'burn' : 'burns'}</span>
           <span class="dl">Camera</span><span class="dv" class:bad={s.hits > 0}>{s.shutterOpen ? 'open' : 'covered'} · {R.sensorHits - s.hits}/{R.sensorHits}</span>
@@ -398,7 +399,7 @@
             <p>{Math.abs(p.altKm - s.altKm) < 1 ? `Hold ${p.altKm} km` : `At ${p.station}${p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ''}, go to ${p.altKm} km`}. The gap closes at {p.arriveStation} in {clock((p.arriveAt ?? s.t) - s.t)}; match its height there. {p.dv} m/s in all.</p>
             {#if Math.abs(p.altKm - s.altKm) >= 1}<Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue it</Button>{/if}
           {:else}
-            <p>No arrival in sight yet. Close fastest at {p.altKm} km{Math.abs(p.altKm - s.altKm) >= 1 ? `, from ${p.station}` : ''}: {s.rv.name} in about {clock((p.arriveAt ?? s.t) - s.t)}.</p>
+            <p>{Math.abs(p.altKm - s.altKm) < 1 ? `Hold ${p.altKm} km` : `At ${p.station}${p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ''}, go to ${p.altKm} km`}: {s.rv.name} in about {clock((p.arriveAt ?? s.t) - s.t)}. The pass to match at shows nearer the time.</p>
             {#if Math.abs(p.altKm - s.altKm) >= 1}<Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue it</Button>{/if}
           {/if}
         </div>
@@ -438,7 +439,7 @@
         {#each s.orders as o, i (i)}
           <div class="row queued">
             <span class="name">{ORDER_LABEL[o.kind]}</span>
-            <span class="pill">{s.contact ? 'uplinking' : waiting ? `at AOS` : 'no contact'}</span>
+            <span class="pill">{s.contact ? (s.jammed ? 'jammed' : 'uplinking') : waiting ? `at AOS` : 'no contact'}</span>
             <button class="x" onclick={() => g.cancelOrder(i)} title="Cancel" aria-label="Cancel {ORDER_LABEL[o.kind]}">&times;</button>
           </div>
         {/each}

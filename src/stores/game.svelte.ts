@@ -88,6 +88,8 @@ export interface Snapshot {
   shutterOpen: boolean;
   orders: Order[];
   contact: string | null;
+  /** The jamming ship that sees the satellite now, blocking orders, if any. */
+  jammed: string | null;
   nextContact: { name: string; at: number } | null;
   inspector: { mode: InspectorMode; rangeKm: number; closing: boolean; eta: number | null; seen: number; nextContact: { name: string; at: number } | null; retask: boolean } | null;
   log: LogEntry[];
@@ -291,7 +293,8 @@ class GameStore {
         'game-stations': on ? STATIONS.filter((s) => this.stations.includes(s.id)).map(pin) : [],
         'game-targets': on && !this.isRendezvous ? SITES.filter((s) => state(s.id) === 'open').map(pin) : [],
         'game-imaged': on && !this.isRendezvous ? SITES.filter((s) => state(s.id) !== 'open').map(pin) : [],
-        'game-ships': on && phase !== 'build' && (!this.isRendezvous || !!this.scenario.evade) ? (sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS).map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
+        'game-ships': on && phase !== 'build' && (!this.isRendezvous || !!this.scenario.evade)
+          ? [...(sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS), ...(this.scenario.jammers ?? [])].map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
       };
       this.markersRev++;
     }
@@ -418,6 +421,7 @@ class GameStore {
       shutterOpen: sim.shutterOpen,
       orders: [...sim.orders],
       contact: sim.contact?.name ?? null,
+      jammed: sim.jammedBy?.name ?? null,
       nextContact: next('contact'),
       inspector: sim.inspectorActive ? {
         mode: ins.mode, rangeKm: ins.rangeKm, closing: ins.closing, eta: sim.inspectorEta(), seen: ins.seen,

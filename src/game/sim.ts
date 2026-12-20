@@ -110,6 +110,8 @@ export interface Scenario {
   targets?: RendezvousTarget[];
   /** Rendezvous: times the target burns away when its control ships see you closing. */
   evade?: number;
+  /** Jamming ships: while one sees your satellite, orders cannot reach it. */
+  jammers?: Place[];
   /** Hours to win inside for gold and for silver; any win is bronze. Set from the balance bots' win times (about their fastest quarter, and their median). */
   medals?: [number, number];
 }
@@ -160,6 +162,9 @@ export const SCENARIOS: Scenario[] = [
     brief: 'OBJECT B, their reconnaissance satellite, is 40° ahead at 550 km. Get alongside it within 30 h. Four control ships watch it: when one sees you closing it burns away, four times at most.' },
   { id: 'hunted', medals: [14.5, 19], name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
     brief: 'Four control ships, so it hears new orders often. It hunts from your first contact, and two dazzles finish the camera. Bring 4 home within 36 h.' },
+  { id: 'blackout', medals: [14, 23], name: 'Blackout', level: 8,
+    jammers: [{ id: 'kite', name: 'Jammer Kite', lat: 71.0, lon: 4.0 }, { id: 'shrike', name: 'Jammer Shrike', lat: -58.0, lon: -62.0 }],
+    brief: 'First watch, with two jamming ships, one off Norway and one in the Drake Passage. While either sees LOOKOUT-1 your orders cannot reach it, so time your burns and choose your stations with them in mind.' },
 ];
 
 export type Tone = 'info' | 'good' | 'bad' | 'quiet';
@@ -347,6 +352,9 @@ export class Sim {
   readonly scenario: Scenario;
   /** The control ships the inspector takes orders over. */
   readonly ships: Place[];
+  /** Jamming ships, if any, and the one that sees your satellite now. */
+  readonly jammers: Place[];
+  jammedBy: Place | null = null;
   readonly t0: number;
   readonly deadline: number;
   readonly stations: Place[];
@@ -390,6 +398,7 @@ export class Sim {
     this.scenario = scenario;
     this.r = { ...RULES, ...scenario.rules };
     this.ships = scenario.ships ?? HOSTILE_STATIONS;
+    this.jammers = scenario.jammers ?? [];
     this.dv = this.r.startDv;
     this.t0 = this.t = t0;
     this.deadline = t0 + this.r.hours * 3600;
@@ -521,10 +530,15 @@ export class Sim {
       this.say(`Contact: ${seen.name}.`, 'quiet');
       if (this.threat && ins.mode === 'dormant' && this.scenario.spawn === 'contact') this.spawnInspector();
     }
+    if (!seen) this.jammedBy = null;
     this.contact = seen;
     if (seen) {
+      // A jammer that sees the satellite blocks the uplink; pictures still come down.
+      const jammer = this.jammers.find((j) => elevationDeg(this.pSat, groundPos(j, gmst, this.g)) >= 0) ?? null;
+      if (jammer && !this.jammedBy && this.orders.length) this.say(`Uplink jammed over ${seen.name}: ${jammer.name} can see LOOKOUT-1. Orders wait.`, 'bad');
+      this.jammedBy = jammer;
       // A burn moves the satellite onto its new orbit at once.
-      if (this.orders.length) { this.applyOrders(); orbitPos(this.orbit, t, this.pSat); }
+      if (this.orders.length && !jammer) { this.applyOrders(); orbitPos(this.orbit, t, this.pSat); }
       if (this.stored.length) {
         const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
         for (const id of this.stored) this.sites[id] = 'home';
@@ -687,34 +701,45 @@ export class Sim {
     const c1 = this.contact ? this.t + 15 : Math.max(this.t, next.start) + 15;
     const first = { name: this.contact?.name ?? next.name };
     const gap1 = rv.gapDeg - this.closingRate * (c1 - this.t);
-    const tol = this.r.dockDeg * 0.7, alt = this.orbit.altKm, tgtRate = rateAt(o, o.altKm);
+    const tol = this.r.dockDeg * 0.85, alt = this.orbit.altKm, tgtRate = rateAt(o, o.altKm);
     if (Math.abs(gap1) <= tol) {
       const dv = this.costBetween(alt, o.altKm);
       return dv <= this.dv ? { kind: 'match', at: c1, station: first.name, altKm: o.altKm, arriveAt: c1, arriveStation: first.name, dv } : null;
     }
-    let best: RvPlan | null = null, bestScore = Infinity, fastest: RvPlan | null = null, fastestRate = 0;
+    const margin = 3 * 3600;
+    // Every height you can afford that closes the gap, with when it gets there.
+    const options: { A: number; rate: number; eta: number; dv: number }[] = [];
     for (let A = this.r.minAlt; A <= this.r.maxAlt; A += this.r.trimKm) {
       if (Math.abs(A - o.altKm) < 1) continue;
       const rate = rateAt(o, A) - tgtRate;
       if (rate * gap1 <= 0) continue;
       const dv = this.costBetween(alt, A) + this.costBetween(A, o.altKm);
       if (dv > this.dv) continue;
-      if (Math.abs(rate) > fastestRate) {
-        fastestRate = Math.abs(rate);
-        fastest = { kind: 'approach', at: c1, station: first.name, altKm: A, arriveAt: c1 + Math.abs(gap1) / Math.abs(rate), arriveStation: null, dv };
-      }
-      // The stretch of time it is within reach at this height, and whether a station sees the orbit flown at this height then.
-      const tIn = c1 + (Math.abs(gap1) - tol) / Math.abs(rate), tOut = c1 + (Math.abs(gap1) + tol) / Math.abs(rate);
-      if (tIn > this.deadline) continue;
-      const moved = Math.abs(A - alt) >= 1;
-      const flown = moved ? reanchor(this.orbit, c1, { altKm: A }) : this.orbit;
+      options.push({ A, rate, eta: c1 + Math.abs(gap1) / Math.abs(rate), dv });
+    }
+    if (!options.length) return null;
+    // The approach: hold this height if it gets there in time; else the cheapest height that does; else the fastest.
+    const asPlan = (x: typeof options[number]): RvPlan => ({ kind: 'approach', at: c1, station: first.name, altKm: x.A, arriveAt: x.eta, arriveStation: null, dv: x.dv });
+    const inTime = options.filter((x) => x.eta < this.deadline - margin);
+    const hold = inTime.find((x) => Math.abs(x.A - alt) < 1);
+    const approach = hold ? asPlan(hold)
+      : inTime.length ? asPlan(inTime.reduce((a, b) => (b.dv < a.dv || (b.dv === a.dv && b.eta < a.eta) ? b : a)))
+      : asPlan(options.reduce((a, b) => (Math.abs(b.rate) > Math.abs(a.rate) ? b : a)));
+    // An arrival lined up with a pass, if one comes within two hours of the approach's estimate: the
+    // stretch of time the target is within reach at that height, and whether a station sees that orbit then.
+    let best: RvPlan | null = null, bestScore = Infinity;
+    for (const x of options) {
+      const tIn = c1 + (Math.abs(gap1) - tol) / Math.abs(x.rate), tOut = c1 + (Math.abs(gap1) + tol) / Math.abs(x.rate);
+      if (tIn > this.deadline || tIn > approach.arriveAt! + 2 * 3600) continue;
+      const moved = Math.abs(x.A - alt) >= 1;
+      const flown = moved ? reanchor(this.orbit, c1, { altKm: x.A }) : this.orbit;
       const hit = this.firstContact(flown, Math.max(tIn, c1), Math.min(tOut, this.deadline));
       if (!hit) continue;
-      // Staying where you are is worth an hour over moving, so a working plan holds.
-      const score = (hit.t - this.t) / 60 + 15 * dv + (moved ? 60 : 0);
-      if (score < bestScore) { bestScore = score; best = { kind: 'arrive', at: c1, station: first.name, altKm: A, arriveAt: hit.t, arriveStation: hit.name, dv }; }
+      // Staying where you are is worth an hour over moving, so a working plan holds; spending the last trims costs two more.
+      const score = (hit.t - this.t) / 60 + 15 * x.dv + (moved ? 60 : 0) + (x.dv > this.dv - 2 * this.r.trimDv ? 120 : 0);
+      if (score < bestScore) { bestScore = score; best = { kind: 'arrive', at: c1, station: first.name, altKm: x.A, arriveAt: hit.t, arriveStation: hit.name, dv: x.dv }; }
     }
-    return best ?? fastest;
+    return best ?? approach;
   }
 
   /** When the inspector will reach you if neither side changes anything, or null. */
