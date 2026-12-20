@@ -19,7 +19,7 @@
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
-  import { careerStore, STEPS, CHAPTERS } from '../stores/career.svelte';
+  import { careerStore, STEPS, CHAPTERS, dailyFor, DAILY_XP } from '../stores/career.svelte';
 
   const g = gameStore;
   const c = careerStore;
@@ -64,7 +64,7 @@
   $effect(() => {
     const r = c.recent;
     if (!r) return;
-    fresh = { title: STEPS.find((x) => x.id === r.id)?.title ?? '', xp: r.xp, level: r.level, unlocked: r.unlocked };
+    fresh = { title: r.id === 'daily' ? 'Daily challenge' : STEPS.find((x) => x.id === r.id)?.title ?? '', xp: r.xp, level: r.level, unlocked: r.unlocked };
     // A level up stays a little longer: it may have opened a mission.
     const t = setTimeout(() => (fresh = null), r.level ? 10000 : 6000);
     return () => clearTimeout(t);
@@ -236,6 +236,18 @@
     <p class="fresh">+{fresh.xp} XP · {fresh.title}</p>
     {#if fresh.level}<p class="fresh up">{`Level ${fresh.level}${fresh.unlocked.length ? ` · ${fresh.unlocked.join(' and ')} unlocked` : ''}`}</p>{/if}
   {/if}
+
+  {@const d = dailyFor()}
+  {@const dsc = SCENARIOS.find((x) => x.id === d.id)}
+  {@const dbest = c.dailies[d.key]}
+  <div class="daily">
+    <div class="what">
+      <span class="name">Daily · {dsc?.name}</span>
+      <span class="how">{dbest != null ? `Won in ${took(dbest)}. A faster run keeps the better time.` : `Launch ${new Date(d.t * 1000).toISOString().slice(11, 16)} UTC today, the same sky for everyone.`}</span>
+    </div>
+    <Button size="xs" onclick={() => c.flyDaily()}>Fly</Button>
+    <span class="pill" class:won={dbest != null}>{dbest != null ? 'won' : `+${DAILY_XP}`}</span>
+  </div>
 
   {#each CHAPTERS as name, ch (name)}
     {@const steps = STEPS.filter((x) => x.chapter === ch)}
@@ -487,6 +499,7 @@
   .bar i { display: block; height: 100%; background: var(--live); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
   .fresh { margin: 6px 0 0; color: var(--live); }
   .fresh.up { margin-top: 2px; color: var(--text); }
+  .daily { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 
   .chapter {
     display: flex; align-items: center; gap: 6px; width: 100%;

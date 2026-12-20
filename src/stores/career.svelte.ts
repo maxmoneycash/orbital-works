@@ -150,9 +150,24 @@ export const STEPS: Step[] = [
     check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold') },
 ];
 
-/** XP at which each level starts: level 1 at 0. */
+/** XP at which each level starts: level 1 at 0; past the table, every 750 more. */
 const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000, 3700, 4350];
+const levelStart = (l: number) => l <= LEVELS.length ? LEVELS[l - 1] : LEVELS[LEVELS.length - 1] + (l - LEVELS.length) * 750;
 export const MAX_XP = STEPS.reduce((a, s) => a + s.xp, 0);
+/** XP for the first daily win of each day. */
+export const DAILY_XP = 100;
+
+/**
+ * Today's challenge, the same for everyone: a mission and a launch moment
+ * picked from the UTC date, so the same sky is flown by all who play it today.
+ */
+export function dailyFor(date = new Date()): { key: string; id: string; t: number } {
+  const key = date.toISOString().slice(0, 10);
+  const day = Math.floor(Date.parse(key) / 86400000);
+  const id = SCENARIOS[(day * 5 + 3) % SCENARIOS.length].id;
+  const hour = (day * 7 + 4) % 24;
+  return { key, id, t: Date.parse(key) / 1000 + hour * 3600 };
+}
 
 const KEY = 'orbital_career';
 
@@ -162,13 +177,17 @@ class CareerStore {
   recent = $state<{ id: string; xp: number; at: number; level: number | null; unlocked: string[] } | null>(null);
   /** A step was done while the window was shut: the dock's Command button says so until it opens. */
   unseen = $state(false);
+  /** XP beyond the steps: daily wins. */
+  bonus = $state(0);
+  /** Daily challenges won: the fastest time for each UTC date. */
+  dailies = $state<Record<string, number>>({});
   private timer = 0;
 
-  get xp() { return STEPS.reduce((a, s) => a + (this.done.includes(s.id) ? s.xp : 0), 0); }
-  get level() { let l = 1; for (let i = 1; i < LEVELS.length; i++) if (this.xp >= LEVELS[i]) l = i + 1; return l; }
-  /** XP into this level, and how much the level takes; the last level runs to all the XP there is. */
+  get xp() { return this.bonus + STEPS.reduce((a, s) => a + (this.done.includes(s.id) ? s.xp : 0), 0); }
+  get level() { let l = 1; while (this.xp >= levelStart(l + 1)) l++; return l; }
+  /** XP into this level, and how much the level takes. */
   get progress() {
-    const i = this.level - 1, from = LEVELS[i], to = LEVELS[i + 1] ?? MAX_XP;
+    const from = levelStart(this.level), to = levelStart(this.level + 1);
     return { into: this.xp - from, span: Math.max(1, to - from), toNext: Math.max(0, to - this.xp) };
   }
   /** The first chapter with steps left: the one being taught. */
@@ -178,7 +197,39 @@ class CareerStore {
   }
 
   load() {
-    try { const v = JSON.parse(localStorage.getItem(KEY) || '{}'); if (Array.isArray(v.done)) this.done = v.done.filter((id: unknown) => STEPS.some((s) => s.id === id)); } catch { /* fresh start */ }
+    try {
+      const v = JSON.parse(localStorage.getItem(KEY) || '{}');
+      if (Array.isArray(v.done)) this.done = v.done.filter((id: unknown) => STEPS.some((s) => s.id === id));
+      if (typeof v.bonus === 'number') this.bonus = v.bonus;
+      if (v.dailies && typeof v.dailies === 'object') this.dailies = v.dailies;
+    } catch { /* fresh start */ }
+  }
+
+  private save() {
+    try { localStorage.setItem(KEY, JSON.stringify({ done: this.done, bonus: this.bonus, dailies: this.dailies })); } catch { /* private window */ }
+  }
+
+  /** Fly today's challenge. */
+  flyDaily() {
+    const d = dailyFor();
+    gameStore.openChallenge({ id: d.id, t: d.t });
+  }
+
+  /** A win that was today's challenge: keep the time, and the first one of the day earns XP. */
+  private checkDaily() {
+    const w = gameStore.lastWin, d = dailyFor();
+    if (!w || w.id !== d.id || w.t0 !== d.t) return;
+    const prev = this.dailies[d.key];
+    if (prev != null && prev <= w.took) return;
+    const before = this.level;
+    if (prev == null) this.bonus += DAILY_XP;
+    this.dailies = { ...this.dailies, [d.key]: w.took };
+    if (prev == null) {
+      const level = this.level > before ? this.level : null;
+      const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
+      this.recent = { id: 'daily', xp: DAILY_XP, at: Date.now(), level, unlocked };
+    }
+    this.save();
   }
 
   /** Watch the tracker for steps being done. Once a second: it only reads this page's own state. */
@@ -187,6 +238,7 @@ class CareerStore {
     clearInterval(this.timer);
     this.timer = window.setInterval(() => {
       for (const s of STEPS) if (s.check && !this.done.includes(s.id)) { try { if (s.check()) this.mark(s.id); } catch { /* not ready yet */ } }
+      this.checkDaily();
     }, 1000);
   }
 
@@ -200,11 +252,13 @@ class CareerStore {
     const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
     this.recent = { id, xp: step.xp, at: Date.now(), level, unlocked };
     if (uiStore.isMobile ? uiStore.activeMobileSheet !== 'command' : !gameStore.windowOpen) this.unseen = true;
-    try { localStorage.setItem(KEY, JSON.stringify({ done: this.done })); } catch { /* private window */ }
+    this.save();
   }
 
   reset() {
     this.done = [];
+    this.bonus = 0;
+    this.dailies = {};
     this.recent = null;
     try { localStorage.removeItem(KEY); } catch { /* private window */ }
   }

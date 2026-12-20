@@ -109,6 +109,8 @@ class GameStore {
   scenario = $state<Scenario>(SCENARIOS[0]);
   /** Missions won, and the fastest win of each, in seconds. */
   wins = $state<Record<string, number>>(savedWins());
+  /** The last win: which mission, launched when, and how long it took (the career reads it for the daily). */
+  lastWin = $state<{ id: string; t0: number; took: number } | null>(null);
   // The build.
   altKm = $state(550);
   incDeg = $state(75);
@@ -363,6 +365,7 @@ class GameStore {
       if (sim.outcome) { this.phase = 'over'; timeStore.paused = true; }
       if (sim.outcome === 'won') {
         const id = sim.scenario.id, took = sim.t - sim.t0;
+        this.lastWin = { id, t0: Math.round(sim.t0), took };
         if (!(this.wins[id] <= took)) {
           this.wins = { ...this.wins, [id]: took };
           try { localStorage.setItem(WINS_KEY, JSON.stringify(this.wins)); } catch { /* private window */ }
