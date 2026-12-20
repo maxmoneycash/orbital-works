@@ -108,7 +108,12 @@ export interface Scenario {
   incDeg?: number;
   /** Rendezvous: what to meet, in order, placed at launch relative to you. */
   targets?: RendezvousTarget[];
+  /** Rendezvous: times the target burns away when its control ships see you closing. */
+  evade?: number;
 }
+
+/** An evading target runs when you are this close along the orbit and closing. */
+const EVADE_DEG = 12;
 
 export interface RendezvousTarget {
   id: string;
@@ -141,6 +146,9 @@ export const SCENARIOS: Scenario[] = [
     brief: 'Collect MODULE-A, 25° ahead at 525 km, then bring it to CORE, 60° ahead at 575 km, within 36 h. With the module aboard every burn costs twice as much.' },
   { id: 'lone-station', name: 'Lone station', level: 5, stations: 1, rules: { memory: 3 },
     brief: 'One ground station and room for 3 pictures. Bring 4 targets home within 36 h.' },
+  { id: 'intercept', name: 'Intercept', level: 6, kind: 'rendezvous', incDeg: 82, evade: 4, ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { hours: 30, startDv: 98 },
+    targets: [{ id: 'object-b', name: 'OBJECT B', norad: 99006, aheadDeg: 40, altKm: 550 }],
+    brief: 'OBJECT B, their reconnaissance satellite, is 40° ahead at 550 km. Get alongside it within 30 h. Four control ships watch it: when one sees you closing it burns away, four times at most.' },
   { id: 'hunted', name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
     brief: 'Four control ships, so it hears new orders often. It hunts from your first contact, and two dazzles finish the camera. Bring 4 home within 36 h.' },
 ];
@@ -360,7 +368,7 @@ export class Sim {
   threat: boolean;
 
   /** A rendezvous mission: which target is next, where its orbit is, how far it is, and whether you carry the last one. */
-  rv: { idx: number; orbits: Orbit[]; rangeKm: number; gapDeg: number; carrying: boolean } | null = null;
+  rv: { idx: number; orbits: Orbit[]; rangeKm: number; gapDeg: number; carrying: boolean; evades: number; lastEvade: number } | null = null;
 
   private inRange: Record<string, boolean> = {};
   private pTgt: Vec = { x: 0, y: 0, z: 0 };
@@ -381,7 +389,7 @@ export class Sim {
     for (const s of SITES) { this.sites[s.id] = 'open'; this.inRange[s.id] = false; }
     this.threat = threat && scenario.kind !== 'rendezvous';
     if (scenario.kind === 'rendezvous' && scenario.targets?.length) {
-      this.rv = { idx: 0, orbits: scenario.targets.map((x) => targetOrbit(this.orbit, x)), rangeKm: Infinity, gapDeg: 0, carrying: false };
+      this.rv = { idx: 0, orbits: scenario.targets.map((x) => targetOrbit(this.orbit, x)), rangeKm: Infinity, gapDeg: 0, carrying: false, evades: scenario.evade ?? 0, lastEvade: -Infinity };
     }
     this.inspector = {
       mode: 'dormant', orbit: { ...this.orbit }, targetAlt: cfg.altKm, chasesLeft: this.r.chases, retask: false,
@@ -521,6 +529,7 @@ export class Sim {
     // A rendezvous: how far the target is, and whether you are alongside.
     if (this.rv) {
       this.measureTarget(t);
+      this.maybeEvade(t, gmst);
       this.checkAlongside();
       if (!this.outcome && t >= this.deadline) { this.outcome = 'lost-time'; this.alert++; }
       return;
@@ -563,6 +572,25 @@ export class Sim {
     rv.gapDeg = wrap180(phaseDeg(o, t) - phaseDeg(this.orbit, t));
   }
 
+  /** An evading target, seen by one of its ships with you closing in, burns away: lower if you are catching it from behind, higher if it is catching you. */
+  private maybeEvade(t: number, gmst: number) {
+    const rv = this.rv!, o = rv.orbits[rv.idx], tgt = this.target;
+    if (!o || !tgt || rv.evades <= 0 || t - rv.lastEvade < 2 * 3600) return;
+    const gap = rv.gapDeg;
+    if (Math.abs(gap) > EVADE_DEG || gap * this.closingRate <= 0) return;
+    const ship = this.ships.find((h) => elevationDeg(this.pTgt, groundPos(h, gmst, this.g)) >= this.r.maskDeg);
+    if (!ship) return;
+    const alt = Math.min(this.r.maxAlt, Math.max(this.r.minAlt, o.altKm + (gap > 0 ? -1 : 1) * this.r.burnKm));
+    if (alt === o.altKm) return;
+    rv.orbits[rv.idx] = reanchor(o, t, { altKm: alt });
+    rv.evades--;
+    rv.lastEvade = t;
+    this.rev++;
+    this.alert++;
+    const times = ['', 'once more', 'twice more', 'three more times', 'four more times'][rv.evades] ?? `${rv.evades} more times`;
+    this.say(`${tgt.name} burned over ${ship.name}: now at ${alt} km. ${rv.evades ? `It can run ${times}.` : 'It looks out of propellant.'}`, 'bad');
+  }
+
   /** Same height and close along the orbit: alongside. The next target, or the win. */
   private checkAlongside() {
     const rv = this.rv!, o = rv.orbits[rv.idx], tgt = this.target;
@@ -572,7 +600,11 @@ export class Sim {
     this.rev++;
     this.alert++;
     const next = this.target;
-    if (!next) { this.say(`Alongside ${tgt.name} at ${km} km. Docked: mission complete.`, 'good'); this.outcome = 'won'; return; }
+    if (!next) {
+      this.say(this.scenario.evade ? `Alongside ${tgt.name} at ${km} km. You are shadowing it now, close enough to spoil every picture it takes: mission complete.` : `Alongside ${tgt.name} at ${km} km. Docked: mission complete.`, 'good');
+      this.outcome = 'won';
+      return;
+    }
     rv.carrying = true;
     this.say(`Alongside ${tgt.name} at ${km} km and docked. Now take it to ${next.name}; every burn costs twice as much.`, 'good');
     this.measureTarget(this.t);

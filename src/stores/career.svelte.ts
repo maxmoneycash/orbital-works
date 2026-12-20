@@ -12,6 +12,8 @@
 import { uiStore } from './ui.svelte';
 import { timeStore } from './time.svelte';
 import { observerStore } from './observer.svelte';
+import { beamStore } from './beam.svelte';
+import { sourcesStore } from './sources.svelte';
 import { gameStore, SCENARIOS } from './game.svelte';
 import { epochToUnix } from '../astro/epoch';
 import { ViewMode } from '../types';
@@ -37,7 +39,7 @@ const ISS = 25544;
 const DEFAULT_OBSERVER = { lat: 51.4769, lon: -0.0005 };
 
 /** Open a tool: its window on wide screens, its sheet on phones. */
-function open(flag: 'observerWindowOpen' | 'timeWindowOpen' | 'censusOpen' | 'telemetryOpen' | 'constellationOpen' | 'satDatabaseOpen' | 'dopplerWindowOpen' | 'rotatorOpen' | 'linkBudgetOpen' | 'phasedArrayOpen' | 'waveformOpen' | 'designerOpen' | 'anatomyOpen' | 'selectionWindowOpen', sheet?: string) {
+function open(flag: 'dataSourcesOpen' | 'passFilterWindowOpen' | 'observerWindowOpen' | 'timeWindowOpen' | 'censusOpen' | 'telemetryOpen' | 'constellationOpen' | 'satDatabaseOpen' | 'dopplerWindowOpen' | 'rotatorOpen' | 'linkBudgetOpen' | 'phasedArrayOpen' | 'waveformOpen' | 'designerOpen' | 'anatomyOpen' | 'selectionWindowOpen', sheet?: string) {
   if (uiStore.isMobile && sheet) { uiStore.openMobileSheet(sheet); return; }
   (uiStore as unknown as Record<string, boolean>)[flag] = true;
 }
@@ -87,6 +89,9 @@ export const STEPS: Step[] = [
   { id: 'live-pass', chapter: 1, xp: 100, title: 'Catch a live pass', hint: 'With the clock on Now, be watching while one of your selected satellites is above you. The real sky sets the time.',
     show: () => { timeStore.jumpToNow(); openPasses(); },
     check: () => timeStore.isRealtime && uiStore.passesVisible && uiStore.passes.some((p) => timeStore.epoch >= p.aosEpoch && timeStore.epoch <= p.losEpoch) && Math.abs(epochToUnix(timeStore.epoch) - Date.now() / 1000) < 60 },
+  { id: 'sources', chapter: 1, xp: 50, title: 'Load more of the sky', hint: 'Turn on another data source in Data sources: Starlink, weather, stations, debris.',
+    show: () => open('dataSourcesOpen', 'sources'),
+    check: () => sourcesStore.enabledSources.length >= 2 },
   { id: 'constellation', chapter: 1, xp: 50, title: 'Count the shells', hint: "Open Constellation: Starlink's licensed shells against what is up.",
     show: () => open('constellationOpen'),
     check: () => uiStore.constellationOpen },
@@ -98,6 +103,12 @@ export const STEPS: Step[] = [
   { id: 'doppler', chapter: 2, xp: 75, title: 'Tune for Doppler', hint: 'Open Doppler from a pass and watch the frequency slide.',
     show: openPasses,
     check: () => uiStore.dopplerWindowOpen },
+  { id: 'beam', chapter: 2, xp: 50, title: 'Lock the beam', hint: 'In Selection, open a satellite and press Track: the antenna beam follows it.',
+    show: () => { if (!uiStore.selectedSatData.length) { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } else open('selectionWindowOpen', 'selection'); },
+    check: () => beamStore.locked && beamStore.lockedNoradId != null },
+  { id: 'filters', chapter: 2, xp: 50, title: 'Only the good passes', hint: 'Filter the pass list: high passes only, or ones you can see by eye.',
+    show: () => { if (uiStore.isMobile) uiStore.openMobileSheet('pass-filters'); else { openPasses(); uiStore.passFilterWindowOpen = true; } },
+    check: () => uiStore.passMinEl > 0 || uiStore.passVisibility !== 'all' || uiStore.passMinDuration > 0 },
   { id: 'rotator', chapter: 2, xp: 50, title: 'Point the antenna', hint: 'Open the Rotator.',
     show: () => open('rotatorOpen', 'rotator'),
     check: () => uiStore.rotatorOpen },
@@ -132,11 +143,12 @@ export const STEPS: Step[] = [
   mission('short-notice', 4, 300, 'Sixteen hours, and it hunts from your first contact.'),
   mission('assembly', 4, 350, 'Collect a module and carry it to the core.'),
   mission('lone-station', 4, 400, 'One ground station, room for three pictures.'),
+  mission('intercept', 4, 450, 'Catch a satellite that runs when its ships see you closing.'),
   mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
 ];
 
 /** XP at which each level starts: level 1 at 0. */
-const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000, 3700];
+const LEVELS = [0, 100, 250, 450, 700, 1000, 1350, 1800, 2350, 3000, 3700, 4350];
 export const MAX_XP = STEPS.reduce((a, s) => a + s.xp, 0);
 
 const KEY = 'orbital_career';

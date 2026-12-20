@@ -81,6 +81,8 @@ export interface Snapshot {
   rv: {
     name: string; norad: number; idx: number; total: number; rangeKm: number; gapDeg: number;
     closingDegMin: number; altKm: number; carrying: boolean; plan: RvPlan | null;
+    /** An evading target: times it can still run, or null. */
+    evades: number | null;
     targets: { name: string; norad: number; state: 'done' | 'next' | 'later' }[];
   } | null;
 }
@@ -238,7 +240,7 @@ class GameStore {
         'game-stations': on ? STATIONS.filter((s) => this.stations.includes(s.id)).map(pin) : [],
         'game-targets': on && !this.isRendezvous ? SITES.filter((s) => state(s.id) === 'open').map(pin) : [],
         'game-imaged': on && !this.isRendezvous ? SITES.filter((s) => state(s.id) !== 'open').map(pin) : [],
-        'game-ships': on && phase !== 'build' && !this.isRendezvous ? (sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS).map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
+        'game-ships': on && phase !== 'build' && (!this.isRendezvous || !!this.scenario.evade) ? (sim?.ships ?? this.scenario.ships ?? HOSTILE_STATIONS).map((h) => pin({ ...h, name: h.name.replace('Control ship ', '') })) : [],
       };
       this.markersRev++;
     }
@@ -378,6 +380,7 @@ class GameStore {
         return {
           name: tgt.name, norad: tgt.norad, idx: Math.min(rv.idx, targets.length - 1), total: targets.length, rangeKm: rv.rangeKm, gapDeg: rv.gapDeg,
           closingDegMin: sim.closingRate * 60, altKm: (sim.targetOrbit ?? rv.orbits[rv.orbits.length - 1]).altKm, carrying: rv.carrying,
+          evades: sim.scenario.evade ? rv.evades : null,
           // With orders already queued, the plan is whatever they do.
           plan: sim.orders.length ? null : sim.plan(windows),
           targets: targets.map((x, i) => ({ name: x.name, norad: x.norad, state: (i < rv.idx ? 'done' : i === rv.idx ? 'next' : 'later') as 'done' | 'next' | 'later' })),

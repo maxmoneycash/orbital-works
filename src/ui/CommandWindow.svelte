@@ -333,6 +333,7 @@
             <span class="dl">Altitude</span><span class="dv">{s.altKm} km · it {rv.altKm} km</span>
             <span class="dl">Closing</span><span class="dv">{rv.gapDeg * rv.closingDegMin > 0 ? `${Math.abs(rv.closingDegMin).toFixed(3)}°/min` : Math.abs(rv.closingDegMin) < 1e-4 ? 'holding' : 'pulling away'}</span>
             <span class="dl">Propellant</span><span class="dv">{s.dv} m/s{rv.carrying ? ' · burns ×2' : ''}</span>
+            {#if rv.evades != null}<span class="dl">It can run</span><span class="dv" class:bad={rv.evades > 0}>{rv.evades ? `${rv.evades} more ${rv.evades === 1 ? 'time' : 'times'}` : 'no more'}</span>{/if}
           {/if}
         </div>
       {:else}
