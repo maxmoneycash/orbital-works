@@ -72,7 +72,7 @@
       <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
     </button>
     <!-- Command: the career and the mission, in one window over this tracker. -->
-    <button class="feature" class:active={gameStore.windowOpen} data-tip="Command: career and missions" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
+    <button class="feature" class:active={gameStore.windowOpen} data-tip="Command: career and missions · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
       {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>
     </button>
     <span class="sep" aria-hidden="true"></span>

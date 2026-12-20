@@ -4,6 +4,7 @@ import type { CameraController } from './camera-controller';
 import type { PostProcessing } from '../scene/post-processing';
 import { timeStore } from '../stores/time.svelte';
 import { uiStore } from '../stores/ui.svelte';
+import { gameStore } from '../stores/game.svelte';
 
 export interface InputCallbacks {
   getViewMode(): ViewMode;
@@ -336,6 +337,12 @@ export class InputHandler {
         case 'p':
         case 'P':
           uiStore.passesWindowOpen = !uiStore.passesWindowOpen;
+          break;
+        case 'g':
+        case 'G':
+          // Command: the career and the missions.
+          if (uiStore.isMobile) uiStore.switchMobileSheet('command');
+          else gameStore.windowOpen = !gameStore.windowOpen;
           break;
         case 'd':
         case 'D':

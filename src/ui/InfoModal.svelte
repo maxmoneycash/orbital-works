@@ -54,6 +54,7 @@
           <span class="kb-label">Window</span>
           <span class="kb-item"><kbd>D</kbd> sources</span>
           <span class="kb-item"><kbd>P</kbd> passes</span>
+          <span class="kb-item"><kbd>G</kbd> command</span>
           <span class="kb-item"><kbd>O</kbd> observer</span>
           <span class="kb-item"><kbd>R</kbd> radar</span>
         </div>
@@ -64,6 +65,10 @@
           <span class="kb-item"><kbd>?</kbd> help</span>
         </div>
       </div>
+    </div>
+    <div class="section">
+      <h3>Play</h3>
+      <p class="play">Command, in the dock, is a career that walks you through every tool here for XP and levels, and missions that open as you level: run an imaging satellite past a hostile inspector, catch a fuel depot, assemble a station, intercept an enemy satellite. Orders reach your satellite only while one of your ground stations can see it.</p>
     </div>
     <div class="section">
       <h3>Credits</h3>
@@ -86,6 +91,7 @@
 </DraggableWindow>
 
 <style>
+  .play { margin: 0; color: var(--text-dim); max-width: 46ch; }
   .info-content {
     line-height: 1.6;
   }
