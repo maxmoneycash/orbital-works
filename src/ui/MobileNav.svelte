@@ -5,9 +5,11 @@
     ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
     ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
+  import { careerStore } from '../stores/career.svelte';
 
   const tabs: { id: string; label: string; icon: string }[] = [
-    { id: 'sources', label: 'Sources', icon: ICON_DATA_SOURCES },
+    // The game is the front door on a phone: its own tab, first.
+    { id: 'command', label: 'Command', icon: ICON_RADAR },
     { id: 'selection', label: 'Sats', icon: ICON_SELECTION },
     { id: 'passes', label: 'Passes', icon: ICON_PASSES },
     { id: 'time', label: 'Time', icon: ICON_TIME },
@@ -16,7 +18,7 @@
 
   const moreItems: { id: string; label: string; icon: string }[] = [
     { id: 'roman', label: 'Roman telescope', icon: ICON_TELESCOPE },
-    { id: 'command', label: 'Command: career and missions', icon: ICON_RADAR },
+    { id: 'sources', label: 'Data sources', icon: ICON_DATA_SOURCES },
     { id: 'census', label: 'Orbital census', icon: ICON_CENSUS },
     { id: 'telemetry', label: 'Live telemetry', icon: ICON_TELEMETRY },
     { id: 'designer', label: 'Designer', icon: ICON_DESIGNER },
@@ -58,7 +60,7 @@
       class:active={isTabActive(tab.id)}
       onclick={() => uiStore.switchMobileSheet(tab.id)}
     >
-      <span class="nav-icon">{@html tab.icon}</span>
+      <span class="nav-icon">{@html tab.icon}{#if tab.id === 'command' && careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}</span>
       <span class="nav-label">{tab.label}</span>
     </button>
   {/each}
@@ -154,7 +156,9 @@
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .nav-tab:hover:not(.active) { color: var(--text-dim); background: color-mix(in srgb, var(--text) 7%, transparent); }
-  .nav-icon { display: flex; align-items: center; justify-content: center; }
+  .nav-icon { position: relative; display: flex; align-items: center; justify-content: center; }
+  /* A career step done with the sheet shut: the live dot, as on the dock's Command pill. */
+  .nav-icon .live { position: absolute; top: -2px; right: -5px; width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 8px var(--live, #44ff44); }
   .nav-icon :global(svg) { width: 20px; height: 20px; }
   .nav-label { font-size: 9.5px; letter-spacing: 0.04em; }
 

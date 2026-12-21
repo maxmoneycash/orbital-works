@@ -48,6 +48,9 @@
     lastPhase = phase;
   });
   function toMission() { view = 'mission'; }
+  /** On a phone the build starts folded: the suggested one can launch as it is. */
+  let buildOpen = $state(false);
+  $effect(() => { void g.scenario.id; if (g.phase !== 'build') buildOpen = false; });
   // A first visit: the tour starts by itself, pointing at the first step's control.
   let toured = false;
   $effect(() => {
@@ -282,7 +285,7 @@
           <Checkbox size="sm" checked={done} disabled />
           <div class="what">
             <span class="name">{step.title}</span>
-            {#if !done}<span class="how">{step.hint}</span>{/if}
+            {#if !done}<span class="how">{uiStore.isMobile ? step.hint.replace('Double-click', 'Double-tap') : step.hint}</span>{/if}
           </div>
           {#if !done && step.level && c.level < step.level}<span class="pill">Level {step.level}</span>
           {:else if !done && c.guiding === step.id}<Button size="xs" active title="Stop the guide (Esc)" onclick={() => c.stopGuide()}>Stop</Button>
@@ -295,7 +298,7 @@
 {/snippet}
 
 {#snippet content()}
-  <div class="mw">
+  <div class="mw" class:phone={uiStore.isMobile} class:ops={view === 'mission' && !!s && (g.phase === 'ops' || g.phase === 'over')}>
     {#if view === 'career'}
       {@render career()}
     {:else if g.phase === 'off'}
@@ -316,6 +319,13 @@
       <p class="brief">{g.scenario.brief}</p>
       {#if g.scenario.medals}<p class="note">{`Gold under ${g.scenario.medals[0]} h · silver under ${g.scenario.medals[1]} h${g.wins[g.scenario.id] != null ? ` · your best ${took(g.wins[g.scenario.id])}` : ''}`}</p>{/if}
 
+      {#if uiStore.isMobile && !buildOpen}
+        <!-- On a phone: the build in one line, ready to launch; the sliders and stations fold away. -->
+        <button class="buildline" onclick={() => (buildOpen = true)}>
+          <span>{g.isRendezvous ? `Start ${g.altKm} km` : `${g.altKm} km · ${g.incDeg}°`} · {g.stations.map((id) => STATIONS.find((x) => x.id === id)?.name).join(', ') || 'no stations'}</span>
+          <span class="change">Change</span>
+        </button>
+      {:else}
       <div class="sec">Orbit</div>
       {#if g.isRendezvous}
         <Slider label="Start altitude" value={g.altKm} display="{g.altKm} km · {periodMin(g.altKm).toFixed(0)} min" min={400} max={800} step={25} oninput={(e) => g.setBuild({ altKm: +(e.currentTarget as HTMLInputElement).value })} />
@@ -340,6 +350,8 @@
         </label>
       {/each}
 
+      {/if}
+
       <div class="sec">Forecast <abbr class="est" title="Estimated by flying this orbit forward {R.hours} h with no opposition">EST</abbr></div>
       {#if f && g.isRendezvous}
         {@const first = g.scenario.targets?.[0]}
@@ -361,6 +373,11 @@
         <p class="note">Choose at least one station.</p>
       {/if}
     {:else if s}
+      {#if uiStore.isMobile && !verdict && s.log.length}
+        <!-- On a phone the log is far below: the latest entry, what stopped the clock, sits on top. -->
+        {@const last = s.log[s.log.length - 1]}
+        <p class="latest {last.tone}">{last.text}</p>
+      {/if}
       {#if verdict}
         <div class="verdict" class:won={s.outcome === 'won'}>
           <div class="vt">{verdict.title}</div>
@@ -441,7 +458,7 @@
       {/if}
 
       {#if !verdict}
-        <div class="sec">Orders</div>
+        <div class="sec orders-h">Orders</div>
         {#if advice}<p class="advice">{advice.text}</p>{/if}
         <div class="orders">
           {#if s.rv}
@@ -495,7 +512,7 @@
 {/snippet}
 
 {#if uiStore.isMobile}
-  <MobileSheet id="command" title="Command" {icon} {headerExtra} {footer}>
+  <MobileSheet id="command" title="Command" tall {icon} {headerExtra} {footer}>
     {@render content()}
   </MobileSheet>
 {:else}
@@ -507,6 +524,31 @@
 <style>
   .mw { width: 300px; font-size: 11px; }
   @media (max-width: 767px) { .mw { width: 100%; font-size: 13px; } }
+  /* A mission on a phone: what to do comes first (the outcome, the plan, the threat, the
+     orders), then the readout, the targets and the log, so the buttons are on screen
+     without scrolling. */
+  .mw.phone.ops { display: flex; flex-direction: column; }
+  .mw.phone.ops > :global(*) { order: 20; }
+  .mw.phone.ops > .verdict { order: 0; }
+  .mw.phone.ops > .latest { order: 1; margin: 0 0 8px; line-height: 1.45; color: var(--text); }
+  .mw.phone.ops > .latest.good { color: var(--live); }
+  .mw.phone.ops > .latest.bad { color: var(--danger); }
+  .mw.phone.ops > .plan { order: 1; margin-top: 0; }
+  .mw.phone.ops > .threat { order: 2; margin-top: 0; margin-bottom: 8px; }
+  .mw.phone.ops > .orders-h { order: 3; margin-top: 0; }
+  .mw.phone.ops > .advice { order: 4; }
+  .mw.phone.ops > .orders { order: 5; }
+  .mw.phone.ops > .queued { order: 6; }
+  .mw.phone.ops > .grid { order: 7; margin-top: 10px; }
+  .mw.phone.ops > .sats { order: 8; }
+  .mw.phone .orders :global(button) { min-height: 34px; padding: 0 12px; }
+  .buildline {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%;
+    margin-top: 10px; padding: 8px 0; background: none; border: none;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  }
+  .buildline .change { color: var(--accent); flex-shrink: 0; }
 
   .views { display: flex; align-items: center; gap: 1px; margin-left: auto; margin-right: 8px; }
   .hdr { margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }

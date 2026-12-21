@@ -10,6 +10,7 @@
     icon = undefined as Snippet | undefined,
     headerExtra = undefined as Snippet | undefined,
     footer = undefined as Snippet | undefined,
+    tall = false,
     children,
   }: {
     id: string;
@@ -17,6 +18,8 @@
     icon?: Snippet;
     headerExtra?: Snippet;
     footer?: Snippet;
+    /** A sheet that is the main thing on screen (Command): taller, the globe still above it. */
+    tall?: boolean;
     children: Snippet;
   } = $props();
 
@@ -58,6 +61,7 @@
     bind:this={sheetEl}
     style="transform: translateY({dragY}px)"
     class:dragging
+    class:tall
     transition:fly={{ y: 400, duration: uiStore.skipSheetTransition ? 0 : 250 }}
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -106,6 +110,8 @@
   .sheet.dragging {
     transition: none;
   }
+  /* Kept in sync with the camera's view offset in app.ts. */
+  .sheet.tall { max-height: 46vh; }
   .sheet-handle {
     display: flex;
     align-items: center;

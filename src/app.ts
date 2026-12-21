@@ -1062,6 +1062,13 @@ export class App {
       // Read to the end: a step of the career.
       if (why === 'end') careerStore.mark('roman');
       uiStore.romanStoryActive = false;
+      // A phone's first time in the tracker: open Command on the career, as a wide
+      // screen opens its window, so the first step (and its ring) is in front of them.
+      if (uiStore.isMobile && !uiStore.activeMobileSheet && careerStore.done.length === 0) {
+        let first = false;
+        try { first = !localStorage.getItem('orbital_phone_welcomed'); localStorage.setItem('orbital_phone_welcomed', '1'); } catch { /* private window */ }
+        if (first) uiStore.openMobileSheet('command');
+      }
       uiStore.romanView = null;
       if (this.bloomDefault >= 0) this.postProcessing.bloomStrength = this.bloomDefault;
       this.postProcessing.setAO(false);
@@ -1101,7 +1108,7 @@ export class App {
       const q = new URLSearchParams(location.search);
       const challenge = readChallenge(q);
       if (challenge) gameStore.openChallenge(challenge);
-      else if (q.has('command') || /^\/command\/?$/.test(location.pathname)) gameStore.open();
+      else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) gameStore.open();
       else if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
@@ -1739,8 +1746,9 @@ export class App {
     // Set view offset to center earth above mobile sheet (35vh + the nav's
     // footprint, kept in sync with --mobile-nav-footprint in global.css)
     if (uiStore.isMobile) {
+      // Command's sheet is the tall one (46vh, see MobileSheet's .tall).
       const sheetOffset = uiStore.activeMobileSheet
-        ? (window.innerHeight * 0.35 + 66) / 2
+        ? (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : 0.35) + 66) / 2
         : 0;
       // In the story the words sit low: frame the scene above them.
       this.camera.setViewOffsetY(uiStore.romanStoryActive ? window.innerHeight * 0.16 : sheetOffset);

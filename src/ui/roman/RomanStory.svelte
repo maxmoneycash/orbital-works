@@ -456,7 +456,7 @@
           </button>
         {/each}
       </div>
-      <button type="button" class="skip" onclick={() => uiStore.onExitStory?.('skip')}>
+      <button type="button" class="skip" aria-label="Live tracker" onclick={() => uiStore.onExitStory?.('skip')}>
         <span>Live tracker</span>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg>
       </button>

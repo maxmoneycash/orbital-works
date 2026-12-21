@@ -7,13 +7,32 @@
    */
   import { careerStore, STEPS, type Spot } from '../stores/career.svelte';
   import { gameStore } from '../stores/game.svelte';
+  import { uiStore } from '../stores/ui.svelte';
+
+  // XP earned with Command shut: a chip rises over the Command tab (phone) or pill (dock) and fades.
+  let earned = $state<{ text: string; x: number; y: number; key: number } | null>(null);
+  $effect(() => {
+    const r = careerStore.recent;
+    if (!r || Date.now() - r.at > 3000) return;
+    const open = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
+    if (open) return;
+    const anchor = uiStore.isMobile
+      ? [...document.querySelectorAll('.mobile-nav .nav-tab')].find((b) => b.textContent?.trim() === 'Command')
+      : document.querySelector('.dock button[aria-label^="Command"]');
+    const a = anchor?.getBoundingClientRect();
+    if (!a || a.width < 2) return;
+    const title = r.id === 'daily' ? 'Daily challenge' : STEPS.find((x) => x.id === r.id)?.title ?? '';
+    earned = { text: `+${r.xp} XP · ${r.level ? `Level ${r.level}` : title}`, x: Math.max(8, a.left), y: a.top, key: r.at };
+    const t = setTimeout(() => (earned = null), 2800);
+    return () => clearTimeout(t);
+  });
 
   type Box = { x: number; y: number; w: number; h: number; below: boolean; side: 'mid' | 'left' | 'right'; cue: string; spot: boolean };
   let box = $state<Box | null>(null);
-  // A mission under way has the screen: the tour waits, except for the steps that are about missions.
+  // A mission being planned or flown has the screen: the tour waits, except for the steps that are about missions.
   const step = $derived.by(() => {
     const st = careerStore.guiding ? STEPS.find((s) => s.id === careerStore.guiding) ?? null : null;
-    return st && gameStore.phase === 'ops' && st.chapter < 4 ? null : st;
+    return st && gameStore.phase !== 'off' && st.chapter < 4 ? null : st;
   });
 
   $effect(() => {
@@ -42,7 +61,7 @@
       }
       const pad = 4, cx = r.left + r.width / 2;
       // A spot on the globe says what to do there; a step that has to find a satellite first says so.
-      const cue = !(el instanceof Element) ? st.cue ?? st.title
+      const cue = !(el instanceof Element) ? (uiStore.isMobile ? (st.cue ?? st.title).replace('Double-click', 'Double-tap') : st.cue ?? st.title)
         : st.id !== 'find-iss' && el.matches('.dock button[aria-label^="Search satellites"]') ? 'Find a satellite first' : st.title;
       const next: Box = {
         x: Math.round(r.left - pad), y: Math.round(r.top - pad), w: Math.round(r.width + pad * 2), h: Math.round(r.height + pad * 2),
@@ -56,6 +75,12 @@
     return () => { cancelAnimationFrame(raf); removeEventListener('keydown', key); };
   });
 </script>
+
+{#if earned}
+  {#key earned.key}
+    <div class="earned" style="left: {earned.x}px; top: {earned.y}px" aria-live="polite">{earned.text}</div>
+  {/key}
+{/if}
 
 {#if step && box}
   <div class="guide" class:spot={box.spot} style="left: {box.x}px; top: {box.y}px; width: {box.w}px; height: {box.h}px" aria-hidden="true">
@@ -112,7 +137,32 @@
   .cue.below { bottom: auto; top: calc(100% + 10px); }
   .cue.right { left: auto; right: -4px; transform: none; }
   .cue.left { left: -4px; transform: none; }
+  /* XP that landed with Command shut, over its tab or pill: rises a little, holds, fades. */
+  .earned {
+    position: fixed;
+    z-index: 10000;
+    pointer-events: none !important;
+    transform: translateY(calc(-100% - 10px));
+    padding: 6px 10px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--live, #44ff44) 45%, transparent);
+    background: color-mix(in srgb, var(--ui-bg) 94%, transparent);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    color: var(--live, #44ff44);
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    animation: earn 2.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  @keyframes earn {
+    0% { opacity: 0; translate: 0 8px; }
+    12% { opacity: 1; translate: 0 0; }
+    80% { opacity: 1; translate: 0 0; }
+    100% { opacity: 0; translate: 0 -6px; }
+  }
   @media (prefers-reduced-motion: reduce) {
+    .earned { animation: none; }
     .guide { transition: none; }
     .guide::after { animation: none; opacity: 0; }
   }

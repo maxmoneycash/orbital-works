@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Orbital Works — satellite tracker and spacecraft anatomy</title>
   <link rel="icon" type="image/png" href="/textures/ui/sat_icon.png">
+  <!-- A page left over from an older deploy asks for code that is gone: drop the stale page and load once more from the network. -->
+  <script>(function(){var k='ow-recovered';function recover(){try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');}catch(e){}var go=function(){location.reload();};if(window.caches)caches.keys().then(function(n){return Promise.all(n.filter(function(x){return x.indexOf('pages')===0;}).map(function(x){return caches.delete(x);}));}).then(go,go);else go();}addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SCRIPT'&&/\/assets\//.test(t.src||''))recover();},true);addEventListener('vite:preloadError',function(e){e.preventDefault();recover();});addEventListener('unhandledrejection',function(e){var m=String(e.reason&&e.reason.message||e.reason||'');if(/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(m))recover();});addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(e){}},15000);});})();</script>
   <link rel="preload" id="preload-earth" as="image" crossorigin="anonymous">
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>

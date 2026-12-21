@@ -58,9 +58,36 @@ function openPasses() {
 const selected = (id: number) => uiStore.selectedSatData.some((s) => s.noradId === id);
 
 // What the guide points at: the dashboard's own controls, found on screen.
-/** A dock button, by the start of its name. */
-const dock = (name: string) => document.querySelector(`.dock button[aria-label^="${name}"]`);
 const q = (sel: string) => document.querySelector(sel);
+const byText = (sel: string, text: string) => [...document.querySelectorAll(sel)].find((b) => b.textContent?.trim() === text) ?? null;
+/** A tab in the phone's bottom bar, by its label. */
+const tab = (label: string) => byText('.mobile-nav .nav-tab', label);
+/** An item in the phone's More sheet, by its label: the More tab until that sheet is open, nothing once its own sheet is. */
+const more = (label: string) => { const a = uiStore.activeMobileSheet; return a === 'more' ? byText('.more-item', label) : a == null || a === 'command' ? tab('More') : null; };
+/** A bottom-bar tab, until its own sheet is open. */
+const tabFor = (label: string, sheet: string) => (uiStore.activeMobileSheet === sheet ? null : tab(label));
+/** A tool is open: its window on a wide screen, its sheet on a phone. */
+const shown = (win: boolean, sheet: string) => win || uiStore.activeMobileSheet === sheet;
+/** Where each dock button's tool lives on a phone, which has a bottom bar and a More sheet instead. */
+const PHONE: Record<string, () => Element | null> = {
+  'Search satellites': () => (uiStore.activeMobileSheet === 'selection' ? q('input[placeholder^="Add satellite"]') : tab('Sats')),
+  'Selection': () => tabFor('Sats', 'selection'),
+  'Passes': () => tabFor('Passes', 'passes'),
+  'Time': () => tabFor('Time', 'time'),
+  '2D / 3D': () => q('.mode-toggle'),
+  'Sky view': () => more('Sky View'),
+  'Observer': () => more('Observer'),
+  'Orbital census': () => more('Orbital census'),
+  'Live telemetry': () => more('Live telemetry'),
+  'SatNOGS database': () => more('SatNOGS Database'),
+  'Designer': () => more('Designer'),
+  'Rotator': () => more('Rotator'),
+  'The Roman Space Telescope story': () => more('Roman telescope'),
+  'Data sources': () => more('Data sources'),
+  'Solar System': () => more('Solar System'),
+};
+/** A dock button, by the start of its name; on a phone, the same tool in the bottom bar or More. */
+const dock = (name: string) => (uiStore.isMobile ? PHONE[name]?.() ?? null : document.querySelector(`.dock button[aria-label^="${name}"]`));
 /** A button in one of the tracker's windows, by its text. */
 function button(windowTitle: string, text: string): Element | null {
   for (const w of document.querySelectorAll('.draggable-window')) {
@@ -97,11 +124,11 @@ export const STEPS: Step[] = [
   { id: 'observer', chapter: 0, xp: 50, title: 'Set your location', hint: 'Tell Observer where you are on Earth.',
     show: () => open('observerWindowOpen', 'observer'),
     check: () => Math.abs(observerStore.location.lat - DEFAULT_OBSERVER.lat) > 0.01 || Math.abs(observerStore.location.lon - DEFAULT_OBSERVER.lon) > 0.01,
-    point: () => (uiStore.observerWindowOpen ? null : dock('Observer')) },
+    point: () => (shown(uiStore.observerWindowOpen, 'observer') ? null : dock('Observer')) },
   { id: 'passes', chapter: 0, xp: 75, title: 'When does it fly over?', hint: 'Predict passes over you for what you have selected.',
     show: openPasses,
     check: () => uiStore.passesVisible && uiStore.passes.length > 0,
-    point: () => searchFirst() ?? (uiStore.passesWindowOpen ? null : dock('Passes')) },
+    point: () => searchFirst() ?? (shown(uiStore.passesWindowOpen, 'passes') ? null : dock('Passes')) },
   { id: 'sky', chapter: 0, xp: 50, title: 'Look up', hint: 'Sky view shows the sky from where you stand.',
     show: () => uiStore.onToggleSkyView?.(),
     check: () => uiStore.viewMode === ViewMode.VIEW_SKY,
@@ -111,7 +138,7 @@ export const STEPS: Step[] = [
   { id: 'time', chapter: 1, xp: 50, title: 'Speed up time', hint: 'Run the clock at 60x or faster in Time Control.',
     show: () => open('timeWindowOpen', 'time'),
     check: () => !timeStore.paused && timeStore.multiplier >= 60,
-    point: () => (uiStore.timeWindowOpen ? q('button.tb[title^="Faster"]') : dock('Time')) },
+    point: () => (shown(uiStore.timeWindowOpen, 'time') ? q('button.tb[title^="Faster"]') : dock('Time')) },
   { id: 'map', chapter: 1, xp: 50, title: 'Flatten the Earth', hint: 'Switch to the 2D map.',
     show: () => uiStore.onToggleViewMode?.(),
     check: () => uiStore.viewMode === ViewMode.VIEW_2D,
@@ -123,15 +150,15 @@ export const STEPS: Step[] = [
   { id: 'telemetry', chapter: 1, xp: 75, title: 'Hear a satellite', hint: 'Open live telemetry and catch a frame from a ground station.',
     show: () => open('telemetryOpen', 'telemetry'),
     check: () => uiStore.telemetryActive && uiStore.telemetryFocus != null,
-    point: () => (uiStore.telemetryOpen ? null : dock('Live telemetry')) },
+    point: () => (shown(uiStore.telemetryOpen, 'telemetry') ? null : dock('Live telemetry')) },
   { id: 'live-pass', chapter: 1, xp: 100, title: 'Catch a live pass', hint: 'With the clock on Now, be watching while one of your selected satellites is above you. The real sky sets the time.',
     show: () => { timeStore.jumpToNow(); openPasses(); },
     check: () => timeStore.isRealtime && uiStore.passesVisible && uiStore.passes.some((p) => timeStore.epoch >= p.aosEpoch && timeStore.epoch <= p.losEpoch) && Math.abs(epochToUnix(timeStore.epoch) - Date.now() / 1000) < 60,
-    point: () => searchFirst() ?? (!uiStore.passesWindowOpen ? dock('Passes') : timeStore.isRealtime ? null : q('.now-btn')) },
+    point: () => searchFirst() ?? (!shown(uiStore.passesWindowOpen, 'passes') ? dock('Passes') : timeStore.isRealtime ? null : q('.now-btn')) },
   { id: 'sources', chapter: 1, xp: 50, title: 'Load more of the sky', hint: 'Turn on another data source in Data sources: Starlink, weather, stations, debris.',
     show: () => open('dataSourcesOpen', 'sources'),
     check: () => sourcesStore.enabledSources.length >= 2,
-    point: () => (uiStore.dataSourcesOpen ? null : q('.dock .source-btn')) },
+    point: () => (uiStore.dataSourcesOpen || uiStore.activeMobileSheet === 'sources' ? null : uiStore.isMobile ? dock('Data sources') : q('.dock .source-btn')) },
   { id: 'constellation', chapter: 1, xp: 50, title: 'Count the shells', hint: "Open Constellation: Starlink's licensed shells against what is up.",
     show: () => open('constellationOpen'),
     check: () => uiStore.constellationOpen,
@@ -141,19 +168,19 @@ export const STEPS: Step[] = [
   { id: 'satnogs', chapter: 2, xp: 50, title: 'Read its radios', hint: "Open a satellite's SatNOGS entry.",
     show: () => open('satDatabaseOpen', 'sat-database'),
     check: () => uiStore.satDatabaseOpen && uiStore.satDatabaseNoradId != null,
-    point: () => (uiStore.satDatabaseOpen ? null : dock('SatNOGS database')) },
+    point: () => (shown(uiStore.satDatabaseOpen, 'sat-database') ? null : dock('SatNOGS database')) },
   { id: 'doppler', chapter: 2, xp: 75, title: 'Tune for Doppler', hint: 'Open Doppler from a pass and watch the frequency slide.',
     show: openPasses,
     check: () => uiStore.dopplerWindowOpen,
-    point: () => searchFirst() ?? (uiStore.passesWindowOpen ? q('button.action-icon[title="Doppler analysis"]') : dock('Passes')) },
+    point: () => searchFirst() ?? (shown(uiStore.passesWindowOpen, 'passes') ? q('button.action-icon[title="Doppler analysis"]') : dock('Passes')) },
   { id: 'beam', chapter: 2, xp: 50, title: 'Lock the beam', hint: 'In Selection, open a satellite and press Track: the antenna beam follows it.',
     show: () => { if (!uiStore.selectedSatData.length) { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } else open('selectionWindowOpen', 'selection'); },
     check: () => beamStore.locked && beamStore.lockedNoradId != null,
-    point: () => searchFirst() ?? (uiStore.selectionWindowOpen ? button('Selection', 'Track') : dock('Selection')) },
+    point: () => searchFirst() ?? (shown(uiStore.selectionWindowOpen, 'selection') ? button('Selection', 'Track') : dock('Selection')) },
   { id: 'filters', chapter: 2, xp: 50, title: 'Only the good passes', hint: 'Filter the pass list: high passes only, or ones you can see by eye.',
     show: () => { if (uiStore.isMobile) uiStore.openMobileSheet('pass-filters'); else { openPasses(); uiStore.passFilterWindowOpen = true; } },
     check: () => uiStore.passMinEl > 0 || uiStore.passVisibility !== 'all' || uiStore.passMinDuration > 0,
-    point: () => searchFirst() ?? (!uiStore.passesWindowOpen ? dock('Passes') : uiStore.passFilterWindowOpen ? null : q('.filter-window-btn')) },
+    point: () => searchFirst() ?? (!shown(uiStore.passesWindowOpen, 'passes') ? dock('Passes') : shown(uiStore.passFilterWindowOpen, 'pass-filters') ? null : q('.filter-window-btn')) },
   { id: 'rotator', chapter: 2, xp: 50, title: 'Point the antenna', hint: 'Open the Rotator.',
     show: () => open('rotatorOpen', 'rotator'),
     check: () => uiStore.rotatorOpen,
@@ -173,7 +200,7 @@ export const STEPS: Step[] = [
   // Engineer: build things, and fly far.
   { id: 'designer', chapter: 3, xp: 150, title: 'Design a satellite', hint: 'Describe a mission in the Designer; the AI picks the parts and the physics checks them.',
     show: () => open('designerOpen', 'designer'),
-    point: () => (uiStore.designerOpen ? null : dock('Designer')) },
+    point: () => (shown(uiStore.designerOpen, 'designer') ? null : dock('Designer')) },
   { id: 'anatomy', chapter: 3, xp: 75, title: 'Take one apart', hint: "Open a spacecraft's anatomy.",
     show: () => open('anatomyOpen'),
     check: () => uiStore.anatomyOpen },
@@ -183,7 +210,7 @@ export const STEPS: Step[] = [
   { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the Solar System explorer, the planet at the bottom left.',
     show: () => uiStore.onPlanetButtonClick?.(),
     check: () => uiStore.orreryMode,
-    point: () => q('.planet-btn') },
+    point: () => (uiStore.isMobile ? dock('Solar System') : q('.planet-btn')) },
 
   // Commander: run a satellite.
   { id: 'launch', chapter: 4, xp: 100, title: 'Launch LOOKOUT-1', hint: 'Choose an orbit and two ground stations, then launch.',

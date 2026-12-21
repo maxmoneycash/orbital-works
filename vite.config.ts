@@ -183,7 +183,9 @@ export default defineConfig({
             handler: 'NetworkFirst',
             options: {
               cacheName: 'pages-cache',
-              networkTimeoutSeconds: 1,
+              // Long enough for a phone on a cell network: a page served from
+              // the cache after a deploy asks for code that no longer exists.
+              networkTimeoutSeconds: 5,
             }
           },
           {
