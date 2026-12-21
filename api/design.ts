@@ -21,6 +21,8 @@ import { PARTS } from '../src/data/spacecraft.js';
 const MODEL = 'anthropic/claude-sonnet-4.6';
 const MAX_PROMPT_CHARS = 600;
 const MAX_INSTRUCTION_CHARS = 200;
+/** A revision's previous design goes back into the paid prompt: anything bigger than a real design is refused. */
+const MAX_PREVIOUS_CHARS = 8000;
 
 const CATALOGUE = PARTS.map(
   (p) => `${p.id}|${p.cat}|${p.name}|${p.mass}kg|${p.power > 0 ? '+' : ''}${p.power}W|${p.slot}|${p.spec}`
@@ -121,6 +123,8 @@ export default {
         name: p.name, altKm: p.altKm, incDeg: p.incDeg,
         libraryParts: p.libraryParts, customParts: p.customParts,
       };
+      // The firewall caps requests per IP (10 an hour); this caps what one request can cost.
+      if (JSON.stringify(prior).length > MAX_PREVIOUS_CHARS) return json({ error: 'That design is too large to revise. Start a new one.' }, 400);
       userPrompt =
         `Mission: ${prompt}\n\nHere is the current design:\n${JSON.stringify(prior)}\n\n` +
         `Revise it as follows: ${instruction}\n\n` +
