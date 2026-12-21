@@ -148,6 +148,8 @@ class GameStore {
   private markersKey = '';
   /** Counts up when the globe should turn to the satellite: at launch, and when something happens to it. */
   focus = 0;
+  /** Set at launch: a camera riding some other satellite lets go, so the mission is in view. The app clears it. */
+  releaseCamera = false;
   private lastSnap = 0;
   private forecastTimer = 0;
   private savedClock: { multiplier: number; paused: boolean } | null = null;
@@ -371,6 +373,7 @@ class GameStore {
     if (this.phase !== 'build' || this.stations.length === 0) return;
     this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario);
     this.phase = 'ops';
+    this.releaseCamera = true;
     this.focus++;
     this.setSpeed(60);
     this.publish(true);

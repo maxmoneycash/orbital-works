@@ -48,6 +48,14 @@
     lastPhase = phase;
   });
   function toMission() { view = 'mission'; }
+  // A first visit: the tour starts by itself, pointing at the first step's control.
+  let toured = false;
+  $effect(() => {
+    const shown = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen;
+    if (toured || !shown || view !== 'career' || c.done.length || c.guiding) return;
+    toured = true;
+    setTimeout(() => { if (!c.done.length && !c.guiding && view === 'career') c.guide('find-iss', false); }, 900);
+  });
   /** 21 h 4 min, for a best time. */
   const took = (sec: number) => span(sec / 60);
 
@@ -240,7 +248,7 @@
     <span class="lv">Level {c.level}</span>
     <span class="xp">{p.toNext ? `${c.xp} / ${c.xp + p.toNext} XP` : `${c.xp} XP`}</span>
   </div>
-  <div class="bar" role="progressbar" aria-label="XP into level {c.level}" aria-valuemin="0" aria-valuemax={p.span} aria-valuenow={p.into}><i style="width: {Math.min(100, (p.into / p.span) * 100)}%"></i></div>
+  <div class="bar" class:lit={!!fresh} class:up={!!fresh?.level} role="progressbar" aria-label="XP into level {c.level}" aria-valuemin="0" aria-valuemax={p.span} aria-valuenow={p.into}><i style="width: {Math.min(100, (p.into / p.span) * 100)}%"></i></div>
   {#if fresh}
     <p class="fresh">+{fresh.xp} XP · {fresh.title}</p>
     {#if fresh.level}<p class="fresh up">{`Level ${fresh.level}${fresh.unlocked.length ? ` · ${fresh.unlocked.join(' and ')} unlocked` : ''}`}</p>{/if}
@@ -270,14 +278,15 @@
     {#if isOpen}
       {#each steps as step (step.id)}
         {@const done = c.done.includes(step.id)}
-        <div class="step" class:done>
+        <div class="step" class:done class:guiding={c.guiding === step.id}>
           <Checkbox size="sm" checked={done} disabled />
           <div class="what">
             <span class="name">{step.title}</span>
             {#if !done}<span class="how">{step.hint}</span>{/if}
           </div>
           {#if !done && step.level && c.level < step.level}<span class="pill">Level {step.level}</span>
-          {:else if !done && step.show}<Button size="xs" onclick={() => step.show?.()}>Show</Button>{/if}
+          {:else if !done && c.guiding === step.id}<Button size="xs" active title="Stop the guide (Esc)" onclick={() => c.stopGuide()}>Stop</Button>
+          {:else if !done && (step.show || step.point)}<Button size="xs" title="Ring the control that does it" onclick={() => c.guide(step.id)}>Show</Button>{/if}
           <span class="pill">+{step.xp}</span>
         </div>
       {/each}
@@ -507,6 +516,12 @@
   .xp { color: var(--text-ghost); font-variant-numeric: tabular-nums; }
   .bar { height: 3px; margin: 6px 0 2px; background: var(--border); }
   .bar i { display: block; height: 100%; background: var(--live); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+  /* XP just earned: the bar glows as it fills; a new level flashes it. */
+  .bar.lit i { animation: lit 1.8s ease-out; }
+  .bar.up i { animation: up 2.4s ease-out; }
+  @keyframes lit { from { box-shadow: 0 0 10px 1px var(--live); } to { box-shadow: 0 0 0 0 transparent; } }
+  @keyframes up { 0%, 30% { box-shadow: 0 0 14px 2px var(--live); filter: brightness(1.6); } 100% { box-shadow: 0 0 0 0 transparent; filter: none; } }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } .bar.lit i, .bar.up i { animation: none; } }
   .fresh { margin: 6px 0 0; color: var(--live); }
   .fresh.up { margin-top: 2px; color: var(--text); }
   .daily { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
@@ -530,6 +545,9 @@
   .what .name { white-space: normal; }
   .how { color: var(--text-ghost); line-height: 1.4; }
   .step.done .name { color: var(--text-muted); }
+  /* The step the guide is walking through: a live rule, like the tracker's live chips. */
+  .step.guiding { box-shadow: inset 2px 0 0 var(--live); padding-left: 6px; margin-left: -8px; }
+  .step.guiding .name { color: var(--live); }
   .step .pill { margin-left: 0; }
   .step.done .pill { color: var(--live); }
   @media (prefers-reduced-motion: reduce) { .bar i, .chapter svg { transition: none; } }

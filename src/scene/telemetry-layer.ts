@@ -17,7 +17,7 @@ import type { TelemetryObservation } from '../data/telemetry';
 const PACKETS = 6;
 const ARC_STEP_S = 15;
 
-function dotTexture(): THREE.Texture {
+export function dotTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
@@ -33,7 +33,7 @@ function dotTexture(): THREE.Texture {
   return t;
 }
 
-function ringTexture(): THREE.Texture {
+export function ringTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;

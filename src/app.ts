@@ -15,7 +15,8 @@ import { RomanStory, stageCover } from './scene/roman-story';
 import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
-import { gameStore, GAME_NORADS, LOOKOUT_NORAD, readChallenge } from './stores/game.svelte';
+import { GameLinksLayer } from './scene/game-links';
+import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD, readChallenge } from './stores/game.svelte';
 import { careerStore } from './stores/career.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
@@ -81,6 +82,8 @@ export class App {
   private deepSpace!: DeepSpaceLayer;
   private census!: CensusLayer;
   private telemetry!: TelemetryLayer;
+  private gameLinks = new GameLinksLayer();
+  private gameV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Command, the game: its satellites are catalogue entries, its places are markers. */
   private gameSats: Satellite[] = [];
   private gameSatsRev = -1;
@@ -584,6 +587,8 @@ export class App {
     // Live telemetry: the focused frame's station, satellite and downlink.
     this.telemetry = new TelemetryLayer(overlay);
     this.scene3d.add(this.telemetry.group);
+    // Command: contact links, pictures, burns and dazzles on the globe.
+    this.scene3d.add(this.gameLinks.group);
     uiStore.onTelemetryFly = () => {
       const f = uiStore.telemetryFocus;
       if (!f || this.viewMode !== ViewMode.VIEW_3D) return;
@@ -1119,6 +1124,20 @@ export class App {
     uiStore.onSelectSatellite = (noradId: number) => {
       const sat = this.satByNorad.get(noradId);
       if (sat) this.selectSat(sat);
+    };
+
+    uiStore.satScreenPos = (noradId: number) => {
+      const sat = this.satByNorad.get(noradId);
+      if (!sat || this.viewMode !== ViewMode.VIEW_3D || this.orreryCtrl.isOrreryMode || sat.currentPos.lengthSq() === 0) return null;
+      const w = sat.currentPos.clone().divideScalar(DRAW_SCALE);
+      // Behind the Earth's disc: not on screen.
+      const toCam = this.camera3d.position.clone().sub(w), d = toCam.length(), dir = toCam.divideScalar(d);
+      const tca = -w.dot(dir), r = EARTH_RADIUS_KM / DRAW_SCALE;
+      if (tca > 0 && tca < d && w.lengthSq() - tca * tca < r * r) return null;
+      const v = w.project(this.camera3d);
+      if (v.z > 1) return null;
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      return { x: rect.left + (v.x + 1) / 2 * rect.width, y: rect.top + (1 - v.y) / 2 * rect.height };
     };
 
     // Lock camera to satellite (same as double-click)
@@ -1919,11 +1938,30 @@ export class App {
     }
     // Render coordinates back to the inertial frame; zero until its first position.
     const lookoutAt = this.satByNorad.get(LOOKOUT_NORAD)?.currentPos;
+    {
+      const sim = gameStore.phase === 'ops' || gameStore.phase === 'over' ? gameStore.sim : null;
+      const at = (norad: number | undefined, i: number) => {
+        const p = norad == null ? null : this.satByNorad.get(norad)?.currentPos;
+        return p && p.lengthSq() > 0 ? this.gameV[i].copy(p).divideScalar(DRAW_SCALE) : null;
+      };
+      this.gameLinks.update(sim, commandOn && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible,
+        at(LOOKOUT_NORAD, 0), sim?.inspectorActive ? at(OBJECT_NORAD, 1) : null, at(sim?.target?.norad, 2),
+        gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
+    }
     if (commandOn && lookoutAt && lookoutAt.lengthSq() > 0 && gameStore.focus !== this.commandFocus) {
       // Turn the globe to the satellite, so what just happened is in view; from
       // far out, come in to the distance the tracker arrives at after the story.
       this.commandFocus = gameStore.focus;
-      if (this.activeLock !== TargetLock.SAT && this.camera.distance > 14) { this.activeLock = TargetLock.EARTH; this.camera.setTargetDistance(12); }
+      // At launch, a camera riding a satellite that is not the game's lets go of it.
+      let launched = false;
+      if (gameStore.releaseCamera) {
+        gameStore.releaseCamera = false;
+        launched = true;
+        if (this.lockedSat && !GAME_NORADS.has(this.lockedSat.noradId)) this.exitSatLock();
+        // Close enough to see a contact's link and a picture's flash; the player can zoom out again.
+        if (this.activeLock !== TargetLock.SAT && !uiStore.isMobile && this.camera.distance > 8.5) { this.activeLock = TargetLock.EARTH; this.camera.setTargetDistance(8); }
+      }
+      if (!launched && this.activeLock !== TargetLock.SAT && this.camera.distance > 14) { this.activeLock = TargetLock.EARTH; this.camera.setTargetDistance(12); }
       const sp = { x: lookoutAt.x, y: -lookoutAt.z, z: lookoutAt.y }, r = Math.hypot(sp.x, sp.y, sp.z);
       if (this.activeLock !== TargetLock.SAT) {
         const lat = Math.asin(sp.z / r) * RAD2DEG, lon = Math.atan2(sp.y, sp.x) * RAD2DEG - gmstDeg - this.cfg.earthRotationOffset;

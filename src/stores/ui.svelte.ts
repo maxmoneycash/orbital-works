@@ -378,6 +378,8 @@ class UIStore {
   getSelectedSatelliteList: (() => { noradId: number; name: string }[]) | null = null;
   onSelectSatellite: ((noradId: number) => void) | null = null;
   onLockCameraToSat: ((noradId: number) => void) | null = null;
+  /** Where a satellite is on screen in the 3D view, in CSS pixels, or null when it is hidden or behind the Earth (the career guide rings it). */
+  satScreenPos: ((noradId: number) => { x: number; y: number } | null) | null = null;
   onRefreshTLE: (() => void) | null = null;
   onRequestPasses: (() => void) | null = null;
   onRequestNearbyPasses: (() => void) | null = null;

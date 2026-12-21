@@ -30,7 +30,14 @@ export interface Step {
   check?: () => boolean;
   /** Level it unlocks at, if not at once. */
   level?: number;
+  /** The control to press next for it, on screen now, for the guide's ring (an element, or a spot on the globe); null when there is nothing to point at (yet). */
+  point?: () => Element | Spot | null;
+  /** What the ring's chip says, when the step's title would not tell the player what to do there. */
+  cue?: string;
 }
+
+/** A place on screen to ring that is not an element: a satellite on the globe. */
+export interface Spot { x: number; y: number; w: number; h: number }
 
 export const CHAPTERS = ['Spotter', 'Tracker', 'Operator', 'Engineer', 'Commander'] as const;
 
@@ -49,95 +56,140 @@ function openPasses() {
   uiStore.onRequestPasses?.();
 }
 const selected = (id: number) => uiStore.selectedSatData.some((s) => s.noradId === id);
+
+// What the guide points at: the dashboard's own controls, found on screen.
+/** A dock button, by the start of its name. */
+const dock = (name: string) => document.querySelector(`.dock button[aria-label^="${name}"]`);
+const q = (sel: string) => document.querySelector(sel);
+/** A button in one of the tracker's windows, by its text. */
+function button(windowTitle: string, text: string): Element | null {
+  for (const w of document.querySelectorAll('.draggable-window')) {
+    if (!w.querySelector('.window-title')?.textContent?.trim().startsWith(windowTitle)) continue;
+    for (const b of w.querySelectorAll('button')) if (b.textContent?.trim() === text) return b;
+  }
+  return null;
+}
+/** Steps about a selected satellite start at Search when nothing is selected. */
+const searchFirst = () => (uiStore.selectedSatData.length ? null : dock('Search satellites'));
+/** The first selected satellite, on the globe, for the steps done by touching it there. */
+function selectedOnGlobe(): Spot | null {
+  const s = uiStore.selectedSatData[0];
+  const p = s ? uiStore.satScreenPos?.(s.noradId) : null;
+  return p ? { x: p.x - 14, y: p.y - 14, w: 28, h: 28 } : null;
+}
+const launchButton = (id?: string) => gameStore.phase === 'build' && (!id || gameStore.scenario.id === id) ? button('Command', 'Launch') : null;
 /** A mission's step: win it. */
 function mission(id: string, chapter: number, xp: number, hint: string): Step {
   const sc = SCENARIOS.find((x) => x.id === id)!;
-  return { id, chapter, xp, hint, level: sc.level, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null };
+  return { id, chapter, xp, hint, level: sc.level, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null, point: () => launchButton(id) };
 }
 
 export const STEPS: Step[] = [
   // Spotter: see one satellite properly.
   { id: 'find-iss', chapter: 0, xp: 50, title: 'Find the ISS', hint: 'Search for ISS and select it.',
     show: () => { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; },
-    check: () => selected(ISS) },
+    check: () => selected(ISS),
+    point: () => (uiStore.commandPaletteOpen ? null : dock('Search satellites')) },
   { id: 'follow', chapter: 0, xp: 50, title: 'Ride along', hint: 'Double-click a satellite to follow it.',
     show: () => { const s = uiStore.selectedSatData[0]; if (s) uiStore.onLockCameraToSat?.(s.noradId); else { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } },
-    check: () => uiStore.selectedSatData.some((s) => s.name === uiStore.lockTarget) },
+    check: () => uiStore.selectedSatData.some((s) => s.name === uiStore.lockTarget),
+    point: () => searchFirst() ?? selectedOnGlobe(), cue: 'Double-click it to ride along' },
   { id: 'observer', chapter: 0, xp: 50, title: 'Set your location', hint: 'Tell Observer where you are on Earth.',
     show: () => open('observerWindowOpen', 'observer'),
-    check: () => Math.abs(observerStore.location.lat - DEFAULT_OBSERVER.lat) > 0.01 || Math.abs(observerStore.location.lon - DEFAULT_OBSERVER.lon) > 0.01 },
+    check: () => Math.abs(observerStore.location.lat - DEFAULT_OBSERVER.lat) > 0.01 || Math.abs(observerStore.location.lon - DEFAULT_OBSERVER.lon) > 0.01,
+    point: () => (uiStore.observerWindowOpen ? null : dock('Observer')) },
   { id: 'passes', chapter: 0, xp: 75, title: 'When does it fly over?', hint: 'Predict passes over you for what you have selected.',
     show: openPasses,
-    check: () => uiStore.passesVisible && uiStore.passes.length > 0 },
+    check: () => uiStore.passesVisible && uiStore.passes.length > 0,
+    point: () => searchFirst() ?? (uiStore.passesWindowOpen ? null : dock('Passes')) },
   { id: 'sky', chapter: 0, xp: 50, title: 'Look up', hint: 'Sky view shows the sky from where you stand.',
     show: () => uiStore.onToggleSkyView?.(),
-    check: () => uiStore.viewMode === ViewMode.VIEW_SKY },
+    check: () => uiStore.viewMode === ViewMode.VIEW_SKY,
+    point: () => (observerStore.isSet ? dock('Sky view') : dock('Observer')) },
 
   // Tracker: everything else up there, and the clock.
   { id: 'time', chapter: 1, xp: 50, title: 'Speed up time', hint: 'Run the clock at 60x or faster in Time Control.',
     show: () => open('timeWindowOpen', 'time'),
-    check: () => !timeStore.paused && timeStore.multiplier >= 60 },
+    check: () => !timeStore.paused && timeStore.multiplier >= 60,
+    point: () => (uiStore.timeWindowOpen ? q('button.tb[title^="Faster"]') : dock('Time')) },
   { id: 'map', chapter: 1, xp: 50, title: 'Flatten the Earth', hint: 'Switch to the 2D map.',
     show: () => uiStore.onToggleViewMode?.(),
-    check: () => uiStore.viewMode === ViewMode.VIEW_2D },
+    check: () => uiStore.viewMode === ViewMode.VIEW_2D,
+    point: () => dock('2D / 3D') },
   { id: 'census', chapter: 1, xp: 75, title: 'Everything in orbit', hint: 'Open the orbital census: every catalogued object, rockets and debris too.',
     show: () => open('censusOpen', 'census'),
-    check: () => uiStore.censusActive && uiStore.censusState === 'ready' },
+    check: () => uiStore.censusActive && uiStore.censusState === 'ready',
+    point: () => dock('Orbital census') },
   { id: 'telemetry', chapter: 1, xp: 75, title: 'Hear a satellite', hint: 'Open live telemetry and catch a frame from a ground station.',
     show: () => open('telemetryOpen', 'telemetry'),
-    check: () => uiStore.telemetryActive && uiStore.telemetryFocus != null },
+    check: () => uiStore.telemetryActive && uiStore.telemetryFocus != null,
+    point: () => (uiStore.telemetryOpen ? null : dock('Live telemetry')) },
   { id: 'live-pass', chapter: 1, xp: 100, title: 'Catch a live pass', hint: 'With the clock on Now, be watching while one of your selected satellites is above you. The real sky sets the time.',
     show: () => { timeStore.jumpToNow(); openPasses(); },
-    check: () => timeStore.isRealtime && uiStore.passesVisible && uiStore.passes.some((p) => timeStore.epoch >= p.aosEpoch && timeStore.epoch <= p.losEpoch) && Math.abs(epochToUnix(timeStore.epoch) - Date.now() / 1000) < 60 },
+    check: () => timeStore.isRealtime && uiStore.passesVisible && uiStore.passes.some((p) => timeStore.epoch >= p.aosEpoch && timeStore.epoch <= p.losEpoch) && Math.abs(epochToUnix(timeStore.epoch) - Date.now() / 1000) < 60,
+    point: () => searchFirst() ?? (!uiStore.passesWindowOpen ? dock('Passes') : timeStore.isRealtime ? null : q('.now-btn')) },
   { id: 'sources', chapter: 1, xp: 50, title: 'Load more of the sky', hint: 'Turn on another data source in Data sources: Starlink, weather, stations, debris.',
     show: () => open('dataSourcesOpen', 'sources'),
-    check: () => sourcesStore.enabledSources.length >= 2 },
+    check: () => sourcesStore.enabledSources.length >= 2,
+    point: () => (uiStore.dataSourcesOpen ? null : q('.dock .source-btn')) },
   { id: 'constellation', chapter: 1, xp: 50, title: 'Count the shells', hint: "Open Constellation: Starlink's licensed shells against what is up.",
     show: () => open('constellationOpen'),
-    check: () => uiStore.constellationOpen },
+    check: () => uiStore.constellationOpen,
+    point: () => dock('Constellation') },
 
   // Operator: the ground station's tools.
   { id: 'satnogs', chapter: 2, xp: 50, title: 'Read its radios', hint: "Open a satellite's SatNOGS entry.",
     show: () => open('satDatabaseOpen', 'sat-database'),
-    check: () => uiStore.satDatabaseOpen && uiStore.satDatabaseNoradId != null },
+    check: () => uiStore.satDatabaseOpen && uiStore.satDatabaseNoradId != null,
+    point: () => (uiStore.satDatabaseOpen ? null : dock('SatNOGS database')) },
   { id: 'doppler', chapter: 2, xp: 75, title: 'Tune for Doppler', hint: 'Open Doppler from a pass and watch the frequency slide.',
     show: openPasses,
-    check: () => uiStore.dopplerWindowOpen },
+    check: () => uiStore.dopplerWindowOpen,
+    point: () => searchFirst() ?? (uiStore.passesWindowOpen ? q('button.action-icon[title="Doppler analysis"]') : dock('Passes')) },
   { id: 'beam', chapter: 2, xp: 50, title: 'Lock the beam', hint: 'In Selection, open a satellite and press Track: the antenna beam follows it.',
     show: () => { if (!uiStore.selectedSatData.length) { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } else open('selectionWindowOpen', 'selection'); },
-    check: () => beamStore.locked && beamStore.lockedNoradId != null },
+    check: () => beamStore.locked && beamStore.lockedNoradId != null,
+    point: () => searchFirst() ?? (uiStore.selectionWindowOpen ? button('Selection', 'Track') : dock('Selection')) },
   { id: 'filters', chapter: 2, xp: 50, title: 'Only the good passes', hint: 'Filter the pass list: high passes only, or ones you can see by eye.',
     show: () => { if (uiStore.isMobile) uiStore.openMobileSheet('pass-filters'); else { openPasses(); uiStore.passFilterWindowOpen = true; } },
-    check: () => uiStore.passMinEl > 0 || uiStore.passVisibility !== 'all' || uiStore.passMinDuration > 0 },
+    check: () => uiStore.passMinEl > 0 || uiStore.passVisibility !== 'all' || uiStore.passMinDuration > 0,
+    point: () => searchFirst() ?? (!uiStore.passesWindowOpen ? dock('Passes') : uiStore.passFilterWindowOpen ? null : q('.filter-window-btn')) },
   { id: 'rotator', chapter: 2, xp: 50, title: 'Point the antenna', hint: 'Open the Rotator.',
     show: () => open('rotatorOpen', 'rotator'),
-    check: () => uiStore.rotatorOpen },
+    check: () => uiStore.rotatorOpen,
+    point: () => dock('Rotator') },
   { id: 'link', chapter: 2, xp: 50, title: 'Close the link', hint: 'Open the link budget.',
     show: () => open('linkBudgetOpen'),
     check: () => uiStore.linkBudgetOpen },
   { id: 'array', chapter: 2, xp: 50, title: 'Steer a beam', hint: 'Open the phased array.',
     show: () => open('phasedArrayOpen'),
-    check: () => uiStore.phasedArrayOpen },
+    check: () => uiStore.phasedArrayOpen,
+    point: () => dock('Phased array') },
   { id: 'waveform', chapter: 2, xp: 50, title: 'See the signal', hint: 'Open the waveform.',
     show: () => open('waveformOpen'),
-    check: () => uiStore.waveformOpen },
+    check: () => uiStore.waveformOpen,
+    point: () => dock('Waveform') },
 
   // Engineer: build things, and fly far.
   { id: 'designer', chapter: 3, xp: 150, title: 'Design a satellite', hint: 'Describe a mission in the Designer; the AI picks the parts and the physics checks them.',
-    show: () => open('designerOpen', 'designer') },
+    show: () => open('designerOpen', 'designer'),
+    point: () => (uiStore.designerOpen ? null : dock('Designer')) },
   { id: 'anatomy', chapter: 3, xp: 75, title: 'Take one apart', hint: "Open a spacecraft's anatomy.",
     show: () => open('anatomyOpen'),
     check: () => uiStore.anatomyOpen },
   { id: 'roman', chapter: 3, xp: 150, title: 'Fly to L2', hint: 'Follow the Roman Space Telescope out to L2, to the end of its story.',
-    show: () => uiStore.onEnterStory?.(0) },
+    show: () => uiStore.onEnterStory?.(0),
+    point: () => dock('The Roman Space Telescope story') },
   { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the Solar System explorer, the planet at the bottom left.',
     show: () => uiStore.onPlanetButtonClick?.(),
-    check: () => uiStore.orreryMode },
+    check: () => uiStore.orreryMode,
+    point: () => q('.planet-btn') },
 
   // Commander: run a satellite.
   { id: 'launch', chapter: 4, xp: 100, title: 'Launch LOOKOUT-1', hint: 'Choose an orbit and two ground stations, then launch.',
     show: () => gameStore.open(),
-    check: () => gameStore.phase === 'ops' || gameStore.phase === 'over' },
+    check: () => gameStore.phase === 'ops' || gameStore.phase === 'over',
+    point: () => launchButton() },
   mission('first-watch', 4, 400, 'Bring 4 targets home with a hostile inspector on your tail.'),
   mission('refuel', 4, 250, 'Catch the depot ahead of you: lower is faster.'),
   mission('short-notice', 4, 300, 'Sixteen hours, and it hunts from your first contact.'),
@@ -148,7 +200,8 @@ export const STEPS: Step[] = [
   mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
   { id: 'gold', chapter: 4, xp: 200, title: 'Win gold', hint: 'Win any mission fast enough for gold. Each mission says what gold takes.',
     show: () => gameStore.open(),
-    check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold') },
+    check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
+    point: () => launchButton() },
 ];
 
 /** XP at which each level starts: level 1 at 0; past the table, every 750 more. */
@@ -180,6 +233,8 @@ class CareerStore {
   recent = $state<{ id: string; xp: number; at: number; level: number | null; unlocked: string[] } | null>(null);
   /** A step was done while the window was shut: the dock's Command button says so until it opens. */
   unseen = $state(false);
+  /** The step the guide is walking through: its next control on screen gets a ring. */
+  guiding = $state<string | null>(null);
   /** XP beyond the steps: daily wins. */
   bonus = $state(0);
   /** Daily challenges won: the fastest time for each UTC date. */
@@ -252,6 +307,35 @@ class CareerStore {
     }, 1000);
   }
 
+  /** Whether a step can be done now: not done, and not waiting on a level. */
+  open(s: Step) { return !this.done.includes(s.id) && !(s.level && this.level < s.level); }
+
+  /**
+   * Walk the player through a step: a ring on the control to press, on the
+   * dashboard itself. Asked for, a step with nothing on screen to point at yet
+   * is opened for them, and the ring picks up inside what opened; the tour
+   * moving on by itself only points.
+   */
+  guide(id: string, asked = true) {
+    const step = STEPS.find((s) => s.id === id);
+    if (!step || !this.open(step)) return;
+    this.guiding = id;
+    let el: Element | Spot | null = null;
+    try { el = step.point?.() ?? null; } catch { /* not on screen */ }
+    // An element laid out at no size (a hidden dock, a collapsed window) is not on screen either.
+    if (el instanceof Element && el.getBoundingClientRect().width < 2) el = null;
+    if (!el && asked) step.show?.();
+  }
+
+  stopGuide() { this.guiding = null; }
+
+  /** After a guided step: the next one to do in the same chapter, then the chapters after. */
+  private nextAfter(step: Step): Step | null {
+    const i = STEPS.indexOf(step);
+    return STEPS.slice(i + 1).find((s) => this.open(s) && s.point && s.chapter < 4)
+      ?? null;
+  }
+
   mark(id: string) {
     const step = STEPS.find((s) => s.id === id);
     if (!step || this.done.includes(id)) return;
@@ -261,11 +345,18 @@ class CareerStore {
     const level = this.level > before ? this.level : null;
     const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
     this.recent = { id, xp: step.xp, at: Date.now(), level, unlocked };
+    // A guided step done: on to the next, so the tour keeps going until the player stops it.
+    if (this.guiding === id) {
+      const next = this.nextAfter(step);
+      this.guiding = null;
+      if (next) setTimeout(() => { if (this.guiding == null) this.guide(next.id, false); }, 1600);
+    }
     if (uiStore.isMobile ? uiStore.activeMobileSheet !== 'command' : !gameStore.windowOpen) this.unseen = true;
     this.save();
   }
 
   reset() {
+    this.guiding = null;
     this.done = [];
     this.bonus = 0;
     this.dailies = {};
