@@ -66,6 +66,16 @@ function savedOpen(): boolean {
   try { return localStorage.getItem('orbital_command_open') !== 'false'; } catch { return true; }
 }
 
+/** Imaging builds the game tries at each launch moment, to start the player from one that forecasts a win. */
+const BUILD_PRESETS: Config[] = [
+  { altKm: 550, incDeg: 75, stations: ['svalbard', 'awarua'] },
+  { altKm: 700, incDeg: 98, stations: ['svalbard', 'punta'] },
+  { altKm: 650, incDeg: 85, stations: ['inuvik', 'awarua'] },
+  { altKm: 600, incDeg: 98, stations: ['svalbard', 'awarua'] },
+  { altKm: 650, incDeg: 75, stations: ['svalbard', 'punta'] },
+  { altKm: 700, incDeg: 85, stations: ['inuvik', 'punta'] },
+];
+
 const WINS_KEY = 'orbital_command_wins';
 /** Each mission won, with the fastest time to win it in seconds. */
 function savedWins(): Record<string, number> {
@@ -91,7 +101,7 @@ export interface Snapshot {
   /** The jamming ship that sees the satellite now, blocking orders, if any. */
   jammed: string | null;
   nextContact: { name: string; at: number } | null;
-  inspector: { mode: InspectorMode; rangeKm: number; closing: boolean; eta: number | null; seen: number; nextContact: { name: string; at: number } | null; retask: boolean } | null;
+  inspector: { mode: InspectorMode; rangeKm: number; closing: boolean; eta: number | null; seen: number; chasesLeft: number; nextContact: { name: string; at: number } | null; retask: boolean } | null;
   log: LogEntry[];
   windows: Window[];
   outcome: Outcome;
@@ -184,14 +194,53 @@ class GameStore {
     this.buildT0 = epochToUnix(timeStore.epoch);
     this.phase = 'build';
     this.refreshForecast();
+    this.suggestBuild();
     this.sync();
     this.focus++;
+  }
+
+  /** The player has set the build by hand (or a link set it): keep it. */
+  private tuned = false;
+  private suggestToken = 0;
+
+  /**
+   * Start an imaging mission from the preset build that forecasts best at this
+   * launch moment, so pressing Launch straight away can win. One forecast per
+   * tick, applied once at the end; anything the player touches meanwhile wins.
+   */
+  private suggestBuild() {
+    if (this.tuned || this.isRendezvous || !this.forecast) return;
+    const token = ++this.suggestToken, n = this.stationLimit;
+    const seen = new Set([JSON.stringify(this.config)]);
+    const presets = BUILD_PRESETS.map((c) => ({ ...c, stations: c.stations.slice(0, n) })).filter((c) => {
+      const k = JSON.stringify(c);
+      return !seen.has(k) && !!seen.add(k);
+    });
+    let best = { cfg: this.config, f: this.forecast }, i = 0;
+    const score = (f: Forecast) => f.sites.length * 1e5 - f.longestGapMin;
+    const next = () => {
+      if (token !== this.suggestToken || this.tuned || this.phase !== 'build') return;
+      if (i < presets.length) {
+        const cfg = presets[i++], f = forecast(cfg, this.buildT0, appEnv, this.scenario);
+        if (score(f) > score(best.f)) best = { cfg, f };
+        setTimeout(next, 0);
+        return;
+      }
+      if (best.f === this.forecast) return;
+      this.altKm = best.cfg.altKm;
+      this.incDeg = best.cfg.incDeg;
+      this.stations = [...best.cfg.stations];
+      this.forecast = best.f;
+      this.sync();
+    };
+    setTimeout(next, 0);
   }
 
   /** End the game: its satellites leave the catalogue and its markers come off the globe. */
   close() {
     if (this.phase === 'off') return;
     this.phase = 'off';
+    this.tuned = false;
     this.sim = null;
     this.snap = null;
     if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
@@ -224,6 +273,7 @@ class GameStore {
     if (c.altKm) this.altKm = Math.round(c.altKm / 25) * 25;
     if (c.incDeg) this.incDeg = Math.round(c.incDeg);
     if (c.stations) this.stations = c.stations.slice(0, this.stationLimit);
+    if (c.altKm || c.incDeg || c.stations) this.tuned = true;
     this.refreshForecast();
     // The address bar keeps the challenge, so a reload flies the same one.
     try { history.replaceState(history.state, '', this.challengeUrl().replace(/^https?:\/\/[^/]+/, '')); } catch { /* no history API */ }
@@ -246,12 +296,14 @@ class GameStore {
   pick(id: string) {
     const sc = SCENARIOS.find((x) => x.id === id);
     if (!sc || this.phase === 'ops' || this.phase === 'over') return;
+    if (sc.id !== this.scenario.id) this.tuned = false;
     this.scenario = sc;
     if (this.stations.length > this.stationLimit) this.stations = this.stations.slice(0, this.stationLimit);
-    if (this.phase === 'build') this.refreshForecast();
+    if (this.phase === 'build') { this.refreshForecast(); this.suggestBuild(); }
   }
 
   setBuild(patch: { altKm?: number; incDeg?: number }) {
+    this.tuned = true;
     if (patch.altKm != null) this.altKm = patch.altKm;
     if (patch.incDeg != null) this.incDeg = patch.incDeg;
     // The forecast flies the whole mission: wait for the slider to rest.
@@ -260,6 +312,7 @@ class GameStore {
   }
 
   toggleStation(id: string) {
+    this.tuned = true;
     if (this.stations.includes(id)) this.stations = this.stations.filter((s) => s !== id);
     else if (this.stations.length < this.stationLimit) this.stations = [...this.stations, id];
     else this.stations = [...this.stations.slice(1), id];
@@ -438,7 +491,7 @@ class GameStore {
       jammed: sim.jammedBy?.name ?? null,
       nextContact: next('contact'),
       inspector: sim.inspectorActive ? {
-        mode: ins.mode, rangeKm: ins.rangeKm, closing: ins.closing, eta: sim.inspectorEta(), seen: ins.seen,
+        mode: ins.mode, rangeKm: ins.rangeKm, closing: ins.closing, eta: sim.inspectorEta(), seen: ins.seen, chasesLeft: ins.chasesLeft,
         nextContact: next('hostile'), retask: ins.retask,
       } : null,
       log: sim.log.filter((l) => l.tone !== 'quiet').slice(-4),

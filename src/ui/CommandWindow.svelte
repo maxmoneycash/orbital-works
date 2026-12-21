@@ -102,12 +102,18 @@
   const shipLine = $derived.by(() => {
     const ins = s?.inspector;
     if (!s || !ins) return '';
+    // Every chase spends its propellant: the way to be rid of it is to make it chase until it runs dry.
+    const fuel = ins.chasesLeft > 0 ? `Propellant for ${ins.chasesLeft === 1 ? 'one more chase' : `${ins.chasesLeft} more chases`}.`
+      : ins.retask ? 'No propellant left to follow you.' : 'No propellant left: after your next burn it cannot follow.';
     const next = ins.nextContact;
-    if (!next) return 'No control ship in sight for hours.';
+    if (!next) return `No control ship in sight for hours. ${fuel}`;
     const ship = next.name.replace('Control ship ', ''), now = next.at <= s.t, wait = clock(next.at - s.t);
-    if (ins.retask) return now ? `Hearing from ${ship} now.` : `It cannot follow until it passes ${ship}, in ${wait}.`;
-    return now ? `Taking orders from ${ship} now.` : `Next orders over ${ship} in ${wait}.`;
+    if (ins.retask) return `${now ? `Hearing from ${ship} now.` : `It cannot follow until it passes ${ship}, in ${wait}.`} ${fuel}`;
+    return `${now ? `It is taking orders from ${ship} now.` : `Its next orders come over ${ship}, in ${wait}.`} ${fuel}`;
   });
+
+  /** A rendezvous with nothing to send: the plan holds or its burns are queued, so the next move is to run the clock. */
+  const rvIdle = $derived(!!s?.rv && !s.outcome && (s.orders.length > 0 || (!!s.rv.plan && s.rv.plan.kind !== 'match' && Math.abs(s.rv.plan.altKm - s.altKm) < 1)));
 
   /** One line on what to do now. */
   const advice = $derived.by((): { text: string; mark: 'burn' | 'cover' | 'skip' | null } | null => {
@@ -120,13 +126,13 @@
     if (threat && near) {
       if (threat.mode === 'shadow' && !threat.retask) {
         if (burnsLeft === 0) return wantsClosed ? null : { text: 'No propellant left. Keep the cover closed over lit targets.', mark: 'cover' };
-        return wantsClosed ? { text: 'Safe while covered, but blind. A burn shakes it off.', mark: 'burn' } : { text: 'Burn to slip away, or close the cover before the next lit target.', mark: 'burn' };
+        return wantsClosed ? { text: 'Safe while covered, but blind. Burn: each chase spends its propellant.', mark: 'burn' } : { text: 'Burn to slip away, or close the cover before the next lit target.', mark: 'burn' };
       }
       return wantsClosed ? null : { text: `Still inside ${R.dazzleKm} km. Cover the camera until it drifts off.`, mark: 'cover' };
     }
     if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0 && s.contact) {
       const after = s.windows.find((w) => w.kind === 'contact' && w.start > s.t);
-      return { text: `Orders go up now, while ${s.contact} sees you. ${after ? `Next chance: ${after.name} in ${clock(after.start - s.t)}.` : 'No later contact in sight.'}`, mark: 'burn' };
+      return { text: `Burn now, while ${s.contact} sees you: a burn sends it back to its ships for a new chase. ${after ? `Next chance: ${after.name} in ${clock(after.start - s.t)}.` : 'No later contact in sight.'}`, mark: 'burn' };
     }
     if (wantsClosed) return { text: s.contact ? 'The camera is covered. Open it now, while you can send orders.' : `The camera is covered and takes no pictures. Open it${waiting ? `; it goes up at ${waiting}` : ''}.`, mark: 'cover' };
     if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0) return { text: 'Every burn sends it back to its ships to plan a new chase.', mark: null };
@@ -215,7 +221,7 @@
   {:else if g.phase === 'ops'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
-      <Button size="sm" active={advice?.mark === 'skip'} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next contact, lit target or arrival">Next event</Button>
+      <Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next contact, lit target or arrival">Next event</Button>
     </div>
   {:else if g.phase === 'over'}
     <div class="foot">
@@ -393,9 +399,9 @@
           {#if s.orders.length}
             <p>Burns queued: they go up {s.contact ? 'now' : waiting ? `at ${waiting}` : 'at the next contact'}.</p>
           {:else if !p}
-            <p>No plan reaches {s.rv.name} with the propellant left, inside the mission.</p>
+            <p>No plan reaches {s.rv.name} in time with the propellant left. Try it by hand, or abandon and fly again.</p>
           {:else if p.kind === 'match'}
-            <p>Match its height at {p.station}{p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ', now'} and you are alongside. {p.dv} m/s.</p>
+            <p>{p.at > s.t + 30 ? `Match its height at ${p.station} in ${clock(p.at - s.t)}` : `Match its height now, over ${p.station},`} and you are alongside. {p.dv} m/s.</p>
             <Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue the match</Button>
           {:else if p.kind === 'arrive'}
             <p>{Math.abs(p.altKm - s.altKm) < 1 ? `Hold ${p.altKm} km` : `At ${p.station}${p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ''}, go to ${p.altKm} km`}. The gap closes at {p.arriveStation} in {clock((p.arriveAt ?? s.t) - s.t)}; match its height there. {p.dv} m/s in all.</p>
@@ -415,6 +421,7 @@
           {:else}
             <p>
               {#if ins.mode === 'shadow' && ins.rangeKm <= R.dazzleKm && !ins.retask}{Math.round(ins.rangeKm)} km, holding. It dazzles the camera over every lit target.
+              {:else if ins.retask && ins.rangeKm <= R.dazzleKm}{Math.round(ins.rangeKm)} km, drifting off. Still close enough to dazzle the camera.
               {:else if ins.mode === 'chase' && ins.retask}{Math.round(ins.rangeKm).toLocaleString('en-US')} km. Its chase is aimed at your old orbit.
               {:else if ins.eta != null}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, closing. Arrives in {clock(ins.eta - s.t)}.
               {:else}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, {ins.closing ? 'closing' : 'drifting away'}.{/if}

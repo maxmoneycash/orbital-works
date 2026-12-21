@@ -497,7 +497,8 @@ export class Sim {
           ins.chasesLeft--;
           ins.seen++;
           this.startChase();
-          this.say(`The inspector burned over ${seen.name}. It is coming after you again.`, 'bad');
+          const more = ins.chasesLeft === 0 ? 'That should be the last of its propellant.' : `It has propellant for ${ins.chasesLeft === 1 ? 'one more chase' : `${ins.chasesLeft} more chases`}.`;
+          this.say(`The inspector burned over its control ship ${seen.name.replace('Control ship ', '')}. It is coming after you again. ${more}`, 'bad');
           this.alert++;
         } else {
           ins.mode = 'dry';
@@ -537,8 +538,9 @@ export class Sim {
       const jammer = this.jammers.find((j) => elevationDeg(this.pSat, groundPos(j, gmst, this.g)) >= 0) ?? null;
       if (jammer && !this.jammedBy && this.orders.length) this.say(`Uplink jammed over ${seen.name}: ${jammer.name} can see LOOKOUT-1. Orders wait.`, 'bad');
       this.jammedBy = jammer;
-      // A burn moves the satellite onto its new orbit at once.
-      if (this.orders.length && !jammer) { this.applyOrders(); orbitPos(this.orbit, t, this.pSat); }
+      // A burn moves the satellite onto its new orbit at once. The clock stops so the
+      // player sees what landed while the contact is still open for a follow-up.
+      if (this.orders.length && !jammer) { this.applyOrders(); orbitPos(this.orbit, t, this.pSat); this.alert++; }
       if (this.stored.length) {
         const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
         for (const id of this.stored) this.sites[id] = 'home';
