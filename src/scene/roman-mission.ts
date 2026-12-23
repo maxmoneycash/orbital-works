@@ -295,14 +295,20 @@ export class RomanMissionLayer {
     a.needsUpdate = true;
   }
 
+  /** The story has Roman: no plume and no flecks in it. The next `view` brings back what is still going on. */
+  hush() {
+    this.thrust = 0;
+    if (this.plume) this.plume.root.visible = false;
+    if (this.snow) this.snow.visible = false;
+  }
+
   /** The mission is over: nothing of it stays on Roman. */
   stop() {
     this.near = this.held = false;
     this.shot = this.pinned = null;
     this.focus = -1;
-    this.cut = this.light = this.pitch = this.beam = this.thrust = 0;
+    this.cut = this.light = this.pitch = this.beam = 0;
     this.dish = 1;
-    if (this.plume) this.plume.root.visible = false;
-    if (this.snow) this.snow.visible = false;
+    this.hush();
   }
 }

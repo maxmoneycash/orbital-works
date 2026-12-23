@@ -5,8 +5,9 @@
  */
 import { FIELDS, ROMAN, type RomanSim } from './roman';
 
-export type Pilot = 'good' | 'okay' | 'careless' | 'lazy' | 'absent';
-export const PILOTS: Pilot[] = ['good', 'okay', 'careless', 'lazy', 'absent'];
+export type Pilot = 'good' | 'okay' | 'careless' | 'lazy' | 'absent' | 'nodish' | 'latedish';
+/** `nodish` never swings the antenna out; `latedish` only once L2 asks for it. Otherwise they play as `okay` does. */
+export const PILOTS: Pilot[] = ['good', 'okay', 'careless', 'lazy', 'absent', 'nodish', 'latedish'];
 
 const fields = (sim: RomanSim) => FIELDS.filter((f) => { const a = sim.sunAngle(f); return a > ROMAN.look[0] && a < ROMAN.look[1]; });
 
@@ -21,8 +22,10 @@ function decide(sim: RomanSim, who: Pilot, rnd: () => number, presses: { n: numb
     // Lazy: lets the clock run first.
     return presses.n++ > 1 && (sim.recover('trackers') || sim.recover('wheels'));
   }
+  const dishless = who === 'nodish' || who === 'latedish';
   if (sim.atL2) {
-    if (!sim.field) return sim.aim(who === 'good' || who === 'okay' ? fields(sim)[0].id : FIELDS[Math.floor(rnd() * FIELDS.length)].id);
+    if (who === 'latedish' && !sim.deploy && sim.unfold('antenna')) return true;
+    if (!sim.field) return sim.aim(who === 'good' || who === 'okay' || dishless ? fields(sim)[0].id : FIELDS[Math.floor(rnd() * FIELDS.length)].id);
     if (sim.slew < 1 || sim.shooting) return false;
     if (who !== 'careless' && sim.wobble > 0.1) return false;
     return sim.shoot();
@@ -37,6 +40,10 @@ function decide(sim: RomanSim, who: Pilot, rnd: () => number, presses: { n: numb
   if (who === 'good') {
     if (!sim.deploy && (sim.unfold('array') || sim.unfold('antenna') || sim.unfold('visor'))) return true;
     return p.visor >= 1 && worth && sim.sigma < 0.05 && sim.miss > (sim.burns ? 1.8 : 0) && sim.correct(false);
+  }
+  if (dishless) {
+    if (!sim.deploy && (sim.unfold('array') || sim.unfold('visor'))) return true;
+    return p.visor >= 1 && worth && sim.sigma < (sim.burns ? 0.05 : 0.2) && sim.miss > (sim.burns ? 4 : 0) && sim.correct(false);
   }
   if (who === 'okay') {
     // The right order, but burns as soon as it can and corrects only when told.
@@ -57,7 +64,7 @@ function decide(sim: RomanSim, who: Pilot, rnd: () => number, presses: { n: numb
 }
 
 /** Cut the settling burn about where the player would: a person is out by a little, a careless one by more. */
-const cutAt = (sim: RomanSim, who: Pilot, rnd: () => number) => sim.insertion!.shown * (1 + (rnd() - 0.5) * (who === 'good' ? 0.02 : who === 'okay' ? 0.08 : 0.2));
+const cutAt = (sim: RomanSim, who: Pilot, rnd: () => number) => sim.insertion!.shown * (1 + (rnd() - 0.5) * (who === 'good' ? 0.02 : who === 'okay' || who === 'nodish' || who === 'latedish' ? 0.08 : 0.2));
 
 /** Fly until `until` says stop, or the mission ends. Counts how often it pressed something. */
 export function fly(sim: RomanSim, who: Pilot, rnd: () => number = Math.random, until: (sim: RomanSim) => boolean = () => false) {

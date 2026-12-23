@@ -40,7 +40,7 @@ for (const who of PILOTS) {
   const medal = (m: string) => of((r) => r.sim.outcome === 'won' && medalFor(FLAGSHIP, r.sim.score) === m);
   const s = share[who] = {
     won: won.length / N, gold: medal('gold'), silver: medal('silver'), bronze: medal('bronze'),
-    power: of((r) => r.sim.outcome === 'lost-power'), optics: of((r) => r.sim.outcome === 'lost-optics'), l2: of((r) => r.sim.outcome === 'lost-l2'),
+    power: of((r) => r.sim.outcome === 'lost-power'), optics: of((r) => r.sim.outcome === 'lost-optics'), l2: of((r) => r.sim.outcome === 'lost-l2' || r.sim.outcome === 'lost-dry'),
     stuck: of((r) => !r.sim.outcome),
   };
   const y = won.map((r) => r.sim.score).sort((a, b) => a - b), pc = (v: number) => `${Math.round(v * 100)}%`.padStart(5);
@@ -55,7 +55,9 @@ const checks: [string, boolean][] = [
   ['careless play loses often, and never takes gold', share.careless.won <= 0.8 && share.careless.gold === 0],
   ['lazy play mostly loses', share.lazy.won <= 0.4],
   ['doing nothing always loses', share.absent.won === 0],
-  ['every flight ends', PILOTS.every((p) => !share[p].stuck)],
+  ['no picture comes home without the antenna', share.nodish.won === 0],
+  ['an antenna left for L2 still gets there, for less than ordinary play', share.latedish.won > 0.5 && share.latedish.gold + share.latedish.silver < share.okay.gold + share.okay.silver],
+  ['every flight ends', PILOTS.every((p) => p === 'nodish' || !share[p].stuck)],
 ];
 for (const [what, ok] of checks) console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
 process.exit(checks.every((c) => c[1]) ? 0 : 1);

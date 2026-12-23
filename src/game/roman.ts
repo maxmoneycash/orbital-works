@@ -80,17 +80,13 @@ export const FIELDS: Field[] = [
   { id: 'pleiades', name: 'Pleiades', ra: 56.8, dec: 24.1, note: 'young bright stars' },
 ];
 
-export type RomanOutcome = 'won' | 'lost-power' | 'lost-optics' | 'lost-l2' | null;
+export type RomanOutcome = 'won' | 'lost-power' | 'lost-optics' | 'lost-l2' | 'lost-dry' | null;
 export type Tone = 'info' | 'good' | 'bad';
-export interface RomanLog { t: number; text: string; tone: Tone }
+/** `n` counts the lines: two may be written in the same second. */
+export interface RomanLog { n: number; t: number; text: string; tone: Tone }
 
 const D2R = Math.PI / 180;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-
-function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
 
 export class RomanSim {
   t = ROMAN_START;
@@ -120,7 +116,7 @@ export class RomanSim {
   /** Safe mode, from the storm until the reaction wheels have it again. */
   safe: { since: number; half: number; dish: boolean; trackers: boolean; job: { id: SafeId; left: number; total: number } | null; rebootUntil: number } | null = null;
   storm: 'ahead' | 'on' | 'past' = 'ahead';
-  readonly stormAt: number;
+  stormAt: number;
 
   /** Settling at L2: the burn the player cuts. `shown` is tracking's estimate; what it truly `need`s is close to that. */
   insertion: { need: number; shown: number; done: number; on: boolean } | null = null;
@@ -136,16 +132,18 @@ export class RomanSim {
   shooting = false;
   private smeared = false;
 
-  private rnd: () => number;
+  /** The dice, as one number, so a flight can be put away and picked up. */
+  private dice: number;
+  private lines = 0;
   private marks: { t: number; id: string }[];
   private warned = new Set<string>();
 
   constructor(readonly sky: RomanSky, seed = 1) {
-    const r = this.rnd = rng(seed);
-    this.off = 1.25 * (0.85 + 0.35 * r());
+    this.dice = seed >>> 0;
+    this.off = 1.25 * (0.85 + 0.35 * this.rnd());
     this.contact = sky.station(this.t);
     // The storm comes with most of an hour of contact left, on a day no two flights share.
-    this.stormAt = this.passEnd(ROMAN_LAUNCH + (15 + Math.floor(r() * 5)) * DAY) - 58 * 60;
+    this.stormAt = this.passEnd(ROMAN_LAUNCH + (15 + Math.floor(this.rnd() * 5)) * DAY) - 58 * 60;
     let moon = ROMAN_START;
     while (sky.distKm(moon) < 384_400 && moon < ROMAN_START + 10 * DAY) moon += 1800;
     this.marks = [
@@ -153,6 +151,21 @@ export class RomanSim {
       { t: sky.published, id: 'published' }, { t: sky.arrival, id: 'arrival' },
     ];
     this.say('Free of the rocket and running on battery. New Norcia hears it.', 'info', false);
+  }
+
+  private rnd() {
+    const a = this.dice = (this.dice + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  /** The whole flight as text, to pick up again after a reload. */
+  pack(): string { return JSON.stringify({ ...this, sky: undefined, warned: [...this.warned] }); }
+  static unpack(text: string, sky: RomanSky): RomanSim {
+    const v = JSON.parse(text), sim = new RomanSim(sky);
+    if (!Number.isFinite(v?.t) || !Number.isFinite(v.dv) || !v.parts || !Array.isArray(v.log)) throw new Error('not a flight');
+    return Object.assign(sim, v, { warned: new Set<string>(v.warned) });
   }
 
   get hours() { return (this.t - ROMAN_LAUNCH) / HOUR; }
@@ -194,13 +207,16 @@ export class RomanSim {
   /** Whether an order can go up. */
   get canOrder() { return !this.outcome && !!this.contact; }
 
+  /** Settling, turning to a field or taking the picture: nothing may swing out now. */
+  private get occupied() { return !!this.insertion?.on || this.shooting || (!!this.field && this.slew < 1); }
+
   /** Seconds of heating before a part can move. Without the dish, telemetry crawls and the cover's booms take longer to check. */
   heatFor(id: PartId) { return PART[id].heat * (id === 'visor' && this.parts.antenna < 1 ? 4 / 3 : 1); }
 
   /* -------------------------------------------------------------- orders -- */
 
   unfold(id: PartId): boolean {
-    if (!this.canOrder || this.safe || this.parts[id] > 0 || this.deploy?.moving || this.deploy?.id === id || this.burn) return false;
+    if (!this.canOrder || this.safe || this.parts[id] > 0 || this.deploy?.moving || this.deploy?.id === id || this.burn || this.occupied) return false;
     if (this.deploy) this.say(`${PART[this.deploy.id].name} let go cold: its hinges will need heating again.`, 'info', false);
     const heat = this.heatFor(id);
     this.deploy = { id, heat, moving: false };
@@ -227,7 +243,7 @@ export class RomanSim {
 
   /** Light the engine to settle at L2; `cut` ends it. The computer cuts it only once it is well past. */
   settle(): boolean {
-    if (this.outcome || this.safe || !this.arriving || this.insertion?.on || this.burn) return false;
+    if (this.outcome || this.safe || !this.arriving || this.insertion?.on || this.burn || this.deploy?.moving) return false;
     const err = 1 + this.sigma * (this.rnd() - 0.5);
     this.insertion = { need: this.insertCost * err, shown: this.insertCost, done: 0, on: true };
     return true;
@@ -255,15 +271,15 @@ export class RomanSim {
 
   aim(id: string): boolean {
     const f = FIELDS.find((x) => x.id === id);
-    if (!f || !this.atL2 || this.outcome || this.shooting || (this.field && this.slew < 1) || this.field?.id === id) return false;
+    if (!f || !this.atL2 || this.outcome || this.shooting || this.deploy?.moving || (this.field && this.slew < 1) || this.field?.id === id) return false;
     this.field = f;
     this.slew = 0;
     this.wobble = 0;
     return true;
   }
-  /** Take the picture. */
+  /** Take the picture: only with the dish out, the one way to send it home. */
   shoot(): boolean {
-    if (!this.field || this.slew < 1 || this.shooting || this.outcome) return false;
+    if (!this.field || this.slew < 1 || this.shooting || this.outcome || this.parts.antenna < 1) return false;
     this.smeared = this.wobble > 0.1;
     this.shooting = true;
     this.expose = this.home = 0;
@@ -338,7 +354,7 @@ export class RomanSim {
     if (d.heat > 0) { d.heat = Math.max(0, d.heat - dt); return; }
     // It moves only where someone can watch it, and not under thrust.
     if (!d.moving) {
-      if (!this.contact || this.burn || this.safe) return;
+      if (!this.contact || this.burn || this.safe || this.occupied) return;
       d.moving = true;
       this.alert++;
       return;
@@ -419,13 +435,12 @@ export class RomanSim {
       const a = this.sunAngle(f);
       if (this.slew > 0.5 && a < ROMAN.look[0]) {
         this.field = null; this.slew = 0;
-        this.dv = Math.max(0, this.dv - 3);
         this.warm(ROMAN.sunHit, 'the Sun down the barrel');
-        if (!this.outcome) this.say(`${f.name} is ${Math.round(a)}° from the Sun: sunlight reached the optics before it could turn back. Bronze at best now.`, 'bad');
+        if (!this.outcome) { this.say(`${f.name} is ${Math.round(a)}° from the Sun: sunlight reached the optics before it could turn back. Bronze at best now.`, 'bad'); this.waste(3); }
       } else if (this.slew > 0.5 && a > ROMAN.look[1]) {
         this.field = null; this.slew = 0;
-        this.dv = Math.max(0, this.dv - 3);
         this.say(`${f.name} is ${Math.round(a)}° from the Sun: the array lost the light, and it turned back on thrusters. 3 m/s.`, 'bad');
+        this.waste(3);
       } else if (this.slew >= 1) {
         this.wobble = 1.6;
         this.say(`On ${f.name}, and still swinging. It needs to hold within 0.1 arcseconds.`, 'info');
@@ -442,8 +457,8 @@ export class RomanSim {
       if (this.expose >= 1 && this.smeared) {
         this.shooting = false;
         this.expose = 0;
-        this.dv = Math.max(0, this.dv - 2);
         this.say('Smeared: it was still swinging. Pointing it again cost 2 m/s.', 'bad');
+        this.waste(2);
       }
       return;
     }
@@ -451,6 +466,12 @@ export class RomanSim {
     if (!this.contact) return;
     this.home = Math.min(1, this.home + dt / 200);
     if (this.home >= 1) this.end('won', 'First light is home.');
+  }
+
+  /** Propellant thrown away at L2; under a year of it left, there is no mission. */
+  private waste(dv: number) {
+    this.dv = Math.max(0, this.dv - dv);
+    if (this.years < ROMAN.minYears) this.end('lost-dry', 'The tanks are all but dry. Roman cannot hold its place at L2.');
   }
 
   private mark(id: string) {
@@ -490,6 +511,7 @@ export class RomanSim {
     }
     if (this.atL2) {
       if (this.field && this.slew >= 1 && this.wobble > 0.1 && !this.shooting) return this.t + 240 * Math.log2(this.wobble / 0.1) + 5;
+      if (d && !d.moving) return this.passStart(this.t + d.heat) + 10;
       return this.contact ? this.t + 600 : this.passStart() + 30;
     }
     if (d && !d.moving) c.push(this.passStart(this.t + d.heat) + 10);
@@ -511,7 +533,7 @@ export class RomanSim {
     else if (stray) for (const at of [30, 70]) if (this.optics > at && this.once(`warm${at}`)) this.say(`The optics have taken ${at}% of the sunlight they can stand. Put the cover up.`, 'bad');
   }
   private once(id: string) { if (this.warned.has(id)) return false; this.warned.add(id); return true; }
-  private say(text: string, tone: Tone, stop = true) { this.log.push({ t: this.t, text, tone }); if (stop) this.alert++; }
+  private say(text: string, tone: Tone, stop = true) { this.log.push({ n: this.lines++, t: this.t, text, tone }); if (stop) this.alert++; }
   private end(o: RomanOutcome, text: string) {
     if (this.outcome) return;
     this.outcome = o;

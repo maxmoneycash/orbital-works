@@ -54,11 +54,18 @@ export interface RomanSnap {
   home: number;
   coverUp: boolean;
   outcome: RomanOutcome;
+  /** Seconds the clock has been turned back behind the flight, which waits for it; 0 when they agree. */
+  behind: number;
   log: RomanLog[];
 }
 
 /** How long a jump takes to watch, seconds: a short one is quick, a month is a voyage. */
 const jumpTime = (sec: number) => Math.min(6.5, 1.8 + 1.15 * Math.log2(1 + sec / 86400));
+
+/** Where this tab keeps the flight, so a reload picks it up. */
+const KEPT = 'orbital_roman_flight';
+/** Seconds behind that count as the clock having been turned back, not rounding. */
+const BEHIND = 2;
 
 class RomanStore {
   /** The path Roman flies while this mission is on, for the globe; null when it is not. Not reactive. */
@@ -79,6 +86,9 @@ class RomanStore {
   private saved: { epoch: number; now: boolean } | null = null;
   private paced: number | null = null;
   private lastSnap = 0;
+  private lastKept = 0;
+  /** How the clock was running when the story took the screen; null when it has not. */
+  private aside: { multiplier: number; paused: boolean } | null = null;
 
   /** Take the clock to the moment Roman came free of the rocket. */
   enter() {
@@ -90,7 +100,46 @@ class RomanStore {
     this.paced = null;
     this.focus++;
     this.setClock(ROMAN_START);
+    this.keep();
     void this.load();
+  }
+
+  /** The Roman story has the screen: it is told on the clock as it was before the mission, and on the published path. */
+  stepAside() {
+    if (!this.active || this.aside) return;
+    if (timeStore.warping) timeStore.togglePause(); // cancels the warp
+    this.crossing = 0;
+    this.aside = { multiplier: timeStore.multiplier, paused: timeStore.paused };
+    this.giveBack();
+    this.run(1);
+  }
+  /** The story is over: back to the flight, where it was left. */
+  stepBack() {
+    const was = this.aside;
+    if (!was) return;
+    this.aside = null;
+    if (!this.active) return;
+    this.setClock(this.sim?.t ?? ROMAN_START);
+    timeStore.multiplier = was.multiplier;
+    timeStore.paused = was.paused;
+    this.focus++;
+  }
+  /** The path the globe should draw: none of the mission's while the story is told. */
+  get path() { return this.aside ? null : this.track; }
+
+  private giveBack() { if (this.saved) timeStore.epoch = this.saved.now ? getCurrentRealTimeEpoch() : this.saved.epoch; }
+
+  /** Put the flight away in this tab; one not begun, or over, is kept as planning. */
+  private keep() {
+    this.lastKept = performance.now();
+    try { sessionStorage.setItem(KEPT, this.sim && !this.sim.outcome ? this.sim.pack() : 'planning'); } catch { /* no storage: a reload starts over */ }
+  }
+  /** What a reload interrupted: a flight, its planning, or nothing. */
+  get kept(): string | null { try { return sessionStorage.getItem(KEPT); } catch { return null; } }
+  /** The flight put away, ready to fly on, or null. */
+  unpack(text: string): RomanSim | null {
+    if (!this.sky || text === 'planning') return null;
+    try { return RomanSim.unpack(text, this.sky); } catch { return null; }
   }
 
   /** Give the clock back as it was: the present, if that is what it showed. */
@@ -102,8 +151,9 @@ class RomanStore {
     this.track = null;
     this.crossing = 0;
     if (timeStore.warping) timeStore.togglePause(); // cancels the warp
-    if (this.saved) timeStore.epoch = this.saved.now ? getCurrentRealTimeEpoch() : this.saved.epoch;
-    this.saved = null;
+    this.giveBack();
+    this.saved = this.aside = null;
+    try { sessionStorage.removeItem(KEPT); } catch { /* nothing kept */ }
   }
 
   async load() {
@@ -129,6 +179,7 @@ class RomanStore {
     this.setClock(this.sim.t);
     this.run(1);
     this.focus++;
+    this.keep();
     this.publish(true);
     return true;
   }
@@ -140,13 +191,19 @@ class RomanStore {
   }
   private run(m: number) { timeStore.multiplier = m; timeStore.paused = false; }
 
-  /** Send an order, stopping any jump at the moment it is sent. */
+  /** How far the player has turned the clock back behind the flight. */
+  private lag(s: RomanSim) { const d = s.t - epochToUnix(timeStore.epoch); return d > BEHIND ? d : 0; }
+
+  /** Send an order, stopping any jump, and any look back, at the moment it is sent. */
   private act(f: (s: RomanSim) => boolean) {
     const s = this.sim;
     if (!s || s.outcome) return;
-    if (this.crossing) { this.crossing = 0; this.setClock(s.t); }
+    if (this.crossing || this.lag(s)) { this.crossing = 0; this.setClock(s.t); }
     if (!f(s)) { this.publish(true); return; }
     if (s.pace != null) this.follow(s);
+    // A clock running backwards would only leave it again.
+    else if (timeStore.multiplier < 0) this.run(1);
+    this.keep();
     this.publish(true);
   }
   unfold(id: PartId) { this.act((s) => s.unfold(id)); }
@@ -163,10 +220,17 @@ class RomanStore {
     this.run(Math.round(this.paced ?? 1));
   }
 
-  /** Jump to the next thing that happens or needs deciding. */
+  /** Jump to the next thing that happens or needs deciding; with the clock turned back, return to the flight first. */
   next() {
     const s = this.sim;
-    if (!s || s.outcome || timeStore.warping || s.pace != null) return;
+    if (!s || s.outcome || timeStore.warping) return;
+    if (this.lag(s)) {
+      this.setClock(s.t);
+      if (s.pace != null) this.follow(s); else this.run(1);
+      this.publish(true);
+      return;
+    }
+    if (s.pace != null) return;
     const to = s.nextStop() + 5, span = to - s.t;
     this.run(1);
     if (span < 90) { s.advanceTo(to); this.setClock(s.t); this.after(); this.publish(true); return; }
@@ -185,6 +249,7 @@ class RomanStore {
       this.crossing = 0;
       this.setClock(s.t);
       this.after();
+      this.keep();
       this.publish(true);
       return !!s.outcome;
     }
@@ -192,6 +257,7 @@ class RomanStore {
     // Moving from one thing to the next (a turn, then the burn) changes the speed to watch it at, unless the player has set their own.
     if (s.pace !== this.paced && !timeStore.warping && !timeStore.paused && !timeStore.scrubActive && (this.paced == null || timeStore.multiplier === Math.round(this.paced))) this.follow(s);
     this.publish(!!s.insertion?.on);
+    if (performance.now() - this.lastKept > 2000) this.keep();
     return false;
   }
   /** Something finished or started: watch it, or wait for the player. */
@@ -227,7 +293,7 @@ class RomanStore {
         return { id: p.id, name: p.name, done: s.parts[p.id] >= 1, moving: !!d?.moving, heating: d && !d.moving ? d.heat : null, p: s.parts[p.id], heat: s.heatFor(p.id) };
       }),
       watching: s.pace != null,
-      idle: (stage === 'cruise' && s.pace == null && (!!s.deploy || !s.contact || (s.parts.visor >= 1 && s.parts.antenna >= 1)) && (s.miss <= ROMAN.worth || s.sigma >= 0.05 || !s.contact)) || (stage === 'aim' && s.pace == null),
+      idle: (stage === 'cruise' && s.pace == null && (!!s.deploy || !s.contact || (s.parts.visor >= 1 && s.parts.antenna >= 1)) && (s.miss <= ROMAN.worth || s.sigma >= 0.05 || !s.contact)) || (stage === 'aim' && s.pace == null) || (s.atL2 && !s.outcome && s.parts.antenna < 1 && s.pace == null && (!!s.deploy || !s.contact)),
       busy: !!s.burn || !!s.deploy?.moving,
       miss: s.miss, sigma: s.sigma, direct: s.burnCost(false), split: s.burnCost(true), missLater: s.missIn(24),
       burn: s.burn ? { turning: s.burn.turn > 0, done: s.burn.done, dv: s.burn.dv } : null,
@@ -239,7 +305,7 @@ class RomanStore {
       insertion: { shown: s.insertion?.on ? s.insertion.shown : s.insertCost, done: s.insertion?.on ? s.insertion.done : 0, on: !!s.insertion?.on },
       fields: s.atL2 ? FIELDS.map((f) => ({ id: f.id, name: f.name, note: f.note, sun: s.sunAngle(f) })) : [],
       field: s.field?.name ?? null, slew: s.slew, wobble: s.wobble, shooting: s.shooting, expose: s.expose, home: s.home,
-      coverUp: s.parts.visor >= 1, outcome: s.outcome, log: s.log.slice(-5),
+      coverUp: s.parts.visor >= 1, outcome: s.outcome, behind: this.lag(s), log: s.log.slice(-5),
     };
   }
 }

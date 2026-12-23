@@ -36,11 +36,16 @@
   const waiting = $derived(s && !s.contact ? `Next contact in ${clock(s.next)}` : '');
   const open = $derived(s ? s.parts.filter((p) => !p.done) : []);
   const moving = $derived(s?.parts.find((p) => p.moving) ?? null);
+  /** The dish never came out: nothing can be photographed until it does. */
+  const dishFolded = $derived(!!s && !s.parts.find((p) => p.id === 'antenna')!.done);
   const heating = $derived(s?.parts.find((p) => p.heating != null) ?? null);
+
+  const folded = $derived(dishFolded ? `Pictures come home over the antenna, and it is still folded.${heating || !s || s.contact ? '' : ` ${waiting}.`}` : '');
 
   /** One line on what to weigh now. */
   const advice = $derived.by(() => {
     if (!s) return '';
+    if (s.behind) return 'The clock is turned back, and the flight waits where it was. Any order returns to it.';
     if (s.stage === 'safe') {
       const f = s.safe!;
       if (f.job) return '';
@@ -50,6 +55,7 @@
       return `Star trackers see again under ${ROMAN.radLimit}%. Try them sooner and they lose 12 minutes.`;
     }
     if (s.stage === 'arrive') return `Light the engine, then cut it at ${n1(s.insertion.shown)} m/s. Every m/s out costs 1.6 to put right, and the burn grows each hour you wait.`;
+    if ((s.stage === 'aim' || s.stage === 'shoot') && dishFolded) return folded;
     if (s.stage === 'field') return `Roman may look ${ROMAN.look[0]}° to ${ROMAN.look[1]}° from the Sun. Any nearer and it shines on the optics; any further and the array goes dark.`;
     if (s.stage === 'aim' && s.slew >= 1) return `Swinging by ${s.wobble.toFixed(2)}″. Under 0.10″ the stars stay sharp.`;
     if (s.stage !== 'cruise' || s.busy) return '';
@@ -69,6 +75,7 @@
     }
     if (s.outcome === 'lost-power') return { title: 'Roman has gone quiet', body: 'The battery ran flat with the array still folded. Open the array first: everything else runs on it.' };
     if (s.outcome === 'lost-optics') return { title: 'The optics are gone', body: 'Too much sunlight down the barrel. Raise the cover before burning straight at the target, or burn in two legs, and check a field’s angle from the Sun.' };
+    if (s.outcome === 'lost-dry') return { title: 'Roman cannot stay at L2', body: `Under ${ROMAN.minYears} year of propellant is left. Every bad pointing and smeared picture costs some: check a field’s angle from the Sun, and wait for it to steady.` };
     return { title: 'Roman missed L2', body: 'It ran out of propellant, or time, to stop. A course error grows every day: burn once tracking is good, look again within days, and get out of safe mode before the contact ends.' };
   });
   /** The whole program, at its end. */
@@ -94,6 +101,15 @@
     <span class="dl">{label}</span><span class="dv">{value}</span>
     <div class="bar live"><i style="width: {Math.min(100, p * 100)}%"></i></div>
   </div>
+{/snippet}
+
+{#snippet unfolding()}
+  {#if heating}<div class="grid"><span class="dl">{heating.name}</span><span class="dv">{heating.heating! > 0 ? `heating, ${clock(heating.heating!)}` : 'warm, waiting for contact'}</span></div>{/if}
+  {#each open.filter((p) => p !== heating) as p (p.id)}
+    <button class="course" class:mark={!!s && (s.stage === 'cruise' ? !s.parts[0].done && p.id === 'array' : p.id === 'antenna' && s.stage !== 'arrive')} disabled={!s?.canOrder} onclick={() => r.unfold(p.id)}>
+      <span class="name">{VERB[p.id]}</span><span class="dv">{p.heat ? `heat ${hours(p.heat)}` : 'ready'}</span>
+    </button>
+  {/each}
 {/snippet}
 
 {#snippet picture(shown: number)}
@@ -171,14 +187,19 @@
               </button>
             {/if}
           {/each}
+        {:else if moving && s.stage !== 'cruise'}
+          {@render progress(moving.name, `${Math.round(moving.p * 100)}%`, moving.p)}
         {:else if s.stage === 'arrive'}
           <p>{advice}</p>
           <button class="course" onclick={() => r.settle()}><span class="name">Light the engine</span><span class="dv strong">{n1(s.insertion.shown)} m/s</span></button>
+          {@render unfolding()}
         {:else if s.stage === 'settle'}
           <div class="count"><span class="big">{n1(s.insertion.done)}</span><span class="dl">of {n1(s.insertion.shown)} m/s</span></div>
           <div class="bar cutbar" class:over={s.insertion.done > s.insertion.shown}><i style="width: {Math.min(100, (s.insertion.done / (s.insertion.shown * 1.15)) * 100)}%"></i><b style="left: {100 / 1.15}%"></b></div>
           <div class="cut"><Button size="md" active onclick={() => r.cut()}>Cut the engine</Button></div>
         {:else if s.stage === 'field'}
+          {#if dishFolded}<p>{folded}</p>{/if}
+          {@render unfolding()}
           <p>{advice}</p>
           {#each s.fields as f (f.id)}
             <button class="course" onclick={() => r.aim(f.id)} title={f.note}><span class="name">{f.name}</span><span class="dv">{Math.round(f.sun)}° from the Sun</span></button>
@@ -188,7 +209,8 @@
             {@render progress(`Turning to ${s.field}`, `${Math.round(s.slew * 100)}%`, s.slew)}
           {:else if !s.shooting}
             <p>{advice || `Steady on ${s.field}.`}</p>
-            <button class="course" class:mark={s.wobble <= 0.1} onclick={() => r.shoot()}><span class="name">Take the picture</span><span class="dv" class:bad={s.wobble > 0.1}>{s.wobble > 0.1 ? 'will smear' : 'steady'}</span></button>
+            {@render unfolding()}
+            <button class="course" class:mark={s.wobble <= 0.1 && !dishFolded} disabled={dishFolded} onclick={() => r.shoot()}><span class="name">Take the picture</span><span class="dv" class:bad={s.wobble > 0.1 && !dishFolded}>{dishFolded ? 'needs the antenna' : s.wobble > 0.1 ? 'will smear' : 'steady'}</span></button>
           {:else if s.expose < 1}
             {@render progress(`Exposing ${s.field}`, `${Math.round(s.expose * 100)}%`, s.expose)}
           {:else}
@@ -202,12 +224,7 @@
             {@render progress(moving.name, `${Math.round(moving.p * 100)}%`, moving.p)}
           {:else}
             {#if advice}<p>{advice}</p>{/if}
-            {#if heating}<div class="grid"><span class="dl">{heating.name}</span><span class="dv">{heating.heating! > 0 ? `heating, ${clock(heating.heating!)}` : 'warm, waiting for contact'}</span></div>{/if}
-            {#each open.filter((p) => p !== heating) as p (p.id)}
-              <button class="course" class:mark={!s.parts[0].done && p.id === 'array'} disabled={!s.canOrder} onclick={() => r.unfold(p.id)}>
-                <span class="name">{VERB[p.id]}</span><span class="dv">{p.heat ? `heat ${hours(p.heat)}` : 'ready'}</span>
-              </button>
-            {/each}
+            {@render unfolding()}
             {#if s.parts[0].done && s.miss > 0.8}
               <button class="course" class:mark={s.coverUp && s.sigma < 0.05 && s.miss > ROMAN.worth} disabled={!s.canOrder || s.direct > s.dv} onclick={() => r.correct(false)}>
                 <span class="name">{s.coverUp ? 'Correct the course' : 'Burn straight at it'}</span><span class="dv" class:bad={!s.coverUp}>{n1(s.direct)} m/s{s.coverUp ? '' : ' · Sun in the optics'}</span>
@@ -239,7 +256,7 @@
     {#if s.stage !== 'settle'}
       <div class="sec">Log</div>
       <ol class="log">
-        {#each [...s.log].reverse() as l (l.t + l.text)}
+        {#each [...s.log].reverse() as l (l.n)}
           <li class={l.tone}><time>Day {Math.floor((l.t - ROMAN_LAUNCH) / 86400)}</time><span>{l.text}</span></li>
         {/each}
       </ol>

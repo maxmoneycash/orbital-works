@@ -494,9 +494,11 @@ export class App {
 
   /** The flagship begins and ends: its path on the globe, and the camera taken and given back. */
   private syncRomanMission() {
-    this.deepSpace.setPath(romanStore.track);
+    this.deepSpace.setPath(romanStore.path);
     if (romanStore.active === this.romanMissionOn) return;
     this.romanMissionOn = romanStore.active;
+    // Its name leads to the story, which would take a flight off the screen by accident.
+    this.deepSpace.setPickable(!this.romanMissionOn);
     if (this.romanMissionOn) {
       if (this.lockedSat) this.exitSatLock();
       if (uiStore.censusActive) { if (uiStore.isMobile) uiStore.openMobileSheet('command'); else uiStore.censusOpen = false; }
@@ -1148,6 +1150,7 @@ export class App {
       if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
       if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
       this.romanFlight = null;
+      if (romanStore.active) { romanStore.stepAside(); this.romanMission.hush(); this.deepSpace.setPath(romanStore.path); }
       uiStore.romanStoryStart = t;
       uiStore.romanStoryActive = true;
     };
@@ -1164,6 +1167,8 @@ export class App {
       // Read to the end: a step of the career.
       if (why === 'end') careerStore.mark('roman');
       uiStore.romanStoryActive = false;
+      romanStore.stepBack();
+      this.deepSpace.setPath(romanStore.path);
       welcomePhone();
       uiStore.romanView = null;
       if (this.bloomDefault >= 0) this.postProcessing.bloomStrength = this.bloomDefault;
@@ -1216,7 +1221,7 @@ export class App {
       const challenge = readChallenge(q);
       if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) uiStore.starship = 'free';
       if (challenge) gameStore.openChallenge(challenge);
-      else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) gameStore.open();
+      else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) void gameStore.reopen();
       // The front door is up, or was and has been answered while this loaded.
       else if (window.__door) { if (uiStore.doorFlying) uiStore.onDoorLaunch(); else uiStore.onDoor(); }
       else if (!q.get('d') && (q.has('story') || q.has('record')) && q.get('story') !== '0') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory(0); }
@@ -2145,7 +2150,7 @@ export class App {
       // Deep space: out beyond the Moon, so not in sky view or the orrery.
       const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible && !this.encounter.near;
       this.deepSpace.setVisible(deepOn);
-      if (!deepOn && this.romanLook) { this.romanLook = false; this.postProcessing.bloomStrength = this.bloomDefault; this.renderer.toneMappingExposure = 1.0; }
+      if (!deepOn && this.romanLook) { this.romanLook = false; this.postProcessing.bloomStrength = this.bloomDefault; this.renderer.toneMappingExposure = 1.0; this.postProcessing.setAO(false); }
       if (deepOn) {
         const storyOn = uiStore.romanStoryActive;
         const t = uiStore.romanStoryT;

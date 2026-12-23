@@ -216,6 +216,13 @@ export class DeepSpaceLayer {
     this.builtAt = -Infinity;
   }
 
+  /** Whether Roman's name on the globe opens its story. */
+  setPickable(on: boolean) {
+    const s = this.labels.get('roman')!.el.style;
+    s.pointerEvents = on ? 'auto' : 'none';
+    s.cursor = on ? 'pointer' : 'default';
+  }
+
   /** Load the observatory; the story shows how that is going, and offers a retry. */
   loadModel() {
     uiStore.romanModel = 'loading';

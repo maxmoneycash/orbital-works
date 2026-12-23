@@ -8,7 +8,7 @@
  * Selection window, the info card, orbits and passes all work on them), and
  * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, MISSIONS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
+import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, MISSIONS, FLAGSHIP, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
 import { NO_LEVELS, STANDARD, craftRules, flagshipLossPay, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
@@ -224,6 +224,25 @@ class GameStore {
     setPath('/command');
   }
 
+  /** The address asked for the game: pick up a Roman flight a reload interrupted, or start planning. */
+  async reopen() {
+    const kept = romanStore.kept;
+    if (!kept) { this.open(); return; }
+    this.open(FLAGSHIP.id);
+    await romanStore.load();
+    // Still where it was left, and the player has not moved on.
+    const sim = romanStore.unpack(kept);
+    if (sim && this.isFlagship && this.phase === 'build' && !romanStore.sim) this.flyRoman(sim);
+  }
+
+  /** Whether a mission waits on the career: its level, or missions to win first. One already won stays open. */
+  locked(sc: Scenario, level: number): string | null {
+    if (this.wins[sc.id] != null) return null;
+    if (level < sc.level) return `Level ${sc.level}${sc.wins ? ` · ${sc.wins} wins` : ''}`;
+    const won = SCENARIOS.filter((x) => this.wins[x.id] != null).length;
+    return sc.wins && won < sc.wins ? `${won} of ${sc.wins} wins` : null;
+  }
+
   /** The window was closed: a build or a finished mission ends with it; a mission under way keeps flying. */
   windowClosed() {
     this.windowOpen = false;
@@ -395,6 +414,8 @@ class GameStore {
     const was = this.isFlagship;
     this.scenario = sc;
     // To or from the flagship while planning: the clock moves to its launch, or back.
+    // A challenge's address does not lead to the flagship.
+    if (this.phase === 'build' && this.isFlagship) setPath('/command');
     if (this.phase === 'build' && was !== this.isFlagship) { if (was) romanStore.leave(); this.toBuild(); return; }
     if (this.isFlagship) return;
     this.fitStations();

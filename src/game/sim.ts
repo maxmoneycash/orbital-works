@@ -98,6 +98,8 @@ export interface Scenario {
   name: string;
   /** Career level that unlocks it. */
   level: number;
+  /** Missions that must be won first, as well. */
+  wins?: number;
   brief: string;
   rules?: Partial<Rules>;
   /** Ground stations the player may lease. */
@@ -185,7 +187,7 @@ export const SCENARIOS: Scenario[] = [
  * challenge link.
  */
 export const FLAGSHIP: Scenario = {
-  id: 'roman-l2', name: 'Roman', level: 9, kind: 'flagship', years: [10, 7], pay: 200,
+  id: 'roman-l2', name: 'Roman', level: 9, wins: 5, kind: 'flagship', years: [10, 7], pay: 200,
   brief: 'The flagship. Fly NASA’s Roman Space Telescope 1.5 million km to L2 and take its first picture.',
 };
 /** Everything on the mission list. */
