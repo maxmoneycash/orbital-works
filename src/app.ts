@@ -2015,6 +2015,8 @@ export class App {
       // Close shots: only over the open globe, never under a story, Starship or a flight elsewhere.
       this.encounter.observe(sim, gameStore.phase === 'off' ? null : gameStore.scenario,
         globeUp && !uiStore.romanStoryActive && !uiStore.starship && !uiStore.censusActive && !this.romanFlight && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
+      // A jump that rested on a picture waits for its close shot to end.
+      gameStore.jumpHeld = this.encounter.active || !!this.encounter.director.pending;
       this.gameLinks.update(sim, commandOn && globeUp && !this.encounter.near,
         at(LOOKOUT_NORAD, 0), sim?.inspectorActive ? at(OBJECT_NORAD, 1) : null, at(sim?.target?.norad, 2),
         gmstDeg, this.cfg.earthRotationOffset, this.camera3d);

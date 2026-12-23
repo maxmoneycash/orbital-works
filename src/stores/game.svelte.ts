@@ -44,6 +44,8 @@ function setPath(path: string, keepChallenge = false) {
   try {
     const q = new URLSearchParams(location.search);
     q.delete('command');
+    // The tracker keeps its own address, so a reload stays there and not at the front door.
+    if (path === '/command') q.delete('story'); else if (path === '/') q.set('story', '0');
     if (!keepChallenge) for (const k of CHALLENGE_KEYS) q.delete(k);
     const search = q.toString();
     const next = path + (search ? `?${search}` : '') + location.hash;
