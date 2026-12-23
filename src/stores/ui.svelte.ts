@@ -17,6 +17,15 @@ export interface RomanView {
   moonCrossing: number | null;
 }
 
+/** Where the front door leads: into a mission by way of the launch, the tracker, or the Roman story. */
+export type DoorWay = 'launch' | 'tracker' | 'roman';
+declare global {
+  interface Window {
+    /** Set by index.html when the page opens on the front door: a choice made before the app was up, when, and who hears the next one. */
+    __door?: { pick: DoorWay | null; at: number; on: ((way: DoorWay) => void) | null };
+  }
+}
+
 export class SceneLabel {
   visible = $state(false);
   text = $state('');
@@ -154,8 +163,27 @@ class UIStore {
    * it, over the 3D scene. On by default; the app turns it off for share links.
    */
   romanStoryActive = $state(false);
-  /** Starship over the tracker: the flight that carries LOOKOUT-1 up, or the whole of Starship Evolution. */
-  starship = $state<'launch' | 'free' | null>(null);
+  /**
+   * Starship over the tracker: the front door (the stack on the pad, then its
+   * launch), the flight that carries LOOKOUT-1 up from the Command window, or
+   * the whole of Starship Evolution.
+   */
+  starship = $state<'pad' | 'launch' | 'free' | null>(typeof window !== 'undefined' && window.__door ? 'pad' : null);
+  /** The way chosen at the front door, until the app has acted on it. */
+  doorWay: DoorWay | null = null;
+  /** Go where `doorWay` says (set by the app, once it is up). */
+  onDoor: (() => void) | null = null;
+  /** The launch has started from the front door: get the mission ready behind it (set by the app). */
+  onDoorLaunch: (() => void) | null = null;
+  /** The launch from the front door is under way. */
+  doorFlying = false;
+  /** That launch was watched to the end, until the app has put it on the career. */
+  doorFlown = false;
+  /** Let the tracker start loading: it holds back while the front door brings its 3D in. */
+  releaseTracker: () => void = () => {};
+  trackerReleased: Promise<void> = new Promise((done) => { this.releaseTracker = done; });
+  /** The story opened as this page's own (a link, or the front door), not over the tracker: Back leaves the page it is on. */
+  romanStoryOwnPage = false;
   /** Where the story starts when it opens, in screens of scroll. */
   romanStoryStart = 0;
   /** How far the story has been scrolled, in screens (set by the story's page each frame). */

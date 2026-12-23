@@ -373,6 +373,7 @@ body.sys-on #gl{visibility:visible!important}
 .pid .pz.foc [data-p]:not(.sel){opacity:.32}
 .pid .pz.foc .sel .vs,.pid .pz.foc path.sel,.pid .pz.foc rect.sel{stroke:#fff}
 
+html.emb #hud{transition:opacity .5s ease-out}html.pad #hud{opacity:0!important;pointer-events:none!important}
 html.emb :is(#top,#intro,#debrief,#banner,#skipBtn,#freeBtn,#sBar,#tl,#ctrls>:not(#bSnd)){display:none!important}
 </style>
 </head>
@@ -5521,6 +5522,19 @@ function makeV3D(T3) {
     const rl = K[9] * D2R; tA.subVectors(g, p).normalize(); tB.set(0, 1, 0); tC.crossVectors(tA, tB).normalize(); tB.crossVectors(tC, tA);
     SH.up.copy(tB).multiplyScalar(Math.cos(rl)).addScaledVector(tC, Math.sin(rl)); SH.label = S.lbl;
   }
+  // ---------------------------------------------------------------- waiting on the pad (?pad): the front page of Orbital Works
+  // A drone hanging off the south of the pad, drifting a few metres a second and never arriving anywhere: the stack venting, the
+  // tower beside it. The page lays its words over the foot of a tall screen and the left of a wide one, so the stack stands clear
+  // of them: in the upper part of the one, right of centre in the other
+  const PADW = { t: 0 };
+  function padShot(L, dt) {
+    if (!L.calm) PADW.t += dt;
+    const w = PADW.t * Math.PI * 2, a = -0.42 + 0.2 * Math.sin(w / 110), R = 234 - 14 * Math.sin(w / 150), asp = L.asp || 1;
+    const tall = 1 - sstep(0.75, 1.25, asp), see = lerp(172, 250, tall), mid = lerp(160, 166, tall) - see / 2, off = (1 - tall) * 0.15 * see * asp;
+    const p = SH.pos, g = SH.tgt;
+    p.set(Math.sin(a) * R, 29 + 5 * Math.sin(w / 130), Math.cos(a) * R); g.set(-Math.cos(a) * off, mid, Math.sin(a) * off);
+    SH.fov = fovFor(p.distanceTo(g), see); SH.near = 4; SH.lag = 0; SH.label = '';
+  }
   // ---------------------------------------------------------------- liftoff's small violence: sparks and ice
   // Sparks: glowing grit and burning droplets flung out of the trench mouth and off the deck as the engines come up; streaks drawn
   // along their own velocity. Ice: the frost that has grown on the tanks through the count lets go in sheets and flakes as the stack
@@ -5604,6 +5618,7 @@ function makeV3D(T3) {
   function pick(L) {
     const sty = L.style % 3, Hm = L.h - OLM_H, tl = L.tLift >= 0 ? L.t - L.tLift : -1;
     if (L.phase === 'pre') {
+      if (L.pad) return 'pad';
       // the last six seconds of the count belong to the ship (see CNT_PATHS); a short count is nothing else
       if (L.cnt !== undefined && (L.cnt <= CNT || !L.full)) return 'count';
       // (without a clock: the last moments from a camera on the mount, looking up into the engine bay)
@@ -5881,6 +5896,7 @@ function makeV3D(T3) {
       }
       case 'fly': flyShot(L, dt); break;
       case 'count': countShot(L); break;
+      case 'pad': padShot(L, dt); break;
       default: p.set(-200, 20, 300); g.set(0, 60, 0); SH.fov = 38;
     }
     return SH;
@@ -13143,7 +13159,10 @@ const SYS = (() => {
   // ------------------------------------------------------------ simulation state
   let world = new S.World({ sats: true });
   let nextPop = null, first = {}, rec = { pay: 0 }, prevBest = null, deadCrafts = [];
-  const EMB = /[?&]launch\b/.test(location.search) ? { phase: 'load', t: 0 } : null;
+  // (?launch: one flight for the page that framed this one; ?pad: the same, but the stack waits on the pad until that page says go)
+  const EMB = /[?&](launch|pad)\b/.test(location.search) ? { phase: 'load', t: 0, pad: /[?&]pad\b/.test(location.search), go: false, warm: 0, still: false } : null;
+  const padHold = () => !!(EMB && EMB.pad && !EMB.go);
+  const CALM = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   let stage = 'build', stageT = 0, buildAg = null, warp = 2, speedIdx = 0, camMode = 0, genStats = null, lastRec = null;
   let fadeIn = 0, active = 0, eraIntro = false;
 
@@ -13168,7 +13187,7 @@ const SYS = (() => {
   const v3pending = () => !G3.fail && !G3.lost && !(G3.v && G3.v.failed) && !v3ok();
   // the first launch waits for the 3D model and the ground textures: no countdown and no 2D stand-in meanwhile, only the progress.
   // It falls back to 2D only if the 3D can't run here, is turned off, or the download stops moving (25 s still, after the first 45 s)
-  const loadHold = () => stage === 'build' && !G3.on && G3.wait >= 0 && SHOW.film && v3pending() && (G3.wait < 45 || G3.lpT < 25);
+  const loadHold = () => stage === 'build' && !G3.on && G3.wait >= 0 && SHOW.film && v3pending() && (G3.wait < 45 || G3.lpT < 25 || padHold());
   const loadPct = () => Math.round(clamp(G3.lpS || 0, 0, 1) * 100);
   // a full countdown shows the whole stack: lift, slew, set-down, propellant load and terminal count
   // (a short countdown is the six seconds the camera spends on the ship before the engines light: see CNT_PATHS in the 3D view)
@@ -13242,6 +13261,7 @@ const SYS = (() => {
   function draw3D(dt) {
     const L = G3.L, pre = stage === 'build';
     L.phase = pre ? 'pre' : 'flight'; L.pre = pre ? clamp(stageT / buildT(), 0, 1) : 1; L.cnt = pre ? Math.max(0, buildT() - stageT) : 0; L.full = G3.full; L.style = G3.style;
+    L.pad = padHold(); L.calm = CALM; L.asp = W / H;
     const a = pre ? 0 : clamp(G3.acc / S.DT, 0, 1), P0 = G3.prev, P1 = G3.cur;
     L.t = pre ? 0 : Math.max(0, world.t - S.DT + G3.acc);
     L.tLift = G3.tLift; L.s = lerp(P0.s, P1.s, a); L.h = lerp(P0.h, P1.h, a); L.tilt = lerp(P0.tilt, P1.tilt, a); L.thr = lerp(P0.thr, P1.thr, a);
@@ -16451,6 +16471,8 @@ const SYS = (() => {
     if (PAUSE) { last = now; raf(frame); return; }
     // the cutaway covers the screen: the game holds (and the countdown with it) until it closes
     if (SYS.isOpen) { last = now; raf(frame); return; }
+    // on the pad with motion turned down: the drawn frame stands until the page says go
+    if (EMB && EMB.still && padHold()) { last = now; raf(frame); return; }
     const tA = performance.now();
     const dtR = DBG_DT ? DBG_DT : last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0.016; last = now; dtFrame = dtR;
     if (!document.hidden) { STY.watch += dtR; STY.saveT -= dtR; if (STY.saveT <= 0) { STY.saveT = 15; storySave(); } }
@@ -16469,7 +16491,7 @@ const SYS = (() => {
     stepStill();
     let simDt = 0;
     if (stage === 'build') {
-      stageT += dtR * spd; simDt = dtR * 40 * spd;
+      if (padHold()) stageT = 0; else { stageT += dtR * spd; simDt = dtR * 40 * spd; }
       // once a session, as the stacked ship starts loading propellant, the countdown holds for a look inside
       if (G3.on && G3.full && !anaSeen && stageT / buildT() >= 0.62 && !TS.job && SPEEDS[speedIdx] <= 2 && !hudOff && !labOpen && !IN.shown) { anaMark(); closeSheets(); freeSet(false); SYS.open({ hold: true, autoClose: 9, onClose: () => freeSet(false) }); }
       // the first launch waits for the 3D (see loadHold)
@@ -16542,7 +16564,7 @@ const SYS = (() => {
   }
 
   function start(data) {
-    if (EMB) { data = null; anaSeen = true; TS.cine = 'short'; nextPop = embPop(); document.documentElement.classList.add('emb'); }
+    if (EMB) { data = null; anaSeen = true; TS.cine = 'short'; nextPop = embPop(); document.documentElement.classList.add('emb'); if (EMB.pad) embPad(); }
     resize(); grads(); startGlobe(); buildPlanets();
     let st = data && data.v ? data : null;
     if (!st && !EMB) { try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { st = null; } }
@@ -16566,6 +16588,16 @@ const SYS = (() => {
   // ------------------------------------------------------------ one flight for Orbital Works (?launch): a short count, the climb, hot staging,
   // the deploy, then word to the page that framed it. Nothing is saved and the lab stays out of sight
   function embPhase(p) { if (EMB.phase === p) return; EMB.phase = p; EMB.t = 0; try { window.parent.postMessage({ src: 'starship', phase: p }, location.origin); } catch (e) { /* on its own */ } }
+  // waiting on the pad, in a low sun, with nothing of this page's own on screen; the page that framed it starts the count
+  function embPad() {
+    const de = document.documentElement; de.classList.add('pad'); G3.presetOvr = 2;
+    window.addEventListener('message', (e) => {
+      if (EMB.go || window.parent === window || e.source !== window.parent || e.origin !== location.origin || !e.data || e.data.src !== 'orbital-works' || e.data.say !== 'launch') return;
+      EMB.go = true; EMB.still = false; de.classList.remove('pad'); measure();
+    });
+    // (a turned phone is a new picture: draw it, then stand still again)
+    window.addEventListener('resize', () => { EMB.still = false; EMB.warm = 0; });
+  }
   // a first generation is mostly bad rockets: fly the designs ahead of time and put one that makes it to staging at the front
   function embPop() {
     let any = null;
@@ -16586,6 +16618,7 @@ const SYS = (() => {
     if (!v3ok()) return;
     SC.shown = true; RP.used = true; G3.retPend = null; bq.length = 0;
     const sp = G3.v.space();
+    if (G3.on && padHold()) { EMB.warm += dt; if (EMB.warm > 0.6) { embPhase('pad'); EMB.still = CALM; } return; }
     if (G3.on) embPhase(stage === 'build' ? 'count' : 'climb');
     else if (EMB.phase === 'climb') {
       if (sp && sp.stageBegin({ short: true, alt: 66000, pitch: 58, seed: 1 })) { G3.stg = true; G3.stgGen = world.gen; G3.stgPh = 'meco'; fadeIn = FADE_T * 0.6; embPhase('staging'); }

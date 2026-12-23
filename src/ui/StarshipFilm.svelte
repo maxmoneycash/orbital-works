@@ -1,51 +1,203 @@
 <!--
-  Starship, over the tracker. 'launch' plays one flight that carries LOOKOUT-1
-  to orbit, then hands the globe back; 'free' is the whole of Starship
-  Evolution. It is its own page in public/starship-evolution, in a frame, and
-  the globe stops drawing behind it (app.ts), so only one scene runs at a time.
+  Starship, over the tracker. It is its own page in public/starship-evolution,
+  in a frame, and the globe stops drawing behind it (app.ts), so only one scene
+  runs at a time. Three ways in:
+
+  'pad'    the front door. The stack stands venting on the pad behind the name
+           and the button (both drawn by index.html, so they are up before any
+           code). Pressed, the count starts in the same scene and the flight
+           ends in a mission.
+  'launch' one flight that carries LOOKOUT-1 up, from the Command window.
+  'free'   the whole of Starship Evolution.
 -->
 <script lang="ts">
-  import { uiStore } from '../stores/ui.svelte';
+  import { onMount, untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { uiStore, type DoorWay } from '../stores/ui.svelte';
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
+  import { isLite } from '../lite';
+
+  /** How long a press waits for the 3D before the mission starts without it. */
+  const PATIENCE = 12_000;
 
   let frame: HTMLIFrameElement | undefined = $state();
+  let root: HTMLDivElement | undefined = $state();
   const mode = $derived(uiStore.starship);
+  /** What is on screen: the mode, held while the screen fades away. */
+  let last: NonNullable<typeof mode> = 'free';
+  const shown = $derived(mode ? (last = mode) : last);
+  const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // ── The front door ──
+  /** The stack is on the pad and drawn: the picture in front of it can go. */
+  let live = $state(false);
+  let pressed = $state(false);
+  let flying = $state(false);
+  /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
+  let failed = false;
+  let late = 0, quiet = 0;
+
+  const html = () => document.documentElement;
+  const say = (what: string) => frame?.contentWindow?.postMessage({ src: 'orbital-works', say: what }, location.origin);
+
+  /** Put the door up: on arrival, and when Back returns to it. */
+  function openDoor() {
+    live = pressed = flying = failed = false;
+    uiStore.doorFlying = false;
+    html().dataset.door = 'open';
+    // Bring the 3D in first: the tracker loads once the stack is on the pad, or if the 3D is taking too long. A phone keeps
+    // the memory for the one scene until there is a reason for the other (the launch starting, or another way chosen).
+    clearTimeout(quiet);
+    if (!isLite) quiet = window.setTimeout(() => uiStore.releaseTracker(), 25_000);
+  }
+
+  /** Take the door down and go where it leads (nowhere new, for a step forward through the history). */
+  function shutDoor(way: DoorWay | null) {
+    clearTimeout(late);
+    clearTimeout(quiet);
+    // The rest of that page (its own fleet map) is not part of this: cut to black, and let the globe come up out of it.
+    if (flying && frame) frame.style.visibility = 'hidden';
+    delete html().dataset.door;
+    uiStore.doorFlying = false;
+    uiStore.starship = null;
+    uiStore.doorWay = way;
+    uiStore.releaseTracker();
+    uiStore.onDoor?.();
+  }
+
+  function choose(way: DoorWay, at = Date.now()) {
+    if (uiStore.starship !== 'pad' || pressed) return;
+    // Back returns to the door from wherever it led.
+    history.pushState({ fromDoor: true }, '');
+    if (way !== 'launch') { shutDoor(way); return; }
+    // A mission already under way: back to it, without a second launch. And someone who turned the launch off in the Command window gets none.
+    if (failed || gameStore.phase === 'ops' || launchOff()) { shutDoor('launch'); return; }
+    pressed = true;
+    html().dataset.door = 'go';
+    say('launch');
+    late = window.setTimeout(() => shutDoor('launch'), Math.max(0, PATIENCE - (Date.now() - at)));
+  }
+  function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
+
+  function onDoorPhase(phase: string) {
+    if (phase === 'fail') {
+      failed = true; live = false;
+      if (pressed) shutDoor('launch'); else uiStore.releaseTracker();
+    } else if (phase === 'pad') {
+      live = true;
+      if (pressed) say('launch');
+      if (!isLite) { clearTimeout(quiet); quiet = window.setTimeout(() => uiStore.releaseTracker(), 1500); }
+    } else if (phase === 'count') {
+      clearTimeout(late);
+      live = flying = uiStore.doorFlying = true;
+      html().dataset.door = 'flying';
+      uiStore.releaseTracker();
+      uiStore.onDoorLaunch?.();
+    } else if (phase === 'done') {
+      uiStore.doorFlown = true;
+      shutDoor('launch');
+    }
+  }
+
+  onMount(() => {
+    const door = window.__door;
+    if (!door) return;
+    door.on = choose;
+    // This page's own place in the history, so coming back to it is known from passing by it.
+    history.replaceState({ ...history.state, door: true, fromDoor: undefined }, '');
+    openDoor();
+    if (door.pick) choose(door.pick, door.at);
+    const onPop = (e: PopStateEvent) => {
+      if (e.state?.door) {
+        // Back out of a launch: the mission set up behind it was never flown.
+        if (flying && gameStore.phase === 'build') gameStore.close();
+        clearTimeout(late);
+        const launched = gameStore.phase === 'ops' ? 'Return to your mission' : careerStore.done.includes('launch') || Object.keys(gameStore.wins).length ? 'Launch' : null;
+        const label = document.getElementById('door-label');
+        if (label && launched) label.textContent = launched;
+        uiStore.doorWay = null;
+        uiStore.starship = 'pad';
+        openDoor();
+        // A flight already begun cannot be taken back: bring the stack in again.
+        take++;
+      } else if (uiStore.starship === 'pad') shutDoor(null);
+    };
+    addEventListener('popstate', onPop);
+    return () => { removeEventListener('popstate', onPop); door.on = null; clearTimeout(late); clearTimeout(quiet); };
+  });
+  let take = $state(0);
+
+  // ── Every way in ──
+  /** Skip, Escape, or the end of the flight. */
   function leave(flown = false) {
     const m = uiStore.starship;
+    if (m === 'pad') { shutDoor('launch'); return; }
+    if (m === 'launch' && frame) frame.style.visibility = 'hidden';
     uiStore.starship = null;
     if (flown) careerStore.mark('starship');
     if (m === 'launch') gameStore.launch();
   }
   function onMessage(e: MessageEvent) {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
-    if (e.data.phase === 'done') leave(true);
+    if (mode === 'pad') onDoorPhase(e.data.phase);
+    else if (e.data.phase === 'done') leave(true);
     // No 3D here: the satellite still launches.
     else if (e.data.phase === 'fail' && mode === 'launch') leave();
   }
-  function onKey(e: KeyboardEvent) { if (mode && e.key === 'Escape') leave(); }
+  function onKey(e: KeyboardEvent) {
+    if (!mode) return;
+    // At the front door the tracker's shortcuts are not there yet to press.
+    if (mode === 'pad') e.stopImmediatePropagation();
+    if (e.key === 'Escape' && (mode !== 'pad' || pressed)) leave();
+  }
+
+  // Nothing under a full screen can be reached by the keyboard or a screen reader.
+  $effect(() => {
+    const over = root?.parentElement;
+    if (!root || !over) return;
+    const held = new Set<HTMLElement>();
+    const hold = () => { for (const el of over.children) if (el !== root && el instanceof HTMLElement && !el.inert) { el.inert = true; held.add(el); } };
+    hold();
+    const seen = new MutationObserver(hold);
+    seen.observe(over, { childList: true });
+    return () => { seen.disconnect(); for (const el of held) el.inert = false; };
+  });
+
+  // The words give way to the launch: the keyboard goes to the one control left.
+  let skip: HTMLButtonElement | undefined = $state();
+  $effect(() => { if (pressed && skip) untrack(() => skip?.focus({ preventScroll: true })); });
 </script>
 
-<svelte:window onmessage={onMessage} onkeydown={onKey} />
+<svelte:window onmessage={onMessage} onkeydowncapture={onKey} />
 
 {#if mode}
-  <div class="starship" role="dialog" aria-label={mode === 'launch' ? 'Starship launch' : 'Starship Evolution'}>
-    <iframe bind:this={frame} title={mode === 'launch' ? 'Starship launch' : 'Starship Evolution'} allow="autoplay; fullscreen"
-      src="/starship-evolution/index.html{mode === 'launch' ? '?launch' : ''}"></iframe>
-    {#if mode === 'launch'}<p class="aboard">LOOKOUT-1 is aboard</p>{/if}
-    <button class="leave" onclick={() => leave()}>{mode === 'launch' ? 'Skip to orbit' : 'Back to tracker'}</button>
+  <div class="starship" class:door={shown === 'pad'} class:live bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
+    aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still ? 0 : 450 }}>
+    {#key take}
+      <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
+        src="/starship-evolution/index.html{shown === 'pad' ? '?pad' : shown === 'launch' ? '?launch' : ''}"></iframe>
+    {/key}
+    {#if shown === 'launch' || (shown === 'pad' && flying)}<p class="aboard">LOOKOUT-1 is aboard</p>{/if}
+    {#if shown !== 'pad' || pressed}
+      <button class="leave" bind:this={skip} onclick={() => leave()}>{shown === 'free' ? 'Back to tracker' : 'Skip to orbit'}</button>
+    {/if}
   </div>
 {/if}
 
 <style>
   .starship { position: fixed; inset: 0; z-index: 3000; background: #03050b; animation: in 0.4s ease-out; }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  /* At the front door the picture of the pad is behind (index.html); the live one comes up over it once it is drawn. */
+  .door { animation: none; }
+  .door:not(.live) { background: none; }
+  .door iframe { opacity: 0; }
+  .door.live iframe { opacity: 1; transition: opacity 0.9s ease-out; }
   .aboard, .leave { position: absolute; top: calc(16px + env(safe-area-inset-top)); margin: 0; font: inherit; font-size: 13px; line-height: 44px; color: #fff; }
   .aboard { left: 20px; pointer-events: none; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
   .leave { right: 16px; padding: 0 16px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.35); cursor: pointer; }
   .leave:hover { border-color: #fff; }
   .leave:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   @keyframes in { from { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .starship { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .starship { animation: none; } .door.live iframe { transition: none; } }
 </style>
