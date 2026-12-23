@@ -17,6 +17,7 @@ import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
 import { GameLinksLayer } from './scene/game-links';
+import { EncounterLayer } from './scene/encounter';
 import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD, readChallenge } from './stores/game.svelte';
 import { careerStore } from './stores/career.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
@@ -84,6 +85,9 @@ export class App {
   private census!: CensusLayer;
   private telemetry!: TelemetryLayer;
   private gameLinks = new GameLinksLayer();
+  /** Command's close shots: the camera flies in on the hardware for a few seconds. */
+  private encounter!: EncounterLayer;
+  private encounterSun = new THREE.Vector3();
   private gameV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Command, the game: its satellites are catalogue entries, its places are markers. */
   private gameSats: Satellite[] = [];
@@ -362,8 +366,9 @@ export class App {
       // Close enough to Roman to look into the barrel, about 5 m out at its scale.
       getMinZoom: () => (this.activeLock === TargetLock.ROMAN ? 0.1 : getMinZoom(this.activeLock)),
       clearTargetLock: () => { if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; },
-      onSelect: () => this.handleClick(),
-      onDoubleClick3D: () => this.handleDoubleClickLock(),
+      // A press that ended a close shot was for that, not for what lay under it.
+      onSelect: () => { if (!this.encounter.swallowing) this.handleClick(); },
+      onDoubleClick3D: () => { if (!this.encounter.swallowing) this.handleDoubleClickLock(); },
       onDoubleClick2D: () => { if (this.hitTestObserver()) { this.enterSkyView(); return; } if (!this.hoveredSat && this.selectedSats.size > 0) this.clearSelection(); this.activeLock = TargetLock.EARTH; },
       onDoubleClickSky: () => this.skyHud.handleDoubleClick(this.hoveredSat),
       onOrreryClick: () => this.orreryCtrl.handleClick(this.raycaster, this.input.mouseNDC),
@@ -378,9 +383,9 @@ export class App {
       onSkyClick: (ndcX, ndcY) => this.skyHud.handleClick(ndcX, ndcY),
       onSkyDrag: (dx, dy) => this.skyHud.handleDrag(dx, dy),
       onResize: () => {},
-      tryStartObserverDrag: () => this.tryStartObserverDrag(),
+      tryStartObserverDrag: () => !this.encounter.swallowing && this.tryStartObserverDrag(),
       onObserverDrag: () => this.handleObserverDrag(),
-      tryStartOrbitScrub: () => this.tryStartOrbitScrub(),
+      tryStartOrbitScrub: () => !this.encounter.swallowing && this.tryStartOrbitScrub(),
       onOrbitScrub: () => this.handleOrbitScrub(),
     });
 
@@ -588,6 +593,16 @@ export class App {
     this.scene3d.add(this.telemetry.group);
     // Command: contact links, pictures, burns and dazzles on the globe.
     this.scene3d.add(this.gameLinks.group);
+    this.encounter = new EncounterLayer(this.renderer, this.scene3d, timeStore, this.liteMode);
+    if (import.meta.env.DEV) {
+      // window.__encounter.play('arrival'), or play('dazzle', { at: 3, standIn: true }) to hold one second of it.
+      (window as unknown as { __encounter: unknown }).__encounter = {
+        names: EncounterLayer.names,
+        play: (name: string, opts?: { at?: number; standIn?: boolean }) =>
+          this.encounter.play(name, gameStore.phase === 'ops' || gameStore.phase === 'over' ? gameStore.sim : null, epochToUnix(timeStore.epoch), opts),
+        end: () => this.encounter.director.interrupt(),
+      };
+    }
     uiStore.onTelemetryFly = () => {
       const f = uiStore.telemetryFocus;
       if (!f || this.viewMode !== ViewMode.VIEW_3D) return;
@@ -1797,6 +1812,15 @@ export class App {
     if (uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D) {
       this.storyPose = this.story.apply(this.camera3d, uiStore.romanStoryCamT ?? uiStore.romanStoryT, dt) ?? this.storyPose;
     }
+    // A close shot's camera, over the controller's.
+    if (this.encounter.active) {
+      this.encounter.frame({
+        dt, unix: epochToUnix(epoch), gmstDeg, offsetDeg: this.cfg.earthRotationOffset, camera: this.camera3d,
+        sun: this.encounterSun.copy(calculateSunPosition(epoch)),
+        // What the open sheet and the nav leave of the screen (see the view offset above).
+        free: uiStore.isMobile ? 1 - (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : uiStore.activeMobileSheet ? 0.35 : 0) + 66) / window.innerHeight : 1,
+      });
+    }
     this.camera3d.updateMatrixWorld();
 
     // Project sky grid labels + HUD markers after camera update
@@ -1824,7 +1848,7 @@ export class App {
         this.detectHoverSky();
         this.renderer.domElement.style.cursor = this.hoveredSat ? 'pointer' : 'crosshair';
       }
-    } else if (this.input.isDraggingOrbit) {
+    } else if (this.input.isDraggingOrbit || this.encounter.active) {
       this.hoveredSat = null;
     } else if (this.input.isOverUI) {
       this.hoveredSat = null;
@@ -1849,7 +1873,7 @@ export class App {
     // Drag cursors (observer / orbit scrub)
     if (this.input.isDraggingObserver || this.input.isDraggingOrbit) {
       this.renderer.domElement.style.cursor = 'grabbing';
-    } else if (!this.hoveredSat && !this.orreryCtrl.isOrreryMode && !this.input.isOverUI) {
+    } else if (!this.hoveredSat && !this.orreryCtrl.isOrreryMode && !this.input.isOverUI && !this.encounter.active) {
       if (this.hitTestObserver()) {
         this.renderer.domElement.style.cursor = 'grab';
       } else if (this.viewMode === ViewMode.VIEW_3D && this.selectedSats.size > 0) {
@@ -1931,7 +1955,7 @@ export class App {
     }
     this.census.update(epochToUnix(epoch) * 1000, this.camera3d, window.innerWidth, window.innerHeight);
     this.telemetry.update(uiStore.telemetryFocus,
-      uiStore.telemetryActive && !uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible,
+      uiStore.telemetryActive && !uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible && !this.encounter.near,
       gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
 
     // Command, the game: it runs on this clock, its satellites are in this catalogue.
@@ -1956,7 +1980,11 @@ export class App {
         const p = norad == null ? null : this.satByNorad.get(norad)?.currentPos;
         return p && p.lengthSq() > 0 ? this.gameV[i].copy(p).divideScalar(DRAW_SCALE) : null;
       };
-      this.gameLinks.update(sim, commandOn && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible,
+      const globeUp = this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible;
+      // Close shots: only over the open globe, never under a story, Starship or a flight elsewhere.
+      this.encounter.observe(sim, gameStore.phase === 'off' ? null : gameStore.scenario,
+        globeUp && !uiStore.romanStoryActive && !uiStore.starship && !uiStore.censusActive && !this.romanFlight && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
+      this.gameLinks.update(sim, commandOn && globeUp && !this.encounter.near,
         at(LOOKOUT_NORAD, 0), sim?.inspectorActive ? at(OBJECT_NORAD, 1) : null, at(sim?.target?.norad, 2),
         gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
     }
@@ -1995,7 +2023,7 @@ export class App {
       }
 
       // Deep space: out beyond the Moon, so not in sky view or the orrery.
-      const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible;
+      const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible && !this.encounter.near;
       this.deepSpace.setVisible(deepOn);
       if (deepOn) {
         const storyOn = uiStore.romanStoryActive;
@@ -2035,7 +2063,7 @@ export class App {
       // Geographic overlays rotate with Earth (hidden in sky view via setSkyViewVisible)
       if (!isSkyView) {
         this.geoOverlay.setRotation(earthRotRad);
-        this.geoOverlay.set3dVisible(earthMode);
+        this.geoOverlay.set3dVisible(earthMode && !this.encounter.near);
       }
 
       // Sun direction in ECI/world space
@@ -2054,14 +2082,14 @@ export class App {
       });
 
       // The story keeps the sky clear for Roman; the census draws every object itself.
-      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible);
+      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible && !this.encounter.near);
       uiStore.earthTogglesVisible = earthMode && !isSkyView;
       uiStore.satTogglesVisible = earthMode || isSkyView;
       // Hide 2D marker labels in 3D mode
       this.mapRenderer.hideMarkerLabels();
       const showNight = earthMode || this.activeLock === TargetLock.MOON || this.activeLock === TargetLock.PLANET;
       uiStore.nightToggleVisible = showNight && !isSkyView;
-      if (earthMode || isSkyView) {
+      if ((earthMode || isSkyView) && !this.encounter.near) {
         // Observer position in render coords for magnitude-based icon brightness
         let obsRenderPos: { x: number; y: number; z: number } | null = null;
         if (observerStore.isSet) {
@@ -2161,6 +2189,13 @@ export class App {
         }
       } else {
         this.markerManager.hide();
+        if (this.encounter.near) {
+          // In close, the tracker's lines and labels stand aside for the hardware.
+          this.orbitRenderer.clear();
+          this.footprintRenderer.clear();
+          this.beamConeRenderer.hide();
+          uiStore.labels.aos.drawPos = uiStore.labels.los.drawPos = uiStore.labels.tca.drawPos = null;
+        }
       }
 
       // Toggle bloom per-body (e.g. off for moon/planets)
@@ -2297,7 +2332,7 @@ export class App {
     }
 
     this.uiUpdater.update({
-      activeSat,
+      activeSat: this.encounter.near ? null : activeSat,
       hoveredSat: this.hoveredSat,
       selectedSats: this.selectedSats,
       gmstDeg,
