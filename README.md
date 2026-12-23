@@ -11,7 +11,8 @@ Propagates the public catalogue with SGP4 against live orbital elements,
 renders it on a textured Earth, and tells you when things fly over you and how
 bright they will be. It streams the frames that volunteer ground stations are
 decoding from satellites right now, draws everything humanity has left in
-orbit, and opens on NASA's newest space telescope.
+orbit, and a space program to run among them: it opens on Starship on the pad,
+with one button that puts your first satellite in orbit.
 
 <p align="center">
   <img src="docs/screenshots/phones.webp" width="860" alt="On a phone: the Roman story, the live telemetry sheet and the orbital census" />
@@ -19,7 +20,14 @@ orbit, and opens on NASA's newest space telescope.
 
 ## What's in it
 
-**Roman Space Telescope.** The landing page is a scroll-driven story about
+**Command, a game on the live globe.** Pick a satellite, launch it on Starship
+and fly it among the real ones: photograph targets, talk to it only while a
+ground station can see it, outrun an inspector, refuel and assemble a station in
+orbit. Wins pay for upgrades. When something happens, the camera flies in to
+show it. A daily challenge and links that share your exact launch need no
+account.
+
+**Roman Space Telescope.** A scroll-driven story about
 NASA's Nancy Grace Roman Space Telescope, launched 30 August 2026, in three
 acts.
 

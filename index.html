@@ -164,7 +164,7 @@
     /* Pressed before the 3D is in: say so, but not for the blink it usually takes. */
     #door-wait { z-index: 3001; left: calc(20px + env(safe-area-inset-left, 0px)); top: calc(16px + env(safe-area-inset-top, 0px)); font: 400 14px/44px 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); pointer-events: none; }
     html[data-door="go"] #door-wait { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out 0.6s; }
-    @media (max-aspect-ratio: 3/4) { html.has-door #pad-still { background-image: url('/starship-pad-phone.webp'), linear-gradient(#1b2740 0%, #3d4a68 28%, #8a7680 46%, #c79a78 55.4%, #1b1816 55.6%, #0b0a0a 100%); background-position: 50% 0, 0 0; } }
+    @media (max-aspect-ratio: 3/4) { html.has-door #pad-still { background-image: url('/starship-pad-phone.webp'), linear-gradient(#1b2740 0%, #3d4a68 28%, #8a7680 46%, #c79a78 55.4%, #1b1816 55.6%, #0b0a0a 100%); background-size: cover, auto; background-position: 50% 0, 0 0; } }
     @media (min-aspect-ratio: 2197/1000) { html.has-door #pad-still { background-size: cover, auto; } }
     @media (max-aspect-ratio: 1/1) {
       #front-door { background: linear-gradient(0deg, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.72) 30%, rgba(0, 0, 0, 0) 56%); }

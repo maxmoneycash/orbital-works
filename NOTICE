@@ -57,7 +57,7 @@ Changes made in this version:
     architecture against objects matched in the live catalogue.
 
   - Added the Nancy Grace Roman Space Telescope: a scroll-driven story on
-    the landing page, built on an observatory model generated in Blender
+    its own page, built on an observatory model generated in Blender
     from published NASA dimensions, and Roman's real trajectory to L2 from
     JPL Horizons drawn in the tracker.
 
@@ -78,7 +78,11 @@ Changes made in this version:
 
   - Added Starship Evolution (public/starship-evolution), a launch simulator
     by maxmoneycash, playable on its own and as the launch of a Command
-    mission. Its vehicle models are third-party, credited below.
+    mission, and the front page of the site. Its vehicle models are
+    third-party, credited below.
+
+  - Command grew into a space program: satellites to choose, upgrades to
+    earn, and close 3D shots of its spacecraft over the globe.
 
 ------------------------------------------------------------------------------
 Third-party data and assets
