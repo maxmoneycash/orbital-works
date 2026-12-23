@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { flushSync } from 'svelte';
 import type { Satellite } from './types';
+import { boardMission, flyMission } from './front-door';
 import { isLite } from './lite';
 import { TargetLock, ViewMode } from './types';
 import { defaultConfig } from './config';
@@ -56,7 +57,7 @@ import { GeoOverlay } from './scene/geo-overlay';
 import { PassPredictor } from './passes/pass-predictor';
 import { getAzEl, renderToEci } from './astro/az-el';
 import { propagate } from 'satellite.js';
-import { epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
+import { getCurrentRealTimeEpoch, epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
 import { sunDirectionECI } from './astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible } from './astro/eclipse';
 import { moonPositionECI } from './astro/moon-observer';
@@ -256,6 +257,9 @@ export class App {
     this.loadingScreen = document.getElementById('loading-screen')!;
     this.loadingBar = document.getElementById('loading-bar')!;
     this.loadingMsg = document.getElementById('loading-msg')!;
+
+    // The front door has the screen, the network and the GPU first (StarshipFilm.svelte lets this go).
+    if (uiStore.starship === 'pad') await uiStore.trackerReleased;
 
     this.setLoading(0.1, 'Creating renderer...');
 
@@ -501,6 +505,8 @@ export class App {
     // Pre-upload all textures to GPU behind the loading screen
     for (const tex of results) {
       this.renderer.initTexture(tex);
+      // Behind Starship, one at a time: together they would hold its picture still.
+      if (uiStore.starship) await new Promise((next) => setTimeout(next, 50));
     }
 
     this.setLoading(0.5, 'Building scene...');
@@ -1071,18 +1077,20 @@ export class App {
       uiStore.romanStoryStart = t;
       uiStore.romanStoryActive = true;
     };
+    // A phone's first time in the tracker: open Command on the career, as a wide
+    // screen opens its window, so the first step (and its ring) is in front of them.
+    const welcomePhone = () => {
+      if (!uiStore.isMobile || uiStore.starship || uiStore.activeMobileSheet || careerStore.done.length > 0) return;
+      let first = false;
+      try { first = !localStorage.getItem('orbital_phone_welcomed'); localStorage.setItem('orbital_phone_welcomed', '1'); } catch { /* private window */ }
+      if (first) uiStore.openMobileSheet('command');
+    };
     uiStore.onExitStory = (why) => {
       if (!uiStore.romanStoryActive) return;
       // Read to the end: a step of the career.
       if (why === 'end') careerStore.mark('roman');
       uiStore.romanStoryActive = false;
-      // A phone's first time in the tracker: open Command on the career, as a wide
-      // screen opens its window, so the first step (and its ring) is in front of them.
-      if (uiStore.isMobile && !uiStore.activeMobileSheet && careerStore.done.length === 0) {
-        let first = false;
-        try { first = !localStorage.getItem('orbital_phone_welcomed'); localStorage.setItem('orbital_phone_welcomed', '1'); } catch { /* private window */ }
-        if (first) uiStore.openMobileSheet('command');
-      }
+      welcomePhone();
       uiStore.romanView = null;
       if (this.bloomDefault >= 0) this.postProcessing.bloomStrength = this.bloomDefault;
       this.postProcessing.setAO(false);
@@ -1118,13 +1126,26 @@ export class App {
       this.camera.setTargetDistance(12);
     };
     careerStore.start();
+    uiStore.onDoorLaunch = () => { this.catchUp(); boardMission(); };
+    uiStore.onDoor = () => {
+      this.catchUp();
+      const way = uiStore.doorWay;
+      uiStore.doorWay = null;
+      if (uiStore.doorFlown) careerStore.mark('starship');
+      uiStore.doorFlown = false;
+      if (way === 'launch') flyMission();
+      else if (way === 'roman') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory?.(0); }
+      else if (way === 'tracker') welcomePhone();
+    };
     try {
       const q = new URLSearchParams(location.search);
       const challenge = readChallenge(q);
       if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) uiStore.starship = 'free';
       if (challenge) gameStore.openChallenge(challenge);
       else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) gameStore.open();
-      else if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
+      // The front door is up, or was and has been answered while this loaded.
+      else if (window.__door) { if (uiStore.doorFlying) uiStore.onDoorLaunch(); else uiStore.onDoor(); }
+      else if (!q.get('d') && (q.has('story') || q.has('record')) && q.get('story') !== '0') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory(0); }
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
 
@@ -1583,6 +1604,14 @@ export class App {
   private passListFrame = 0;
   private mcChannel = new MessageChannel();
   private lastFrameTime = 0;
+  /** Nothing has been drawn since the page loaded, or Starship has the screen: the clock stands still. */
+  private covered = true;
+  /** The clock was showing the present when it last ran. */
+  private wasNow = true;
+  /** The clock stood still behind Starship, or while this loaded: bring it to now, unless it was set to another time or a mission has it. */
+  private catchUp() {
+    if (this.wasNow && gameStore.phase === 'off' && !timeStore.warping && !timeStore.paused && timeStore.multiplier === 1) timeStore.epoch = getCurrentRealTimeEpoch();
+  }
   /**
    * Recording: with `?record` in the URL the page can be held, and then
    * stepped one frame at a time at a fixed time step (window.__rec), so a
@@ -1655,7 +1684,8 @@ export class App {
 
     const dt = this.forcedDt ?? this.clock.getDelta();
     this.forcedDt = null;
-    if (uiStore.starship) return;
+    if (uiStore.starship) { this.covered = true; return; }
+    if (this.covered) { this.covered = false; this.catchUp(); }
 
     if (timeStore.warping) {
       timeStore.tickWarp();
@@ -1673,6 +1703,7 @@ export class App {
         this.timeSystem.paused
       );
     }
+    this.wasNow = timeStore.isRealtime;
 
     // FPS counter
     this.fpsFrames++;

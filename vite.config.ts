@@ -147,7 +147,7 @@ export default defineConfig({
       manifest: {
         name: 'Orbital Works',
         short_name: 'Orbital Works',
-        description: '3D satellite tracker with pass predictions, antenna rotator control, sky view, Doppler analysis, spacecraft anatomy and phased-array link budgets. Free, open source, runs in your browser.',
+        description: 'A satellite game played on a live 3D tracker. Launch on Starship, run your satellite from the ground and outwit a hostile one, among thousands of real satellites where they are now. Free, in your browser.',
         theme_color: '#101010',
         background_color: '#101010',
         display: 'standalone',

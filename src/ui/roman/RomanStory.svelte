@@ -145,9 +145,6 @@
     window.scrollTo({ top: (to + 0.06) * unit, behavior: reduce ? 'auto' : 'smooth' });
   }
 
-  /** Stories opened after the first one came from the tracker: Back returns there. */
-  let opened = 0;
-
   $effect(() => {
     if (!uiStore.romanStoryActive || !root) return;
     const html = document.documentElement;
@@ -186,7 +183,9 @@
       measureAvoid();
     };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') uiStore.onExitStory?.('skip'); };
-    const pushed = opened++ > 0;
+    // A story opened over the tracker takes a step in the history, so Back returns there.
+    const pushed = !uiStore.romanStoryOwnPage;
+    uiStore.romanStoryOwnPage = false;
     let popped = false;
     if (pushed) history.pushState({ romanStory: true }, '');
     const onPop = () => { popped = true; uiStore.onExitStory?.('skip'); };
@@ -215,6 +214,12 @@
       uiStore.romanStoryAvoid = null;
       uiStore.romanStoryCamT = null;
       if (pushed && !popped && history.state?.romanStory) history.back();
+      // The story was this page's own and has been left for the tracker: a reload stays there.
+      const at = new URL(location.href);
+      if (!pushed && !popped && at.searchParams.has('story')) {
+        if (at.pathname === '/') at.searchParams.set('story', '0'); else at.searchParams.delete('story');
+        history.replaceState(history.state, '', at.pathname + at.search + at.hash);
+      }
     };
   });
 
