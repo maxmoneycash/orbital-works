@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
-  import { ICON_SEARCH, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+  import { ICON_SEARCH, ICON_STARSHIP, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { ViewMode } from '../types';
 
@@ -70,6 +70,9 @@
     <!-- The Roman story, the app's front door, gets a named pill. -->
     <button class="feature" class:active={uiStore.romanStoryActive} data-tip="The Roman Space Telescope story" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
       <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
+    </button>
+    <button class="feature" data-tip="Starship Evolution: forty rockets learn to fly" aria-label="Starship Evolution" onclick={() => (uiStore.starship = 'free')}>
+      {@html ICON_STARSHIP}<span>Starship</span>
     </button>
     <!-- Command: the career and the mission, in one window over this tracker. -->
     <button class="feature" class:active={gameStore.windowOpen} data-tip="Command: career and missions · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
@@ -258,7 +261,12 @@
   }
   .planet-btn:hover canvas { filter: brightness(1.4); transform: scale(1.06); }
 
-  @media (max-width: 1100px) {
+  /* Three named pills: their words go first on a small laptop. */
+  @media (max-width: 1240px) {
+    .feature { padding: 0 10px; }
+    .feature span { display: none; }
+  }
+  @media (max-width: 1360px) {
     .source-label { display: none; }
     .icon-btn { width: 30px; }
     .sep { margin: 0 3px; }

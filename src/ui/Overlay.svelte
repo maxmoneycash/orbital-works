@@ -23,6 +23,7 @@
   import TelemetryPanel from './telemetry/TelemetryPanel.svelte';
   import CommandWindow from './CommandWindow.svelte';
   import GuideRing from './GuideRing.svelte';
+  import StarshipFilm from './StarshipFilm.svelte';
   import DesignerWindow from './DesignerWindow.svelte';
   import PhasedArrayWindow from './PhasedArrayWindow.svelte';
   import WaveformWindow from './WaveformWindow.svelte';
@@ -88,6 +89,7 @@
   <RomanStory />
   <CensusPanel />
   <TelemetryPanel />
+  <StarshipFilm />
 </div>
 
 <style>

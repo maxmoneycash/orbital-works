@@ -154,6 +154,8 @@ class UIStore {
    * it, over the 3D scene. On by default; the app turns it off for share links.
    */
   romanStoryActive = $state(false);
+  /** Starship over the tracker: the flight that carries LOOKOUT-1 up, or the whole of Starship Evolution. */
+  starship = $state<'launch' | 'free' | null>(null);
   /** Where the story starts when it opens, in screens of scroll. */
   romanStoryStart = 0;
   /** How far the story has been scrolled, in screens (set by the story's page each frame). */

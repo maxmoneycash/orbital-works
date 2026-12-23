@@ -227,7 +227,7 @@
   {:else if g.phase === 'build'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
-      <Button size="sm" active disabled={!g.stations.length} onclick={() => g.launch()}>Launch</Button>
+      <Button size="sm" active disabled={!g.stations.length} onclick={() => (g.byStarship ? (uiStore.starship = 'launch') : g.launch())}>Launch</Button>
     </div>
   {:else if g.phase === 'ops'}
     <div class="foot">
@@ -351,6 +351,11 @@
       {/each}
 
       {/if}
+
+      <label class="row check">
+        <Checkbox size="sm" checked={g.byStarship} onchange={() => g.setByStarship(!g.byStarship)} />
+        <span class="name" class:dim={!g.byStarship}>Watch the Starship launch</span>
+      </label>
 
       <div class="sec">Forecast <abbr class="est" title="Estimated by flying this orbit forward {R.hours} h with no opposition">EST</abbr></div>
       {#if f && g.isRendezvous}

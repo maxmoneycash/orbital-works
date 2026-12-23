@@ -1106,6 +1106,7 @@ export class App {
     try {
       const q = new URLSearchParams(location.search);
       const challenge = readChallenge(q);
+      if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) uiStore.starship = 'free';
       if (challenge) gameStore.openChallenge(challenge);
       else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) gameStore.open();
       else if (!q.get('d') && q.get('story') !== '0') uiStore.onEnterStory(0);
@@ -1577,7 +1578,10 @@ export class App {
 
   private scheduleNextFrame() {
     if (this.held) return;
-    if (this.fpsLimit === 0) {
+    if (uiStore.starship) {
+      // Starship has the screen: leave it the GPU and look back now and then.
+      setTimeout(() => this.animate(), 120);
+    } else if (this.fpsLimit === 0) {
       this.mcChannel.port2.postMessage(null);
     } else if (this.fpsLimit < 0) {
       requestAnimationFrame(() => this.animate());
@@ -1636,6 +1640,7 @@ export class App {
 
     const dt = this.forcedDt ?? this.clock.getDelta();
     this.forcedDt = null;
+    if (uiStore.starship) return;
 
     if (timeStore.warping) {
       timeStore.tickWarp();

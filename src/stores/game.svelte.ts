@@ -76,6 +76,13 @@ const BUILD_PRESETS: Config[] = [
   { altKm: 700, incDeg: 85, stations: ['inuvik', 'punta'] },
 ];
 
+function readByStarship(): boolean {
+  try {
+    const saved = localStorage.getItem('orbital_command_starship');
+    if (saved != null) return saved === 'true';
+  } catch { /* no storage */ }
+  return !(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
 const WINS_KEY = 'orbital_command_wins';
 /** Each mission won, with the fastest time to win it in seconds. */
 function savedWins(): Record<string, number> {
@@ -367,6 +374,13 @@ class GameStore {
       };
       this.markersRev++;
     }
+  }
+
+  /** Watch Starship carry LOOKOUT-1 up before a mission. On until turned off. */
+  byStarship = $state(readByStarship());
+  setByStarship(on: boolean) {
+    this.byStarship = on;
+    try { localStorage.setItem('orbital_command_starship', String(on)); } catch { /* not kept */ }
   }
 
   launch() {

@@ -165,6 +165,8 @@ export default defineConfig({
         globIgnores: [
           '**/textures/icons/**',
           '**/buttplug_wasm*',
+          // 27 MB, only for those who open it
+          '**/starship-evolution/**',
           // In lite mode, don't precache full-size country grid
           ...(process.env.VITE_TEXTURE_QUALITY === 'lite' ? ['**/countries-110m.json'] : ['**/countries-110m.lite.json']),
           // Never precache elevation.bin (18MB, loaded lazily and skipped in lite)

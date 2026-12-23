@@ -3,7 +3,7 @@
   import MobileSheet from './shared/MobileSheet.svelte';
   import {
     ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
-    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_STARSHIP, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { careerStore } from '../stores/career.svelte';
 
@@ -18,6 +18,7 @@
 
   const moreItems: { id: string; label: string; icon: string }[] = [
     { id: 'roman', label: 'Roman telescope', icon: ICON_TELESCOPE },
+    { id: 'starship', label: 'Starship', icon: ICON_STARSHIP },
     { id: 'sources', label: 'Data sources', icon: ICON_DATA_SOURCES },
     { id: 'census', label: 'Orbital census', icon: ICON_CENSUS },
     { id: 'telemetry', label: 'Live telemetry', icon: ICON_TELEMETRY },
@@ -48,6 +49,7 @@
 
   function onMoreItem(id: string) {
     // Roman is not a sheet: the camera flies out to it.
+    if (id === 'starship') { uiStore.closeMobileSheet(); uiStore.starship = 'free'; return; }
     if (id === 'roman') { uiStore.closeMobileSheet(); uiStore.onEnterStory?.(0); return; }
     uiStore.openMobileSheet(id);
   }

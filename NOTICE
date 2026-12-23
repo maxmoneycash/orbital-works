@@ -76,6 +76,10 @@ Changes made in this version:
     occlusion, new typography (Instrument Serif, Geist; SIL OFL 1.1), a
     story navigation, a redesigned dock, and a frame-stepped recording mode.
 
+  - Added Starship Evolution (public/starship-evolution), a launch simulator
+    by maxmoneycash, playable on its own and as the launch of a Command
+    mission. Its vehicle models are third-party, credited below.
+
 ------------------------------------------------------------------------------
 Third-party data and assets
 ------------------------------------------------------------------------------
@@ -91,3 +95,11 @@ Spacecraft RF specifications    BWX-STARLINK (MIT)
                                 NIS-Starlink-Video (MIT)
 Starlink shell architecture     BWX-STARLINK (MIT), sourcing FCC grants and
                                 Jonathan McDowell's catalogue (planet4589.org)
+Starship vehicle model          "SpaceX Starship Block 3" and "SpaceX Starship
+                                Ship S25 & Booster 9" by clarence365
+                                (https://sketchfab.com/clarence365), CC BY 4.0,
+                                the former as split and rigged in
+                                github.com/wjacobs20301/Starship-Simulator;
+                                simplified, logo and serial decals removed
+Starship sky reflections        Poly Haven, CC0
+Starship typefaces              Archivo, Newsreader; SIL OFL 1.1
