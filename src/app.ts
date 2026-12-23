@@ -1224,7 +1224,7 @@ export class App {
       const q = new URLSearchParams(location.search);
       const challenge = readChallenge(q);
       if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) uiStore.starship = 'free';
-      if (challenge) gameStore.openChallenge(challenge);
+      else if (challenge) gameStore.openChallenge(challenge);
       else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) void gameStore.reopen();
       // The front door is up, or was and has been answered while this loaded.
       else if (window.__door) { if (uiStore.doorFlying) uiStore.onDoorLaunch(); else uiStore.onDoor(); }
