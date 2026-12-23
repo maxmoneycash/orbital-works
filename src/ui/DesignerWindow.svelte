@@ -23,6 +23,10 @@
   import { loadHistory, saveDesign, removeDesign, type HistoryEntry } from '../data/design-history';
   import { track } from '@vercel/analytics';
   import { careerStore } from '../stores/career.svelte';
+  import { gameStore } from '../stores/game.svelte';
+  import { programStore } from '../stores/program.svelte';
+  import { ownId } from '../game/program';
+  import Button from './shared/Button.svelte';
 
   const EXAMPLES = [
     'Spots wildfires in their first ten minutes over the western US',
@@ -90,6 +94,18 @@
     uiStore.designerOpen = true;
     uiStore.designerFocus++;
   }
+
+  /** Take this design to Command as LOOKOUT-1. */
+  function fly() {
+    if (!design) return;
+    // One opened from the list is already saved; one just made was saved as it arrived.
+    programStore.refreshDesigns();
+    gameStore.chooseCraft(ownId(design.name));
+    if (gameStore.phase === 'over') gameStore.restart();
+    gameStore.open();
+  }
+  /** Not while a mission is up, nor inside a daily or a challenge, which fly the standard bus. */
+  const flying = $derived(gameStore.phase === 'ops' || (gameStore.phase !== 'off' && gameStore.fair));
 
   function openFromHistory(entry: HistoryEntry) {
     design = entry.design;
@@ -583,6 +599,7 @@
         <div class="head">
           <b>{design.name}</b>
           <span class="op">{design.operator}</span>
+          <span class="fly"><Button size="sm" disabled={flying} title={flying ? 'Finish or leave the mission under way first' : 'Launch this satellite as LOOKOUT-1'} onclick={fly}>Fly it in Command</Button></span>
         </div>
         <div class="sub">
           <span>{design.missionClass}</span>
@@ -829,6 +846,8 @@
   .head { display: flex; align-items: baseline; gap: 8px; padding: 8px 8px 2px; }
   .head b { font-size: 14px; }
   .op { font-size: 10px; color: var(--text-dim); }
+  .fly { margin-left: auto; flex-shrink: 0; }
+  @media (max-width: 767px) { .fly :global(button) { min-height: 44px; } }
   .sub { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 8px 8px; font-size: 9.5px; color: var(--text-ghost); text-transform: uppercase; letter-spacing: .08em; }
 
   .viewport {

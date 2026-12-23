@@ -8,13 +8,15 @@
  * Selection window, the info card, orbits and passes all work on them), and
  * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode } from '../game/sim';
+import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
+import { NO_LEVELS, STANDARD, craftRules, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
 import type { Marker, Satellite } from '../types';
 import { timeStore } from './time.svelte';
 import { uiStore } from './ui.svelte';
+import { programStore } from './program.svelte';
 
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
 export const LOOKOUT_NORAD = 99001;
@@ -76,6 +78,12 @@ const BUILD_PRESETS: Config[] = [
   { altKm: 700, incDeg: 85, stations: ['inuvik', 'punta'] },
 ];
 
+/** Where a rendezvous starts until the player moves it, km. */
+const RENDEZVOUS_START = 500;
+
+/** The order spare station leases are filled in, when the player has not chosen. */
+const SPARE_STATIONS = ['svalbard', 'awarua', 'inuvik', 'punta'];
+
 function readByStarship(): boolean {
   try {
     const saved = localStorage.getItem('orbital_command_starship');
@@ -112,10 +120,15 @@ export interface Snapshot {
   log: LogEntry[];
   windows: Window[];
   outcome: Outcome;
+  /** An imaging mission: the courses open from here, holding first (empty until worked out), and where the queued burns lead. */
+  courses: Course[];
+  heading: number;
   /** A rendezvous: the target, how far, how fast it closes, and the plan from here. */
   rv: {
     name: string; norad: number; idx: number; total: number; rangeKm: number; gapDeg: number;
     closingDegMin: number; altKm: number; carrying: boolean; plan: RvPlan | null;
+    /** Other ways there: sooner for more propellant, or later for less. */
+    others: RvPlan[];
     /** An evading target: times it can still run, or null. */
     evades: number | null;
     targets: { name: string; norad: number; state: 'done' | 'next' | 'later' }[];
@@ -129,7 +142,9 @@ class GameStore {
   /** Missions won, and the fastest win of each, in seconds. */
   wins = $state<Record<string, number>>(savedWins());
   /** The last win: which mission, launched when, and how long it took (the career reads it for the daily). */
-  lastWin = $state<{ id: string; t0: number; took: number } | null>(null);
+  lastWin = $state<{ id: string; t0: number; took: number; fair: boolean } | null>(null);
+  /** What the mission just finished paid. */
+  earned = $state<Earned | null>(null);
   // The build.
   altKm = $state(550);
   incDeg = $state(75);
@@ -163,10 +178,23 @@ class GameStore {
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.buildIncDeg, stations: [...this.stations] }; }
-  /** This mission's rules. */
-  get rules(): Rules { return this.sim?.r ?? { ...RULES, ...this.scenario.rules }; }
+  /**
+   * A daily or a challenge link: everyone flies the standard bus with nothing
+   * bought, so times compare.
+   */
+  get fair() { return this.challenged === this.scenario.id; }
+  /** What flew, kept from launch to the end of the mission. */
+  private flown = $state.raw<{ craft: Craft; levels: Levels } | null>(null);
+  /** The satellite flying, or the one that will. */
+  get craft(): Craft { return this.flown?.craft ?? (this.fair ? STANDARD : programStore.craft); }
+  /** The upgrades it carries. */
+  get levels(): Levels { return this.flown?.levels ?? (this.fair ? NO_LEVELS : programStore.levels); }
+  /** The chosen design, for anything that draws LOOKOUT-1: its id, its name, and its hardware (spacecraft.ts parts; empty if unknown). */
+  get design(): { id: string; name: string; parts: Craft['parts'] } { const c = this.craft; return { id: c.id, name: c.name, parts: c.parts }; }
+  /** This mission's rules, for the satellite flying it. */
+  get rules(): Rules { return this.sim?.r ?? craftRules(this.scenario, this.craft, this.levels); }
   /** Ground stations this mission allows. */
-  get stationLimit() { return this.scenario.stations ?? 2; }
+  get stationLimit() { return stationsFor(this.scenario, this.levels); }
   get isRendezvous() { return this.scenario.kind === 'rendezvous'; }
   /** The plane the build launches into: the mission's, for a rendezvous. */
   get buildIncDeg() { return this.isRendezvous ? this.scenario.incDeg ?? this.incDeg : this.incDeg; }
@@ -193,6 +221,11 @@ class GameStore {
   private toBuild() {
     this.sim = null;
     this.snap = null;
+    this.flown = null;
+    this.earned = null;
+    // The Designer may have saved a new satellite since the last build.
+    programStore.refreshDesigns();
+    this.fitStations();
     // A challenge, flown again or abandoned and re-planned, keeps its launch moment.
     if (this.challengeT != null && this.challenged === this.scenario.id) {
       if (timeStore.warping) timeStore.togglePause(); // cancels the warp
@@ -208,6 +241,28 @@ class GameStore {
     this.focus++;
   }
 
+  /** As many stations as the mission allows: extra ones go, and until the player has chosen, empty places fill. */
+  private fitStations() {
+    const n = this.stationLimit, next = this.stations.slice(0, n);
+    if (!this.tuned) for (const id of SPARE_STATIONS) if (next.length < n && !next.includes(id)) next.push(id);
+    if (next.join() !== this.stations.join()) this.stations = next;
+  }
+
+  /** Fly another satellite. */
+  chooseCraft(id: string) { programStore.choose(id); this.refit(); }
+  /** Buy an upgrade; the build, if one is open, takes it at once. */
+  buy(id: UpgradeId): boolean {
+    const ok = programStore.buy(id);
+    if (ok) this.refit();
+    return ok;
+  }
+  private refit() {
+    if (this.phase !== 'build') return;
+    this.fitStations();
+    this.refreshForecast();
+    this.suggestBuild();
+  }
+
   /** The player has set the build by hand (or a link set it): keep it. */
   private tuned = false;
   private suggestToken = 0;
@@ -218,10 +273,16 @@ class GameStore {
    * tick, applied once at the end; anything the player touches meanwhile wins.
    */
   private suggestBuild() {
-    if (this.tuned || this.isRendezvous || !this.forecast) return;
+    // One still working for another mission or satellite must not land on this one.
     const token = ++this.suggestToken, n = this.stationLimit;
+    if (this.tuned || !this.forecast) return;
+    if (this.isRendezvous) {
+      // Below every target, so it closes from the start: the height the balance bot wins from most.
+      if (this.altKm !== RENDEZVOUS_START) { this.altKm = RENDEZVOUS_START; this.refreshForecast(); }
+      return;
+    }
     const seen = new Set([JSON.stringify(this.config)]);
-    const presets = BUILD_PRESETS.map((c) => ({ ...c, stations: c.stations.slice(0, n) })).filter((c) => {
+    const presets = BUILD_PRESETS.map((c) => ({ ...c, stations: [...c.stations, ...SPARE_STATIONS.filter((x) => !c.stations.includes(x))].slice(0, n) })).filter((c) => {
       const k = JSON.stringify(c);
       return !seen.has(k) && !!seen.add(k);
     });
@@ -230,7 +291,7 @@ class GameStore {
     const next = () => {
       if (token !== this.suggestToken || this.tuned || this.phase !== 'build') return;
       if (i < presets.length) {
-        const cfg = presets[i++], f = forecast(cfg, this.buildT0, appEnv, this.scenario);
+        const cfg = presets[i++], f = forecast(cfg, this.buildT0, appEnv, this.scenario, this.rules);
         if (score(f) > score(best.f)) best = { cfg, f };
         setTimeout(next, 0);
         return;
@@ -252,6 +313,8 @@ class GameStore {
     this.tuned = false;
     this.sim = null;
     this.snap = null;
+    this.flown = null;
+    this.earned = null;
     if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
     this.savedClock = null;
     if (this.challengeTime) { this.challengeTime = false; timeStore.jumpToNow(); }
@@ -307,7 +370,7 @@ class GameStore {
     if (!sc || this.phase === 'ops' || this.phase === 'over') return;
     if (sc.id !== this.scenario.id) this.tuned = false;
     this.scenario = sc;
-    if (this.stations.length > this.stationLimit) this.stations = this.stations.slice(0, this.stationLimit);
+    this.fitStations();
     if (this.phase === 'build') { this.refreshForecast(); this.suggestBuild(); }
   }
 
@@ -329,7 +392,7 @@ class GameStore {
   }
 
   private refreshForecast() {
-    this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv, this.scenario) : null;
+    this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv, this.scenario, this.rules) : null;
     this.sync();
   }
 
@@ -385,7 +448,9 @@ class GameStore {
 
   launch() {
     if (this.phase !== 'build' || this.stations.length === 0) return;
-    this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario);
+    this.earned = null;
+    this.flown = { craft: this.craft, levels: { ...this.levels } };
+    this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario, craftRules(this.scenario, this.flown.craft, this.flown.levels));
     this.phase = 'ops';
     this.releaseCamera = true;
     this.focus++;
@@ -414,23 +479,22 @@ class GameStore {
     this.publish(true);
   }
 
-  /** Jump to just before the next thing worth watching. */
+  /** Take a course: the burn that leads to a height, in place of any burns queued. Holding takes them off. */
+  setCourse(altKm: number) {
+    const sim = this.sim;
+    if (!sim || this.phase !== 'ops') return;
+    sim.orders = sim.orders.filter((o) => o.kind === 'shutter-close' || o.kind === 'shutter-open');
+    this.goTo(altKm);
+  }
+
+  /** Jump to the next thing that happens, or the next decision. */
   skip() {
     const sim = this.sim;
     if (!sim || this.phase !== 'ops' || timeStore.warping) return;
-    const now = sim.t;
-    let target = Infinity;
-    // Only windows where something can happen: every contact; a lit site the camera
-    // can still shoot; one of their ships when the inspector is waiting on orders.
-    const counts = (w: Window) => w.kind === 'contact'
-      || (w.kind === 'site' && sim.shutterOpen && sim.stored.length < sim.r.memory)
-      || (w.kind === 'hostile' && sim.inspector.retask);
-    for (const w of this.windowsFor(sim)) if (w.start > now + 90 && counts(w)) { target = w.start; break; }
-    const eta = sim.inspectorEta();
-    if (eta != null && eta > now + 90) target = Math.min(target, eta);
-    if (!isFinite(target)) target = now + 1800;
-    target = Math.min(target - 20, sim.deadline);
-    timeStore.paused = false;
+    // A few seconds past it, so what happens there happens before the warp ends.
+    const target = Math.min(sim.nextStop(this.windowsFor(sim)), sim.deadline) + 10;
+    // Arrive at 1x: there is something to decide, and a pass lasts minutes.
+    this.setSpeed(1);
     timeStore.warpToEpoch(unixToEpoch(target), 2.2);
   }
 
@@ -452,11 +516,16 @@ class GameStore {
       if (sim.outcome) { this.phase = 'over'; timeStore.paused = true; }
       if (sim.outcome === 'won') {
         const id = sim.scenario.id, took = sim.t - sim.t0;
-        this.lastWin = { id, t0: Math.round(sim.t0), took };
+        this.lastWin = { id, t0: Math.round(sim.t0), took, fair: this.fair };
+        this.earned = winPay(sim.scenario, took, this.wins[id] == null);
         if (!(this.wins[id] <= took)) {
           this.wins = { ...this.wins, [id]: took };
           try { localStorage.setItem(WINS_KEY, JSON.stringify(this.wins)); } catch { /* private window */ }
         }
+      }
+      if (sim.outcome) {
+        if (sim.outcome !== 'won') this.earned = lossPay(sim.rv ? 0 : sim.home);
+        if (this.earned) programStore.earn(this.earned);
       }
       this.publish(true);
       this.sync();
@@ -478,6 +547,34 @@ class GameStore {
     const list = sim.lookahead(16, 30);
     this.winCache = { sim, key, t: sim.t, list };
     return list;
+  }
+
+  /** A win paid something more (the daily's bonus): bank it, and add it to the result if that is still showing. */
+  bonus(what: string, pay: number) {
+    programStore.earn(total([{ what, pay }]));
+    if (this.phase === 'over' && this.earned) this.earned = total([...this.earned.lines, { what, pay }]);
+  }
+
+  private courseCache: { sim: Sim; key: string; t: number; list: (Course | null)[] } | null = null;
+  /**
+   * The courses from here. Each flies the rest of the mission, so one is worked
+   * out at a time, and not while the clock is jumping; they change only when
+   * the orbit, the pictures or a missed pass does.
+   */
+  private coursesFor(sim: Sim): Course[] {
+    if (sim.rv || sim.outcome) return [];
+    const heights = sim.courseHeights();
+    const key = `${sim.rev}|${sim.home}|${sim.stored.length}|${sim.hits}|${heights.join()}`;
+    let c = this.courseCache!;
+    if (!c || c.sim !== sim || c.key !== key) c = this.courseCache = { sim, key, t: sim.t, list: heights.map(() => null) };
+    else if (sim.t - c.t > 3600 && !timeStore.warping) c = this.courseCache = { sim, key, t: sim.t, list: [...c.list] };
+    const ready = () => c.list.every((x) => x) ? sim.bestCourses(c.list as Course[]) : [];
+    if (timeStore.warping) return ready();
+    // The next one to work out: one not known yet, else one worked out before the last refresh.
+    const from = c.t;
+    const i = c.list.findIndex((x) => !x || x.asOf < from);
+    if (i >= 0) c.list = c.list.map((x, j) => (j === i ? sim.outlook(heights[i]) : x));
+    return ready();
   }
 
   private publish(force: boolean) {
@@ -514,6 +611,8 @@ class GameStore {
       log: sim.log.filter((l) => l.tone !== 'quiet').slice(-4),
       windows,
       outcome: sim.outcome,
+      courses: this.coursesFor(sim),
+      heading: sim.orders.reduce((a, o) => a + (o.kind === 'raise' ? sim.r.burnKm : o.kind === 'lower' ? -sim.r.burnKm : 0), sim.orbit.altKm),
       rv: sim.rv ? (() => {
         // After the last rendezvous, the one just met.
         const rv = sim.rv!, targets = sim.scenario.targets ?? [], tgt = sim.target ?? targets[targets.length - 1];
@@ -523,6 +622,7 @@ class GameStore {
           evades: sim.scenario.evade ? rv.evades : null,
           // With orders already queued, the plan is whatever they do.
           plan: sim.orders.length ? null : sim.plan(windows),
+          others: sim.orders.length ? [] : sim.plans(windows).slice(1),
           targets: targets.map((x, i) => ({ name: x.name, norad: x.norad, state: (i < rv.idx ? 'done' : i === rv.idx ? 'next' : 'later') as 'done' | 'next' | 'later' })),
         };
       })() : null,
