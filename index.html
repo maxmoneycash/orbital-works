@@ -141,7 +141,7 @@
     #front-door .fd-launch {
       display: flex; align-items: center; justify-content: space-between; gap: 18px; min-height: 56px; padding: 0 22px 0 24px;
       border: 0; border-radius: 0; background: var(--live, #44ff44); color: #000; font: inherit; font-weight: 600; font-size: 17px; line-height: 1.2; letter-spacing: 0.005em; cursor: pointer;
-      transition: box-shadow 0.25s, transform 0.12s ease-out;
+      transition: background-color 0.2s, transform 0.12s ease-out;
     }
     #front-door .fd-launch svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
     #front-door .fd-launch:active { transform: scale(0.985); }
@@ -157,7 +157,7 @@
     #front-door details p a { display: inline; min-height: 0; font-size: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
     #front-door :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
     @media (hover: hover) {
-      #front-door .fd-launch:hover { box-shadow: 0 6px 24px -8px var(--live, #44ff44); }
+      #front-door .fd-launch:hover { background: color-mix(in srgb, var(--live, #44ff44) 88%, #fff); }
       #front-door .fd-launch:hover svg { transform: translateX(3px); }
       #front-door .fd-foot a:hover, #front-door summary:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
     }
