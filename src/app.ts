@@ -480,6 +480,10 @@ export class App {
         return { moment, day: sim.day, outcome: sim.outcome, years: sim.score };
       },
     };
+    // /command?roman=storm opens the page at that moment, for a phone with no console.
+    const at = new URLSearchParams(location.search).get('roman');
+    if (at != null) history.replaceState(history.state, '', '/command');
+    if (at != null) setTimeout(() => (window as unknown as { __roman: { go: (m: string) => void } }).__roman.go(at || 'start'), 2500);
   }
 
   /** The mission's camera and clock, for this frame. */

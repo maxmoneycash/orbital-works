@@ -57,6 +57,8 @@ export interface OrbitState {
   roll: number;
   /** Tilt off that pose, radians: positive swings the aperture away from the Sun, negative toward it. */
   pitch?: number;
+  /** 0 … 1: a work light by the camera, for a flight watched from any side: the shade fills in and the Sun eases. */
+  work?: number;
   /** 1 with the dish held on Earth, 0 with it at rest, once it is out; 1 if not said. */
   dish?: number;
   labels: OrbitLabel[];
@@ -235,6 +237,8 @@ export class RomanInOrbit {
    * (light the observatory bounces onto itself), so the Sun's shadows read
    * as they would in a photograph, and the blankets glitter where it hits.
    */
+  /** What the hull reflects: hard L2 light for the story, a softer surround for the mission. */
+  private envs: THREE.Texture[] = [];
   private sunLight = new THREE.DirectionalLight(0xfff4e6, 5.6);
   private sky = new THREE.HemisphereLight(0xc4d4ee, 0x1a1714, 0.24);
   private fill = new THREE.DirectionalLight(0xd6e0f0, 0.2);
@@ -413,6 +417,7 @@ export class RomanInOrbit {
 
     // Fix every material's variant now, once.
     const env = makeL2Environment(this.renderer);
+    this.envs = [env, makeL2Environment(this.renderer, true)];
     for (const mesh of model.meshes) {
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -550,11 +555,18 @@ export class RomanInOrbit {
     // above the viewer's shoulder shows the hardware, as a cutaway would.
     const right = this.tmp.set(1, 0, 0).applyQuaternion(o.camera.quaternion);
     this.fill.position.copy(o.camera.position).addScaledVector(o.camera.up, size * 0.6).addScaledVector(right, -size * 0.35);
-    this.fill.intensity = 0.2 + 1.1 * s.cut;
+    const w = (s.work ?? 0) * (1 - s.cut);
+    this.fill.intensity = 0.2 + 1.1 * s.cut + 0.7 * w;
+    this.sky.intensity = 0.24 + 0.5 * w;
+    this.rim.intensity = 0.75 + 0.5 * w;
+    this.sunLight.intensity = 5.6 - 4.5 * w;
     this.rim.position.copy(o.draw).multiplyScalar(2).sub(o.camera.position).addScaledVector(o.camera.up, size * 2);
     this.sky.position.copy(o.draw).add(new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.getWorldQuaternion(this.tmpQ)));
     this.body.getWorldQuaternion(this.tmpQ);
     this.euler.setFromQuaternion(this.tmpQ, 'ZYX');
+    // Both surrounds are the same kind of texture, so the change costs no new shader.
+    const surround = this.envs[w > 0.5 ? 1 : 0];
+    if (surround && this.mats[0]?.envMap !== surround) for (const mat of this.mats) mat.envMap = surround;
     for (const mat of this.mats) mat.envMapRotation.set(this.euler.x, this.euler.y, this.euler.z, 'XYZ');
 
     this.applyParts(o.camera, s);

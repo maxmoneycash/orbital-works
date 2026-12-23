@@ -82,7 +82,9 @@ Changes made in this version:
     third-party, credited below.
 
   - Command grew into a space program: satellites to choose, upgrades to
-    earn, and close 3D shots of its spacecraft over the globe.
+    earn, close 3D shots of its spacecraft over the globe, and a last
+    mission that flies Roman to L2 on its real trajectory (JPL Horizons,
+    carried on by simulation past the published path).
 
 ------------------------------------------------------------------------------
 Third-party data and assets

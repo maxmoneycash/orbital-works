@@ -305,6 +305,7 @@
   .dv.live { color: var(--live); }
   .dv.bad { color: var(--danger-bright); }
   .now .dv.bad { white-space: nowrap; }
+  .phone .now .dv.bad { white-space: normal; }
   abbr { color: var(--warning-bright); text-decoration: none; cursor: help; letter-spacing: 0.06em; }
 
   .tank { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin-bottom: 6px; }
@@ -339,7 +340,8 @@
 
   .log { list-style: none; margin: 0; padding: 0; max-height: 96px; overflow-y: auto; }
   .log li { display: grid; grid-template-columns: 42px 1fr; gap: 6px; padding: 2px 0; margin: 0; line-height: 1.4; color: var(--text-muted); }
-  .log time { color: var(--text-ghost); }
+  .log time { color: var(--text-ghost); white-space: nowrap; }
+  .phone .log li { grid-template-columns: 58px 1fr; }
   .log .good span { color: var(--text); }
   .log .bad span { color: var(--danger-bright); }
   @media (prefers-reduced-motion: reduce) { .bar i, .frame img { transition: none; } }

@@ -12,13 +12,14 @@ export const SUN_DIR = new THREE.Vector3(0.42, 0.34, 1).normalize();
  * correct and unreadable, so two dim reflection cards give the metals shape the
  * way a studio would, while the sky itself stays black.
  */
-export function makeL2Environment(renderer: THREE.WebGLRenderer): THREE.Texture {
+/** `soft`: a brighter, even surround for a flight watched from any side, where foil would otherwise mirror black space. */
+export function makeL2Environment(renderer: THREE.WebGLRenderer, soft = false): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const env = new THREE.Scene();
   const sky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     vertexShader: 'varying vec3 vN; void main(){ vN = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: 'varying vec3 vN; void main(){ float h = vN.y * 0.5 + 0.5; gl_FragColor = vec4(mix(vec3(0.012,0.013,0.018), vec3(0.07,0.078,0.095), h), 1.0); }',
+    fragmentShader: 'varying vec3 vN; void main(){ float h = vN.y * 0.5 + 0.5; gl_FragColor = vec4(mix(vec3(0.012,0.013,0.018), vec3(0.07,0.078,0.095), h) * ' + (soft ? '1.0 + vec3(0.16, 0.2, 0.27) + vec3(0.42, 0.44, 0.46) * smoothstep(0.35, 1.0, h)' : '1.0') + ', 1.0); }',
   }));
   env.add(sky);
   const card = (w: number, h: number, color: number, gain: number, pos: THREE.Vector3) => {
@@ -36,6 +37,7 @@ export function makeL2Environment(renderer: THREE.WebGLRenderer): THREE.Texture 
   card(20, 30, 0xc8d6ee, 0.6, new THREE.Vector3(-38, 4, 8));
   const sun = new THREE.Mesh(new THREE.SphereGeometry(2.6, 16, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   (sun.material as THREE.MeshBasicMaterial).color.setScalar(40);
+  if (soft) (sun.material as THREE.MeshBasicMaterial).color.setScalar(9);
   sun.position.copy(SUN_DIR).multiplyScalar(44);
   env.add(sun);
   const tex = pmrem.fromScene(env, 0.02).texture;

@@ -9,6 +9,7 @@
  * it only asks for it back when something new happens. All it draws itself is
  * the engine's plume and the storm's flecks.
  */
+import { dotTexture } from './telemetry-layer';
 import * as THREE from 'three';
 import type { DeepSpaceLayer, DeepView } from './deep-space';
 import { TRACKER_VIEW } from './deep-space';
@@ -37,15 +38,15 @@ export const ROMAN_SHOTS: RomanShot[] = ['free', 'array', 'antenna', 'visor', 't
 interface Pose { target: THREE.Vector3; dist: number; dir: THREE.Vector3 }
 /** Close shots, in Roman's own upright frame and metres: where to look, from how far, from which side. */
 const CLOSE: Partial<Record<RomanShot, { at: THREE.Vector3; dist: number; dir: THREE.Vector3 }>> = {
-  array: { at: V(0, 5.6, 0), dist: 22, dir: V(0.5, 0.26, 0.86) },
-  antenna: { at: V(0, 3.4, 1.4), dist: 16, dir: V(0.86, 0.3, 0.55) },
-  visor: { at: V(0, 8.8, 0), dist: 17, dir: V(0.82, 0.3, 0.5) },
-  turn: { at: V(0, MID, 0), dist: 27, dir: V(0.9, 0.16, 0.44) },
-  burn: { at: V(0, 4.6, 0), dist: 25, dir: V(0.92, -0.12, 0.42) },
-  arrive: { at: V(0, 6.2, 0), dist: 25, dir: V(0.75, 0.29, 0.6) },
-  storm: { at: V(0, 6.2, 0), dist: 28, dir: V(0.5, 0.2, 0.84) },
-  settle: { at: V(0, 4.4, 0), dist: 27, dir: V(0.88, 0.1, 0.52) },
-  aim: { at: V(0, MID, 0), dist: 29, dir: V(0.94, 0.12, 0.3) },
+  array: { at: V(0, 5.6, 0), dist: 16, dir: V(0.5, 0.26, 0.86) },
+  antenna: { at: V(0, 3.4, 1.4), dist: 12, dir: V(0.86, 0.3, 0.55) },
+  visor: { at: V(0, 8.8, 0), dist: 13, dir: V(0.82, 0.3, 0.5) },
+  turn: { at: V(0, MID, 0), dist: 20, dir: V(0.9, 0.16, 0.44) },
+  burn: { at: V(0, 4.6, 0), dist: 18, dir: V(0.92, -0.12, 0.42) },
+  arrive: { at: V(0, 6.2, 0), dist: 18, dir: V(0.75, 0.29, 0.6) },
+  storm: { at: V(0, 6.2, 0), dist: 21, dir: V(0.5, 0.2, 0.84) },
+  settle: { at: V(0, 4.4, 0), dist: 20, dir: V(0.88, 0.1, 0.52) },
+  aim: { at: V(0, MID, 0), dist: 21, dir: V(0.94, 0.12, 0.3) },
 };
 
 export interface MissionFrame {
@@ -138,7 +139,7 @@ export class RomanMissionLayer {
       // From just beyond it, looking home: Roman in front, the Earth filling the sky behind.
       const sun = this.deep.sunDirAt(R), side = V(0, 0, 0).crossVectors(out, POLE).normalize();
       const dir = out.multiplyScalar(0.8).addScaledVector(sun, 0.45).addScaledVector(side, 0.35).normalize();
-      return { target: R.clone(), dist: 26 * fit * MODEL_SCALE, dir };
+      return { target: R.clone(), dist: 20 * fit * MODEL_SCALE, dir };
     }
     if (shot === 'light') {
       const fp = this.deep.orbit.centres.get('focal-plane') ?? V(-1.38, 3.39, -0.83);
@@ -225,6 +226,7 @@ export class RomanMissionLayer {
     this.beam = ease(this.beam, !link ? 0 : won || (sim?.shooting && sim.expose >= 1) || (safe?.dish ?? false) ? 1 : 0.35, 3);
 
     const model: OrbitState = {
+      work: 1,
       ...REST,
       deploy: { liss: latch(p.array), sass: latch(p.array * 0.92), hga: latch(p.antenna), dac: latch(p.visor) },
       cut: smooth(this.cut), light: this.light, photons: taking ? smooth((this.light - 0.9) * 10) : 0,
@@ -278,7 +280,7 @@ export class RomanMissionLayer {
     if (storm > 0.02 && !this.snow) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SNOW * 3), 3));
-      this.snow = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2 * Math.min(devicePixelRatio || 1, 2), sizeAttenuation: false, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }));
+      this.snow = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, map: dotTexture(), size: 3.4 * Math.min(devicePixelRatio || 1, 2), sizeAttenuation: false, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }));
       this.snow.frustumCulled = false;
       body.add(this.snow);
       this.scatter(1);

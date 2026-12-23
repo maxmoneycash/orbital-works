@@ -23,7 +23,8 @@ with one button that puts your first satellite in orbit.
 **Command, a game on the live globe.** Pick a satellite, launch it on Starship
 and fly it among the real ones: photograph targets, talk to it only while a
 ground station can see it, outrun an inspector, refuel and assemble a station in
-orbit. Wins pay for upgrades. When something happens, the camera flies in to
+orbit. Wins pay for upgrades, and the last mission flies
+NASA's Roman telescope to L2. When something happens, the camera flies in to
 show it. A daily challenge and links that share your exact launch need no
 account.
 
