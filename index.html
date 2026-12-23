@@ -11,7 +11,7 @@
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/instrument-serif-italic-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):localStorage.getItem('orbital_lite_mode')==='true';document.getElementById('preload-earth').href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';</script>
+  <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();document.getElementById('preload-earth').href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';</script>
   <meta name="description" content="3D satellite tracker with pass predictions, antenna rotator control, sky view, Doppler analysis, spacecraft anatomy and phased-array link budgets. Free, open source, runs in your browser.">
   <meta property="og:title" content="Orbital Works">
   <meta property="og:description" content="3D satellite tracker with pass predictions, antenna rotator control, sky view, Doppler analysis, spacecraft anatomy and phased-array link budgets. Free, open source, runs in your browser.">

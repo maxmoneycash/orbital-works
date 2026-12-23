@@ -1,3 +1,4 @@
+import { isLite } from './lite';
 import { TargetLock } from './types';
 import { EARTH_RADIUS_KM, MOON_RADIUS_KM, DRAW_SCALE } from './constants';
 
@@ -127,9 +128,7 @@ const LITE_COLORS = new Set([
   '/textures/saturn/color.webp',
 ]);
 
-const _isLite = __FORCED_TEXTURE_QUALITY__
-  ? __FORCED_TEXTURE_QUALITY__ === 'lite'
-  : localStorage.getItem('orbital_lite_mode') === 'true';
+const _isLite = isLite;
 
 if (_isLite) {
   const liteUrl = (url: string) => url.replace('.webp', '.lite.webp');

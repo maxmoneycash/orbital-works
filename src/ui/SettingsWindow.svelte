@@ -8,6 +8,7 @@
   import Slider from './shared/Slider.svelte';
   import Button from './shared/Button.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { isLite } from '../lite';
   import { ICON_SETTINGS } from './shared/icons';
   import { settingsStore } from '../stores/settings.svelte';
   import { themeStore } from '../stores/theme.svelte';
@@ -137,11 +138,7 @@
 
   // --- Texture Quality (lite mode) ---
   const textureQualityForced = !!__FORCED_TEXTURE_QUALITY__;
-  let liteMode = $state(
-    __FORCED_TEXTURE_QUALITY__
-      ? __FORCED_TEXTURE_QUALITY__ === 'lite'
-      : localStorage.getItem('orbital_lite_mode') === 'true'
-  );
+  let liteMode = $state(isLite);
 
   function setTextureQuality(lite: boolean) {
     localStorage.setItem('orbital_lite_mode', String(lite));

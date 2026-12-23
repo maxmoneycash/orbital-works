@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { flushSync } from 'svelte';
 import type { Satellite } from './types';
+import { isLite } from './lite';
 import { TargetLock, ViewMode } from './types';
 import { defaultConfig } from './config';
 import { DRAW_SCALE, EARTH_RADIUS_KM, EARTH_RADIUS_EQ_KM, MOON_RADIUS_KM, DEG2RAD, RAD2DEG, MAP_W, MAP_H, MOBILE_BREAKPOINT } from './constants';
@@ -437,9 +438,7 @@ export class App {
     this.loadingMsg.textContent = msg;
   }
 
-  private liteMode = __FORCED_TEXTURE_QUALITY__
-    ? __FORCED_TEXTURE_QUALITY__ === 'lite'
-    : localStorage.getItem('orbital_lite_mode') === 'true';
+  private liteMode = isLite;
 
   private async loadTextures() {
     const loader = new THREE.TextureLoader();

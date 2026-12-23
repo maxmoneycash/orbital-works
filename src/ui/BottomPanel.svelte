@@ -1,5 +1,6 @@
 <script lang="ts">
   import { uiStore } from '../stores/ui.svelte';
+  import { isLite } from '../lite';
   import { rotatorStore } from '../stores/rotator.svelte';
   import { beamStore } from '../stores/beam.svelte';
   import { timeStore } from '../stores/time.svelte';
@@ -7,7 +8,7 @@
 
   const hash = __COMMIT_HASH__;
   const version = __COMMIT_DATE__ ? 'v' + __COMMIT_DATE__.slice(2, 10).replace(/-/g, '') : '';
-  const liteMode = __FORCED_TEXTURE_QUALITY__ ? __FORCED_TEXTURE_QUALITY__ === 'lite' : localStorage.getItem('orbital_lite_mode') === 'true';
+  const liteMode = isLite;
   const liteClickable = !__FORCED_TEXTURE_QUALITY__;
 
   let showRotator = $derived(
