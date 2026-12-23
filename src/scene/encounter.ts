@@ -152,7 +152,7 @@ export class EncounterLayer {
   /** A shot is on, or easing off. */
   get active() { return this.director.active; }
   /** Close enough in that the tracker's lines, sprites and labels would be in the way. */
-  get near() { return this.drawing && this.director.weight > 0.12; }
+  get near() { return this.drawing && this.active && this.director.weight > 0.12; }
   /** A touch has just ended a shot: it was for that, not for whatever is under it. */
   get swallowing() { return performance.now() - this.endedAt < 450; }
 
@@ -172,6 +172,8 @@ export class EncounterLayer {
     window.addEventListener('pointercancel', off, o);
     window.addEventListener('blur', off);
     window.addEventListener('wheel', touch, o);
+    // A click with no press before it, from a screen reader or a switch.
+    window.addEventListener('click', touch, o);
     window.addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) touch(); }, { capture: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.stop(); });
   }
@@ -297,6 +299,8 @@ export class EncounterLayer {
   observe(sim: Sim | null, scenario: Scenario | null, allowed: boolean) {
     const now = performance.now();
     if (!allowed && this.active) this.stop();
+    // A touch can end a shot between frames, and `frame` is not called for one that is over.
+    if (!this.active) { this.drawing = false; this.stand = null; }
     if (scenario) this.prepare(this.needs(scenario));
     else if (!this.asked && !this.active) this.clear();
     if (this.jobs.length) this.step();
@@ -355,7 +359,7 @@ export class EncounterLayer {
 
   /** Drawn from inside the globe's own render, into the picture it is making. */
   private draw = (r: THREE.WebGLRenderer) => {
-    if (!this.drawing) return;
+    if (!this.drawing || !this.director.active) return;
     r.clearDepth();
     r.render(this.scene, this.cam);
   };

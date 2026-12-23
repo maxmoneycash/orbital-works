@@ -6,6 +6,11 @@
  * shot plays, runs the shot's timeline, slows the clock to a speed the eye can
  * follow while it does, and gives everything back the moment the player
  * touches anything.
+ *
+ * What it gives back is the speed the clock had when the shot began. The game
+ * itself stops a fast clock at 1x for anything that needs reading (every kind
+ * here but a picture), before the shot is considered. That stop is the game's
+ * and outlives the shot: only a picture's shot finds the clock running fast.
  */
 import type { Sim, Place } from '../game/sim';
 
@@ -50,6 +55,8 @@ export const ANY_GAP = 3;
 /** A cue waits this long for the player's hands to come off, then is dropped. */
 export const PATIENCE = 2.5;
 export const QUIET = 0.35;
+/** Nor is a moment shown this many game seconds after it passed: a waiting cue leaves the clock alone. */
+export const STALE = 180;
 
 /** The inspector counts as left behind when it was this close, km. */
 const CHASED_KM = 6000;
@@ -138,14 +145,14 @@ export class EncounterDirector {
       const over = this.cue ?? this.waiting?.cue ?? null;
       const free = this.cue ? this.leaving : wall - this.lastEnd >= ANY_GAP;
       if (over && !this.leaving ? PRIORITY[cue.kind] > PRIORITY[over.kind] : free || PRIORITY[cue.kind] >= PRIORITY.arrival) {
+        // The clock keeps the player's speed until the shot starts: a jump or a
+        // scrub begun meanwhile saves whatever it finds, and puts that back later.
         this.waiting = { cue, until: wall + PATIENCE, game: sim.t };
-        // From here on, so the moment does not run away while the shot waits.
-        this.hold();
       }
     }
     const w = this.waiting;
     if (!w) return null;
-    if (!allowed || wall > w.until || !ready(w.cue)) { this.drop(); return null; }
+    if (!allowed || this.clock.warping || wall > w.until || Math.abs(sim.t - w.game) > STALE || !ready(w.cue)) { this.drop(); return null; }
     if (quietFor < QUIET) return null;
     this.waiting = null;
     this.shownAt.set(w.cue.kind, { game: w.game, wall });
@@ -219,9 +226,7 @@ export class EncounterDirector {
   }
 
   private drop() {
-    if (!this.waiting) return;
     this.waiting = null;
-    if (!this.cue || this.leaving) this.release();
   }
 
   /** Slow a fast clock. One already slow, stopped or warping is the player's own business. */
