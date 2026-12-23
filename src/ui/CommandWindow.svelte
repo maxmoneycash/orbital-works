@@ -19,6 +19,8 @@
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { programStore } from '../stores/program.svelte';
+  import { UPGRADES, missionPay, nextPrice, nextStep, statsFor, type UpgradeId } from '../game/program';
   import { careerStore, STEPS, CHAPTERS, dailyFor, DAILY_XP } from '../stores/career.svelte';
 
   const g = gameStore;
@@ -59,6 +61,34 @@
     toured = true;
     setTimeout(() => { if (!c.done.length && !c.guiding && view === 'career') c.guide('find-iss', false); }, 900);
   });
+  /** The satellite's section, folded on a phone until asked for. */
+  let craftOpen = $state(false);
+  $effect(() => { if (g.phase !== 'build') craftOpen = false; });
+  const pg = programStore;
+  /** Money, in millions. */
+  const money = (n: number) => `$${n}M`;
+  /** The satellite's qualities on this mission, one bar each. */
+  const stats = $derived(statsFor(g.scenario, g.rules, g.stationLimit));
+  /** Prices show once there is money to spend, or something bought: a first mission is planned without them. */
+  const selling = $derived(!g.fair && (pg.funds > 0 || pg.bought > 0));
+  const TOP = UPGRADES.reduce((n, u) => n + u.prices.length, 0);
+  // An upgrade just bought: its bar glows as it grows.
+  let bought = $state<UpgradeId | null>(null);
+  let boughtTimer = 0;
+  function buy(id: UpgradeId) {
+    if (!g.buy(id)) return;
+    bought = null;
+    clearTimeout(boughtTimer);
+    requestAnimationFrame(() => (bought = id));
+    boughtTimer = window.setTimeout(() => (bought = null), 1800);
+  }
+  /** After a mission: what the money buys now, and the nearest thing it does not yet. */
+  const shop = $derived.by(() => {
+    const open = UPGRADES.map((u) => ({ u, price: nextPrice(u, pg.levels) })).filter((x): x is { u: typeof x.u; price: number } => x.price != null).sort((a, b) => a.price - b.price);
+    const now = open.filter((x) => x.price <= pg.funds);
+    return { now, next: open.find((x) => x.price > pg.funds) ?? null };
+  });
+  let shopOpen = $state(false);
   /** 21 h 4 min, for a best time. */
   const took = (sec: number) => span(sec / 60);
 
@@ -149,7 +179,7 @@
     if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0) return { text: 'Every burn sends it back to its ships to plan a new chase.', mark: null };
     if (threat) return null;
     if (s.stored.length >= R.memory && !s.contact && waiting) return { text: `Memory full until ${waiting}.`, mark: 'skip' };
-    if (!ins && s.home === 0 && s.stored.length === 0) return { text: 'The camera shoots lit targets by itself. Run the clock, or jump with Next event.', mark: 'skip' };
+    if (!ins && s.home === 0 && s.stored.length === 0) return { text: 'The camera shoots lit targets by itself. Take a course, then jump with Next event.', mark: 'skip' };
     return null;
   });
 
@@ -187,7 +217,9 @@
       : `${s.home} of ${R.goal} targets home before ${s.outcome === 'lost-sensor' ? 'a hostile inspector blinded my satellite' : 'time ran out'}. Can you do better?`;
     // The link sets up the same mission, build and launch moment, so a friend flies the same sky.
     const url = g.challengeUrl();
-    const dare = s.outcome === 'won' ? ' Same orbit, same sky: can you beat it?' : '';
+    // A link always flies the standard bus, so say so when this run did not.
+    const standard = g.craft.id === 'standard' && !Object.values(g.levels).some(Boolean);
+    const dare = s.outcome !== 'won' ? '' : standard ? ' Same orbit, same sky: can you beat it?' : ` I flew ${g.craft.name}${Object.values(g.levels).some(Boolean) ? ' with upgrades' : ''}; the link gives you the standard satellite in the same sky.`;
     try {
       if (navigator.share && uiStore.isMobile) { await navigator.share({ title: `${g.scenario.name}, on Orbital Works`, text: text + dare, url }); return; }
       await navigator.clipboard.writeText(`${text}${dare} ${url}`);
@@ -200,11 +232,26 @@
   }
 
   const show = (norad: number) => uiStore.onLockCameraToSat?.(norad);
+  /** The courses: what each does for the pictures. The one that finishes soonest is the one to beat. */
+  const courses = $derived.by(() => {
+    if (!s || s.rv || s.outcome) return [];
+    const ins = s.inspector, hunted = !!ins && ins.mode === 'chase' && !ins.retask && ins.eta != null;
+    const list = s.courses.map((c) => {
+      const altKm = c.altKm, hold = altKm === s.altKm;
+      const label = hold ? `Hold ${altKm} km` : `${altKm > s.altKm ? 'Raise' : 'Lower'} to ${altKm} km · ${c.dv} m/s`;
+      // Holding while it closes ends one way, before the pictures do.
+      const caught = hold && hunted && (c.at ?? Infinity) > ins!.eta! ? `caught in ${span((ins!.eta! - s.t) / 60)}` : hold && ins?.mode === 'shadow' && !ins.retask ? 'dazzled at every target' : '';
+      const result = caught || (c.at != null ? span((c.at - s.t) / 60) : `${c.home} home by the end`);
+      return { altKm, label, result, bad: !!caught, at: caught ? null : c.at };
+    });
+    const first = Math.min(...list.map((c) => c.at ?? Infinity));
+    return list.map((c) => ({ ...c, soonest: c.at != null && c.at === first }));
+  });
   const BURNS = ['raise', 'lower', 'trim-up', 'trim-down'] as const;
   /** 12.4° ahead, or 3.1° behind. */
   const gapWords = (deg: number) => `${Math.abs(deg).toFixed(Math.abs(deg) < 10 ? 2 : 1)}° ${deg >= 0 ? 'ahead' : 'behind'}`;
   /** Propellant a burn costs now (twice with a module aboard). */
-  const cost = (kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') => ((kind === 'raise' || kind === 'lower') ? R.burnDv : R.trimDv) * (s?.rv?.carrying ? 2 : 1);
+  const cost = (kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') => ((kind === 'raise' || kind === 'lower') ? R.burnDv : R.trimDv) * (s?.rv?.carrying ? R.carry : 1);
   const canBurn = (kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') => {
     if (!s) return false;
     const km = (kind === 'raise' || kind === 'lower') ? R.burnKm : R.trimKm, up = kind === 'raise' || kind === 'trim-up';
@@ -232,7 +279,7 @@
   {:else if g.phase === 'ops'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
-      <Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next contact, lit target or arrival">Next event</Button>
+      <Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next thing that happens or needs deciding. It rests on each picture; press again to go on">Next event</Button>
     </div>
   {:else if g.phase === 'over'}
     <div class="foot">
@@ -243,6 +290,55 @@
       </span>
     </div>
   {/if}
+{/snippet}
+
+{#snippet statRows(sell: boolean)}
+  <div class="stats">
+    {#each stats as x (x.id)}
+      {@const u = UPGRADES.find((y) => y.id === x.id)!}
+      {@const price = nextPrice(u, pg.levels)}
+      <div class="stat">
+        <span class="dl">{x.label}</span>
+        <span class="dv">{x.value}</span>
+        <div class="bar" class:lit={bought === x.id} role="img" aria-label="{x.label}: {x.value}"><i style="width: {x.bar * 100}%"></i><b style="left: {x.standard * 100}%"></b></div>
+        {#if sell}<span class="buy">{#if price == null}<span class="pill">top</span>{:else}<Button size="xs" active={price <= pg.funds} disabled={price > pg.funds} title="{u.name}: {nextStep(u, pg.levels, g.isRendezvous)}, for {money(price)}" onclick={() => buy(u.id)}>{nextStep(u, pg.levels, g.isRendezvous)} · {money(price)}</Button>{/if}</span>{/if}
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet shopRows()}
+  {#each shop.now as { u, price } (u.id)}
+    <div class="row sale">
+      <span class="name">{u.name}</span>
+      <span class="ghost">{nextStep(u, pg.levels)}</span>
+      <Button size="xs" active onclick={() => buy(u.id)}>Buy · {money(price)}</Button>
+    </div>
+  {/each}
+  {#if shop.next}
+    <div class="row sale">
+      <span class="name dim">{shop.next.u.name}</span>
+      <span class="ghost">{nextStep(shop.next.u, pg.levels)}</span>
+      <span class="pill">{money(shop.next.price - pg.funds)} to go</span>
+    </div>
+  {:else if !shop.now.length}
+    <p class="note">Every upgrade is bought.</p>
+  {/if}
+{/snippet}
+
+{#snippet satellite()}
+  <div class="sec">Satellite <span class:live={!g.fair && pg.affordable.length > 0}>{selling ? `${money(pg.funds)} to spend` : ''}</span></div>
+  {#if g.fair}
+    <p class="note first">Everyone flies the standard bus here, with no upgrades, so times compare.</p>
+  {:else}
+    <div class="craft">
+      {#each pg.fleet as x (x.id)}
+        <Button size="xs" active={g.craft.id === x.id} aria-pressed={g.craft.id === x.id} title={x.note} onclick={() => g.chooseCraft(x.id)}>{x.name}</Button>
+      {/each}
+    </div>
+    <p class="note">{g.craft.note}</p>
+  {/if}
+  {@render statRows(selling)}
 {/snippet}
 
 {#snippet career()}
@@ -263,7 +359,7 @@
   <div class="daily">
     <div class="what">
       <span class="name">Daily · {dsc?.name}</span>
-      <span class="how">{dbest != null ? `Won in ${took(dbest)}. A faster run keeps the better time.` : `Launch ${new Date(d.t * 1000).toISOString().slice(11, 16)} UTC today, the same sky for everyone.`}</span>
+      <span class="how">{dbest != null ? `Won in ${took(dbest)}. A faster run keeps the better time.` : `Launch ${new Date(d.t * 1000).toISOString().slice(11, 16)} UTC today, the same sky and the standard satellite for everyone.`}</span>
     </div>
     <Button size="xs" disabled={g.phase === 'ops'} title={g.phase === 'ops' ? 'Finish or abandon the mission under way first' : 'Fly today’s challenge'} onclick={() => c.flyDaily()}>Fly</Button>
     <span class="pill" class:won={dbest != null}>{dbest != null ? 'won' : `+${DAILY_XP}`}</span>
@@ -302,6 +398,12 @@
     {#if view === 'career'}
       {@render career()}
     {:else if g.phase === 'off'}
+      <button class="chapter now" aria-expanded={shopOpen} onclick={() => (shopOpen = !shopOpen)}>
+        <span>Upgrades</span>
+        <span class="count" class:live={pg.affordable.length > 0}>{money(pg.funds)} · {pg.bought}/{TOP}</span>
+        <svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={shopOpen} aria-hidden="true"><polygon points="0,0 10,0 5,6"/></svg>
+      </button>
+      {#if shopOpen}{@render shopRows()}{/if}
       {#each SCENARIOS as sc (sc.id)}
         {@const locked = c.level < sc.level && g.challenged !== sc.id}
         {@const best = g.wins[sc.id]}
@@ -309,7 +411,8 @@
           <span class="row">
             <span class="name">{sc.name}</span>
             {#if locked}<span class="pill">Level {sc.level}</span>
-            {:else if best != null}<span class="pill won">{medalFor(sc, best)} · {took(best)}</span>{/if}
+            {:else if best != null}<span class="pill won">{medalFor(sc, best)} · {took(best)}</span>
+            {:else}<span class="pill">{money(missionPay(sc))}</span>{/if}
           </span>
           <span class="how">{sc.brief}</span>
         </button>
@@ -318,6 +421,15 @@
       <div class="vt plain">{g.scenario.name}</div>
       <p class="brief">{g.scenario.brief}</p>
       {#if g.scenario.medals}<p class="note">{`Gold under ${g.scenario.medals[0]} h · silver under ${g.scenario.medals[1]} h${g.wins[g.scenario.id] != null ? ` · your best ${took(g.wins[g.scenario.id])}` : ''}`}</p>{/if}
+
+      {#if uiStore.isMobile && !craftOpen}
+        <button class="buildline" onclick={() => (craftOpen = true)}>
+          <span>{g.craft.name}{g.fair ? ', the same for everyone' : ''}</span>
+          <span class="change" class:live={!g.fair && pg.affordable.length > 0}>{g.fair ? 'See' : pg.affordable.length ? `${money(pg.funds)} to spend` : 'Change'}</span>
+        </button>
+      {:else}
+        {@render satellite()}
+      {/if}
 
       {#if uiStore.isMobile && !buildOpen}
         <!-- On a phone: the build in one line, ready to launch; the sliders and stations fold away. -->
@@ -388,6 +500,17 @@
           <div class="vt">{verdict.title}</div>
           <p class="note">{verdict.body}</p>
         </div>
+        {#if g.earned?.total}
+          <div class="paid">
+            <span class="dl">Earned</span><span class="dv live">+{money(g.earned.total)}</span>
+            {#each g.earned.lines.length > 1 ? g.earned.lines : [] as l (l.what)}<span class="dl sub">{l.what}</span><span class="dv">{money(l.pay)}</span>{/each}
+            <span class="dl">To spend</span><span class="dv strong">{money(pg.funds)}</span>
+          </div>
+        {/if}
+        <div class="shop">
+          <div class="sec">Upgrades <span>{pg.bought} of {TOP}</span></div>
+          {@render shopRows()}
+        </div>
       {/if}
 
       {#if s.rv}
@@ -395,12 +518,13 @@
         <div class="grid">
           <span class="dl">Target</span><span class="dv strong">{rv.name}{rv.total > 1 ? ` · ${rv.idx + 1} of ${rv.total}` : ''}</span>
           {#if !verdict}
+            <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
             <span class="dl">Link</span>
             <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
             <span class="dl">Gap</span><span class="dv">{gapWords(rv.gapDeg)} · {Math.round(rv.rangeKm).toLocaleString('en-US')} km</span>
             <span class="dl">Altitude</span><span class="dv">{s.altKm} km · it {rv.altKm} km</span>
             <span class="dl">Closing</span><span class="dv">{rv.gapDeg * rv.closingDegMin > 0 ? `${Math.abs(rv.closingDegMin).toFixed(3)}°/min` : Math.abs(rv.closingDegMin) < 1e-4 ? 'holding' : 'pulling away'}</span>
-            <span class="dl">Propellant</span><span class="dv">{s.dv} m/s{rv.carrying ? ' · burns ×2' : ''}</span>
+            <span class="dl">Propellant</span><span class="dv">{s.dv} m/s{rv.carrying ? ` · burns ×${R.carry}` : ''}</span>
             {#if rv.evades != null}<span class="dl">It can run</span><span class="dv" class:bad={rv.evades > 0}>{rv.evades ? `${rv.evades} more ${rv.evades === 1 ? 'time' : 'times'}` : 'no more'}</span>{/if}
           {/if}
         </div>
@@ -408,6 +532,7 @@
       <div class="grid">
         <span class="dl">Home</span><span class="dv strong">{s.home} of {R.goal}</span>
         {#if !verdict}
+          <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
           <span class="dl">Link</span>
           <span class="dv" class:live={!!s.contact && !s.jammed} class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact} · jammed` : s.contact) : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
           <span class="dl">Altitude</span><span class="dv">{s.altKm} km</span>
@@ -424,13 +549,26 @@
         {#if s.rv && s.outcome !== 'won'}<button class="sat" onclick={() => show(s.rv!.norad)} title="Select and follow {s.rv.name}">{s.rv.name}</button>{/if}
       </div>
 
+      {#if !s.rv && !verdict}
+        <div class="courses">
+          <div class="sec">Course <abbr class="est" title="Estimated by flying each height to the end with nobody interfering">EST</abbr><span>time to {R.goal} home</span></div>
+          {#each courses as c (c.altKm)}
+            <button class="course" class:on={s.heading === c.altKm} class:mark={advice?.mark === 'burn' && c.altKm !== s.altKm} aria-pressed={s.heading === c.altKm} onclick={() => g.setCourse(c.altKm)}>
+              <span class="name">{c.label}</span>
+              <span class="dv" class:strong={c.soonest} class:bad={c.bad}>{c.result}</span>
+            </button>
+          {/each}
+          {#if !courses.length}<p class="note">Working out the courses…</p>{:else if burnsLeft === 0}<p class="note">Not enough propellant for another burn.</p>{/if}
+        </div>
+      {/if}
+
       {#if s.rv && !verdict}
         {@const p = s.rv.plan}
         <div class="plan">
           {#if s.orders.length}
             <p>Burns queued: they go up {s.contact ? 'now' : waiting ? `at ${waiting}` : 'at the next contact'}.</p>
           {:else if !p}
-            <p>No plan reaches {s.rv.name} in time with the propellant left. Try it by hand, or abandon and fly again.</p>
+            <p>No plan reaches {s.rv.name} in time with the propellant left. Try it by hand, or abandon and fly again; Next event runs out the clock.</p>
           {:else if p.kind === 'match'}
             <p>{p.at > s.t + 30 ? `Match its height at ${p.station} in ${clock(p.at - s.t)}` : `Match its height now, over ${p.station},`} and you are alongside. {p.dv} m/s.</p>
             <Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue the match</Button>
@@ -441,6 +579,12 @@
             <p>{Math.abs(p.altKm - s.altKm) < 1 ? `Hold ${p.altKm} km` : `At ${p.station}${p.at > s.t + 30 ? ` in ${clock(p.at - s.t)}` : ''}, go to ${p.altKm} km`}: {s.rv.name} in about {clock((p.arriveAt ?? s.t) - s.t)}. The pass to match at shows nearer the time.</p>
             {#if Math.abs(p.altKm - s.altKm) >= 1}<Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue it</Button>{/if}
           {/if}
+          {#each p ? s.rv.others : [] as o (o.altKm)}
+            <button class="course" onclick={() => g.goTo(o.altKm)}>
+              <span class="name">{(o.arriveAt ?? 0) < (p?.arriveAt ?? 0) ? 'Sooner' : 'Cheaper'} · {o.altKm} km</span>
+              <span class="dv">{span(((o.arriveAt ?? s.t) - s.t) / 60)} · {o.dv} m/s</span>
+            </button>
+          {/each}
         </div>
       {/if}
 
@@ -471,8 +615,6 @@
               <Button size="xs" disabled={!canBurn(k)} onclick={() => g.order(k)}>{ORDER_LABEL[k]}</Button>
             {/each}
           {:else}
-          <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm + R.burnKm > R.maxAlt} onclick={() => g.order('raise')}>{ORDER_LABEL.raise}</Button>
-          <Button size="xs" active={advice?.mark === 'burn'} disabled={burnsLeft === 0 || s.altKm - R.burnKm < R.minAlt} onclick={() => g.order('lower')}>{ORDER_LABEL.lower}</Button>
           <Button size="xs" active={advice?.mark === 'cover'} onclick={() => g.order(wantsClosed ? 'shutter-open' : 'shutter-close')}>{wantsClosed ? ORDER_LABEL['shutter-open'] : ORDER_LABEL['shutter-close']}</Button>
           {/if}
         </div>
@@ -528,6 +670,8 @@
 
 <style>
   .mw { width: 300px; font-size: 11px; }
+  /* The planning view can outgrow a short screen: it scrolls, so Launch stays in reach. */
+  @media (min-width: 768px) { .mw { max-height: calc(100vh - 110px); overflow-y: auto; } }
   @media (max-width: 767px) { .mw { width: 100%; font-size: 13px; } }
   /* A mission on a phone: what to do comes first (the outcome, the plan, the threat, the
      orders), then the readout, the targets and the log, so the buttons are on screen
@@ -538,6 +682,10 @@
   .mw.phone.ops > .latest { order: 1; margin: 0 0 8px; line-height: 1.45; color: var(--text); }
   .mw.phone.ops > .latest.good { color: var(--live); }
   .mw.phone.ops > .latest.bad { color: var(--danger); }
+  .mw.phone.ops > .paid { order: 1; }
+  .mw.phone.ops > .shop { order: 2; }
+  .mw.phone.ops > .courses { order: 3; margin-top: 0; }
+  .mw.phone.ops > .courses .sec { margin-top: 2px; }
   .mw.phone.ops > .plan { order: 1; margin-top: 0; }
   .mw.phone.ops > .threat { order: 2; margin-top: 0; margin-bottom: 8px; }
   .mw.phone.ops > .orders-h { order: 3; margin-top: 0; }
@@ -546,7 +694,13 @@
   .mw.phone.ops > .queued { order: 6; }
   .mw.phone.ops > .grid { order: 7; margin-top: 10px; }
   .mw.phone.ops > .sats { order: 8; }
-  .mw.phone .orders :global(button) { min-height: 34px; padding: 0 12px; }
+  .mw.phone .orders :global(button) { min-height: 44px; padding: 0 14px; font-size: 12px; }
+  .mw.phone .course, .mw.phone .buildline, .mw.phone .chapter { min-height: 44px; }
+  .mw.phone .craft :global(button), .mw.phone .buy :global(button), .mw.phone .sale :global(button) { min-height: 44px; padding: 0 12px; font-size: 12px; }
+  .mw.phone .sale { min-height: 48px; }
+  .mw.phone .row.check { min-height: 44px; }
+  @media (max-width: 767px) { .foot :global(button) { min-height: 44px; padding: 0 14px; } }
+  .mw.phone .stat { padding: 4px 0; }
   .buildline {
     display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%;
     margin-top: 10px; padding: 8px 0; background: none; border: none;
@@ -554,6 +708,38 @@
     color: var(--text); font: inherit; text-align: left; cursor: pointer;
   }
   .buildline .change { color: var(--accent); flex-shrink: 0; }
+  .buildline .change.live, .sec .live, .chapter .count.live { color: var(--live); }
+  .buildline + .buildline { margin-top: 0; border-top: none; }
+
+  /* The satellite: a button each, then a bar for each thing it is good or bad at. */
+  .craft { display: flex; flex-wrap: wrap; gap: 4px; }
+  .note.first { margin-top: 0; }
+  .stats { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }
+  .stat { display: grid; grid-template-columns: auto 1fr 84px; column-gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
+  .stat .bar { grid-column: 1 / 3; margin: 3px 0 0; position: relative; }
+  .stat .bar i { background: var(--accent); transition-duration: 0.45s; }
+  /* Where the standard bus sits, so a trade reads as longer or shorter. */
+  .stat .bar b { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--text-muted); }
+  .stat .buy { grid-column: 3; grid-row: 1 / 3; justify-self: end; }
+  .stat:not(:has(.buy)) { grid-template-columns: auto 1fr; }
+
+  .paid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-variant-numeric: tabular-nums; }
+  .paid .sub { padding-left: 8px; }
+  .shop { margin-bottom: 10px; }
+  .sale .ghost { margin-right: 4px; }
+  .sale .pill { margin-left: 0; }
+
+  /* A course: a row to press, its result on the right. The one flown has the accent rule. */
+  .courses { margin-top: 8px; }
+  .course {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+    padding: 4px 0 4px 8px; background: none; border: none; border-left: 2px solid var(--border);
+    font: inherit; text-align: left; color: inherit; cursor: pointer; font-variant-numeric: tabular-nums;
+  }
+  .course:hover { border-left-color: var(--border-hover); }
+  .course.mark .name { color: var(--accent); }
+  .course.on { border-left-color: var(--accent); }
+  .plan .course { border-left: none; border-top: 1px solid var(--border); padding-left: 0; }
 
   .views { display: flex; align-items: center; gap: 1px; margin-left: auto; margin-right: 8px; }
   .hdr { margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }

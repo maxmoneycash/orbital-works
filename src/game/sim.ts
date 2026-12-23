@@ -54,6 +54,8 @@ export const HOSTILE_STATIONS: Place[] = [
 export const RULES = {
   /** A station sees a satellite once it is this high above the horizon. */
   maskDeg: 10,
+  /** The same for the other side's control ships and what they talk to. Your radio changes only yours. */
+  shipMaskDeg: 10,
   /** The camera can swing this far off straight down. */
   offNadirDeg: 50,
   /** A site is lit enough to photograph when the Sun is this high there. */
@@ -82,6 +84,8 @@ export const RULES = {
   /** A trim burn: a small height change for the last stretch of a rendezvous. */
   trimKm: 5,
   trimDv: 3,
+  /** With a module aboard every burn costs this many times as much. */
+  carry: 2,
   /** Alongside: this close along the orbit, at the same height, completes a rendezvous. */
   dockDeg: 0.4,
 } as const;
@@ -115,6 +119,9 @@ export interface Scenario {
   /** Hours to win inside for gold and for silver; any win is bronze. Set from the balance bots' win times (about their fastest quarter, and their median). */
   medals?: [number, number];
 }
+
+/** A mission's rules on the standard bus, with nothing bought. */
+export const rulesFor = (sc: Scenario): Rules => ({ ...RULES, ...sc.rules });
 
 export type Medal = 'gold' | 'silver' | 'bronze';
 /** The medal a win in so many seconds earns on a mission. */
@@ -156,15 +163,15 @@ export const SCENARIOS: Scenario[] = [
     ],
     brief: 'Collect MODULE-A, 25° ahead at 525 km, then bring it to CORE, 60° ahead at 575 km, within 36 h. With the module aboard every burn costs twice as much.' },
   { id: 'lone-station', medals: [15, 19], name: 'Lone station', level: 5, stations: 1, rules: { memory: 3 },
-    brief: 'One ground station and room for 3 pictures. Bring 4 targets home within 36 h.' },
-  { id: 'intercept', medals: [11.5, 17], name: 'Intercept', level: 6, kind: 'rendezvous', incDeg: 82, evade: 4, ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { hours: 30, startDv: 98 },
+    brief: 'One ground station, and room for one more picture than usual. Bring 4 targets home within 36 h.' },
+  { id: 'intercept', medals: [11.5, 17], name: 'Intercept', level: 6, kind: 'rendezvous', incDeg: 82, stations: 2, evade: 4, ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { hours: 18, startDv: 112 },
     targets: [{ id: 'object-b', name: 'OBJECT B', norad: 99006, aheadDeg: 40, altKm: 550 }],
-    brief: 'OBJECT B, their reconnaissance satellite, is 40° ahead at 550 km. Get alongside it within 30 h. Four control ships watch it: when one sees you closing it burns away, four times at most.' },
-  { id: 'hunted', medals: [14.5, 19], name: 'Hunted', level: 7, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 5, sensorHits: 2, startDv: 70 },
-    brief: 'Four control ships, so it hears new orders often. It hunts from your first contact, and two dazzles finish the camera. Bring 4 home within 36 h.' },
-  { id: 'blackout', medals: [14, 23], name: 'Blackout', level: 8,
+    brief: 'OBJECT B, their reconnaissance satellite, is 40° ahead at 550 km. Get alongside it within 18 h, with two stations at most. Four control ships watch it: when one sees you closing it burns away, four times at most.' },
+  { id: 'hunted', medals: [14.5, 19], name: 'Hunted', level: 7, stations: 2, spawn: 'contact', ships: [...HOSTILE_STATIONS, ...MORE_SHIPS], rules: { chases: 9, sensorHits: 2, startDv: 70 },
+    brief: 'Two stations at most, and four control ships, so it hears new orders often. It hunts from your first contact, and this camera stands one dazzle fewer. Bring 4 home within 36 h.' },
+  { id: 'blackout', medals: [14, 23], name: 'Blackout', level: 8, rules: { chases: 4, hours: 28 },
     jammers: [{ id: 'kite', name: 'Jammer Kite', lat: 71.0, lon: 4.0 }, { id: 'shrike', name: 'Jammer Shrike', lat: -58.0, lon: -62.0 }],
-    brief: 'First watch, with two jamming ships, one off Norway and one in the Drake Passage. While either sees LOOKOUT-1 your orders cannot reach it, so time your burns and choose your stations with them in mind.' },
+    brief: 'First watch in 28 h, with two jamming ships, one off Norway and one in the Drake Passage. While either sees LOOKOUT-1 your orders cannot reach it, so time your burns and choose your stations with them in mind.' },
 ];
 
 export type Tone = 'info' | 'good' | 'bad' | 'quiet';
@@ -318,6 +325,21 @@ export interface RvPlan {
   dv: number;
 }
 
+/** One course from here: stay, or burn at the next contact, and how the pictures go if nobody interferes. */
+export interface Course {
+  altKm: number;
+  /** Propellant it costs. */
+  dv: number;
+  /** Targets home by the end. */
+  home: number;
+  /** When the last one needed is home, or null if it never is. */
+  at: number | null;
+  /** The next target it photographs. */
+  next: { name: string; at: number } | null;
+  /** When this was worked out. */
+  asOf: number;
+}
+
 /** The burns that take a height to another: full burns, then trims. */
 export function burnsBetween(fromKm: number, toKm: number, r: Pick<Rules, 'burnKm' | 'trimKm'> = RULES): { kind: 'raise' | 'lower' | 'trim-up' | 'trim-down'; n: number }[] {
   const d = toKm - fromKm, up = d > 0, k = Math.abs(d);
@@ -371,6 +393,8 @@ export class Sim {
   /** The site under the camera now, if any (for drawing). */
   imaging: Place | null = null;
   imagingUntil = 0;
+  /** Pictures taken so far. Unlike `imaging`, which lasts 90 s, it cannot be missed by a fast clock. */
+  shots = 0;
   log: LogEntry[] = [];
   outcome: Outcome = null;
   /** Counts up whenever an orbit changes, so forecasts know to refresh. */
@@ -393,10 +417,10 @@ export class Sim {
   private pIns: Vec = { x: 0, y: 0, z: 0 };
   private g: Vec = { x: 0, y: 0, z: 0 };
 
-  constructor(cfg: Config, t0: number, env: Env = defaultEnv, threat = true, scenario: Scenario = SCENARIOS[0]) {
+  constructor(cfg: Config, t0: number, env: Env = defaultEnv, threat = true, scenario: Scenario = SCENARIOS[0], rules: Rules = rulesFor(scenario)) {
     this.env = env;
     this.scenario = scenario;
-    this.r = { ...RULES, ...scenario.rules };
+    this.r = rules;
     this.ships = scenario.ships ?? HOSTILE_STATIONS;
     this.jammers = scenario.jammers ?? [];
     this.dv = this.r.startDv;
@@ -428,10 +452,10 @@ export class Sim {
   get targetOrbit(): Orbit | null { return this.rv ? this.rv.orbits[this.rv.idx] ?? null : null; }
   /** How fast you gain on the target along the orbit, degrees a second (negative: it gains on you). */
   get closingRate() { const o = this.targetOrbit; return o ? phaseRate(this.orbit) - phaseRate(o) : 0; }
-  /** What a burn costs now: twice as much with a module aboard. */
+  /** What a burn costs now: more with a module aboard. */
   burnCost(kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') {
     const base = kind === 'raise' || kind === 'lower' ? this.r.burnDv : this.r.trimDv;
-    return this.rv?.carrying ? base * 2 : base;
+    return this.rv?.carrying ? Math.round(base * this.r.carry) : base;
   }
 
   private say(text: string, tone: Tone) {
@@ -455,7 +479,9 @@ export class Sim {
     while (!this.outcome && this.t < t && guard++ < 20000) this.step(Math.min(10, t - this.t));
   }
 
-  private applyOrders() {
+  /** Carry out what was sent; false if any of it was refused. */
+  private applyOrders(): boolean {
+    let ok = true;
     for (const o of this.orders) {
       if (o.kind === 'shutter-close') { if (this.shutterOpen) { this.shutterOpen = false; this.say('Order received: camera cover closed.', 'info'); } }
       else if (o.kind === 'shutter-open') { if (!this.shutterOpen) { this.shutterOpen = true; this.say('Order received: camera cover open.', 'info'); } }
@@ -464,8 +490,8 @@ export class Sim {
         const trim = o.kind === 'trim-up' || o.kind === 'trim-down';
         const alt = this.orbit.altKm + dir * (trim ? this.r.trimKm : this.r.burnKm);
         const cost = this.burnCost(o.kind);
-        if (this.dv < cost) { this.say('Burn refused: not enough propellant.', 'bad'); continue; }
-        if (alt < this.r.minAlt || alt > this.r.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); continue; }
+        if (this.dv < cost) { this.say('Burn refused: not enough propellant.', 'bad'); ok = false; continue; }
+        if (alt < this.r.minAlt || alt > this.r.maxAlt) { this.say('Burn refused: outside the safe height band.', 'bad'); ok = false; continue; }
         this.orbit = reanchor(this.orbit, this.t, { altKm: alt });
         this.dv -= cost;
         this.rev++;
@@ -474,6 +500,7 @@ export class Sim {
       }
     }
     this.orders = [];
+    return ok;
   }
 
   private step(dt: number) {
@@ -488,8 +515,13 @@ export class Sim {
       const before = ins.rangeKm;
       ins.rangeKm = rangeKm(this.pSat, this.pIns);
       ins.closing = ins.rangeKm < before - 1e-6;
+      // Out of dazzling range with the cover still on: the moment to open it again.
+      if (!this.shutterOpen && ins.mode !== 'dry' && before <= this.r.dazzleKm && ins.rangeKm > this.r.dazzleKm) {
+        this.say('The inspector has drifted out of dazzling range. The camera is safe to open.', 'good');
+        this.alert++;
+      }
       let seen: Place | null = null;
-      for (const h of this.ships) if (elevationDeg(this.pIns, groundPos(h, gmst, this.g)) >= this.r.maskDeg) { seen = h; break; }
+      for (const h of this.ships) if (elevationDeg(this.pIns, groundPos(h, gmst, this.g)) >= this.r.shipMaskDeg) { seen = h; break; }
       ins.contact = seen;
       if (seen && ins.retask && ins.mode !== 'dry') {
         ins.retask = false;
@@ -538,14 +570,20 @@ export class Sim {
       const jammer = this.jammers.find((j) => elevationDeg(this.pSat, groundPos(j, gmst, this.g)) >= 0) ?? null;
       if (jammer && !this.jammedBy && this.orders.length) this.say(`Uplink jammed over ${seen.name}: ${jammer.name} can see LOOKOUT-1. Orders wait.`, 'bad');
       this.jammedBy = jammer;
-      // A burn moves the satellite onto its new orbit at once. The clock stops so the
-      // player sees what landed while the contact is still open for a follow-up.
-      if (this.orders.length && !jammer) { this.applyOrders(); orbitPos(this.orbit, t, this.pSat); this.alert++; }
+      // A burn moves the satellite onto its new orbit at once. On a rendezvous the clock stops, so
+      // a follow-up can go up in the same contact; an imaging mission runs on to what it changes.
+      if (this.orders.length && !jammer) {
+        const landed = this.applyOrders();
+        orbitPos(this.orbit, t, this.pSat);
+        if (this.rv || !landed) this.alert++;
+      }
       if (this.stored.length) {
         const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
         for (const id of this.stored) this.sites[id] = 'home';
         this.stored = [];
         this.say(`${names.join(' and ')} downlinked over ${seen.name}. ${this.home} of ${this.r.goal} home.`, 'good');
+        // The targets left have changed, so the best course may have too: stop and look.
+        this.alert++;
         if (this.threat && ins.mode === 'dormant') this.spawnInspector();
         if (this.home >= this.r.goal) { this.outcome = 'won'; this.alert++; return; }
       }
@@ -583,6 +621,7 @@ export class Sim {
       this.sites[s.id] = 'stored';
       this.imaging = s;
       this.imagingUntil = t + 90;
+      this.shots++;
       this.say(`Picture of ${s.name} taken. Holding it until the next contact.`, 'good');
     }
 
@@ -603,7 +642,7 @@ export class Sim {
     if (!o || !tgt || rv.evades <= 0 || t - rv.lastEvade < 2 * 3600) return;
     const gap = rv.gapDeg;
     if (Math.abs(gap) > EVADE_DEG || gap * this.closingRate <= 0) return;
-    const ship = this.ships.find((h) => elevationDeg(this.pTgt, groundPos(h, gmst, this.g)) >= this.r.maskDeg);
+    const ship = this.ships.find((h) => elevationDeg(this.pTgt, groundPos(h, gmst, this.g)) >= this.r.shipMaskDeg);
     if (!ship) return;
     const alt = Math.min(this.r.maxAlt, Math.max(this.r.minAlt, o.altKm + (gap > 0 ? -1 : 1) * this.r.burnKm));
     if (alt === o.altKm) return;
@@ -631,7 +670,7 @@ export class Sim {
       return;
     }
     rv.carrying = true;
-    this.say(`Alongside ${tgt.name} at ${km} km and docked. Now take it to ${next.name}; every burn costs twice as much.`, 'good');
+    this.say(`Alongside ${tgt.name} at ${km} km and docked. Now take it to ${next.name}; every burn costs ${this.r.carry === 2 ? 'twice' : `${this.r.carry} times`} as much.`, 'good');
     this.measureTarget(this.t);
   }
 
@@ -682,6 +721,31 @@ export class Sim {
   }
 
   private planCache: { key: string; plan: RvPlan | null } | null = null;
+  /** Other ways there worth weighing against the plan, found while making it: the soonest, and those for less propellant, cheapest first. */
+  private sooner: RvPlan | null = null;
+  private cheaper: RvPlan[] = [];
+  private others: { plan: RvPlan; list: RvPlan[] } | null = null;
+
+  /** The plan and its alternatives: the recommended one first, then a sooner and a cheaper way there, where they are worth it. */
+  plans(windows: Window[]): RvPlan[] {
+    const best = this.plan(windows);
+    if (!best) return [];
+    if (this.others?.plan !== best) {
+      const cheaper = this.cheaper.slice(0, 4).find((x) => this.holdsUp(x));
+      this.others = { plan: best, list: [this.sooner, cheaper].filter((x): x is RvPlan => !!x) };
+    }
+    return [best, ...this.others.list];
+  }
+
+  /** Whether the plan would stay at a height once its burn has landed, found by flying a copy there: a way that is dropped on arrival is no saving. */
+  private holdsUp(x: RvPlan): boolean {
+    const c = this.clone();
+    for (const b of burnsBetween(c.orbit.altKm, x.altKm, c.r)) for (let i = 0; i < b.n; i++) c.order(b.kind);
+    for (const end = x.at + 900; c.orders.length && c.t < end && !c.outcome;) c.advanceTo(c.t + 10);
+    if (c.outcome || c.orders.length) return false;
+    const p = c.plan(c.lookahead(16, 30));
+    return !!p && (p.kind === 'match' || Math.abs(p.altKm - x.altKm) < 1);
+  }
 
   /** The first moment in [from, to] a station sees an orbit, or null: checked every 30 s, which a 10-minute pass cannot slip between. */
   private firstContact(orbit: Orbit, from: number, to: number): { t: number; name: string } | null {
@@ -696,6 +760,8 @@ export class Sim {
 
   private makePlan(windows: Window[], o: Orbit): RvPlan | null {
     const rv = this.rv!;
+    this.sooner = null;
+    this.cheaper = [];
     const contacts = windows.filter((w) => w.kind === 'contact' && w.end > this.t);
     if (!contacts.length) return null;
     // Orders go up now if a station sees it now (whatever the cached passes say), else at the next pass.
@@ -732,6 +798,7 @@ export class Sim {
     // An arrival lined up with a pass, if one comes within two hours of the approach's estimate: the
     // stretch of time the target is within reach at that height, and whether a station sees that orbit then.
     let best: RvPlan | null = null, bestScore = Infinity;
+    const found: RvPlan[] = [];
     for (const x of options) {
       const tIn = c1 + (Math.abs(gap1) - tol) / Math.abs(x.rate), tOut = c1 + (Math.abs(gap1) + tol) / Math.abs(x.rate);
       if (tIn > this.deadline || tIn > approach.arriveAt! + 2 * 3600) continue;
@@ -741,9 +808,133 @@ export class Sim {
       if (!hit) continue;
       // Staying where you are is worth an hour over moving, so a working plan holds; spending the last trims costs two more.
       const score = (hit.t - this.t) / 60 + 15 * x.dv + (moved ? 60 : 0) + (x.dv > this.dv - 2 * this.r.trimDv ? 120 : 0);
-      if (score < bestScore) { bestScore = score; best = { kind: 'arrive', at: c1, station: first.name, altKm: x.A, arriveAt: hit.t, arriveStation: hit.name, dv: x.dv }; }
+      const p: RvPlan = { kind: 'arrive', at: c1, station: first.name, altKm: x.A, arriveAt: hit.t, arriveStation: hit.name, dv: x.dv };
+      found.push(p);
+      if (score < bestScore) { bestScore = score; best = p; }
     }
-    return best ?? approach;
+    const pick = best ?? approach, eta = pick.arriveAt!;
+    if (!found.length) found.push(...options.filter((x) => x.eta < this.deadline).map(asPlan));
+    // An hour sooner, or a burn's worth cheaper, is worth offering; less is not a choice.
+    this.sooner = found.filter((x) => x.arriveAt! < eta - 3600).reduce<RvPlan | null>((a, b) => (!a || b.arriveAt! < a.arriveAt! || (b.arriveAt === a.arriveAt && b.dv < a.dv) ? b : a), null);
+    this.cheaper = found.filter((x) => x.dv <= pick.dv - this.r.burnDv / 2 && x.arriveAt! > eta).sort((a, b) => a.dv - b.dv || a.arriveAt! - b.arriveAt!);
+    return pick;
+  }
+
+  /**
+   * How the pictures go at a height, from here to the end, if nobody interferes:
+   * the burn lands at the next contact that can hear it, the camera is open from
+   * then, and lit targets are shot and brought home by the rules `step` uses.
+   */
+  outlook(altKm = this.orbit.altKm, step = 40): Course {
+    const p: Vec = { x: 0, y: 0, z: 0 }, g: Vec = { x: 0, y: 0, z: 0 };
+    let orbit = this.orbit, sent = Math.abs(altKm - orbit.altKm) < 1, open = this.shutterOpen, stored = this.stored.length, home = this.home;
+    const left = SITES.filter((s) => this.sites[s.id] === 'open'), was = { ...this.inRange };
+    const dv = sent ? 0 : this.costBetween(orbit.altKm, altKm);
+    let next: Course['next'] = null, at: number | null = null, sun = this.env.sun(this.t), sunAt = this.t;
+    for (let t = this.t; t <= this.deadline; t += step) {
+      if (t - sunAt > 1200) { sun = this.env.sun(t); sunAt = t; }
+      const gmst = this.env.gmst(t);
+      orbitPos(orbit, t, p);
+      if (this.stations.some((s) => elevationDeg(p, groundPos(s, gmst, g)) >= this.r.maskDeg)) {
+        if ((!sent || !open) && !this.jammers.some((j) => elevationDeg(p, groundPos(j, gmst, g)) >= 0)) {
+          if (!sent) { orbit = reanchor(orbit, t, { altKm }); sent = true; }
+          open = true;
+        }
+        home += stored; stored = 0;
+        if (home >= this.r.goal) { at = t; break; }
+      }
+      if (this.hits >= this.r.sensorHits) continue;
+      for (let i = left.length - 1; i >= 0; i--) {
+        const s = left[i], inR = offNadirDeg(p, groundPos(s, gmst, g)) <= this.r.offNadirDeg, before = was[s.id];
+        was[s.id] = inR;
+        if (!inR || before || !open || stored >= this.r.memory || sunElevationDeg(g, sun) < this.r.sunDeg) continue;
+        stored++;
+        left.splice(i, 1);
+        next ??= { name: s.name, at: t };
+      }
+    }
+    return { altKm, dv, home, at, next, asOf: this.t };
+  }
+
+  /** The courses worth flying ahead: hold, then one burn and two each way (those the tank and the height band allow). */
+  courseHeights(): number[] {
+    const a = this.orbit.altKm, k = this.r.burnKm;
+    if (this.rv) return [a];
+    return [0, 1, -1, 2, -2].filter((n) => this.dv >= Math.abs(n) * this.r.burnDv && a + n * k <= this.r.maxAlt && a + n * k >= this.r.minAlt).map((n) => a + n * k);
+  }
+
+  /** The courses to choose from: hold, and the best way up and down. Two burns are offered only where they beat one by an hour. */
+  bestCourses(known: Course[]): Course[] {
+    const a = this.orbit.altKm, end = this.deadline;
+    // One that never finishes counts as later by a day for each target short.
+    const when = (c: Course) => c.at ?? end + (this.r.goal - c.home) * 86400;
+    const pick = (side: number) => known.filter((c) => (c.altKm - a) * side > 0).sort((x, y) => Math.abs(x.altKm - a) - Math.abs(y.altKm - a))
+      .reduce<Course | null>((best, c) => (!best || when(c) < when(best) - 3600 ? c : best), null);
+    return [known.find((c) => c.altKm === a) ?? null, pick(1), pick(-1)].filter((c): c is Course => !!c);
+  }
+
+  /** A copy that can be flown ahead without touching this one. */
+  clone(): Sim {
+    const c = Object.assign(Object.create(Sim.prototype) as Sim, this) as Sim;
+    c.stored = [...this.stored]; c.sites = { ...this.sites }; c.orders = [...this.orders]; c.log = [];
+    c.inspector = { ...this.inspector };
+    c.rv = this.rv && { ...this.rv, orbits: [...this.rv.orbits] };
+    c.inRange = { ...this.inRange };
+    c.pTgt = { ...this.pTgt }; c.pSat = { ...this.pSat }; c.pIns = { ...this.pIns }; c.g = { ...this.g };
+    c.planCache = null; c.others = null; c.sooner = null; c.cheaper = [];
+    return c;
+  }
+
+  /**
+   * When the clock should stop next: the next moment something happens or the
+   * player has something to decide, found by flying a copy ahead. A pass with
+   * nothing to send, nothing to bring down and nobody closing is not a stop.
+   */
+  nextStop(windows: Window[]): number {
+    const now = this.t, c = this.clone(), alert = c.alert;
+    const run = (to: number) => { while (!c.outcome && c.alert === alert && c.t < to) c.advanceTo(Math.min(to, c.t + 10)); return c.outcome || c.alert !== alert; };
+    const lead = 20, passes = windows.filter((w) => w.kind === 'contact' && w.start > now + 90);
+    if (this.rv) {
+      let to = this.deadline;
+      const p = this.orders.length ? null : this.plan(windows);
+      const next = passes[0]?.start ?? now + 1800;
+      if (!this.orders.length) {
+        // Nothing reaches it any more: run on to the end. With no pass in sight there is just nothing to plan from yet.
+        if (!p) to = passes.length || this.contact ? this.deadline + lead : now + 6 * 3600;
+        // Something to send now: the next pass, unless it can go up in this one.
+        else if (p.kind === 'match' || Math.abs(p.altKm - this.orbit.altKm) >= 1) to = p.at - 15 > now + 90 ? p.at - 15 : next;
+        else if (p.kind === 'arrive') to = p.arriveAt!;
+        else to = (passes.find((w) => w.start >= p.arriveAt! - 3 * 3600) ?? passes.filter((w) => w.start < p.arriveAt!).pop())?.start ?? next;
+        // A long coast: half way there, if there is another way worth weighing.
+        if (p && to - now > 6 * 3600) {
+          const mid = passes.find((w) => w.start > now + (to - now) / 2 && w.start < to - 2 * 3600);
+          if (mid) {
+            if (run(mid.start - lead)) return c.t;
+            if (c.plans(c.lookahead(16, 30)).length > 1) return c.t;
+          }
+        }
+        // Seconds away already: run on until the plan turns to the match.
+        to = Math.max(to - lead, now + 30);
+      }
+      run(Math.min(to, this.deadline));
+      return c.t;
+    }
+    const burning = this.orders.some((o) => o.kind === 'raise' || o.kind === 'lower');
+    const canBurn = !burning && this.dv >= this.r.burnDv;
+    const opening = this.orders.some((o) => o.kind === 'shutter-open');
+    let was = !!c.contact, last = 0;
+    while (!c.outcome && c.alert === alert) {
+      c.advanceTo(c.t + 10);
+      if (c.contact && !was && c.t > now + 90) {
+        // Covered, and not yet told to open: every pass is a chance to.
+        if (!c.shutterOpen && !opening && (canBurn || c.inspector.mode === 'dry' || c.inspector.rangeKm > c.r.dazzleKm)) return c.t - lead;
+        last = c.t;
+      }
+      was = !!c.contact;
+    }
+    // It is about to arrive: stop at the last pass before it does, while a burn still gets away clean.
+    if (last && canBurn && this.inspector.mode === 'chase' && !this.inspector.retask && c.inspector.mode === 'shadow') return last - lead;
+    return c.t;
   }
 
   /** When the inspector will reach you if neither side changes anything, or null. */
@@ -785,7 +976,7 @@ export class Sim {
       if (this.inspector.mode === 'chase' || this.inspector.mode === 'shadow') {
         orbitPos(this.inspector.orbit, t, ins);
         for (const h of this.ships) {
-          mark('h' + h.id, elevationDeg(ins, groundPos(h, gmst, g)) >= this.r.maskDeg, t, () => ({ kind: 'hostile', id: h.id, name: h.name, start: t, end: t }));
+          mark('h' + h.id, elevationDeg(ins, groundPos(h, gmst, g)) >= this.r.shipMaskDeg, t, () => ({ kind: 'hostile', id: h.id, name: h.name, start: t, end: t }));
         }
       }
     }
@@ -809,8 +1000,8 @@ export interface Forecast {
 }
 
 /** Fly a build with nobody interfering, to show what it can do before launch. */
-export function forecast(cfg: Config, t0: number, env: Env = defaultEnv, scenario: Scenario = SCENARIOS[0]): Forecast {
-  const sim = new Sim(cfg, t0, env, false, scenario);
+export function forecast(cfg: Config, t0: number, env: Env = defaultEnv, scenario: Scenario = SCENARIOS[0], rules: Rules = rulesFor(scenario)): Forecast {
+  const sim = new Sim(cfg, t0, env, false, scenario, rules);
   let approachMin: number | null | undefined, closingDegMin: number | undefined;
   if (sim.rv) {
     const rate = sim.closingRate, gap = sim.rv.gapDeg;

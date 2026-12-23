@@ -15,6 +15,8 @@ import { observerStore } from './observer.svelte';
 import { beamStore } from './beam.svelte';
 import { sourcesStore } from './sources.svelte';
 import { gameStore, SCENARIOS, medalFor } from './game.svelte';
+import { programStore } from './program.svelte';
+import { DAILY_PAY } from '../game/program';
 import { epochToUnix } from '../astro/epoch';
 import { ViewMode } from '../types';
 
@@ -224,10 +226,13 @@ export const STEPS: Step[] = [
   mission('refuel', 4, 250, 'Catch the depot ahead of you: lower is faster.'),
   mission('short-notice', 4, 300, 'Sixteen hours, and it hunts from your first contact.'),
   mission('assembly', 4, 350, 'Collect a module and carry it to the core.'),
-  mission('lone-station', 4, 400, 'One ground station, room for three pictures.'),
+  mission('lone-station', 4, 400, 'One ground station, and a little more memory.'),
   mission('intercept', 4, 450, 'Catch a satellite that runs when its ships see you closing.'),
   mission('blackout', 4, 450, 'Time your orders around two jamming ships.'),
-  mission('hunted', 4, 500, 'Four control ships and a two-dazzle camera.'),
+  mission('hunted', 4, 500, 'Four control ships, and a camera that stands fewer dazzles.'),
+  { id: 'upgrade', chapter: 4, xp: 100, title: 'Improve your satellite', hint: 'Missions pay. Spend the money on an upgrade, under Satellite when you plan a mission.',
+    show: () => gameStore.open(),
+    check: () => programStore.bought > 0 },
   { id: 'gold', chapter: 4, xp: 200, title: 'Win gold', hint: 'Win any mission fast enough for gold. Each mission says what gold takes.',
     show: () => gameStore.open(),
     check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
@@ -310,14 +315,15 @@ class CareerStore {
   /** A win that was today's challenge: keep the time, and the first one of the day earns XP. */
   private checkDaily() {
     const w = gameStore.lastWin;
-    if (!w) return;
+    // Only a run on the standard bus counts: everyone's time is on the same satellite.
+    if (!w?.fair) return;
     // Today's, or the one being flown since before midnight (also when opened from a shared link).
     const d = [dailyFor(), this.flying].find((x) => x && x.id === w.id && x.t === w.t0);
     if (!d) return;
     const prev = this.dailies[d.key];
     if (prev != null && prev <= w.took) return;
     const before = this.level;
-    if (prev == null) this.bonus += DAILY_XP;
+    if (prev == null) { this.bonus += DAILY_XP; gameStore.bonus('Daily challenge', DAILY_PAY); }
     this.dailies = { ...this.dailies, [d.key]: w.took };
     if (prev == null) {
       const level = this.level > before ? this.level : null;
