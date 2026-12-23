@@ -21,8 +21,8 @@ function check(name: string, ok: boolean, got: unknown = '') {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${got === '' ? '' : `  (${String(got)})`}`);
 }
 const clock = (multiplier = 60) => ({ multiplier, paused: false, warping: false });
-const mission = (id: string, cfg: Config = { altKm: 550, incDeg: 75, stations: ['svalbard', 'awarua'] }) =>
-  new Sim(cfg, T0, undefined, true, SCENARIOS.find((s) => s.id === id)!);
+const mission = (id: string, cfg: Config = { altKm: 550, incDeg: 75, stations: ['svalbard', 'awarua'] }, hours = 0) =>
+  new Sim(cfg, T0 + hours * 3600, undefined, true, SCENARIOS.find((s) => s.id === id)!);
 
 /** `after`: the clock on the frame the shot ended, before the player touches it. `alerted`: the game stopped the clock for it. */
 interface Shown { cue: Cue; game: number; wall: number; alerted: boolean; after: number }
@@ -52,8 +52,8 @@ function fly(sim: Sim, speed: number, act: (sim: Sim) => void) {
   return { shown, fastest, stuck, longest };
 }
 const kinds = (s: Shown[]) => s.map((x) => x.cue.kind + (x.cue.target ? `:${x.cue.target}` : '') + (x.cue.chased ? ':chased' : '')).join(' ');
-/** Each shot leaves the clock where it found it: at the game's 1x stop, or for a picture at the player's speed. */
-const clockAfter = (s: Shown[], speed: number) => s.every((x) => x.after === (x.alerted ? 1 : speed) && (x.cue.kind === 'picture' || x.alerted));
+/** Each shot leaves the clock where it found it: at the game's 1x stop, or at the player's speed for a picture, or a burn the game ran on through (an imaging mission does). */
+const clockAfter = (s: Shown[], speed: number) => s.every((x) => x.after === (x.alerted ? 1 : speed) && (x.cue.kind === 'picture' || x.cue.kind === 'burn' || x.alerted));
 const afters = (s: Shown[]) => s.map((x) => `${x.cue.kind} ${x.after}x`).join(', ');
 const spaced = (s: Shown[]) => s.every((x, i) => x.cue.kind === 'dock' || s.slice(0, i).every((y) => y.cue.kind !== x.cue.kind || x.game - y.game >= PER_PASS));
 
@@ -82,11 +82,12 @@ const follow = (sim: Sim) => {
 };
 for (const [id, want] of [['refuel', ['dock:depot']], ['assembly', ['dock:module', 'dock:core']], ['intercept', ['evade:object-b', 'dock:object-b']]] as const) {
   let best: Shown[] = [], stuck = 0;
-  for (const altKm of [500, 450, 550]) {
-    const sim = mission(id, { altKm, incDeg: 82, stations: ['svalbard', 'inuvik'] });
+  // OBJECT B runs only if one of its ships sees you closing: most launch hours, not all of them.
+  for (const [altKm, hours] of [[500, 0], [450, 0], [550, 0], [500, 6], [500, 12]]) {
+    const sim = mission(id, { altKm, incDeg: 82, stations: ['svalbard', 'inuvik'] }, hours);
     const r = fly(sim, 600, follow);
     stuck += r.stuck;
-    if (sim.outcome === 'won') { best = r.shown; break; }
+    if (sim.outcome === 'won' && want.every((w) => kinds(r.shown).includes(w))) { best = r.shown; break; }
     best = best.length > r.shown.length ? best : r.shown;
   }
   check(`${id}: every shot leaves the clock where it found it`, best.length > 0 && clockAfter(best, 600), afters(best));

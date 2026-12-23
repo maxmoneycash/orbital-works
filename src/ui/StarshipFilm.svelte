@@ -216,7 +216,7 @@
   .aboard { left: 20px; pointer-events: none; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
   .leave { right: 16px; padding: 0 16px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.35); cursor: pointer; }
   .leave:hover { border-color: #fff; }
-  .leave:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .leave:focus-visible { outline: 1px solid #fff; outline-offset: 0; }
   @keyframes in { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .starship { animation: none; } .door.live iframe { transition: none; } }
 </style>

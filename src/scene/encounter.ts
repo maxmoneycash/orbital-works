@@ -807,10 +807,11 @@ export class EncounterLayer {
 
   private light() {
     const day = this.lit;
-    this.scene.environmentIntensity = lerp(0.3, 1, day);
-    this.key.intensity = lerp(1.1, 3.4, day);
+    this.scene.environmentIntensity = lerp(0.3, 0.7, day);
+    // White hulls sit just under the bloom, so panel lines and shadows still read on them.
+    this.key.intensity = lerp(1.1, 2.1, day);
     this.key.color.set(day > 0.5 ? 0xfff3e0 : 0xb9cdf0);
-    this.sky.intensity = lerp(0.22, 0.45, day);
+    this.sky.intensity = lerp(0.22, 0.34, day);
     this.rim.intensity = lerp(1.9, 1.5, day);
   }
 

@@ -150,7 +150,7 @@ export class Beam {
 interface Finish { color: number; rough: number; metal: number; hull?: boolean; flat?: boolean; both?: boolean }
 const FINISH = {
   shell: { color: 0x9aa3ac, rough: 0.42, metal: 1, hull: true },
-  white: { color: 0xe6ebef, rough: 0.6, metal: 0.04, hull: true },
+  white: { color: 0xc6ccd2, rough: 0.6, metal: 0.04, hull: true },
   dark: { color: 0x14171b, rough: 0.55, metal: 0.15 },
   copper: { color: 0xc9743a, rough: 0.34, metal: 1 },
   // The other side's hull: gunmetal facets that catch one edge at a time.
