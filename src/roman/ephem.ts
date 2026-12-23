@@ -27,6 +27,8 @@ export function loadDeepSpace(): Promise<DeepSpace> {
     if (!r.ok) throw new Error(`deep-space.json: ${r.status}`);
     return r.json() as Promise<DeepSpace>;
   });
+  // A failed load may be tried again.
+  pending.catch(() => { pending = null; });
   return pending;
 }
 

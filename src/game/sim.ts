@@ -98,6 +98,8 @@ export interface Scenario {
   name: string;
   /** Career level that unlocks it. */
   level: number;
+  /** Missions that must be won first, as well. */
+  wins?: number;
   brief: string;
   rules?: Partial<Rules>;
   /** Ground stations the player may lease. */
@@ -107,7 +109,11 @@ export interface Scenario {
   /** The other side's control ships, if not the usual two. */
   ships?: Place[];
   /** Imaging (the default) or rendezvous: meet the targets in your own plane, one after another. */
-  kind?: 'image' | 'rendezvous';
+  kind?: 'image' | 'rendezvous' | 'flagship';
+  /** The flagship: years at L2 that take gold and silver. A longer stay is a better flight, where the other missions count hours down. */
+  years?: [number, number];
+  /** What a first win pays, if not by its level, in millions. */
+  pay?: number;
   /** Rendezvous: the plane everyone shares, degrees. */
   incDeg?: number;
   /** Rendezvous: what to meet, in order, placed at launch relative to you. */
@@ -124,8 +130,9 @@ export interface Scenario {
 export const rulesFor = (sc: Scenario): Rules => ({ ...RULES, ...sc.rules });
 
 export type Medal = 'gold' | 'silver' | 'bronze';
-/** The medal a win in so many seconds earns on a mission. */
+/** The medal a win in so many seconds earns on a mission; on the flagship, a win worth so many years. */
 export function medalFor(sc: Scenario, seconds: number): Medal {
+  if (sc.years) return seconds >= sc.years[0] ? 'gold' : seconds >= sc.years[1] ? 'silver' : 'bronze';
   const [gold, silver] = sc.medals ?? [Infinity, Infinity];
   return seconds <= gold * 3600 ? 'gold' : seconds <= silver * 3600 ? 'silver' : 'bronze';
 }
@@ -173,6 +180,18 @@ export const SCENARIOS: Scenario[] = [
     jammers: [{ id: 'kite', name: 'Jammer Kite', lat: 71.0, lon: 4.0 }, { id: 'shrike', name: 'Jammer Shrike', lat: -58.0, lon: -62.0 }],
     brief: 'First watch in 28 h, with two jamming ships, one off Norway and one in the Drake Passage. While either sees LOOKOUT-1 your orders cannot reach it, so time your burns and choose your stations with them in mind.' },
 ];
+
+/**
+ * The finale. It is flown by its own rules (roman.ts), on Roman itself, so it
+ * stands apart from the missions LOOKOUT-1 flies: no build, no daily, no
+ * challenge link.
+ */
+export const FLAGSHIP: Scenario = {
+  id: 'roman-l2', name: 'Roman', level: 9, wins: 5, kind: 'flagship', years: [10, 7], pay: 200,
+  brief: 'The flagship. Fly NASA’s Roman Space Telescope 1.5 million km to L2 and take its first picture.',
+};
+/** Everything on the mission list. */
+export const MISSIONS: Scenario[] = [...SCENARIOS, FLAGSHIP];
 
 export type Tone = 'info' | 'good' | 'bad' | 'quiet';
 export interface LogEntry { t: number; text: string; tone: Tone }

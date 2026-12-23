@@ -22,7 +22,7 @@ export function boardMission() {
 
 /** Launch it, once the suggested build is in. */
 export function flyMission() {
-  if (gameStore.phase !== 'build') boardMission();
+  if (gameStore.phase !== 'build' || gameStore.isFlagship) boardMission();
   // The store tries its suggested builds one timer tick each (six at most) and keeps the best at the end. Timers of one delay
   // run in the order they were set, so a longer chain, started after it, launches the build it settled on.
   let ticks = 12;

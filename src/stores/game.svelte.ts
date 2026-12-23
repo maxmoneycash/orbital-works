@@ -8,8 +8,8 @@
  * Selection window, the info card, orbits and passes all work on them), and
  * its stations, targets and control ships are marker groups.
  */
-import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
-import { NO_LEVELS, STANDARD, craftRules, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
+import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, MISSIONS, FLAGSHIP, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
+import { NO_LEVELS, STANDARD, craftRules, flagshipLossPay, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
@@ -17,6 +17,7 @@ import type { Marker, Satellite } from '../types';
 import { timeStore } from './time.svelte';
 import { uiStore } from './ui.svelte';
 import { programStore } from './program.svelte';
+import { romanStore } from './roman.svelte';
 
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
 export const LOOKOUT_NORAD = 99001;
@@ -146,7 +147,7 @@ class GameStore {
   phase = $state<Phase>('off');
   /** The mission being planned or flown. */
   scenario = $state<Scenario>(SCENARIOS[0]);
-  /** Missions won, and the fastest win of each, in seconds. */
+  /** Missions won, and the fastest win of each, in seconds; for the flagship, the most years at L2. */
   wins = $state<Record<string, number>>(savedWins());
   /** The last win: which mission, launched when, and how long it took (the career reads it for the daily). */
   lastWin = $state<{ id: string; t0: number; took: number; fair: boolean } | null>(null);
@@ -203,11 +204,15 @@ class GameStore {
   /** Ground stations this mission allows. */
   get stationLimit() { return stationsFor(this.scenario, this.levels); }
   get isRendezvous() { return this.scenario.kind === 'rendezvous'; }
+  /** Roman: flown by its own rules, on its own path (roman.svelte.ts). */
+  get isFlagship() { return this.scenario.kind === 'flagship'; }
   /** The plane the build launches into: the mission's, for a rendezvous. */
   get buildIncDeg() { return this.isRendezvous ? this.scenario.incDeg ?? this.incDeg : this.incDeg; }
 
   /** Open the Command window; with no mission under way, start planning one (the first, or the one named). */
   open(id?: string) {
+    // Unnamed, it means a mission for LOOKOUT-1: the flagship is always asked for by name.
+    if (!id && this.isFlagship && (this.phase === 'off' || this.phase === 'build')) id = SCENARIOS[0].id;
     this.windowOpen = true;
     if (uiStore.isMobile) uiStore.openMobileSheet('command');
     if (this.phase === 'build' && id && id !== this.scenario.id) this.pick(id);
@@ -217,6 +222,25 @@ class GameStore {
     this.toBuild();
     // The address bar carries the game, so it can be copied and sent as it is.
     setPath('/command');
+  }
+
+  /** The address asked for the game: pick up a Roman flight a reload interrupted, or start planning. */
+  async reopen() {
+    const kept = romanStore.kept;
+    if (!kept) { this.open(); return; }
+    this.open(FLAGSHIP.id);
+    await romanStore.load();
+    // Still where it was left, and the player has not moved on.
+    const sim = romanStore.unpack(kept);
+    if (sim && this.isFlagship && this.phase === 'build' && !romanStore.sim) this.flyRoman(sim);
+  }
+
+  /** Whether a mission waits on the career: its level, or missions to win first. One already won stays open. */
+  locked(sc: Scenario, level: number): string | null {
+    if (this.wins[sc.id] != null) return null;
+    if (level < sc.level) return `Level ${sc.level}${sc.wins ? ` · ${sc.wins} wins` : ''}`;
+    const won = SCENARIOS.filter((x) => this.wins[x.id] != null).length;
+    return sc.wins && won < sc.wins ? `${won} of ${sc.wins} wins` : null;
   }
 
   /** The window was closed: a build or a finished mission ends with it; a mission under way keeps flying. */
@@ -230,6 +254,16 @@ class GameStore {
     this.snap = null;
     this.flown = null;
     this.earned = null;
+    if (this.isFlagship) {
+      // Nothing to build: Roman is waiting where the rocket left it.
+      romanStore.enter();
+      timeStore.paused = true;
+      this.buildT0 = epochToUnix(timeStore.epoch);
+      this.forecast = null;
+      this.phase = 'build';
+      this.sync();
+      return;
+    }
     // The Designer may have saved a new satellite since the last build.
     programStore.refreshDesigns();
     this.fitStations();
@@ -318,6 +352,7 @@ class GameStore {
     if (this.phase === 'off') return;
     this.phase = 'off';
     this.tuned = false;
+    romanStore.leave();
     this.sim = null;
     this.snap = null;
     this.flown = null;
@@ -373,10 +408,16 @@ class GameStore {
 
   /** Choose the mission to plan. */
   pick(id: string) {
-    const sc = SCENARIOS.find((x) => x.id === id);
+    const sc = MISSIONS.find((x) => x.id === id);
     if (!sc || this.phase === 'ops' || this.phase === 'over') return;
     if (sc.id !== this.scenario.id) this.tuned = false;
+    const was = this.isFlagship;
     this.scenario = sc;
+    // To or from the flagship while planning: the clock moves to its launch, or back.
+    // A challenge's address does not lead to the flagship.
+    if (this.phase === 'build' && this.isFlagship) setPath('/command');
+    if (this.phase === 'build' && was !== this.isFlagship) { if (was) romanStore.leave(); this.toBuild(); return; }
+    if (this.isFlagship) return;
     this.fitStations();
     if (this.phase === 'build') { this.refreshForecast(); this.suggestBuild(); }
   }
@@ -399,6 +440,7 @@ class GameStore {
   }
 
   private refreshForecast() {
+    if (this.isFlagship) return;
     this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv, this.scenario, this.rules) : null;
     this.sync();
   }
@@ -408,13 +450,15 @@ class GameStore {
     const sim = this.sim, phase = this.phase;
     // Satellites: the planned orbit while building, then whatever is flying.
     const satsKey = phase === 'off' ? ''
+      : this.isFlagship ? 'roman'
       : phase === 'build' ? `b|${this.scenario.id}|${this.altKm}|${this.buildIncDeg}|${this.buildT0}`
       : sim ? `s|${sim.rev}|${sim.inspectorActive}|${sim.rv?.idx}` : '';
     if (satsKey !== this.satsKey) {
       this.satsKey = satsKey;
       const list: Satellite[] = [];
       const add = (o: Orbit, name: string, norad: number) => { const s = parseOMM(orbitOmm(o, name, norad)); if (s) list.push(s); };
-      if (phase === 'build') {
+      if (this.isFlagship) { /* Roman is not in the catalogue: the globe draws it. */ }
+      else if (phase === 'build') {
         const you = launchOrbit(this.altKm, this.buildIncDeg, this.buildT0, appEnv);
         add(you, LOOKOUT_NAME, LOOKOUT_NORAD);
         // A rendezvous shows what it is going to meet.
@@ -433,7 +477,7 @@ class GameStore {
     const markersKey = phase === 'off' ? '' : `${phase}|${this.scenario.id}|${this.stations.join()}|${SITES.map((s) => state(s.id)).join()}`;
     if (markersKey !== this.markersKey) {
       this.markersKey = markersKey;
-      const on = phase !== 'off';
+      const on = phase !== 'off' && !this.isFlagship;
       const pin = (p: { name: string; lat: number; lon: number }): Marker => ({ name: p.name, lat: p.lat, lon: p.lon });
       this.markers = {
         'game-stations': on ? STATIONS.filter((s) => this.stations.includes(s.id)).map(pin) : [],
@@ -454,7 +498,7 @@ class GameStore {
   }
 
   launch() {
-    if (this.phase !== 'build' || this.stations.length === 0) return;
+    if (this.phase !== 'build' || this.stations.length === 0 || this.isFlagship) return;
     this.earned = null;
     this.flown = { craft: this.craft, levels: { ...this.levels } };
     this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario, craftRules(this.scenario, this.flown.craft, this.flown.levels));
@@ -464,6 +508,38 @@ class GameStore {
     this.setSpeed(60);
     this.publish(true);
     this.sync();
+  }
+
+  /** Take over Roman. */
+  flyRoman(sim?: Parameters<typeof romanStore.fly>[0]) {
+    if (!this.isFlagship || this.phase === 'off' || (this.phase !== 'build' && !sim)) return;
+    if (!romanStore.fly(sim)) return;
+    this.earned = null;
+    this.phase = 'ops';
+  }
+
+  /** The flagship's frame: its own rules, on this clock. */
+  private tickRoman(unix: number) {
+    const alert = romanStore.sim?.alert;
+    const ended = romanStore.tick(unix);
+    const sim = romanStore.sim;
+    // Whatever just happened is in the window: bring it back if it was closed.
+    if (sim && sim.alert !== alert && !uiStore.isMobile) this.windowOpen = true;
+    if (ended || (sim?.outcome && this.phase === 'ops')) this.endRoman();
+  }
+  private endRoman() {
+    const sim = romanStore.sim!, id = this.scenario.id;
+    this.phase = 'over';
+    timeStore.paused = true;
+    if (sim.outcome === 'won') {
+      const best = this.wins[id];
+      this.earned = winPay(this.scenario, sim.score, best == null);
+      if (best == null || sim.score > best) {
+        this.wins = { ...this.wins, [id]: sim.score };
+        try { localStorage.setItem(WINS_KEY, JSON.stringify(this.wins)); } catch { /* private window */ }
+      }
+    } else this.earned = flagshipLossPay(sim.milestones);
+    if (this.earned) programStore.earn(this.earned);
   }
 
   restart() { this.toBuild(); }
@@ -527,6 +603,7 @@ class GameStore {
 
   /** Called by the app every frame with its clock. */
   tick(unix: number) {
+    if (this.isFlagship) { if (this.phase === 'ops') this.tickRoman(unix); return; }
     const sim = this.sim;
     if (!sim || this.phase !== 'ops') return;
     if (this.jump && this.jump.sim !== sim) this.jump = null;
@@ -675,4 +752,4 @@ class GameStore {
 }
 
 export const gameStore = new GameStore();
-export { RULES, SCENARIOS, STATIONS, SITES, medalFor };
+export { RULES, SCENARIOS, MISSIONS, STATIONS, SITES, medalFor };

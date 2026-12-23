@@ -55,6 +55,10 @@ export interface OrbitState {
   beam: number;
   /** Roll about the Sun line from the upright pose, radians. */
   roll: number;
+  /** Tilt off that pose, radians: positive swings the aperture away from the Sun, negative toward it. */
+  pitch?: number;
+  /** 1 with the dish held on Earth, 0 with it at rest, once it is out; 1 if not said. */
+  dish?: number;
   labels: OrbitLabel[];
 }
 
@@ -90,6 +94,11 @@ export const EXPLODE: Record<string, [number, number, number]> = {
   'TEL.DeployableApertureCover': [0, 5.2, -3.6],
   SOLAR_ARRAY_SUN_SHIELD: [0, 1.0, 3.4],
 };
+
+/** What the telescope tilts about, to bring its aperture nearer the Sun or further from it. */
+const PITCH_AXIS = new THREE.Vector3().crossVectors(SUN_DIR, new THREE.Vector3(0, 1, 0)).normalize();
+/** The aperture's angle from the Sun in the upright pose, radians. */
+export const UPRIGHT_SUN = Math.acos(SUN_DIR.y);
 
 /** Parts that turn with the antenna's gimbal; the boom and azimuth mount stay put. */
 const GIMBALLED = ['HGA.Dish', 'HGA.Feed', 'HGA.FeedStrut', 'HGA.GimbalElevation'];
@@ -509,6 +518,7 @@ export class RomanInOrbit {
     this.holder.position.copy(o.draw);
     this.holder.quaternion.copy(this.attitude(o.toSun, this.baseQ));
     this.frame.quaternion.setFromAxisAngle(SUN_DIR, s.roll);
+    if (s.pitch) this.frame.quaternion.multiply(this.tmpQ.setFromAxisAngle(PITCH_AXIS, s.pitch));
     this.holder.updateMatrixWorld(true);
     this.body.getWorldQuaternion(this.tmpQ);
     this.earthLocal.copy(o.toEarth).applyQuaternion(this.tmpQ.clone().invert()).normalize();
@@ -529,7 +539,7 @@ export class RomanInOrbit {
       const ang = 2 * Math.acos(Math.min(1, Math.abs(goal.w)));
       if (ang > GIMBAL_LIMIT) goal.slerp(new THREE.Quaternion(), 1 - GIMBAL_LIMIT / ang);
       this.gimbalQ.slerp(goal, 1 - Math.exp(-3 * dt));
-      g.quaternion.identity().slerp(this.gimbalQ, s.deploy.hga);
+      g.quaternion.identity().slerp(this.gimbalQ, s.deploy.hga * (s.dish ?? 1));
     }
 
     // Lights: the Sun where it is; a soft fill from the viewer's side; a rim

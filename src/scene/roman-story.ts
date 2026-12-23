@@ -82,7 +82,7 @@ const span = (t: number, a: number, b: number, c: number, d: number) => r(t, a, 
  * the latch catches and the hardware settles with a small damped bounce
  * (a few percent of the travel) over the last fifth.
  */
-const latch = (x: number) => {
+export const latch = (x: number) => {
   if (x <= 0) return 0;
   if (x >= 1) return 1;
   if (x < 0.8) return smooth(x / 0.8);

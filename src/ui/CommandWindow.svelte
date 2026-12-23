@@ -15,12 +15,14 @@
   import Checkbox from './shared/Checkbox.svelte';
   import Slider from './shared/Slider.svelte';
   import { ICON_RADAR } from './shared/icons';
-  import { gameStore, RULES, SCENARIOS, STATIONS, SITES, SHARE_URL, medalFor, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
+  import { gameStore, RULES, SCENARIOS, MISSIONS, STATIONS, SITES, SHARE_URL, medalFor, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { programStore } from '../stores/program.svelte';
   import { UPGRADES, missionPay, nextPrice, nextStep, statsFor, type UpgradeId } from '../game/program';
+  import { romanStore } from '../stores/roman.svelte';
+  import RomanMission from './RomanMission.svelte';
   import { careerStore, STEPS, CHAPTERS, dailyFor, DAILY_XP } from '../stores/career.svelte';
 
   const g = gameStore;
@@ -91,6 +93,15 @@
   let shopOpen = $state(false);
   /** 21 h 4 min, for a best time. */
   const took = (sec: number) => span(sec / 60);
+  /** A mission's best, as its pill says it: the fastest win, or the flagship's years. */
+  const bestOf = (sc: (typeof MISSIONS)[number], v: number) => (sc.years ? `${v.toFixed(1)} years` : took(v));
+  /** Next event waits while something on Roman is being watched. */
+  const romanBusy = $derived.by(() => {
+    const r = romanStore.snap;
+    if (!r || r.behind) return false;
+    // At L2 with the dish still folded there is something to wait for: a station, or its hinge.
+    return r.watching || (!r.idle && (r.stage === 'field' || (r.stage === 'shoot' && !r.shooting)));
+  });
 
   // The chapters: the one being taught is open; others open on a click.
   let expanded = $state(new Set<number>());
@@ -107,7 +118,7 @@
     if (!r) return;
     fresh = { title: r.id === 'daily' ? 'Daily challenge' : STEPS.find((x) => x.id === r.id)?.title ?? '', xp: r.xp, level: r.level, unlocked: r.unlocked };
     // A level up stays a little longer: it may have opened a mission.
-    const t = setTimeout(() => (fresh = null), r.level ? 10000 : 6000);
+    const t = setTimeout(() => (fresh = null), r.level || r.unlocked.length ? 10000 : 6000);
     return () => clearTimeout(t);
   });
 
@@ -206,7 +217,23 @@
 
   // Share the result: the phone's share sheet where there is one, the clipboard elsewhere.
   let shared = $state('');
+  async function send(title: string, text: string, url: string) {
+    try {
+      if (navigator.share && uiStore.isMobile) { await navigator.share({ title, text, url }); return; }
+      await navigator.clipboard.writeText(`${text} ${url}`);
+      shared = 'Copied';
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') return;
+      shared = 'Could not copy';
+    }
+    setTimeout(() => (shared = ''), 2200);
+  }
   async function share() {
+    if (g.isFlagship) {
+      const r = romanStore.snap;
+      if (r) await send('Roman, on Orbital Works', r.outcome === 'won' ? `I flew the Roman Space Telescope to L2 on Orbital Works, with ${r.years.toFixed(1)} years of propellant left.` : 'I tried to fly the Roman Space Telescope to L2 on Orbital Works, and lost it. Can you do better?', SHARE_URL);
+      return;
+    }
     if (!s) return;
     const text = s.outcome !== 'won' && g.isRendezvous
       ? `${R.hours} hours weren't enough to catch ${s.rv?.name ?? 'the target'} on ${g.scenario.name}. Can you do it?`
@@ -220,15 +247,7 @@
     // A link always flies the standard bus, so say so when this run did not.
     const standard = g.craft.id === 'standard' && !Object.values(g.levels).some(Boolean);
     const dare = s.outcome !== 'won' ? '' : standard ? ' Same orbit, same sky: can you beat it?' : ` I flew ${g.craft.name}${Object.values(g.levels).some(Boolean) ? ' with upgrades' : ''}; the link gives you the standard satellite in the same sky.`;
-    try {
-      if (navigator.share && uiStore.isMobile) { await navigator.share({ title: `${g.scenario.name}, on Orbital Works`, text: text + dare, url }); return; }
-      await navigator.clipboard.writeText(`${text}${dare} ${url}`);
-      shared = 'Copied';
-    } catch (e) {
-      if ((e as Error)?.name === 'AbortError') return;
-      shared = 'Could not copy';
-    }
-    setTimeout(() => (shared = ''), 2200);
+    await send(`${g.scenario.name}, on Orbital Works`, `${text}${dare}`, url);
   }
 
   const show = (norad: number) => uiStore.onLockCameraToSat?.(norad);
@@ -263,7 +282,8 @@
 {#snippet icon()}<span class="title-icon">{@html ICON_RADAR}</span>{/snippet}
 {#snippet headerExtra()}
   <div class="views">
-    {#if s && g.phase === 'ops'}<span class="hdr" title="Mission time left">{clock(s.left)}</span>{/if}
+    {#if g.isFlagship && g.phase === 'ops' && romanStore.snap}<span class="hdr" title="Days since launch">Day {romanStore.snap.day}</span>
+    {:else if s && g.phase === 'ops'}<span class="hdr" title="Mission time left">{clock(s.left)}</span>{/if}
     <Button size="xs" variant="ghost" active={view === 'career'} onclick={() => (view = 'career')}>Career</Button>
     <Button size="xs" variant="ghost" active={view === 'mission'} onclick={toMission}>Mission</Button>
   </div>
@@ -274,12 +294,14 @@
   {:else if g.phase === 'build'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
-      <Button size="sm" active disabled={!g.stations.length} onclick={() => (g.byStarship ? (uiStore.starship = 'launch') : g.launch())}>Launch</Button>
+      {#if g.isFlagship}<Button size="sm" active disabled={!romanStore.ready} onclick={() => g.flyRoman()}>Take over</Button>
+      {:else}<Button size="sm" active disabled={!g.stations.length} onclick={() => (g.byStarship ? (uiStore.starship = 'launch') : g.launch())}>Launch</Button>{/if}
     </div>
   {:else if g.phase === 'ops'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
-      <Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next thing that happens or needs deciding. It rests on each picture; press again to go on">Next event</Button>
+      {#if g.isFlagship}<Button size="sm" active={!!romanStore.snap?.idle || !!romanStore.snap?.behind} disabled={timeStore.warping || romanBusy} onclick={() => romanStore.next()} title="Fly on to the next thing that happens or needs deciding">{romanStore.snap?.behind ? 'Back to the flight' : 'Next event'}</Button>
+      {:else}<Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next thing that happens or needs deciding. It rests on each picture; press again to go on">Next event</Button>{/if}
     </div>
   {:else if g.phase === 'over'}
     <div class="foot">
@@ -350,7 +372,7 @@
   <div class="bar" class:lit={!!fresh} class:up={!!fresh?.level} role="progressbar" aria-label="XP into level {c.level}" aria-valuemin="0" aria-valuemax={p.span} aria-valuenow={p.into}><i style="width: {Math.min(100, (p.into / p.span) * 100)}%"></i></div>
   {#if fresh}
     <p class="fresh">+{fresh.xp} XP · {fresh.title}</p>
-    {#if fresh.level}<p class="fresh up">{`Level ${fresh.level}${fresh.unlocked.length ? ` · ${fresh.unlocked.join(' and ')} unlocked` : ''}`}</p>{/if}
+    {#if fresh.level || fresh.unlocked.length}<p class="fresh up">{[fresh.level ? `Level ${fresh.level}` : '', fresh.unlocked.length ? `${fresh.unlocked.join(' and ')} unlocked` : ''].filter(Boolean).join(' · ')}</p>{/if}
   {/if}
 
   {@const d = dailyFor()}
@@ -383,7 +405,7 @@
             <span class="name">{step.title}</span>
             {#if !done}<span class="how">{uiStore.isMobile ? step.hint.replace('Double-click', 'Double-tap') : step.hint}</span>{/if}
           </div>
-          {#if !done && step.level && c.level < step.level}<span class="pill">Level {step.level}</span>
+          {#if !done && c.locked(step)}<span class="pill">{c.locked(step)}</span>
           {:else if !done && c.guiding === step.id}<Button size="xs" active title="Stop the guide (Esc)" onclick={() => c.stopGuide()}>Stop</Button>
           {:else if !done && (step.show || step.point)}<Button size="xs" title="Ring the control that does it" onclick={() => c.guide(step.id)}>Show</Button>{/if}
           <span class="pill">+{step.xp}</span>
@@ -404,19 +426,21 @@
         <svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={shopOpen} aria-hidden="true"><polygon points="0,0 10,0 5,6"/></svg>
       </button>
       {#if shopOpen}{@render shopRows()}{/if}
-      {#each SCENARIOS as sc (sc.id)}
-        {@const locked = c.level < sc.level && g.challenged !== sc.id}
+      {#each MISSIONS as sc (sc.id)}
+        {@const locked = g.challenged === sc.id ? null : g.locked(sc, c.level)}
         {@const best = g.wins[sc.id]}
-        <button class="mission" disabled={locked} onclick={() => g.open(sc.id)}>
+        <button class="mission" class:flagship={!!sc.years} disabled={!!locked} onclick={() => g.open(sc.id)}>
           <span class="row">
             <span class="name">{sc.name}</span>
-            {#if locked}<span class="pill">Level {sc.level}</span>
-            {:else if best != null}<span class="pill won">{medalFor(sc, best)} · {took(best)}</span>
+            {#if locked}<span class="pill">{locked}</span>
+            {:else if best != null}<span class="pill won">{medalFor(sc, best)} · {bestOf(sc, best)}</span>
             {:else}<span class="pill">{money(missionPay(sc))}</span>{/if}
           </span>
           <span class="how">{sc.brief}</span>
         </button>
       {/each}
+    {:else if g.isFlagship}
+      <RomanMission />
     {:else if g.phase === 'build'}
       <div class="vt plain">{g.scenario.name}</div>
       <p class="brief">{g.scenario.brief}</p>
@@ -861,6 +885,8 @@
   }
   .mission:hover:not(:disabled) .name { color: var(--text-muted); }
   .mission:disabled { cursor: default; }
+  /* The end of the program: set apart from the eight before it, in the station's own accent. */
+  .mission.flagship { margin-top: 10px; padding: 8px 0 8px 8px; border-bottom: none; border-left: 2px solid var(--accent); }
   .mission:disabled .name, .mission:disabled .how { opacity: 0.45; }
   .pill.won { color: var(--live); }
   .vt.plain { color: var(--text); margin-bottom: 2px; }

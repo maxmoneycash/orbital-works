@@ -14,10 +14,11 @@ import { timeStore } from './time.svelte';
 import { observerStore } from './observer.svelte';
 import { beamStore } from './beam.svelte';
 import { sourcesStore } from './sources.svelte';
-import { gameStore, SCENARIOS, medalFor } from './game.svelte';
+import { gameStore, SCENARIOS, MISSIONS, medalFor } from './game.svelte';
 import { programStore } from './program.svelte';
 import { DAILY_PAY } from '../game/program';
 import { epochToUnix } from '../astro/epoch';
+import type { Scenario } from '../game/sim';
 import { ViewMode } from '../types';
 
 export interface Step {
@@ -30,8 +31,8 @@ export interface Step {
   show?: () => void;
   /** Whether it is done, read from the tracker's state; steps without one are marked by the code that does them. */
   check?: () => boolean;
-  /** Level it unlocks at, if not at once. */
-  level?: number;
+  /** The mission it is for: it waits until that is open. */
+  mission?: Scenario;
   /** The control to press next for it, on screen now, for the guide's ring (an element, or a spot on the globe); null when there is nothing to point at (yet). */
   point?: () => Element | Spot | null;
   /** What the ring's chip says, when the step's title would not tell the player what to do there. */
@@ -109,8 +110,8 @@ function selectedOnGlobe(): Spot | null {
 const launchButton = (id?: string) => gameStore.phase === 'build' && (!id || gameStore.scenario.id === id) ? button('Command', 'Launch') : null;
 /** A mission's step: win it. */
 function mission(id: string, chapter: number, xp: number, hint: string): Step {
-  const sc = SCENARIOS.find((x) => x.id === id)!;
-  return { id, chapter, xp, hint, level: sc.level, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null, point: () => launchButton(id) };
+  const sc = MISSIONS.find((x) => x.id === id)!;
+  return { id, chapter, xp, hint, mission: sc, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null, point: () => launchButton(id) };
 }
 
 export const STEPS: Step[] = [
@@ -235,8 +236,11 @@ export const STEPS: Step[] = [
     check: () => programStore.bought > 0 },
   { id: 'gold', chapter: 4, xp: 200, title: 'Win gold', hint: 'Win any mission fast enough for gold. Each mission says what gold takes.',
     show: () => gameStore.open(),
-    check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
+    check: () => MISSIONS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
     point: () => launchButton() },
+  // The end of the program.
+  { ...mission('roman-l2', 4, 800, 'The flagship the program was built for: from the rocket to L2, and its first picture.'), title: 'Bring Roman to first light',
+    point: () => (gameStore.phase === 'build' && gameStore.isFlagship ? button('Command', 'Take over') : null) },
 ];
 
 /** XP at which each level starts: level 1 at 0; past the table, every 750 more. */
@@ -296,6 +300,7 @@ class CareerStore {
       if (typeof v.bonus === 'number') this.bonus = v.bonus;
       if (v.dailies && typeof v.dailies === 'object') this.dailies = v.dailies;
     } catch { /* fresh start */ }
+    this.newlyOpen();
   }
 
   private save() {
@@ -327,7 +332,7 @@ class CareerStore {
     this.dailies = { ...this.dailies, [d.key]: w.took };
     if (prev == null) {
       const level = this.level > before ? this.level : null;
-      const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
+      const unlocked = this.newlyOpen();
       this.recent = { id: 'daily', xp: DAILY_XP, at: Date.now(), level, unlocked };
     }
     this.save();
@@ -344,7 +349,17 @@ class CareerStore {
   }
 
   /** Whether a step can be done now: not done, and not waiting on a level. */
-  open(s: Step) { return !this.done.includes(s.id) && !(s.level && this.level < s.level); }
+  open(s: Step) { return !this.done.includes(s.id) && !this.locked(s); }
+  /** What a step still waits on, in a few words, or null. */
+  locked(s: Step) { return s.mission ? gameStore.locked(s.mission, this.level) : null; }
+
+  /** Missions open so far, to tell which have just opened. */
+  private opened = new Set<string>();
+  private newlyOpen(): string[] {
+    const now = MISSIONS.filter((x) => !gameStore.locked(x, this.level)), fresh = now.filter((x) => !this.opened.has(x.id));
+    this.opened = new Set(now.map((x) => x.id));
+    return fresh.map((x) => x.name);
+  }
 
   /**
    * Walk the player through a step: a ring on the control to press, on the
@@ -379,7 +394,7 @@ class CareerStore {
     this.done = [...this.done, id];
     // A new level, and the missions it opens.
     const level = this.level > before ? this.level : null;
-    const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
+    const unlocked = this.newlyOpen();
     this.recent = { id, xp: step.xp, at: Date.now(), level, unlocked };
     // A guided step done: on to the next, so the tour keeps going until the player stops it.
     if (this.guiding === id) {
@@ -397,6 +412,7 @@ class CareerStore {
     this.bonus = 0;
     this.dailies = {};
     this.recent = null;
+    this.newlyOpen();
     try { localStorage.removeItem(KEY); } catch { /* private window */ }
   }
 }
