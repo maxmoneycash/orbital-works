@@ -203,7 +203,7 @@ export const stationsFor = (sc: Scenario, levels: Levels = NO_LEVELS) => sc.stat
 export interface Earned { total: number; lines: { what: string; pay: number }[] }
 
 /** What winning a mission for the first time pays, before any medal. */
-export const missionPay = (sc: Scenario) => 40 + 5 * sc.level;
+export const missionPay = (sc: Scenario) => sc.pay ?? 40 + 5 * sc.level;
 const MEDAL_PAY: Record<Medal, number> = { gold: 20, silver: 10, bronze: 0 };
 /** The first daily win of each day pays this on top. */
 export const DAILY_PAY = 30;
@@ -220,6 +220,8 @@ export function winPay(sc: Scenario, seconds: number, first: boolean): Earned {
 export function lossPay(home: number): Earned {
   return total(home > 0 ? [{ what: `${home} ${home === 1 ? 'target' : 'targets'} home`, pay: 4 * home }] : []);
 }
+/** A flagship that is lost still pays for how far it got. */
+export const flagshipLossPay = (milestones: number): Earned => total(milestones > 0 ? [{ what: `${milestones} of 6 milestones`, pay: 10 * milestones }] : []);
 export const total = (lines: Earned['lines']): Earned => ({ total: lines.reduce((n, l) => n + l.pay, 0), lines });
 
 /** What a player who won missions before there was funding starts with: what those wins and dailies would have paid. */

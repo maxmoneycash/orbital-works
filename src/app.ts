@@ -19,6 +19,8 @@ import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
 import { GameLinksLayer } from './scene/game-links';
 import { EncounterLayer } from './scene/encounter';
+import { RomanMissionLayer, ROMAN_SHOTS, type MissionFrame, type RomanShot } from './scene/roman-mission';
+import { romanStore } from './stores/roman.svelte';
 import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD, readChallenge } from './stores/game.svelte';
 import { careerStore } from './stores/career.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
@@ -89,6 +91,11 @@ export class App {
   /** Command's close shots: the camera flies in on the hardware for a few seconds. */
   private encounter!: EncounterLayer;
   private encounterSun = new THREE.Vector3();
+  /** The flagship's flight, shown on Roman, and how far out the camera was before it. */
+  private romanMission!: RomanMissionLayer;
+  private romanMissionOn = false;
+  private romanLook = false;
+  private romanCameraDistance = 12;
   private gameV = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   /** Command, the game: its satellites are catalogue entries, its places are markers. */
   private gameSats: Satellite[] = [];
@@ -442,6 +449,71 @@ export class App {
     };
   }
 
+  /**
+   * Development: window.__roman.go('storm') flies a good pilot to that moment
+   * of the mission and leaves it there; go('storm', { pilot: 'careless', seed: 4 })
+   * another one. shot('light') holds a camera, shot(null) lets go. Pausing the
+   * clock freezes the picture.
+   */
+  private exposeRomanMission() {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __roman: unknown }).__roman = {
+      shots: ROMAN_SHOTS,
+      moments: ['start', 'array', 'antenna', 'visor', 'burn', 'day9', 'storm', 'dish', 'published', 'arrive', 'settle', 'field', 'aim', 'light', 'home', 'won', 'lost'],
+      shot: (name: RomanShot | null) => { this.romanMission.pinned = name; },
+      go: async (moment: string, opts: { pilot?: 'good' | 'okay' | 'careless' | 'lazy' | 'absent'; seed?: number } = {}) => {
+        const [{ fly }] = await Promise.all([import('./game/roman-pilot'), romanStore.load()]);
+        if (gameStore.phase !== 'off') gameStore.close();
+        gameStore.open('roman-l2');
+        const sim = romanStore.newSim(opts.seed ?? 3)!;
+        const moving = (id: string) => () => sim.deploy?.id === id && sim.deploy.moving && sim.parts[sim.deploy.id] > 0.35;
+        const until: Record<string, () => boolean> = {
+          start: () => true, array: moving('array'), antenna: moving('antenna'), visor: moving('visor'),
+          burn: () => !!sim.burn && sim.burn.done > sim.burn.dv * 0.3, day9: () => sim.day >= 9, storm: () => !!sim.safe,
+          dish: () => !!sim.safe?.dish, published: () => sim.t >= sim.sky.published, arrive: () => sim.arriving,
+          settle: () => !!sim.insertion?.on && sim.insertion.done > 4, field: () => sim.atL2, aim: () => !!sim.field && sim.slew > 0.5,
+          light: () => sim.shooting && sim.expose > 0.6, home: () => sim.shooting && sim.home > 0.4, won: () => false, lost: () => false,
+        };
+        let seed = 41;
+        fly(sim, opts.pilot ?? (moment === 'lost' ? 'lazy' : 'good'), () => ((seed = (seed * 16807) % 2147483647) / 2147483647), until[moment] ?? (() => true));
+        gameStore.flyRoman(sim);
+        return { moment, day: sim.day, outcome: sim.outcome, years: sim.score };
+      },
+    };
+  }
+
+  /** The mission's camera and clock, for this frame. */
+  private missionFrame(dt: number, epoch: number): MissionFrame {
+    const busy = uiStore.romanStoryActive || !!uiStore.starship || uiStore.censusActive || this.orreryCtrl.isOrreryMode || this.activeLock === TargetLock.PLANET;
+    return {
+      dt, t: epochToUnix(epoch), camera: this.camera3d, target: this.camera.target3d, crossing: romanStore.crossing, focus: romanStore.focus,
+      allowed: this.viewMode === ViewMode.VIEW_3D && !busy, locked: this.activeLock === TargetLock.ROMAN,
+      free: uiStore.isMobile ? 1 - (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : uiStore.activeMobileSheet ? 0.35 : 0) + 66) / window.innerHeight : 1,
+    };
+  }
+
+  /** The flagship begins and ends: its path on the globe, and the camera taken and given back. */
+  private syncRomanMission() {
+    this.deepSpace.setPath(romanStore.track);
+    if (romanStore.active === this.romanMissionOn) return;
+    this.romanMissionOn = romanStore.active;
+    if (this.romanMissionOn) {
+      if (this.lockedSat) this.exitSatLock();
+      if (uiStore.censusActive) { if (uiStore.isMobile) uiStore.openMobileSheet('command'); else uiStore.censusOpen = false; }
+      if (this.orreryCtrl.isOrreryMode) { this.orreryCtrl.exitOrrery(); this.orreryCtrl.navigateToEarth(); }
+      if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
+      if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
+      this.romanCameraDistance = this.activeLock === TargetLock.EARTH ? THREE.MathUtils.clamp(this.camera.targetDistance, 6, 40) : 12;
+      return;
+    }
+    this.romanMission.stop();
+    // Back over the globe, as far out as it was. A story opened since has the camera, and a lock chosen since is the player's.
+    if (uiStore.romanStoryActive || this.activeLock !== TargetLock.ROMAN) return;
+    this.romanFlight = null;
+    this.activeLock = TargetLock.EARTH;
+    this.camera.setTargetDistance(this.romanCameraDistance);
+  }
+
   private setLoading(progress: number, msg: string) {
     this.loadingBar.style.width = `${progress * 100}%`;
     this.loadingMsg.textContent = msg;
@@ -600,6 +672,8 @@ export class App {
     // Command: contact links, pictures, burns and dazzles on the globe.
     this.scene3d.add(this.gameLinks.group);
     this.encounter = new EncounterLayer(this.renderer, this.scene3d, timeStore, this.liteMode);
+    this.romanMission = new RomanMissionLayer(this.deepSpace, this.renderer.domElement);
+    this.exposeRomanMission();
     if (import.meta.env.DEV) {
       // window.__encounter.play('arrival'), or play('dazzle', { at: 3, standIn: true }) to hold one second of it.
       (window as unknown as { __encounter: unknown }).__encounter = {
@@ -1838,7 +1912,19 @@ export class App {
       const near = THREE.MathUtils.clamp(d * 0.02, 0.0005, 0.01);
       if (Math.abs(this.camera3d.near - near) > near * 0.05) { this.camera3d.near = near; this.camera3d.updateProjectionMatrix(); }
     }
-    this.camera.updateFrame(dt, earthRotRad, isOrreryOrPlanet);
+    // The flagship steers the tracker's own camera, until it is touched.
+    if (this.romanMissionOn) {
+      const at = this.romanMission.steer(romanStore.sim, this.missionFrame(dt, epoch));
+      if (at) {
+        if (at.take && this.activeLock !== TargetLock.ROMAN) { if (this.lockedSat) this.exitSatLock(); this.romanFlight = null; this.activeLock = this.prevLock = TargetLock.ROMAN; }
+        const { x, y } = RomanStory.anglesOf(at.dir);
+        this.camera.stopInertia();
+        this.camera.snapTarget3d(at.target);
+        this.camera.snapDistance(at.dist);
+        this.camera.snapAngles(x, y);
+      }
+    }
+    this.camera.updateFrame(dt, earthRotRad, isOrreryOrPlanet || this.activeLock === TargetLock.ROMAN);
     // The story's camera, over the controller's.
     if (uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D) {
       this.storyPose = this.story.apply(this.camera3d, uiStore.romanStoryCamT ?? uiStore.romanStoryT, dt) ?? this.storyPose;
@@ -1989,6 +2075,7 @@ export class App {
       uiStore.telemetryActive && !uiStore.romanStoryActive && this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible && !this.encounter.near,
       gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
 
+    this.syncRomanMission();
     // Command, the game: it runs on this clock, its satellites are in this catalogue.
     const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
     if (commandOn) gameStore.tick(epochToUnix(epoch));
@@ -2058,21 +2145,32 @@ export class App {
       // Deep space: out beyond the Moon, so not in sky view or the orrery.
       const deepOn = !isSkyView && !this.orreryCtrl.isOrreryMode && this.activeLock !== TargetLock.PLANET && !this.census.group.visible && !this.encounter.near;
       this.deepSpace.setVisible(deepOn);
+      if (!deepOn && this.romanLook) { this.romanLook = false; this.postProcessing.bloomStrength = this.bloomDefault; this.renderer.toneMappingExposure = 1.0; }
       if (deepOn) {
         const storyOn = uiStore.romanStoryActive;
         const t = uiStore.romanStoryT;
-        const storyView = storyOn ? this.story.view(t) : TRACKER_VIEW;
+        const missionView = !storyOn && this.romanMissionOn ? this.romanMission.view(romanStore.sim, this.missionFrame(dt, epoch)) : null;
+        const storyView = storyOn ? this.story.view(t) : missionView ?? TRACKER_VIEW;
         this.deepSpace.update(epochToUnix(epoch) * 1000, gmstDeg * DEG2RAD, dt, window.innerWidth, window.innerHeight, storyView);
         // Contact shade on the hardware, close in, on screens with room for it;
         // not through the x-ray, which draws its own edges.
-        const ao = storyOn && t > 3.3 && !uiStore.isMobile && (storyView.model?.xray ?? 0) < 0.02;
+        const inClose = !!missionView && this.romanMission.near;
+        const ao = (storyOn ? t > 3.3 : inClose) && !uiStore.isMobile && (storyView.model?.xray ?? 0) < 0.02;
         this.postProcessing.setAO(ao, 0.6 * MODEL_SCALE);
         if ((this.liveCssClock += dt) > 1) {
           this.liveCssClock = 0;
           const css = getComputedStyle(document.documentElement).getPropertyValue('--live').trim();
           if (css) { this.deepSpace.setLive(css); this.telemetry.setColor(css); }
         }
+        if (!storyOn && inClose !== this.romanLook) {
+          // In close on the mission, exposed for the hardware as the story is.
+          this.romanLook = inClose;
+          if (this.bloomDefault < 0) this.bloomDefault = this.postProcessing.bloomStrength;
+          this.postProcessing.bloomStrength = inClose ? this.bloomDefault * 0.45 : this.bloomDefault;
+          this.renderer.toneMappingExposure = inClose ? 1.2 : 1.0;
+        }
         if (storyOn) {
+          this.romanLook = false;
           // Close to the observatory, bloom gentler: silver would bloom out.
           if (this.bloomDefault < 0) this.bloomDefault = this.postProcessing.bloomStrength;
           this.postProcessing.bloomStrength = t > 3.3 ? this.bloomDefault * 0.45 : this.bloomDefault;
@@ -2093,10 +2191,12 @@ export class App {
         uiStore.romanView = null;
       }
 
+      /** A close shot has the camera: the tracker's own marks stand aside. */
+      const closeUp = this.encounter.near || (this.romanMissionOn && !uiStore.romanStoryActive && this.romanMission.near);
       // Geographic overlays rotate with Earth (hidden in sky view via setSkyViewVisible)
       if (!isSkyView) {
         this.geoOverlay.setRotation(earthRotRad);
-        this.geoOverlay.set3dVisible(earthMode && !this.encounter.near);
+        this.geoOverlay.set3dVisible(earthMode && !closeUp);
       }
 
       // Sun direction in ECI/world space
@@ -2115,14 +2215,14 @@ export class App {
       });
 
       // The story keeps the sky clear for Roman; the census draws every object itself.
-      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible && !this.encounter.near);
+      this.satManager.setVisible((earthMode || isSkyView) && !uiStore.romanStoryActive && !this.census.group.visible && !closeUp);
       uiStore.earthTogglesVisible = earthMode && !isSkyView;
       uiStore.satTogglesVisible = earthMode || isSkyView;
       // Hide 2D marker labels in 3D mode
       this.mapRenderer.hideMarkerLabels();
       const showNight = earthMode || this.activeLock === TargetLock.MOON || this.activeLock === TargetLock.PLANET;
       uiStore.nightToggleVisible = showNight && !isSkyView;
-      if ((earthMode || isSkyView) && !this.encounter.near) {
+      if ((earthMode || isSkyView) && !closeUp) {
         // Observer position in render coords for magnitude-based icon brightness
         let obsRenderPos: { x: number; y: number; z: number } | null = null;
         if (observerStore.isSet) {
@@ -2222,7 +2322,7 @@ export class App {
         }
       } else {
         this.markerManager.hide();
-        if (this.encounter.near) {
+        if (closeUp) {
           // In close, the tracker's lines and labels stand aside for the hardware.
           this.orbitRenderer.clear();
           this.footprintRenderer.clear();
@@ -2365,7 +2465,7 @@ export class App {
     }
 
     this.uiUpdater.update({
-      activeSat: this.encounter.near ? null : activeSat,
+      activeSat: this.encounter.near || (this.romanMissionOn && this.romanMission.near) ? null : activeSat,
       hoveredSat: this.hoveredSat,
       selectedSats: this.selectedSats,
       gmstDeg,

@@ -14,7 +14,7 @@ import { timeStore } from './time.svelte';
 import { observerStore } from './observer.svelte';
 import { beamStore } from './beam.svelte';
 import { sourcesStore } from './sources.svelte';
-import { gameStore, SCENARIOS, medalFor } from './game.svelte';
+import { gameStore, SCENARIOS, MISSIONS, medalFor } from './game.svelte';
 import { programStore } from './program.svelte';
 import { DAILY_PAY } from '../game/program';
 import { epochToUnix } from '../astro/epoch';
@@ -109,7 +109,7 @@ function selectedOnGlobe(): Spot | null {
 const launchButton = (id?: string) => gameStore.phase === 'build' && (!id || gameStore.scenario.id === id) ? button('Command', 'Launch') : null;
 /** A mission's step: win it. */
 function mission(id: string, chapter: number, xp: number, hint: string): Step {
-  const sc = SCENARIOS.find((x) => x.id === id)!;
+  const sc = MISSIONS.find((x) => x.id === id)!;
   return { id, chapter, xp, hint, level: sc.level, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null, point: () => launchButton(id) };
 }
 
@@ -235,8 +235,11 @@ export const STEPS: Step[] = [
     check: () => programStore.bought > 0 },
   { id: 'gold', chapter: 4, xp: 200, title: 'Win gold', hint: 'Win any mission fast enough for gold. Each mission says what gold takes.',
     show: () => gameStore.open(),
-    check: () => SCENARIOS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
+    check: () => MISSIONS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
     point: () => launchButton() },
+  // The end of the program.
+  { ...mission('roman-l2', 4, 800, 'The flagship the program was built for: from the rocket to L2, and its first picture.'), title: 'Bring Roman to first light',
+    point: () => (gameStore.phase === 'build' && gameStore.isFlagship ? button('Command', 'Take over') : null) },
 ];
 
 /** XP at which each level starts: level 1 at 0; past the table, every 750 more. */
@@ -327,7 +330,7 @@ class CareerStore {
     this.dailies = { ...this.dailies, [d.key]: w.took };
     if (prev == null) {
       const level = this.level > before ? this.level : null;
-      const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
+      const unlocked = level ? MISSIONS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
       this.recent = { id: 'daily', xp: DAILY_XP, at: Date.now(), level, unlocked };
     }
     this.save();
@@ -379,7 +382,7 @@ class CareerStore {
     this.done = [...this.done, id];
     // A new level, and the missions it opens.
     const level = this.level > before ? this.level : null;
-    const unlocked = level ? SCENARIOS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
+    const unlocked = level ? MISSIONS.filter((x) => x.level > before && x.level <= level).map((x) => x.name) : [];
     this.recent = { id, xp: step.xp, at: Date.now(), level, unlocked };
     // A guided step done: on to the next, so the tour keeps going until the player stops it.
     if (this.guiding === id) {

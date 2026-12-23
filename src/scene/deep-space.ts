@@ -100,6 +100,9 @@ export class DeepSpaceLayer {
   onPickRoman: (() => void) | null = null;
 
   private ds: DeepSpace | null = null;
+  /** What the tables hold as published, and the longer path the Roman mission flies while it is on. */
+  private published: DeepSpace | null = null;
+  private flown: DeepSpace | null = null;
   private live = new THREE.Color(0x44ff44);
   private builtAt = -Infinity;
   private romanTrack: Line2 | null = null;
@@ -199,8 +202,18 @@ export class DeepSpaceLayer {
   }
 
   async load() {
-    this.ds = await loadDeepSpace();
+    this.published = await loadDeepSpace();
+    this.ds = this.flown ?? this.published;
     this.loadModel();
+  }
+
+  /** Fly Roman on another path (the mission's, carried on past the published one), or on the published one again with null. */
+  setPath(path: DeepSpace | null) {
+    if (path === this.flown) return;
+    this.flown = path;
+    if (!this.published) return;
+    this.ds = path ?? this.published;
+    this.builtAt = -Infinity;
   }
 
   /** Load the observatory; the story shows how that is going, and offers a retry. */
@@ -265,6 +278,8 @@ export class DeepSpaceLayer {
     // part drawn bright over it up to now.
     const [r0, r1] = span(ds, 'roman');
     this.romanTimes = this.times('roman', r0, r1);
+    // The mission's path is four times as long, and is redrawn through a jump: every four hours is plenty past the first bend.
+    if (this.flown) this.romanTimes = this.romanTimes.filter((_, i, all) => i < 144 || i % 8 === 0 || i === all.length - 1);
     const rp = this.synodic('roman', this.romanTimes, now);
     const future = this.mat(0x44ff44, 1.2, 0.45, true);
     future.dashSize = 1.6; future.gapSize = 1.6;
@@ -460,7 +475,7 @@ export class DeepSpaceLayer {
     const hk = journey ? positionAt(ds, 'roman', tHead)!.length() : rk.length();
     (L.get('roman')!.el.lastElementChild as HTMLElement).textContent = journey
       ? ` · day ${Math.max(0, Math.floor((tHead - r0) / DAY))} · ${Math.round(hk).toLocaleString('en-US')} km`
-      : ` · ${Math.round(hk).toLocaleString('en-US')} km${now > r1 ? ' (predict ends)' : ''}`;
+      : ` · ${Math.round(hk).toLocaleString('en-US')} km${now > r1 ? ' (predict ends)' : this.flown && now > span(this.published!, 'roman')[1] ? ' (simulated)' : ''}`;
     if (jw) L.get('jwst')!.at.copy(toRender(jw));
     if (eu) L.get('euclid')!.at.copy(toRender(eu));
     if (l2) L.get('l2')!.at.copy(toRender(l2));
