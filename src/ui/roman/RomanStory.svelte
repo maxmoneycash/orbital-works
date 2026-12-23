@@ -214,6 +214,12 @@
       uiStore.romanStoryAvoid = null;
       uiStore.romanStoryCamT = null;
       if (pushed && !popped && history.state?.romanStory) history.back();
+      // The story was this page's own and has been left for the tracker: a reload stays there.
+      const at = new URL(location.href);
+      if (!pushed && !popped && at.searchParams.has('story')) {
+        if (at.pathname === '/') at.searchParams.set('story', '0'); else at.searchParams.delete('story');
+        history.replaceState(history.state, '', at.pathname + at.search + at.hash);
+      }
     };
   });
 

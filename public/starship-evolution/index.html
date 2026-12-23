@@ -13160,7 +13160,9 @@ const SYS = (() => {
   let world = new S.World({ sats: true });
   let nextPop = null, first = {}, rec = { pay: 0 }, prevBest = null, deadCrafts = [];
   // (?launch: one flight for the page that framed this one; ?pad: the same, but the stack waits on the pad until that page says go)
-  const EMB = /[?&](launch|pad)\b/.test(location.search) ? { phase: 'load', t: 0, pad: /[?&]pad\b/.test(location.search), go: false, warm: 0, still: false } : null;
+  const EMB = /[?&](launch|pad)\b/.test(location.search) ? { phase: 'load', t: 0, pad: /[?&]pad\b/.test(location.search), go: false, warm: 0, still: false,
+    // seconds for each part: about half a minute in all, cut where the camera moves cut; #quick, for someone who has watched it before, goes from the climb straight to the deploy
+    T: /quick/.test(location.hash) ? { count: 3, climb: 9.4, staging: 0, deploy: 5 } : { count: 6, climb: 13, staging: 4.4, deploy: 6.2 } } : null;
   const padHold = () => !!(EMB && EMB.pad && !EMB.go);
   const CALM = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   let stage = 'build', stageT = 0, buildAg = null, warp = 2, speedIdx = 0, camMode = 0, genStats = null, lastRec = null;
@@ -13191,7 +13193,7 @@ const SYS = (() => {
   const loadPct = () => Math.round(clamp(G3.lpS || 0, 0, 1) * 100);
   // a full countdown shows the whole stack: lift, slew, set-down, propellant load and terminal count
   // (a short countdown is the six seconds the camera spends on the ship before the engines light: see CNT_PATHS in the 3D view)
-  const buildT = () => (G3.on ? (G3.full ? 16 : 6) : BUILD_T), HOLD_T = 2.5;
+  const buildT = () => (G3.on ? (G3.full ? 16 : EMB ? EMB.T.count : 6) : BUILD_T), HOLD_T = 2.5;
   function twr(ag) { const c = ag.stack; return c ? c.md * c.nEng * c.ispS / (c.dry + c.prop) : 0; }
   // the camera rides on last generation's best design; in the first generation, on the design most likely to fly
   function pickHero() {
@@ -13245,7 +13247,7 @@ const SYS = (() => {
     if (!c && G3.deadT < 0) G3.deadT = 0;
     if (G3.deadT >= 0) G3.deadT += dtR;
     const h = G3.cur.h - S.OLM_H;
-    const end = c && (G3.full ? h > 7200 || world.t > 52 : h > 4300 || world.t > 38);
+    const end = c && (G3.full ? h > 7200 || world.t > 52 : h > 4300 || world.t > 38 || (EMB && EMB.phase === 'climb' && EMB.t > EMB.T.climb));
     const stuck = G3.tLift < 0 && world.t > 7;
     const gone = G3.deadT >= 0 && (ag && ag.ship ? true : G3.deadT > 2.6);
     if (G3.out === 0 && (end || stuck || gone)) G3.out = 1e-4;
@@ -16564,7 +16566,7 @@ const SYS = (() => {
   }
 
   function start(data) {
-    if (EMB) { data = null; anaSeen = true; TS.cine = 'short'; nextPop = embPop(); document.documentElement.classList.add('emb'); if (EMB.pad) embPad(); }
+    if (EMB) { data = null; anaSeen = true; TS.cine = 'short'; document.documentElement.classList.add('emb'); if (EMB.pad) embPad(); }
     resize(); grads(); startGlobe(); buildPlanets();
     let st = data && data.v ? data : null;
     if (!st && !EMB) { try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { st = null; } }
@@ -16598,19 +16600,6 @@ const SYS = (() => {
     // (a turned phone is a new picture: draw it, then stand still again)
     window.addEventListener('resize', () => { EMB.still = false; EMB.warm = 0; });
   }
-  // a first generation is mostly bad rockets: fly the designs ahead of time and put one that makes it to staging at the front
-  function embPop() {
-    let any = null;
-    for (let tries = 0; tries < 12; tries++) {
-      const g = []; for (let i = 0; i < S.POP; i++) g.push(S.randomGenome());
-      any = any || g;
-      const w = new S.World({ sats: false }); w.start(g, g.map(() => 'new')); w.launch();
-      for (let k = 0; k < 2400 && !w.done(); k++) w.step(S.DT);
-      const i = w.agents.findIndex((ag) => ag.orbit);
-      if (i >= 0) { g.unshift(g.splice(i, 1)[0]); return { genomes: g, tags: g.map((_, k) => (k ? 'new' : 'elite')) }; }
-    }
-    return { genomes: any, tags: any.map(() => 'new') };
-  }
   function embTick(dt) {
     if (EMB.phase === 'done' || EMB.phase === 'fail') return;
     EMB.t += dt;
@@ -16621,12 +16610,15 @@ const SYS = (() => {
     if (G3.on && padHold()) { EMB.warm += dt; if (EMB.warm > 0.6) { embPhase('pad'); EMB.still = CALM; } return; }
     if (G3.on) embPhase(stage === 'build' ? 'count' : 'climb');
     else if (EMB.phase === 'climb') {
-      if (sp && sp.stageBegin({ short: true, alt: 66000, pitch: 58, seed: 1 })) { G3.stg = true; G3.stgGen = world.gen; G3.stgPh = 'meco'; fadeIn = FADE_T * 0.6; embPhase('staging'); }
+      if (!EMB.T.staging) embDeploy(sp);
+      else if (sp && sp.stageBegin({ short: true, alt: 66000, pitch: 58, seed: 1 })) { G3.stg = true; G3.stgGen = world.gen; G3.stgPh = 'meco'; fadeIn = FADE_T * 0.6; embPhase('staging'); }
       else embPhase('done');
-    } else if (EMB.phase === 'staging' && !G3.stg) {
-      if (sp && sp.deployBegin({ n: 4, short: true, year: 2027 })) { G3.dep = true; G3.depAg = world.agents[0]; fadeIn = FADE_T; embPhase('deploy'); }
-      else embPhase('done');
-    } else if (EMB.phase === 'deploy' && (!G3.dep || EMB.t > 11)) embPhase('done');
+    } else if (EMB.phase === 'staging' && (!G3.stg || EMB.t > EMB.T.staging)) { stopStaging(); embDeploy(sp); }
+    else if (EMB.phase === 'deploy' && (!G3.dep || EMB.t > EMB.T.deploy)) embPhase('done');
+  }
+  function embDeploy(sp) {
+    if (sp && sp.deployBegin({ n: 4, short: true, year: 2027 })) { G3.dep = true; G3.depAg = world.agents[0]; fadeIn = FADE_T; embPhase('deploy'); }
+    else embPhase('done');
   }
   window.__starship = {
     get emb() { return EMB; },

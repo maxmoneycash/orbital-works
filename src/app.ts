@@ -56,7 +56,7 @@ import { GeoOverlay } from './scene/geo-overlay';
 import { PassPredictor } from './passes/pass-predictor';
 import { getAzEl, renderToEci } from './astro/az-el';
 import { propagate } from 'satellite.js';
-import { epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
+import { getCurrentRealTimeEpoch, epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
 import { sunDirectionECI } from './astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible } from './astro/eclipse';
 import { moonPositionECI } from './astro/moon-observer';
@@ -1065,7 +1065,7 @@ export class App {
     // A phone's first time in the tracker: open Command on the career, as a wide
     // screen opens its window, so the first step (and its ring) is in front of them.
     const welcomePhone = () => {
-      if (!uiStore.isMobile || uiStore.activeMobileSheet || careerStore.done.length > 0) return;
+      if (!uiStore.isMobile || uiStore.starship || uiStore.activeMobileSheet || careerStore.done.length > 0) return;
       let first = false;
       try { first = !localStorage.getItem('orbital_phone_welcomed'); localStorage.setItem('orbital_phone_welcomed', '1'); } catch { /* private window */ }
       if (first) uiStore.openMobileSheet('command');
@@ -1111,8 +1111,9 @@ export class App {
       this.camera.setTargetDistance(12);
     };
     careerStore.start();
-    uiStore.onDoorLaunch = boardMission;
+    uiStore.onDoorLaunch = () => { this.catchUp(); boardMission(); };
     uiStore.onDoor = () => {
+      this.catchUp();
       const way = uiStore.doorWay;
       uiStore.doorWay = null;
       if (uiStore.doorFlown) careerStore.mark('starship');
@@ -1128,7 +1129,7 @@ export class App {
       if (challenge) gameStore.openChallenge(challenge);
       else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) gameStore.open();
       // The front door is up, or was and has been answered while this loaded.
-      else if (window.__door) { if (uiStore.doorFlying) boardMission(); else uiStore.onDoor(); }
+      else if (window.__door) { if (uiStore.doorFlying) uiStore.onDoorLaunch(); else uiStore.onDoor(); }
       else if (!q.get('d') && (q.has('story') || q.has('record')) && q.get('story') !== '0') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory(0); }
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
@@ -1588,6 +1589,14 @@ export class App {
   private passListFrame = 0;
   private mcChannel = new MessageChannel();
   private lastFrameTime = 0;
+  /** Nothing has been drawn since the page loaded, or Starship has the screen: the clock stands still. */
+  private covered = true;
+  /** The clock was showing the present when it last ran. */
+  private wasNow = true;
+  /** The clock stood still behind Starship, or while this loaded: bring it to now, unless it was set to another time or a mission has it. */
+  private catchUp() {
+    if (this.wasNow && gameStore.phase === 'off' && !timeStore.warping && !timeStore.paused && timeStore.multiplier === 1) timeStore.epoch = getCurrentRealTimeEpoch();
+  }
   /**
    * Recording: with `?record` in the URL the page can be held, and then
    * stepped one frame at a time at a fixed time step (window.__rec), so a
@@ -1660,7 +1669,8 @@ export class App {
 
     const dt = this.forcedDt ?? this.clock.getDelta();
     this.forcedDt = null;
-    if (uiStore.starship) return;
+    if (uiStore.starship) { this.covered = true; return; }
+    if (this.covered) { this.covered = false; this.catchUp(); }
 
     if (timeStore.warping) {
       timeStore.tickWarp();
@@ -1678,6 +1688,7 @@ export class App {
         this.timeSystem.paused
       );
     }
+    this.wasNow = timeStore.isRealtime;
 
     // FPS counter
     this.fpsFrames++;

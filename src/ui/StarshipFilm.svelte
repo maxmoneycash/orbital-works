@@ -38,6 +38,11 @@
   let failed = false;
   let late = 0, quiet = 0;
 
+  // The app reads the career once it is up; the door is there first and asks what has been done.
+  if (typeof window !== 'undefined' && window.__door) careerStore.load();
+  /** The frame's address, settled when it is made. After '#', so a flight watched before is a shorter cut of the same cached page. */
+  const address = (m: typeof last) => untrack(() => `/starship-evolution/index.html${m === 'free' ? '' : (m === 'pad' ? '?pad' : '?launch') + (careerStore.done.includes('starship') ? '#quick' : '')}`);
+
   const html = () => document.documentElement;
   const say = (what: string) => frame?.contentWindow?.postMessage({ src: 'orbital-works', say: what }, location.origin);
 
@@ -68,8 +73,8 @@
 
   function choose(way: DoorWay, at = Date.now()) {
     if (uiStore.starship !== 'pad' || pressed) return;
-    // Back returns to the door from wherever it led.
-    history.pushState({ fromDoor: true }, '');
+    // Back returns to the door from wherever it led. The tracker and the story have addresses of their own, to reload or keep.
+    history.pushState({ fromDoor: true }, '', way === 'tracker' ? '/?story=0' : way === 'roman' ? '/?story' : gameStore.phase === 'ops' ? '/command' : undefined);
     if (way !== 'launch') { shutDoor(way); return; }
     // A mission already under way: back to it, without a second launch. And someone who turned the launch off in the Command window gets none.
     if (failed || gameStore.phase === 'ops' || launchOff()) { shutDoor('launch'); return; }
@@ -102,7 +107,12 @@
 
   onMount(() => {
     const door = window.__door;
-    if (!door) return;
+    if (!door) {
+      // Reloaded further in, and now back at the door's place in the history: the address is the door's, so load it.
+      const onBack = (e: PopStateEvent) => { if (e.state?.door) location.reload(); };
+      addEventListener('popstate', onBack);
+      return () => removeEventListener('popstate', onBack);
+    }
     door.on = choose;
     // This page's own place in the history, so coming back to it is known from passing by it.
     history.replaceState({ ...history.state, door: true, fromDoor: undefined }, '');
@@ -121,7 +131,10 @@
         openDoor();
         // A flight already begun cannot be taken back: bring the stack in again.
         take++;
-      } else if (uiStore.starship === 'pad') shutDoor(null);
+      } else if (uiStore.starship === 'pad') {
+        const story = new URLSearchParams(location.search).get('story');
+        shutDoor(story != null && story !== '0' ? 'roman' : null);
+      }
     };
     addEventListener('popstate', onPop);
     return () => { removeEventListener('popstate', onPop); door.on = null; clearTimeout(late); clearTimeout(quiet); };
@@ -137,6 +150,12 @@
     uiStore.starship = null;
     if (flown) careerStore.mark('starship');
     if (m === 'launch') gameStore.launch();
+    if (m === 'free') {
+      // On to the tracker, as from the front door; a page opened at /starship is the tracker's from here on.
+      if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) history.replaceState(history.state, '', '/?story=0');
+      uiStore.doorWay = 'tracker';
+      uiStore.onDoor?.();
+    }
   }
   function onMessage(e: MessageEvent) {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
@@ -176,7 +195,7 @@
     aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still ? 0 : 450 }}>
     {#key take}
       <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
-        src="/starship-evolution/index.html{shown === 'pad' ? '?pad' : shown === 'launch' ? '?launch' : ''}"></iframe>
+        src={address(shown)}></iframe>
     {/key}
     {#if shown === 'launch' || (shown === 'pad' && flying)}<p class="aboard">LOOKOUT-1 is aboard</p>{/if}
     {#if shown !== 'pad' || pressed}
