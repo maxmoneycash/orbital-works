@@ -279,7 +279,7 @@
   {:else if g.phase === 'ops'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
-      <Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next contact, lit target or arrival">Next event</Button>
+      <Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next thing that happens or needs deciding. It rests on each picture; press again to go on">Next event</Button>
     </div>
   {:else if g.phase === 'over'}
     <div class="foot">

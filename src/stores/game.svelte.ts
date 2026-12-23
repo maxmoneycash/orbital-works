@@ -97,6 +97,11 @@ function savedWins(): Record<string, number> {
   try { const v = JSON.parse(localStorage.getItem(WINS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
 }
 
+/** How long a jump rests on a picture, seconds: as long as its flash on the globe lasts. */
+const SHOT_REST = 1.8;
+/** How long a whole jump to the next event takes, seconds. */
+const JUMP = 2.2;
+
 export type Phase = 'off' | 'build' | 'ops' | 'over';
 export const SPEEDS = [1, 60, 600] as const;
 
@@ -462,19 +467,21 @@ class GameStore {
   restart() { this.toBuild(); }
 
   setSpeed(m: number) {
+    this.jump = null;
     this.speed = m;
     timeStore.multiplier = m;
     timeStore.paused = false;
   }
 
-  order(kind: OrderKind) { this.sim?.order(kind); this.publish(true); }
+  order(kind: OrderKind) { this.jump = null; this.sim?.order(kind); this.publish(true); }
   /** Give up the mission under way and plan a new one. */
   abandon() { if (this.phase === 'ops' || this.phase === 'over') this.toBuild(); }
-  cancelOrder(i: number) { this.sim?.cancel(i); this.publish(true); }
+  cancelOrder(i: number) { this.jump = null; this.sim?.cancel(i); this.publish(true); }
   /** Queue the burns that take LOOKOUT-1 to a height (the plan's, or the target's). */
   goTo(altKm: number) {
     const sim = this.sim;
     if (!sim || this.phase !== 'ops') return;
+    this.jump = null;
     for (const b of burnsBetween(sim.orbit.altKm, altKm, sim.r)) for (let i = 0; i < b.n; i++) sim.order(b.kind);
     this.publish(true);
   }
@@ -487,25 +494,50 @@ class GameStore {
     this.goTo(altKm);
   }
 
-  /** Jump to the next thing that happens, or the next decision. */
+  /**
+   * The jump under way: where it is going, how long the whole of it was in game
+   * seconds, and, while it rests on a picture, when that rest is over.
+   */
+  private jump: { sim: Sim; to: number; span: number; restUntil: number | null } | null = null;
+  /** Set by the app while something it is showing (a close-up) should finish before a resting jump goes on. */
+  jumpHeld = false;
+
+  /** Carry on with a jump that rested on a picture; the shorter what is left, the quicker. */
+  private resumeJump(sim: Sim) {
+    const j = this.jump!;
+    j.restUntil = null;
+    const left = Math.max(0, j.to - sim.t);
+    timeStore.warpToEpoch(unixToEpoch(j.to), Math.max(0.9, JUMP * Math.min(1, left / j.span)));
+  }
+
+  /** Jump to the next thing that happens, or the next decision. It rests on each picture taken on the way; pressed again there, it goes on. */
   skip() {
     const sim = this.sim;
     if (!sim || this.phase !== 'ops' || timeStore.warping) return;
+    if (this.jump?.sim === sim && this.jump.restUntil != null) { this.resumeJump(sim); return; }
     // A few seconds past it, so what happens there happens before the warp ends.
     const target = Math.min(sim.nextStop(this.windowsFor(sim)), sim.deadline) + 10;
     // Arrive at 1x: there is something to decide, and a pass lasts minutes.
     this.setSpeed(1);
-    timeStore.warpToEpoch(unixToEpoch(target), 2.2);
+    this.jump = { sim, to: target, span: Math.max(1, target - sim.t), restUntil: null };
+    timeStore.warpToEpoch(unixToEpoch(target), JUMP);
   }
 
   /** Called by the app every frame with its clock. */
   tick(unix: number) {
     const sim = this.sim;
     if (!sim || this.phase !== 'ops') return;
-    const alert = sim.alert;
-    // Stop at the moment something needs reading, however fast the clock was running.
+    if (this.jump && this.jump.sim !== sim) this.jump = null;
+    if (this.jump?.restUntil != null) {
+      // Someone took the clock while the jump was resting: it is theirs.
+      if (timeStore.warping || timeStore.paused || timeStore.scrubActive || timeStore.multiplier !== 1) this.jump = null;
+      else if (performance.now() >= this.jump.restUntil && !this.jumpHeld) this.resumeJump(sim);
+    } else if (!timeStore.warping) this.jump = null;
+    const alert = sim.alert, shots = sim.shots;
+    // Stop at the moment something needs reading, however fast the clock was running. A frame also ends
+    // at each picture, so the globe always gets to draw it; at speed, the next frame catches up.
     let guard = 0;
-    while (sim.t < unix && sim.alert === alert && !sim.outcome && guard++ < 4000) sim.advanceTo(Math.min(unix, sim.t + 10));
+    while (sim.t < unix && sim.alert === alert && sim.shots === shots && !sim.outcome && guard++ < 4000) sim.advanceTo(Math.min(unix, sim.t + 10));
     if (sim.alert !== alert || sim.outcome) {
       if (timeStore.warping) timeStore.togglePause(); // cancels the warp
       timeStore.epoch = unixToEpoch(sim.t);
@@ -527,6 +559,16 @@ class GameStore {
         if (sim.outcome !== 'won') this.earned = lossPay(sim.rv ? 0 : sim.home);
         if (this.earned) programStore.earn(this.earned);
       }
+      this.publish(true);
+      this.sync();
+      return;
+    }
+    if (sim.shots !== shots && timeStore.warping && this.jump) {
+      // A picture on the way: rest here with the globe turned to it, then go on.
+      timeStore.togglePause(); // cancels the warp, which leaves the clock at 1x
+      timeStore.epoch = unixToEpoch(sim.t);
+      this.jump.restUntil = performance.now() + SHOT_REST * 1000;
+      this.focus++;
       this.publish(true);
       this.sync();
       return;
