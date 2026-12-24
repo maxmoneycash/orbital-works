@@ -173,14 +173,14 @@ export default defineConfig({
           '**/elevation.bin',
         ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        // Don't auto-create a NavigationRoute that serves precached index.html
-        // — we add our own NetworkFirst navigation rule below
+        // HTML is not precached. Even a denied fallback tries to bind index.html
+        // at startup and throws before the NetworkFirst routes can register.
         navigationPreload: true,
-        navigateFallbackDenylist: [/./],
+        navigateFallback: null,
         runtimeCaching: [
           {
             // Navigation requests: always try network first so deploys are picked up immediately.
-            // Falls back to cache when offline (3s timeout).
+            // Falls back to cache when offline or after the timeout.
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
