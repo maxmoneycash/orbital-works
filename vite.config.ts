@@ -190,16 +190,8 @@ export default defineConfig({
               networkTimeoutSeconds: 5,
             }
           },
-          {
-            urlPattern: process.env.VITE_CELESTRAK_BASE
-              ? new RegExp(`^${process.env.VITE_CELESTRAK_BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)
-              : /^https:\/\/celestrak\.org\//,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'tle-data-cache',
-              expiration: { maxAgeSeconds: 86400 }
-            }
-          },
+          // The TLE loader tracks satellite data age in IndexedDB. A second
+          // CelesTrak cache would pass old data back as a fresh network result.
           {
             urlPattern: /\/data\//,
             handler: 'StaleWhileRevalidate',
