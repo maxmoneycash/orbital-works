@@ -40,6 +40,29 @@ function buttplugWasmPlugin() {
   };
 }
 
+// Activation evicts obsolete JS/CSS, but pages-cache still holds HTML pointing
+// to those assets. Only use a visited app URL's cache hit to select the shell
+// installed with the active worker. Network and preload responses pass through.
+const offlinePages = {
+  cachedResponseWillBeUsed: async ({ request, cachedResponse }: {
+    request: Request; cachedResponse?: Response;
+  }) => {
+    if (!cachedResponse?.headers.get('content-type')?.includes('text/html')) return cachedResponse;
+    const { origin, pathname } = new URL(request.url);
+    if (origin !== location.origin) return cachedResponse;
+    const command = pathname === '/command' || pathname === '/command/' || pathname === '/command.html';
+    if (!command && !['/', '/index.html', '/starship', '/starship/'].includes(pathname)) return cachedResponse;
+    // Limit ignoreSearch to this worker's precache. Workbox stores the
+    // revision in the query and removes old revisions on activation.
+    const scope = new URL('./', location.href).href;
+    const cacheName = (await caches.keys()).find(name =>
+      name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
+    if (!cacheName) return;
+    const shell = command ? '/offline/command.html' : '/offline/index.html';
+    return caches.match(shell, { cacheName, ignoreSearch: true });
+  },
+};
+
 export default defineConfig({
   clearScreen: false,
   define: {
@@ -111,7 +134,14 @@ export default defineConfig({
           // The story's display faces are not used by the game.
           (html: string) => html.replace(/\s*<link rel="preload" href="\/fonts\/(instrument-serif|geist)[^>]*>/g, ''),
         ];
-        fs.writeFileSync(path.join(dir, 'command.html'), steps.reduce((html, step) => step(html), fs.readFileSync(src, 'utf8')));
+        const index = fs.readFileSync(src, 'utf8');
+        const command = steps.reduce((html, step) => step(html), index);
+        fs.writeFileSync(path.join(dir, 'command.html'), command);
+
+        // Precache separate copies so ordinary URLs never become cache-first.
+        fs.mkdirSync(path.join(dir, 'offline'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'offline/index.html'), index);
+        fs.writeFileSync(path.join(dir, 'offline/command.html'), command);
       },
     },
     {
@@ -161,7 +191,7 @@ export default defineConfig({
       workbox: {
         clientsClaim: true,
         skipWaiting: true,
-        globPatterns: ['**/*.{js,css,png,jpg,ttf,json}'],
+        globPatterns: ['**/*.{js,css,png,jpg,ttf,json}', 'offline/*.html'],
         globIgnores: [
           '**/textures/icons/**',
           '**/buttplug_wasm*',
@@ -173,7 +203,7 @@ export default defineConfig({
           '**/elevation.bin',
         ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        // HTML is not precached. Even a denied fallback tries to bind index.html
+        // Even a denied fallback tries to bind the unprecached index.html
         // at startup and throws before the NetworkFirst routes can register.
         navigationPreload: true,
         navigateFallback: null,
@@ -188,6 +218,7 @@ export default defineConfig({
               // Long enough for a phone on a cell network: a page served from
               // the cache after a deploy asks for code that no longer exists.
               networkTimeoutSeconds: 5,
+              plugins: [offlinePages],
             }
           },
           // The TLE loader tracks satellite data age in IndexedDB. A second
