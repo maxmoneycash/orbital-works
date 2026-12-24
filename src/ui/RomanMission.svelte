@@ -70,7 +70,7 @@
     if (!s?.outcome) return null;
     if (s.outcome === 'won') {
       const m = medalFor(g.scenario, s.score);
-      const next = m === 'gold' ? '' : s.score < s.years ? ' Its optics have looked at the Sun, which keeps it at bronze.' : ` ${m === 'bronze' ? `Silver is ${SILVER} years, gold` : 'Gold is'} ${GOLD}.`;
+      const next = m === 'gold' ? '' : s.optics >= ROMAN.sunHit ? ' Its optics have looked at the Sun, which keeps it at bronze.' : ` ${m === 'bronze' ? `Silver is ${SILVER} years, gold` : 'Gold is'} ${GOLD}.`;
       return { title: `Roman is at work · ${m}`, body: `${n1(s.years)} years of propellant left at L2, ${s.day} days after launch.${next}` };
     }
     if (s.outcome === 'lost-power') return { title: 'Roman has gone quiet', body: 'The battery ran flat with the array still folded. Open the array first: everything else runs on it.' };

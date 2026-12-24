@@ -14,11 +14,12 @@
   import Button from './shared/Button.svelte';
   import Checkbox from './shared/Checkbox.svelte';
   import Slider from './shared/Slider.svelte';
-  import { ICON_RADAR } from './shared/icons';
+  import { ICON_RADAR, ICON_SOUND_ON, ICON_SOUND_OFF } from './shared/icons';
   import { gameStore, RULES, SCENARIOS, MISSIONS, STATIONS, SITES, SHARE_URL, medalFor, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { soundStore } from '../stores/sound.svelte';
   import { programStore } from '../stores/program.svelte';
   import { UPGRADES, missionPay, nextPrice, nextStep, statsFor, type UpgradeId } from '../game/program';
   import { romanStore } from '../stores/roman.svelte';
@@ -52,7 +53,10 @@
     lastPhase = phase;
   });
   function toMission() { view = 'mission'; }
-  /** On a phone the build starts folded: the suggested one can launch as it is. */
+  let tall = $state(typeof innerHeight === 'number' ? innerHeight : 0);
+  /** Too little height for the whole plan: it would cover the clock. */
+  const folds = $derived(uiStore.isMobile || tall < 1040);
+  /** Where there is little room the build starts folded: the suggested one can launch as it is. */
   let buildOpen = $state(false);
   $effect(() => { void g.scenario.id; if (g.phase !== 'build') buildOpen = false; });
   // A first visit: the tour starts by itself, pointing at the first step's control.
@@ -63,7 +67,7 @@
     toured = true;
     setTimeout(() => { if (!c.done.length && !c.guiding && view === 'career') c.guide('find-iss', false); }, 900);
   });
-  /** The satellite's section, folded on a phone until asked for. */
+  /** The satellite's section, folded with it. */
   let craftOpen = $state(false);
   $effect(() => { if (g.phase !== 'build') craftOpen = false; });
   const pg = programStore;
@@ -286,6 +290,7 @@
     {:else if s && g.phase === 'ops'}<span class="hdr" title="Mission time left">{clock(s.left)}</span>{/if}
     <Button size="xs" variant="ghost" active={view === 'career'} onclick={() => (view = 'career')}>Career</Button>
     <Button size="xs" variant="ghost" active={view === 'mission'} onclick={toMission}>Mission</Button>
+    <button class="snd" class:off={!soundStore.on} aria-pressed={soundStore.on} aria-label="Sound" title={soundStore.on ? 'Sound on' : 'Sound off'} onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}</button>
   </div>
 {/snippet}
 {#snippet footer()}
@@ -446,7 +451,7 @@
       <p class="brief">{g.scenario.brief}</p>
       {#if g.scenario.medals}<p class="note">{`Gold under ${g.scenario.medals[0]} h · silver under ${g.scenario.medals[1]} h${g.wins[g.scenario.id] != null ? ` · your best ${took(g.wins[g.scenario.id])}` : ''}`}</p>{/if}
 
-      {#if uiStore.isMobile && !craftOpen}
+      {#if folds && !craftOpen}
         <button class="buildline" onclick={() => (craftOpen = true)}>
           <span>{g.craft.name}{g.fair ? ', the same for everyone' : ''}</span>
           <span class="change" class:live={!g.fair && pg.affordable.length > 0}>{g.fair ? 'See' : pg.affordable.length ? `${money(pg.funds)} to spend` : 'Change'}</span>
@@ -455,8 +460,8 @@
         {@render satellite()}
       {/if}
 
-      {#if uiStore.isMobile && !buildOpen}
-        <!-- On a phone: the build in one line, ready to launch; the sliders and stations fold away. -->
+      {#if folds && !buildOpen}
+        <!-- On a phone or a short screen: the build in one line, ready to launch; the sliders and stations fold away. -->
         <button class="buildline" onclick={() => (buildOpen = true)}>
           <span>{g.isRendezvous ? `Start ${g.altKm} km` : `${g.altKm} km · ${g.incDeg}°`} · {g.stations.map((id) => STATIONS.find((x) => x.id === id)?.name).join(', ') || 'no stations'}</span>
           <span class="change">Change</span>
@@ -682,6 +687,7 @@
   </div>
 {/snippet}
 
+<svelte:window bind:innerHeight={tall} />
 {#if uiStore.isMobile}
   <MobileSheet id="command" title="Command" tall {icon} {headerExtra} {footer}>
     {@render content()}
@@ -694,8 +700,8 @@
 
 <style>
   .mw { width: 300px; font-size: 11px; }
-  /* The planning view can outgrow a short screen: it scrolls, so Launch stays in reach. */
-  @media (min-width: 768px) { .mw { max-height: calc(100vh - 110px); overflow-y: auto; } }
+  /* The planning view can outgrow a short screen: it scrolls, so Launch stays in reach and the clock above it in view. */
+  @media (min-width: 768px) { .mw { max-height: calc(100vh - 134px); overflow-y: auto; } }
   @media (max-width: 767px) { .mw { width: 100%; font-size: 13px; } }
   /* A mission on a phone: what to do comes first (the outcome, the plan, the threat, the
      orders), then the readout, the targets and the log, so the buttons are on screen
@@ -739,12 +745,12 @@
   .craft { display: flex; flex-wrap: wrap; gap: 4px; }
   .note.first { margin-top: 0; }
   .stats { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }
-  .stat { display: grid; grid-template-columns: auto 1fr 84px; column-gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
+  .stat { display: grid; grid-template-columns: auto 1fr 98px; column-gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
   .stat .bar { grid-column: 1 / 3; margin: 3px 0 0; position: relative; }
   .stat .bar i { background: var(--accent); transition-duration: 0.45s; }
   /* Where the standard bus sits, so a trade reads as longer or shorter. */
   .stat .bar b { position: absolute; top: -2px; width: 1px; height: 7px; margin-left: -1px; background: var(--text-muted); }
-  .stat .buy { grid-column: 3; grid-row: 1 / 3; justify-self: end; }
+  .stat .buy { white-space: nowrap; grid-column: 3; grid-row: 1 / 3; justify-self: end; }
   .stat:not(:has(.buy)) { grid-template-columns: auto 1fr; }
 
   .paid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-variant-numeric: tabular-nums; }
@@ -766,6 +772,12 @@
   .plan .course { border-left: none; border-top: 1px solid var(--border); padding-left: 0; }
 
   .views { display: flex; align-items: center; gap: 1px; margin-left: auto; margin-right: 8px; }
+  .snd { display: grid; place-items: center; width: 22px; height: 20px; margin-left: 4px; padding: 0; background: none; border: 0; color: var(--text-dim); cursor: pointer; }
+  .snd :global(svg) { width: 13px; height: 13px; }
+  .snd.off { color: var(--text-ghost); }
+  .snd:hover { color: var(--text); }
+  .snd:focus-visible { outline: 1px solid var(--accent); }
+  @media (max-width: 767px) { .snd { width: 40px; height: 40px; margin: -10px -6px -10px 0; } .snd :global(svg) { width: 17px; height: 17px; } }
   .hdr { margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
   .level { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

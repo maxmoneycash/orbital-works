@@ -129,7 +129,7 @@ export default defineConfig({
           meta('name', 'description', desc),
           meta('property', 'og:title', title),
           meta('property', 'og:description', desc),
-          meta('property', 'og:image', `${siteUrl}/command-og.jpg`),
+          meta('property', 'og:image', `${siteUrl}/command-og.jpg?v=2`),
           meta('property', 'og:url', `${siteUrl}/command`),
           // The story's display faces are not used by the game.
           (html: string) => html.replace(/\s*<link rel="preload" href="\/fonts\/(instrument-serif|geist)[^>]*>/g, ''),
@@ -194,6 +194,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,png,jpg,ttf,json}', 'offline/*.html'],
         globIgnores: [
           '**/textures/icons/**',
+          // Only for link previews
+          '*og.jpg',
           '**/buttplug_wasm*',
           // 27 MB, only for those who open it
           '**/starship-evolution/**',

@@ -127,10 +127,13 @@
     return `${WIN_PREFIX}${winKey}_${suffix}`;
   }
 
+  /** Where it was put. A window too tall to fit there moves up, and comes back once it fits. */
+  let homeY = 0;
+
   function savePosition() {
     if (!winKey) return;
     localStorage.setItem(sKey('x'), String(Math.round(x)));
-    localStorage.setItem(sKey('y'), String(Math.round(y)));
+    localStorage.setItem(sKey('y'), String(Math.round(homeY)));
     localStorage.setItem(sKey('rAnchor'), rightAnchored ? String(Math.round(rightOffset)) : '');
   }
 
@@ -201,7 +204,7 @@
     }
 
     snapV = sv; snapH = sh;
-    x = nx; y = ny;
+    x = nx; y = homeY = ny;
   }
 
   function onPointerUp() {
@@ -233,7 +236,7 @@
     } else if (x > maxX) {
       x = Math.max(10, maxX);
     }
-    if (y > maxY) y = Math.max(10, maxY);
+    y = homeY <= maxY ? homeY : Math.max(10, maxY);
     savePosition();
   }
 
@@ -314,6 +317,7 @@
         const sc = localStorage.getItem(sKey('collapsed'));
         if (sc === 'true') collapsed = true;
       }
+      homeY = y;
       initialized = true;
     }
 

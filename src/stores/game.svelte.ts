@@ -102,6 +102,9 @@ function savedWins(): Record<string, number> {
 
 /** How long a jump rests on a picture, seconds: as long as its flash on the globe lasts. */
 const SHOT_REST = 1.8;
+/** After good news, seconds before the clock goes on; and after an order. */
+const READ = 4;
+const DECIDED = 1.6;
 /** How long a whole jump to the next event takes, seconds. */
 const JUMP = 2.2;
 
@@ -546,12 +549,30 @@ class GameStore {
 
   setSpeed(m: number) {
     this.jump = null;
+    this.back = null;
     this.speed = m;
     timeStore.multiplier = m;
     timeStore.paused = false;
   }
 
-  order(kind: OrderKind) { this.jump = null; this.sim?.order(kind); this.publish(true); }
+  /**
+   * A stop the game made: the speed the player had, to go back to once they have
+   * decided (an order sent), or have had time to read it when there is nothing
+   * to decide. `at` is when, in real ms; null while it waits for them.
+   */
+  private back: { speed: number; at: number | null } | null = null;
+  /** The player has decided: go on shortly, leaving a moment for a second order. */
+  private decided() { if (this.back) this.back.at = performance.now() + DECIDED * 1000; }
+  private goBack() {
+    const b = this.back;
+    if (!b) return;
+    // Still jumping there. Otherwise, a clock touched since is the player's.
+    if (this.jump && timeStore.warping) return;
+    if (timeStore.warping || timeStore.paused || timeStore.scrubActive || timeStore.multiplier !== 1) { this.back = null; return; }
+    if (b.at != null && performance.now() >= b.at && !this.jumpHeld) this.setSpeed(b.speed);
+  }
+
+  order(kind: OrderKind) { this.jump = null; this.sim?.order(kind); this.decided(); this.publish(true); }
   /** Give up the mission under way and plan a new one. */
   abandon() { if (this.phase === 'ops' || this.phase === 'over') this.toBuild(); }
   cancelOrder(i: number) { this.jump = null; this.sim?.cancel(i); this.publish(true); }
@@ -561,6 +582,7 @@ class GameStore {
     if (!sim || this.phase !== 'ops') return;
     this.jump = null;
     for (const b of burnsBetween(sim.orbit.altKm, altKm, sim.r)) for (let i = 0; i < b.n; i++) sim.order(b.kind);
+    this.decided();
     this.publish(true);
   }
 
@@ -596,7 +618,9 @@ class GameStore {
     // A few seconds past it, so what happens there happens before the warp ends.
     const target = Math.min(sim.nextStop(this.windowsFor(sim)), sim.deadline) + 10;
     // Arrive at 1x: there is something to decide, and a pass lasts minutes.
+    const speed = Math.max(60, timeStore.multiplier, this.back?.speed ?? 0);
     this.setSpeed(1);
+    this.back = { speed, at: null };
     this.jump = { sim, to: target, span: Math.max(1, target - sim.t), restUntil: null };
     timeStore.warpToEpoch(unixToEpoch(target), JUMP);
   }
@@ -612,15 +636,20 @@ class GameStore {
       if (timeStore.warping || timeStore.paused || timeStore.scrubActive || timeStore.multiplier !== 1) this.jump = null;
       else if (performance.now() >= this.jump.restUntil && !this.jumpHeld) this.resumeJump(sim);
     } else if (!timeStore.warping) this.jump = null;
+    this.goBack();
     const alert = sim.alert, shots = sim.shots;
     // Stop at the moment something needs reading, however fast the clock was running. A frame also ends
     // at each picture, so the globe always gets to draw it; at speed, the next frame catches up.
     let guard = 0;
     while (sim.t < unix && sim.alert === alert && sim.shots === shots && !sim.outcome && guard++ < 4000) sim.advanceTo(Math.min(unix, sim.t + 10));
     if (sim.alert !== alert || sim.outcome) {
+      // Stopped again before going back: still the speed from before the first stop.
+      const speed = Math.max(timeStore.warping ? 0 : timeStore.multiplier, this.back?.speed ?? 0);
       if (timeStore.warping) timeStore.togglePause(); // cancels the warp
       timeStore.epoch = unixToEpoch(sim.t);
       this.setSpeed(1);
+      // Good news on an imaging mission asks for nothing; the rest waits for a decision.
+      if (speed > 1 && !sim.outcome) this.back = { speed, at: !sim.rv && sim.log[sim.log.length - 1]?.tone === 'good' ? performance.now() + READ * 1000 : null };
       this.focus++;
       // Whatever just happened is in the Mission window: bring it back if it was closed.
       if (!uiStore.isMobile) this.windowOpen = true;

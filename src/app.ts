@@ -67,6 +67,7 @@ import { computePhaseAngle, observerEci, slantRange, estimateVisualMagnitude } f
 import { loadElevation, getElevation, isElevationLoaded } from './astro/elevation';
 import { palette } from './ui/shared/theme';
 import { chart } from './ui/shared/touch-metrics';
+import { soundStore } from './stores/sound.svelte';
 import { feedbackStore } from './stores/feedback.svelte';
 import { rotatorStore } from './stores/rotator.svelte';
 import { rigStore } from './stores/rig.svelte';
@@ -996,6 +997,7 @@ export class App {
     beamStore.load();
     feedbackStore.load();
     feedbackStore.installGlobalListeners();
+    soundStore.install();
     rotatorStore.load();
     rigStore.load();
     beamStore.onTrackingUpdate = (state) => rotatorStore.handleTrackingUpdate(state);
@@ -2088,6 +2090,10 @@ export class App {
     // Command, the game: it runs on this clock, its satellites are in this catalogue.
     const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
     if (commandOn) gameStore.tick(epochToUnix(epoch));
+    {
+      const flying = commandOn && !uiStore.starship && (gameStore.phase === 'ops' || gameStore.phase === 'over');
+      soundStore.frame(flying ? gameStore.sim : null, flying && gameStore.isFlagship ? romanStore.sim : null, timeStore.warping);
+    }
     if (gameStore.satsRev !== this.gameSatsRev) {
       this.gameSatsRev = gameStore.satsRev;
       this.setGameSatellites(gameStore.satellites);
