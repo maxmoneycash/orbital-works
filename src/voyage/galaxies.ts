@@ -4,7 +4,7 @@
  * its outline says, so passing it you see it turn, and edge-on it is a line.
  */
 import * as THREE from 'three';
-import type { PlaceData } from './load';
+import { letGo, type PlaceData } from './load';
 
 const VERT = /* glsl */ `precision highp float;
   in vec3 position; in vec4 at; in vec4 slope; in vec3 cell; uniform mat4 viewMatrix, projectionMatrix; uniform float uEye, uAspect, uOpen; uniform vec3 uCam; uniform vec2 uAtlas; out vec2 vUv, vP; out float vK;
@@ -54,7 +54,7 @@ export class Closeups {
       const t = new THREE.Texture(c.image as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
       const m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: NEAR_V, fragmentShader: NEAR_F, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
         uniforms: { t: { value: t }, uAt: { value: c.at }, uCam: { value: new THREE.Vector3() }, uHalf: { value: c.half }, uSlope: { value: new THREE.Vector2(...(c.slope ?? [0, 0])) }, uFlat: { value: c.slope ? 1 : 0 }, uSky: { value: Closeups.sky(c.image) }, uOval: { value: new THREE.Vector4(c.oval[0], c.oval[1], c.oval[2], c.oval[3]) }, uTurn: { value: c.oval[4] }, uGain: { value: 1 }, uBase: { value: c.gain } } });
-      const q = new THREE.Mesh(this.geo, m); q.frustumCulled = false; this.mats.push(m); this.scene.add(q);
+      letGo(t); const q = new THREE.Mesh(this.geo, m); q.frustumCulled = false; this.mats.push(m); this.scene.add(q);
     }
   }
   /** The empty part of the picture: what most of its darker half is. */

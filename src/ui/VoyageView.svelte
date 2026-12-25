@@ -38,7 +38,7 @@
   let stage = $state<Stage>('loading');
   let progress = $state(0);
   let failed = $state(false);
-  let again = $state(0);
+  let again = $state(0), lostAt = -Infinity, lostTimes = 0;
   /** What the ring has arrived at. */
   let chosen = $state.raw<Thing | null>(null);
   /** Near enough to it for words. */
@@ -114,7 +114,12 @@
     let dead = false, raf = 0, last = 0, v: Voyage | null = null;
     stage = 'loading'; progress = 0; failed = false; chosen = null; here = []; pay = 0; news = null; stick = null; held.clear(); fingers.clear(); saved = '';
     const fit = () => { wide = innerWidth >= 960 && innerHeight >= 560; v?.size(innerWidth, innerHeight, devicePixelRatio); };
-    const lost = (e: Event) => { e.preventDefault(); if (!dead) failed = true; };
+    // A phone takes the graphics away from a page that was left for a while: start again at the same view (the address has it), and only say so if it keeps happening.
+    const lost = (e: Event) => {
+      e.preventDefault(); if (dead) return; const now = performance.now(); if (now - lostAt > 30_000) lostTimes = 0; lostAt = now;
+      if (++lostTimes > 2) { failed = true; return; } const go = () => { if (!dead) again += 1; };
+      if (document.hidden) document.addEventListener('visibilitychange', go, { once: true }); else setTimeout(go, 250);
+    };
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v) return;
       hands(v, dt); v.frame(dt); paint(v.readout, v.stage); remember(v, now); soundStore.voyage(v.thrust);
@@ -186,7 +191,7 @@
     v.steer = { x, y, boost, active: l > 0.02 || boost };
   }
   function down(e: PointerEvent) {
-    if (!engine || !open) return; if (panel) { panel = null; return; } (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!engine) return; if (!open) { engine.hurry(); return; } if (panel) { panel = null; return; } (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (stage === 'fly') { if (e.pointerType !== 'mouse' && lead == null) { lead = e.pointerId; stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; } return; }
     from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: fingers.size > 1 ? 99 : 0, button: e.button }; lastMove = e.timeStamp; engine.point(null);
   }
@@ -211,7 +216,7 @@
     // The globe's own shortcuts are under this screen, not on it.
     e.stopImmediatePropagation(); if (e.type === 'keyup') { held.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') { e.preventDefault(); if (panel) panel = null; else if (bare) bare = false; else if (stage === 'fly') engine?.stop(); else if (place) show('pick'); else leave(); return; }
-    if (!place) return; const onButton = e.target instanceof HTMLButtonElement;
+    if (!place) return; const onButton = e.target instanceof HTMLButtonElement; if (!open && !onButton && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); engine?.hurry(); return; }
     if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || (e.code === 'Space' && !onButton)) { if (!e.code.startsWith('Shift')) e.preventDefault(); held.add(e.code); return; }
     if (e.repeat) return; const k = e.key.toLowerCase();
     if (k === 'n' || (k === 'enter' && !onButton)) onward(); else if (k === 'h') home(); else if (k === 'g') toggle('frame'); else if (k === 'r') toggle('ring'); else if (k === 'f') fly(); else if (k === 'u') bare = !bare; else if (k === '?' || k === '/') panel = panel === 'help' ? null : 'help';

@@ -20,6 +20,8 @@ export async function get(url: string): Promise<Response> {
     await new Promise((next) => setTimeout(next, 500 * (n + 1)));
   }
 }
+/** Once a picture is on the graphics chip its copy in memory can go: tens of megabytes, on a phone. */
+export function letGo<T extends THREE.Texture>(t: T): T { let gone = false; t.onUpdate = () => { if (!gone) { gone = true; (t.image as ImageBitmap | null)?.close?.(); } }; return t; }
 /** A picture, decoded. By image tag, not as a blob: browsers keep big blobs in files of their own, and when those go missing nothing loads. */
 export async function bitmap(url: string): Promise<ImageBitmap> {
   for (let n = 0; ; n++) {
@@ -60,7 +62,7 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
   for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
 
   const gas = new THREE.Texture(gasBmp as unknown as HTMLImageElement);
-  gas.flipY = false; gas.generateMipmaps = true; gas.minFilter = THREE.LinearMipmapLinearFilter; gas.magFilter = THREE.LinearFilter; gas.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); gas.needsUpdate = true;
+  gas.flipY = false; gas.generateMipmaps = true; gas.minFilter = THREE.LinearMipmapLinearFilter; gas.magFilter = THREE.LinearFilter; gas.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); gas.needsUpdate = true; letGo(gas);
 
   // Five grey pictures one above the other: depth, thickness, amount; then the dust in front: depth, amount. Depth is smoothed as numbers, so that 256 greys are not 256 terraces.
   const w = formBmp.width, h = formBmp.height / 5, px = pixels(formBmp), half = new Uint16Array(w * h * 4), to = THREE.DataUtils.toHalfFloat;
@@ -87,7 +89,7 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
   let galaxies: GalaxyList | undefined;
   if (meta.galaxies && meta.atlas) {
     const [rows, bmp] = await Promise.all([get(at('galaxies.bin')).then((r) => r.arrayBuffer()), bitmap(at('atlas.webp'))]);
-    const atlas = new THREE.Texture(bmp as unknown as HTMLImageElement); atlas.flipY = false; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.anisotropy = 4; atlas.needsUpdate = true;
+    const atlas = new THREE.Texture(bmp as unknown as HTMLImageElement); atlas.flipY = false; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.anisotropy = 4; atlas.needsUpdate = true; letGo(atlas);
     galaxies = { n: meta.galaxies, rows: new Float32Array(rows), atlas, size: meta.atlas };
   }
   const glare = meta.glare ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(await (await get(at('glare.bin'))).arrayBuffer()) } : undefined;

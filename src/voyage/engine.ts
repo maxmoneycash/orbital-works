@@ -13,7 +13,7 @@ import { Galaxies, Closeups } from './galaxies';
 import { Glare } from './glare';
 import { Ring } from './ring';
 import { Ship, LENGTH } from './ship';
-import { loadPlace, loadNear, bitmap, file, type PlaceData } from './load';
+import { loadPlace, loadNear, letGo, bitmap, file, type PlaceData } from './load';
 import type { PlaceDef } from './places';
 
 export type Stage = 'loading' | 'picture' | 'arriving' | 'explore' | 'fly';
@@ -60,7 +60,7 @@ export class Voyage {
   private scene = new THREE.Scene(); private back = new THREE.Scene(); private screen: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private finds: Thing[] = []; private starAt = new Float32Array(0); private sun = new THREE.Vector3(); private env: THREE.Texture | null = null; private tint = new THREE.Color(0.2, 0.2, 0.25);
   // Circling
-  private anchor = new THREE.Vector3(); private now = { az: 0, el: 0, d: EYE }; private want = { az: 0, el: 0, d: EYE }; private spin = { az: 0, el: 0 }; private holding = false; private idle = 0; private trip: Trip | null = null; private pan = new THREE.Vector3(); private pointer: { x: number; y: number } | null = null; private hoverAt: Thing | null = null; private hoverWait = 0;
+  private anchor = new THREE.Vector3(); private now = { az: 0, el: 0, d: EYE }; private want = { az: 0, el: 0, d: EYE }; private spin = { az: 0, el: 0 }; private holding = false; private idle = 0; private trip: Trip | null = null; /** How fast the arrival runs: quicker for someone who has seen it. */ private haste = 1; private pan = new THREE.Vector3(); private pointer: { x: number; y: number } | null = null; private hoverAt: Thing | null = null; private hoverWait = 0;
   // Flying
   private pos = new THREE.Vector3(); private yaw = 0; private pitch = 0; private rate = { yaw: 0, pitch: 0 }; private speed = 0; private push = 0; private bank = 0; private chase = 0; private eyeAt = new THREE.Vector3(); private lookAt = new THREE.Vector3(); private turn = 1;
   private t = 0; private clock = 0; private open = 0; private fade = 0; private ringK = 0; private frameK = 0; private hue = new THREE.Color(1, 0.75, 0.5); private last = new THREE.Vector3(); private move = new THREE.Vector3();
@@ -83,7 +83,7 @@ export class Voyage {
   async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
     const [d] = await Promise.all([loadPlace(place.id, this.renderer, onProgress), this.ship.ready ? null : this.ship.load().catch((e) => console.warn('starship', e))]);
-    if (this.place !== place) { d.gas.dispose(); return; }
+    if (this.place !== place) { for (const t of [d.gas, d.form, d.more, d.galaxies?.atlas]) t?.dispose(); return; }
     this.clear(); this.data = d; this.gas.use(d); this.sky = new Sky(d, this.gas, this.lite ? 30000 : Infinity);  this.glare = d.glare ? new Glare(d.glare, this.gas.mat.uniforms) : null; if (this.glare) this.scene.add(this.glare.mesh);
     const u = this.gas.mat.uniforms, A = d.aspect; u.uEye.value = EYE; this.sun.fromArray(place.look.sun); u.uSun.value.copy(this.sun); u.uFree.value = place.look.free ? 1 : 0;
     this.finds = place.finds.map((f, i) => { const deep = f.z ?? d.finds[i] - (f.before ?? 0.15); return { kind: 'find' as const, id: f.id, n: i, p: this.spot(f.x, f.y, deep), deep, u: f.x, v: f.y, color: this.colorAt(f.x, f.y), from: f.from ?? clamp(3.9 * f.w * A * (EYE + deep) / EYE, 0.055, place.look.near ?? 1.05) }; });
@@ -91,6 +91,8 @@ export class Voyage {
     if (cuts.length) Promise.all(cuts.map(async ({ f, t }) => ({ at: t.p, half: f.w * A * (EYE + t.deep) / EYE, image: await bitmap(file(`${place.id}/${f.id}.webp`)), oval: f.cut!.oval, slope: f.cut!.slope, gain: f.cut!.gain ?? 1.1 }))).then((list) => { if (this.data === d) this.closeups = new Closeups(list); else for (const c of list) c.image.close(); }).catch((e) => console.warn('close-ups', e));
     const n = Math.min(d.stars.n, this.lite ? 30000 : Infinity); this.starAt = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const z = d.stars.at[i * 3 + 2], s = (z + EYE) / EYE; this.starAt[i * 3] = (d.stars.at[i * 3] * 2 - 1) * A * s; this.starAt[i * 3 + 1] = (1 - d.stars.at[i * 3 + 1] * 2) * s; this.starAt[i * 3 + 2] = -z; }
     this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env; this.rescale();
+    // Everything drawn once while the title is still up: the graphics chip gets its programs ready now, not in the first second of the flight.
+    this.ship.group.visible = true; this.look(0); this.draw(); this.gas.forget();
     if (view) this.restore(view); else this.begin();
   }
   /** Bring Roman's full-size picture of a find: its clouds to paint over the coarser ones, its smaller stars, both as the camera gets near. One at a time. */
@@ -98,7 +100,7 @@ export class Voyage {
     if (this.fine.want === id) return; this.fine.want = id; const d = this.data, place = this.place, f = place?.finds.find((x) => x.id === id && x.near); if (!d || !place || !f) return;
     const had = this.fine.ready.get(f.id); if (had) return; this.fine.ready.set(f.id, null);
     loadNear(place.id, f.id).then(({ image, stars }) => {
-      if (this.data !== d) { image.close(); return; } const t = new THREE.Texture(image as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; this.renderer.initTexture(t); const sky = new Sky({ ...d, stars }, this.gas), r = this.renderer.getPixelRatio(), from = this.finds.find((x) => x.id === f.id)?.from ?? 1; sky.size(this.w * r, this.h * r);
+      if (this.data !== d) { image.close(); return; } const t = new THREE.Texture(image as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; letGo(t); this.renderer.initTexture(t); const sky = new Sky({ ...d, stars }, this.gas), r = this.renderer.getPixelRatio(), from = this.finds.find((x) => x.id === f.id)?.from ?? 1; sky.size(this.w * r, this.h * r);
       // Bright enough that the middling ones can be seen from where the find is first seen from.
       this.fine.ready.set(f.id, { map: t, sky, gain: 0.24 / (stars.flux[Math.floor(stars.n * 0.4)] || 1) / Math.pow(EYE / from, 1.35) });
     }).catch((e) => { this.fine.ready.delete(f.id); console.warn('full-size picture', e); });
@@ -114,7 +116,7 @@ export class Voyage {
 
   /** From the picture, as released. */
   begin() {
-    this.t = 0; this.fade = 0; this.open = 0; this.anchor.set(0, 0, 0); this.now = { az: 0, el: 0, d: EYE }; this.want = { ...this.now }; this.spin = { az: 0, el: 0 }; this.chase = 0; this.trip = null; this.chosen = null; this.push = 0; this.last.set(0, 0, EYE);
+    this.t = 0; this.fade = 0; this.open = 0; this.anchor.set(0, 0, 0); this.now = { az: 0, el: 0, d: EYE }; this.want = { ...this.now }; this.spin = { az: 0, el: 0 }; this.chase = 0; this.trip = null; this.haste = 1; this.chosen = null; this.push = 0; this.last.set(0, 0, EYE);
     this.pos.set(0.34, -0.30, EYE + 0.35); this.yaw = -0.05; this.pitch = 0.05; this.ship.group.visible = false; this.set('picture');
   }
   private restore(v: View) {
@@ -166,6 +168,8 @@ export class Voyage {
   }
 
   // ── Hands ──
+  /** A tap while it is still on its way in: go on. */
+  hurry() { if (this.stage === 'picture' || this.stage === 'arriving') this.haste = 4; }
   drag(dx: number, dy: number, dt: number) { if (this.stage !== 'explore' || this.trip) return; const k = 0.0068; this.want.az -= dx * k; this.want.el = clamp(this.want.el + dy * k, -1.45, 1.45); this.holding = true; this.idle = 0; const f = Math.min(1, 0.35); this.spin.az += (-dx * k / Math.max(0.004, dt) - this.spin.az) * f; this.spin.el += (dy * k / Math.max(0.004, dt) - this.spin.el) * f; }
   /** Let go: it carries on, slowing. Held still first, it does not. */
   release(still: boolean) { this.holding = false; if (still) this.spin = { az: 0, el: 0 }; this.spin.az = clamp(this.spin.az, -2.6, 2.6); this.spin.el = clamp(this.spin.el, -1.8, 1.8); }
@@ -201,7 +205,7 @@ export class Voyage {
   /** One frame. `show` false moves everything on without drawing (for tests). */
   frame(dt: number, show = true) {
     if (!this.data || !this.sky || !this.place) { this.renderer.clear(); return; }
-    dt = Math.min(dt, 0.1); if (show) this.pace(dt); this.t += dt; this.clock += dt; this.fade = Math.min(1, this.fade + dt / 0.9);
+    dt = Math.min(dt, 0.1); if (show) this.pace(dt); this.t += dt * (this.stage === 'picture' ? this.haste : 1); this.clock += dt; this.fade = Math.min(1, this.fade + dt / 0.9);
     if (this.stage === 'picture' && this.t > (this.calm ? 1.6 : 2.8)) this.launch();
     if (this.stage === 'fly') this.pilot(dt); else this.circle(dt);
     this.look(dt);
@@ -224,12 +228,12 @@ export class Voyage {
   private circle(dt: number) {
     if (this.stage === 'picture') return; const T = this.trip;
     if (T) {
-      T.t += dt; const k = clamp(T.t / T.T, 0, 1), e = T.first ? glide(Math.pow(k, 0.86)) : glide(k); this.anchor.lerpVectors(T.from.a, T.to.a, e);
+      T.t += dt * (T.first ? this.haste : 1); const k = clamp(T.t / T.T, 0, 1), e = T.first ? glide(Math.pow(k, 0.86)) : glide(k); this.anchor.lerpVectors(T.from.a, T.to.a, e);
       // Far apart: pull back on the way over and come in again.
       const rise = T.first ? 0 : clamp(T.hop / (T.from.d + T.to.d), 0, 1.1) * Math.sin(Math.PI * e); this.now.d = Math.exp(lerp(Math.log(T.from.d), Math.log(T.to.d), e)) * (1 + 0.55 * rise); this.now.az = lerp(T.from.az, T.to.az, T.first ? glide(clamp((k - 0.18) / 0.82, 0, 1)) : e); this.now.el = lerp(T.from.el, T.to.el, e); this.want = { ...this.now };
       if (T.first) this.open = Math.max(this.open, ease((k - 0.10) / 0.62));
       this.push += (Math.sin(Math.PI * Math.min(1, k * (T.first ? 1.25 : 1))) * (T.first ? 1 : clamp(T.hop * 2.2, 0.25, 1)) - this.push) * (1 - Math.exp(-dt * 6));
-      if (k >= 1) { this.trip = null; this.idle = 0; if (T.first) this.set('explore'); this.arrived(); }
+      if (k >= 1) { this.trip = null; this.idle = 0; if (T.first) { this.haste = 1; this.set('explore'); } this.arrived(); }
     } else {
       this.open = Math.min(1, this.open + dt); this.push *= Math.exp(-dt * 2.4);
       if (!this.holding) { this.want.az += this.spin.az * dt; this.want.el = clamp(this.want.el + this.spin.el * dt, -1.45, 1.45); const k = Math.exp(-dt * 2.7); this.spin.az *= k; this.spin.el *= k; this.idle += dt; }
