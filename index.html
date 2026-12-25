@@ -147,6 +147,12 @@
     }
     #front-door .fd-launch svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
     #front-door .fd-launch:active { transform: scale(0.985); }
+    #front-door .fd-acts { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; }
+    #front-door .fd-sky { display: flex; align-items: center; gap: 14px; padding-right: 20px; background: rgba(4, 6, 11, 0.62); color: var(--ink); text-decoration: none; transition: background-color 0.2s; }
+    #front-door .fd-sky img { flex: none; display: block; width: 84px; height: 56px; object-fit: cover; }
+    #front-door .fd-sky b, #front-door .fd-sky small { display: block; line-height: 1.3; }
+    #front-door .fd-sky b { font-size: 16px; font-weight: 500; }
+    #front-door .fd-sky small { font-size: 13px; color: rgba(242, 241, 236, 0.76); }
     #front-door .fd-foot { position: relative; display: flex; align-items: center; gap: 26px; align-self: stretch; margin-top: 10px; }
     #front-door .fd-foot a, #front-door summary { display: flex; align-items: center; min-height: 44px; font-size: 15px; color: rgba(242, 241, 236, 0.86); text-decoration: none; cursor: pointer; }
     #front-door details { margin-left: auto; }
@@ -161,6 +167,7 @@
     @media (hover: hover) {
       #front-door .fd-launch:hover { background: color-mix(in srgb, var(--live, #44ff44) 88%, #fff); }
       #front-door .fd-launch:hover svg { transform: translateX(3px); }
+      #front-door .fd-sky:hover { background: rgba(24, 28, 38, 0.86); }
       #front-door .fd-foot a:hover, #front-door summary:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
     }
     /* Pressed before the 3D is in: say so, but not for the blink it usually takes. */
@@ -174,8 +181,8 @@
       #front-door .fd-line { margin: 12px 0 20px; font-size: 17px; }
       #front-door .fd-foot { margin-top: 6px; gap: 22px; }
     }
-    @media (max-width: 767px) and (max-aspect-ratio: 1/1) { #front-door .fd-launch { align-self: stretch; } }
-    @media (max-height: 420px) { #front-door .fd-line { margin: 8px 0 14px; font-size: 16px; } #front-door .fd-launch { min-height: 48px; } #front-door .fd-foot { margin-top: 2px; } }
+    @media (max-width: 767px) and (max-aspect-ratio: 1/1) { #front-door .fd-acts { align-self: stretch; flex-direction: column; } }
+    @media (max-height: 420px) { #front-door .fd-line { margin: 8px 0 14px; font-size: 16px; } #front-door .fd-launch { min-height: 48px; } #front-door .fd-sky img { width: 72px; height: 48px; } #front-door .fd-foot { margin-top: 2px; } }
     @media (prefers-reduced-motion: reduce) { #pad-still, #front-door, #door-wait, #front-door * { transition: none !important; } }
     @keyframes neon-bar-pulse {
       0% { box-shadow: 0 0 8px rgba(255,0,180,0.25), 0 0 24px rgba(0,200,255,0.12); }
@@ -238,9 +245,11 @@
   <main id="front-door">
     <h1>Orbital Works</h1>
     <p class="fd-line">Launch a satellite and fly it among the real ones in orbit right now.</p>
+    <div class="fd-acts">
     <button type="button" class="fd-launch" data-go="launch"><span id="door-label">Launch your first satellite</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8H13M8.7 3.7 13 8l-4.3 4.3"/></svg></button>
+    <a class="fd-sky" href="/sky" data-go="voyage"><img src="/voyage/door.webp" width="84" height="56" alt="" decoding="async" fetchpriority="low"><span><b>Fly into deep space</b><small>NASA’s newest pictures, from the inside</small></span></a>
+    </div>
     <nav class="fd-foot" aria-label="More">
-      <a href="/sky" data-go="voyage">Fly Roman’s pictures</a>
       <a href="/?story=0" data-go="tracker">Live tracker</a>
       <a href="/?story" data-go="roman">Roman telescope</a>
       <details>
