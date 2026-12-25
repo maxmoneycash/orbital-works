@@ -914,15 +914,17 @@
   });
 
   $effect(() => {
-    if (canvasEl) {
+    const el = canvasEl;
+    if (el) {
       initCanvas();
       lastFrameTime = 0;
       phosphorAccum = 0;
-      canvasEl.addEventListener('wheel', onCanvasWheel, { passive: false });
+      el.addEventListener('wheel', onCanvasWheel, { passive: false });
       animFrameId = requestAnimationFrame(drawFrame);
       return () => {
         cancelAnimationFrame(animFrameId);
-        canvasEl!.removeEventListener('wheel', onCanvasWheel);
+        // The one it was added to: the binding is already empty when the window closes.
+        el.removeEventListener('wheel', onCanvasWheel);
       };
     }
   });

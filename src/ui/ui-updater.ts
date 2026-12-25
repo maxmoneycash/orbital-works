@@ -7,6 +7,7 @@ import { satColorGl } from '../constants';
 import { computeApsis, computeApsis2D } from '../astro/apsis';
 import { getMapCoordinates, latLonToSurface } from '../astro/coordinates';
 import { uiStore } from '../stores/ui.svelte';
+import { GAME_NORADS } from '../stores/game.svelte';
 import { sunDirectionECI } from '../astro/sun-core';
 import { isEclipsed } from '../astro/eclipse';
 import { computePhaseAngle, observerEci, slantRange, estimateVisualMagnitude } from '../astro/magnitude';
@@ -233,7 +234,8 @@ export class UIUpdater {
     const use3dCamera = viewMode === ViewMode.VIEW_3D || viewMode === ViewMode.VIEW_SKY;
 
     // Apsis labels — tied to cardSat (hovered ?? firstSelected)
-    if (cardSat) {
+    // Not for the game's satellites: their orbits are circles, and the labels land on the targets.
+    if (cardSat && !GAME_NORADS.has(cardSat.noradId)) {
       const apsis = computeApsis(cardSat, currentEpoch);
       const periR = apsis.periPos.length();
       const apoR = apsis.apoPos.length();

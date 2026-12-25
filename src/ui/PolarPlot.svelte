@@ -353,9 +353,9 @@
       ctx.textAlign = 'left';
 
       if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch) {
-        const secToLos = (pass.losEpoch - epoch) * 86400;
+        const secToLos = Math.round((pass.losEpoch - epoch) * 86400);
         const m = Math.floor(secToLos / 60);
-        const s = Math.round(secToLos % 60);
+        const s = secToLos % 60;
         ctx.fillStyle = palette.live;
         ctx.fillText(`LIVE`, 8, row2Y);
         ctx.fillStyle = palette.textFaint;
@@ -385,10 +385,10 @@
           ctx.fillText('eclipsed', SIZE - 8, row3Y);
         }
       } else if (epoch < pass.aosEpoch) {
-        const sec = (pass.aosEpoch - epoch) * 86400;
+        const sec = Math.round((pass.aosEpoch - epoch) * 86400);
         const h = Math.floor(sec / 3600);
         const m = Math.floor((sec % 3600) / 60);
-        const s = Math.round(sec % 60);
+        const s = sec % 60;
         ctx.fillStyle = palette.textFaint;
         ctx.fillText(`AOS in ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`, 8, row2Y);
       } else {

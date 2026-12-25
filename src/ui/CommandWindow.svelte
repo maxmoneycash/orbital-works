@@ -135,7 +135,8 @@
   }
   /** 6 h 53 min. */
   function span(min: number) {
-    const h = Math.floor(min / 60), m = Math.round(min % 60);
+    min = Math.round(min); // before it is split, or 14 h 59.6 min reads 14 h 60 min
+    const h = Math.floor(min / 60), m = min % 60;
     return h ? `${h} h ${m} min` : `${m} min`;
   }
 
@@ -194,10 +195,12 @@
     if (threat && threat.mode === 'chase' && !threat.retask && burnsLeft > 0) return { text: 'Every burn sends it back to its ships to plan a new chase.', mark: null };
     if (threat) return null;
     if (s.stored.length >= R.memory && !s.contact && waiting) return { text: `Memory full until ${waiting}.`, mark: 'skip' };
-    if (!ins && s.home === 0 && s.stored.length === 0) return { text: 'The camera shoots lit targets by itself. Take a course, then jump with Next event.', mark: 'skip' };
+    if (!ins && s.home === 0 && s.stored.length === 0) return { text: 'The camera takes each target by itself when it passes over in daylight. Press Next event to jump ahead.', mark: 'skip' };
     return null;
   });
 
+  /** After a win: the next mission that is open and not won yet. */
+  const upNext = $derived(g.phase === 'over' && (g.isFlagship ? romanStore.snap?.outcome : s?.outcome) === 'won' ? MISSIONS.find((m) => g.wins[m.id] == null && !g.locked(m, c.level)) ?? null : null);
   const verdict = $derived.by(() => {
     if (!s?.outcome) return null;
     if (s.rv || g.isRendezvous) {
@@ -205,7 +208,7 @@
       if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `Alongside ${last} in ${span(s.elapsed / 60)}, with ${s.dv} m/s left.${medalLine(s.elapsed)}` };
       return { title: 'Out of time', body: `${R.hours} h ran out${s.rv ? ` ${Math.abs(s.rv.gapDeg).toFixed(1)}° from ${s.rv.name}` : ''}. Start further below it to close faster, and send the plan's burns at the contact it names.` };
     }
-    if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.${medalLine(s.elapsed)}` };
+    if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.${R.chases < RULES.chases ? ` ${OBJECT_NAME} will be back with fuel for two chases.` : medalLine(s.elapsed)}` };
     if (s.outcome === 'lost-sensor') return { title: 'Camera lost', body: `Dazzled ${R.sensorHits} times with ${s.home} of ${R.goal} home. Burn or close the cover during the contact when ${OBJECT_NAME} first shows up.` };
     if (!s.shutterOpen) return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home and the camera covered. Open it again once ${OBJECT_NAME} is clear.` };
     return { title: 'Out of time', body: `${R.hours} h ran out with ${s.home} of ${R.goal} home. A steeper, higher orbit reaches more targets${g.stationLimit > 1 ? '; a second station brings pictures down sooner' : ', and a station near a pole sees it more often'}.` };
@@ -270,6 +273,17 @@
     const first = Math.min(...list.map((c) => c.at ?? Infinity));
     return list.map((c) => ({ ...c, soonest: c.at != null && c.at === first }));
   });
+  /** Nobody is after you and no height finishes sooner to speak of: there is nothing to choose, so the courses fold to a line. */
+  const cruising = $derived.by(() => {
+    if (!s || s.orders.length || courses.length < 2 || (s.inspector && s.inspector.mode !== 'dry' && !s.inspector.retask)) return null;
+    const hold = courses.find((c) => c.altKm === s.altKm);
+    if (hold?.at == null) return null;
+    return hold.at - Math.min(...courses.map((c) => c.at ?? Infinity)) <= SAME_SEC ? hold : null;
+  });
+  /** Courses that finish within this of each other are the same to a player, seconds. */
+  const SAME_SEC = 20 * 60;
+  let coursesOpen = $state(false);
+  $effect(() => { if (!cruising) coursesOpen = false; });
   const BURNS = ['raise', 'lower', 'trim-up', 'trim-down'] as const;
   /** 12.4° ahead, or 3.1° behind. */
   const gapWords = (deg: number) => `${Math.abs(deg).toFixed(Math.abs(deg) < 10 ? 2 : 1)}° ${deg >= 0 ? 'ahead' : 'behind'}`;
@@ -313,7 +327,10 @@
       <Button size="xs" variant="ghost" onclick={share}>{shared || 'Share'}</Button>
       <span class="pair">
         <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
-        <Button size="sm" active onclick={() => g.restart()}>Fly again</Button>
+        {#if upNext}
+          <Button size="xs" variant="ghost" onclick={() => g.restart()}>Fly again</Button>
+          <Button size="sm" active title={upNext.brief} onclick={() => { const id = upNext.id; g.close(); g.open(id); }}>Next: {upNext.name}</Button>
+        {:else}<Button size="sm" active onclick={() => g.restart()}>Fly again</Button>{/if}
       </span>
     </div>
   {/if}
@@ -519,8 +536,8 @@
         <p class="note">Choose at least one station.</p>
       {/if}
     {:else if s}
-      {#if uiStore.isMobile && !verdict && s.log.length}
-        <!-- On a phone the log is far below: the latest entry, what stopped the clock, sits on top. -->
+      {#if !verdict && s.log.length}
+        <!-- The log is far below: the latest entry, what stopped the clock, sits on top. -->
         {@const last = s.log[s.log.length - 1]}
         <p class="latest {last.tone}">{last.text}</p>
       {/if}
@@ -549,7 +566,7 @@
           {#if !verdict}
             <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
             <span class="dl">Link</span>
-            <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
+            <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? waiting : 'none in sight'}</span>
             <span class="dl">Gap</span><span class="dv">{gapWords(rv.gapDeg)} · {Math.round(rv.rangeKm).toLocaleString('en-US')} km</span>
             <span class="dl">Altitude</span><span class="dv">{s.altKm} km · it {rv.altKm} km</span>
             <span class="dl">Closing</span><span class="dv">{rv.gapDeg * rv.closingDegMin > 0 ? `${Math.abs(rv.closingDegMin).toFixed(3)}°/min` : Math.abs(rv.closingDegMin) < 1e-4 ? 'holding' : 'pulling away'}</span>
@@ -558,12 +575,16 @@
           {/if}
         </div>
       {:else}
+      <div class="goal">
+        <span class="pips" aria-hidden="true">{#each { length: R.goal } as _, i (i)}<i class:home={i < s.home} class:aboard={i >= s.home && i < s.home + s.stored.length}></i>{/each}</span>
+        <span class="name">{s.home} of {R.goal} pictures home</span>
+        {#if s.stored.length && !verdict}<span class="ghost">{s.stored.length} on board</span>{/if}
+      </div>
       <div class="grid">
-        <span class="dl">Home</span><span class="dv strong">{s.home} of {R.goal}</span>
         {#if !verdict}
           <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
           <span class="dl">Link</span>
-          <span class="dv" class:live={!!s.contact && !s.jammed} class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact} · jammed` : s.contact) : waiting ? `AOS ${waiting}` : 'none in sight'}</span>
+          <span class="dv" class:live={!!s.contact && !s.jammed} class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact} · jammed` : s.contact) : waiting ? waiting : 'none in sight'}</span>
           <span class="dl">Altitude</span><span class="dv">{s.altKm} km</span>
           <span class="dl">Propellant</span><span class="dv">{s.dv} m/s · {burnsLeft} {burnsLeft === 1 ? 'burn' : 'burns'}</span>
           <span class="dl">Camera</span><span class="dv" class:bad={s.hits > 0}>{s.shutterOpen ? 'open' : 'covered'} · {R.sensorHits - s.hits}/{R.sensorHits}</span>
@@ -579,8 +600,14 @@
       </div>
 
       {#if !s.rv && !verdict}
+        {#if cruising && !coursesOpen}
+          <button class="buildline cruise" onclick={() => (coursesOpen = true)}>
+            <span>{R.goal} home in {cruising.result}</span>
+            <span class="change">Change height</span>
+          </button>
+        {:else}
         <div class="courses">
-          <div class="sec">Course <abbr class="est" title="Estimated by flying each height to the end with nobody interfering">EST</abbr><span>time to {R.goal} home</span></div>
+          <div class="sec">Course <abbr class="est" title="Estimated by flying each height to the end with nobody interfering">EST</abbr><span>until {R.goal} are home</span></div>
           {#each courses as c (c.altKm)}
             <button class="course" class:on={s.heading === c.altKm} class:mark={advice?.mark === 'burn' && c.altKm !== s.altKm} aria-pressed={s.heading === c.altKm} onclick={() => g.setCourse(c.altKm)}>
               <span class="name">{c.label}</span>
@@ -589,6 +616,7 @@
           {/each}
           {#if !courses.length}<p class="note">Working out the courses…</p>{:else if burnsLeft === 0}<p class="note">Not enough propellant for another burn.</p>{/if}
         </div>
+        {/if}
       {/if}
 
       {#if s.rv && !verdict}
@@ -626,31 +654,33 @@
             <p>
               {#if ins.mode === 'shadow' && ins.rangeKm <= R.dazzleKm && !ins.retask}{Math.round(ins.rangeKm)} km, holding. It dazzles the camera over every lit target.
               {:else if ins.retask && ins.rangeKm <= R.dazzleKm}{Math.round(ins.rangeKm)} km, drifting off. Still close enough to dazzle the camera.
-              {:else if ins.mode === 'chase' && ins.retask}{Math.round(ins.rangeKm).toLocaleString('en-US')} km. Its chase is aimed at your old orbit.
-              {:else if ins.eta != null}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, closing. Arrives in {clock(ins.eta - s.t)}.
+              {:else if ins.mode === 'chase' && ins.retask}{Math.round(ins.rangeKm).toLocaleString('en-US')} km. You slipped it: its chase is aimed at your old orbit.
+              {:else if ins.eta != null}{Math.round(ins.rangeKm).toLocaleString('en-US')} km away. Blinds your camera in {clock(ins.eta - s.t)}.
               {:else}{Math.round(ins.rangeKm).toLocaleString('en-US')} km, {ins.closing ? 'closing' : 'drifting away'}.{/if}
             </p>
-            <p class="ghost">{shipLine}</p>
           {/if}
         </div>
+        {#if ins.mode !== 'dry'}<p class="ghost ships">{shipLine}</p>{/if}
       {/if}
 
       {#if !verdict}
-        <div class="sec orders-h">Orders</div>
+        <!-- The cover is for hiding from OBJECT A: it is offered once there is something to hide from. -->
+        {@const orderable = !!s.rv || !!s.inspector || !s.shutterOpen || s.orders.length > 0}
+        {#if orderable}<div class="sec orders-h">Orders</div>{/if}
         {#if advice}<p class="advice">{advice.text}</p>{/if}
         <div class="orders">
           {#if s.rv}
             {#each BURNS as k (k)}
               <Button size="xs" disabled={!canBurn(k)} onclick={() => g.order(k)}>{ORDER_LABEL[k]}</Button>
             {/each}
-          {:else}
+          {:else if orderable}
           <Button size="xs" active={advice?.mark === 'cover'} onclick={() => g.order(wantsClosed ? 'shutter-open' : 'shutter-close')}>{wantsClosed ? ORDER_LABEL['shutter-open'] : ORDER_LABEL['shutter-close']}</Button>
           {/if}
         </div>
         {#each s.orders as o, i (i)}
           <div class="row queued">
             <span class="name">{ORDER_LABEL[o.kind]}</span>
-            <span class="pill">{s.contact ? (s.jammed ? 'jammed' : 'uplinking') : waiting ? `at AOS` : 'no contact'}</span>
+            <span class="pill">{s.contact ? (s.jammed ? 'jammed' : 'uplinking') : waiting ? 'at next contact' : 'no contact'}</span>
             <button class="x" onclick={() => g.cancelOrder(i)} title="Cancel" aria-label="Cancel {ORDER_LABEL[o.kind]}">&times;</button>
           </div>
         {/each}
@@ -677,9 +707,9 @@
       </div>
       {/if}
 
-      <div class="sec">Log</div>
+      {#if verdict || s.log.length > 1}<div class="sec">Log</div>{/if}
       <ol class="log">
-        {#each [...s.log].reverse() as l (l.t + l.text)}
+        {#each (verdict ? [...s.log] : s.log.slice(0, -1)).reverse() as l (l.t + l.text)}
           <li class={l.tone}><time>{clock(l.t - (s.t - s.elapsed))}</time><span>{l.text}</span></li>
         {/each}
       </ol>
@@ -703,27 +733,33 @@
   /* The planning view can outgrow a short screen: it scrolls, so Launch stays in reach and the clock above it in view. */
   @media (min-width: 768px) { .mw { max-height: calc(100vh - 134px); overflow-y: auto; } }
   @media (max-width: 767px) { .mw { width: 100%; font-size: 13px; } }
-  /* A mission on a phone: what to do comes first (the outcome, the plan, the threat, the
-     orders), then the readout, the targets and the log, so the buttons are on screen
-     without scrolling. */
-  .mw.phone.ops { display: flex; flex-direction: column; }
-  .mw.phone.ops > :global(*) { order: 20; }
-  .mw.phone.ops > .verdict { order: 0; }
-  .mw.phone.ops > .latest { order: 1; margin: 0 0 8px; line-height: 1.45; color: var(--text); }
-  .mw.phone.ops > .latest.good { color: var(--live); }
-  .mw.phone.ops > .latest.bad { color: var(--danger); }
-  .mw.phone.ops > .paid { order: 1; }
-  .mw.phone.ops > .shop { order: 2; }
-  .mw.phone.ops > .courses { order: 3; margin-top: 0; }
-  .mw.phone.ops > .courses .sec { margin-top: 2px; }
-  .mw.phone.ops > .plan { order: 1; margin-top: 0; }
-  .mw.phone.ops > .threat { order: 2; margin-top: 0; margin-bottom: 8px; }
-  .mw.phone.ops > .orders-h { order: 3; margin-top: 0; }
-  .mw.phone.ops > .advice { order: 4; }
-  .mw.phone.ops > .orders { order: 5; }
-  .mw.phone.ops > .queued { order: 6; }
-  .mw.phone.ops > .grid { order: 7; margin-top: 10px; }
-  .mw.phone.ops > .sats { order: 8; }
+  /* A mission under way: what to do comes first (the outcome, the news, the threat, the
+     courses, the orders), then the readout, the targets and the log, so the choices are on
+     screen without scrolling. */
+  .mw.ops { display: flex; flex-direction: column; }
+  .mw.ops > :global(*) { order: 20; }
+  .mw.ops > .verdict { order: 0; }
+  .mw.ops > .latest { order: 1; margin: 0 0 8px; line-height: 1.45; color: var(--text); }
+  .mw.ops > .latest.good { color: var(--live); }
+  .mw.ops > .latest.bad { color: var(--danger); }
+  .mw.ops > .paid { order: 1; }
+  .mw.ops > .shop { order: 2; }
+  .mw.ops > .goal { order: 0; }
+  .cruise { margin-bottom: 8px; }
+  .mw.ops > .cruise { order: 3; margin-top: 2px; }
+  .mw.ops > .courses { order: 3; margin-top: 0; }
+  .mw.ops > .courses .sec { margin-top: 2px; }
+  .mw.ops > .plan { order: 1; margin-top: 0; }
+  .mw.ops > .threat { order: 2; margin-top: 0; margin-bottom: 8px; }
+  /* The way out of trouble comes before the detail of it. */
+  .mw.ops > .ships { order: 6; margin: 8px 0 0; }
+  .mw.ops > .orders-h { order: 3; margin-top: 8px; }
+  .mw.ops > .advice { order: 4; }
+  .mw.ops > .courses ~ .advice:not(.orders-h ~ .advice) { margin-top: 8px; }
+  .mw.ops > .orders { order: 5; }
+  .mw.ops > .queued { order: 6; }
+  .mw.ops > .grid { order: 7; margin-top: 10px; }
+  .mw.ops > .sats { order: 8; }
   .mw.phone .orders :global(button) { min-height: 44px; padding: 0 14px; font-size: 12px; }
   .mw.phone .course, .mw.phone .buildline, .mw.phone .chapter { min-height: 44px; }
   .mw.phone .craft :global(button), .mw.phone .buy :global(button), .mw.phone .sale :global(button) { min-height: 44px; padding: 0 12px; font-size: 12px; }
@@ -838,12 +874,19 @@
   .name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .name.dim { color: var(--text-muted); }
   .ghost { color: var(--text-ghost); margin-left: auto; white-space: nowrap; }
-  .threat .ghost { margin: 2px 0 0; white-space: normal; }
+  .ships { margin: 2px 0 0; padding-left: 8px; border-left: 2px solid var(--danger); white-space: normal; line-height: 1.45; }
 
   .grid {
     display: grid; grid-template-columns: auto 1fr; gap: 2px 10px;
     font-variant-numeric: tabular-nums;
   }
+  /* What the mission is for, and how far along it is: a mark for each picture, half lit once it is on board. */
+  .goal { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+  .pips { display: flex; gap: 3px; }
+  .pips i { width: 14px; height: 6px; background: var(--ui-bg); border: 1px solid var(--border-hover); }
+  .pips i.aboard { background: var(--text-ghost); }
+  .pips i.home { background: var(--live); border-color: var(--live); }
+
   .dl { color: var(--text-ghost); }
   .dv { color: var(--text-dim); text-align: right; }
   .dv.strong { color: var(--text); }

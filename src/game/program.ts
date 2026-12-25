@@ -194,6 +194,13 @@ export function craftRules(sc: Scenario, craft: Craft = STANDARD, levels: Levels
   };
 }
 
+/**
+ * Until a player's first win, First watch goes a little easier: OBJECT A has
+ * propellant for one chase, so doing what the window says wins at any hour
+ * (scripts/command-first-flight.ts). Dailies and links always fly the full rules.
+ */
+export const firstFlight = (r: Rules): Rules => ({ ...r, chases: 1 });
+
 /** Ground stations a mission allows. A mission about having few of them stays that way. */
 export const stationsFor = (sc: Scenario, levels: Levels = NO_LEVELS) => sc.stations ?? 2 + added('station', levels);
 

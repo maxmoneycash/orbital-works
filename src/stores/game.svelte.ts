@@ -9,7 +9,7 @@
  * its stations, targets and control ships are marker groups.
  */
 import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, MISSIONS, FLAGSHIP, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
-import { NO_LEVELS, STANDARD, craftRules, flagshipLossPay, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
+import { NO_LEVELS, STANDARD, craftRules, firstFlight, flagshipLossPay, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
 import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
@@ -203,7 +203,11 @@ class GameStore {
   /** The chosen design, for anything that draws LOOKOUT-1: its id, its name, and its hardware (spacecraft.ts parts; empty if unknown). */
   get design(): { id: string; name: string; parts: Craft['parts'] } { const c = this.craft; return { id: c.id, name: c.name, parts: c.parts }; }
   /** This mission's rules, for the satellite flying it. */
-  get rules(): Rules { return this.sim?.r ?? craftRules(this.scenario, this.craft, this.levels); }
+  get rules(): Rules {
+    if (this.sim) return this.sim.r;
+    const r = craftRules(this.scenario, this.craft, this.levels);
+    return !this.fair && this.scenario.id === SCENARIOS[0].id && !Object.keys(this.wins).length ? firstFlight(r) : r;
+  }
   /** Ground stations this mission allows. */
   get stationLimit() { return stationsFor(this.scenario, this.levels); }
   get isRendezvous() { return this.scenario.kind === 'rendezvous'; }
@@ -504,7 +508,10 @@ class GameStore {
     if (this.phase !== 'build' || this.stations.length === 0 || this.isFlagship) return;
     this.earned = null;
     this.flown = { craft: this.craft, levels: { ...this.levels } };
-    this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario, craftRules(this.scenario, this.flown.craft, this.flown.levels));
+    // Flying again from the end screen: the last flight's rules are done with.
+    this.sim = null;
+    const rules = this.rules;
+    this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario, rules);
     this.phase = 'ops';
     this.releaseCamera = true;
     this.focus++;
@@ -707,9 +714,9 @@ class GameStore {
 
   private courseCache: { sim: Sim; key: string; t: number; list: (Course | null)[] } | null = null;
   /**
-   * The courses from here. Each flies the rest of the mission, so one is worked
-   * out at a time, and not while the clock is jumping; they change only when
-   * the orbit, the pictures or a missed pass does.
+   * The courses from here. Each flies the rest of the mission, so they are not
+   * worked out while the clock is jumping, and an hourly refresh does one at a
+   * time; they change only when the orbit, the pictures or a missed pass does.
    */
   private coursesFor(sim: Sim): Course[] {
     if (sim.rv || sim.outcome) return [];
@@ -720,9 +727,11 @@ class GameStore {
     else if (sim.t - c.t > 3600 && !timeStore.warping) c = this.courseCache = { sim, key, t: sim.t, list: [...c.list] };
     const ready = () => c.list.every((x) => x) ? sim.bestCourses(c.list as Course[]) : [];
     if (timeStore.warping) return ready();
-    // The next one to work out: one not known yet, else one worked out before the last refresh.
+    // The game has just stopped, or a burn just landed: the choices are there at once, or a quick player presses past them.
+    if (c.list.some((x) => !x)) { c.list = c.list.map((x, j) => x ?? sim.outlook(heights[j])); return ready(); }
+    // The next one to work out again: one from before the last refresh.
     const from = c.t;
-    const i = c.list.findIndex((x) => !x || x.asOf < from);
+    const i = c.list.findIndex((x) => x!.asOf < from);
     if (i >= 0) c.list = c.list.map((x, j) => (j === i ? sim.outlook(heights[i]) : x));
     return ready();
   }

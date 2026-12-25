@@ -97,6 +97,8 @@ export class DeepSpaceLayer {
   readonly group = new THREE.Group();
   /** Roman now, or null until the ephemeris has loaded. */
   roman: RomanNow | null = null;
+  /** Another mission is being flown: leave Roman's downlink unlabelled. */
+  quiet = false;
   onPickRoman: (() => void) | null = null;
 
   private ds: DeepSpace | null = null;
@@ -492,7 +494,7 @@ export class DeepSpaceLayer {
     (L.get('earth')!.el.lastElementChild as HTMLElement).textContent = ` · ${Math.round(rk.length()).toLocaleString('en-US')} km away`;
     const has = new Map<string, boolean>([
       ['roman', !this.modelShown], ['jwst', !!jw], ['euclid', !!eu], ['l2', !!l2], ['moon', !!mRing],
-      ['beam', !!contact && view.beam > 0.5], ['earth', true],
+      ['beam', !!contact && view.beam > 0.5 && !this.quiet], ['earth', true],
     ]);
     // Far labels only once the camera is out far enough to make sense of them.
     const far = this.camera.position.length() > 60;

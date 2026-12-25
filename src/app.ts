@@ -2104,6 +2104,9 @@ export class App {
         this.markerManager.updateGroupMarkers(id, markers);
         this.markerManager.setGroupVisible(id, markers.length > 0 && (uiStore.markerVisibility[id] ?? true));
       }
+      // Until someone says where they are, the observer is a made-up place: not on the board during a mission.
+      const placed = Math.abs(observerStore.location.lat - 51.4769) > 0.01 || Math.abs(observerStore.location.lon) > 0.01;
+      this.markerManager.setGroupVisible('observer', (uiStore.markerVisibility['observer'] ?? false) && (placed || gameStore.phase === 'off'));
     }
     // Render coordinates back to the inertial frame; zero until its first position.
     const lookoutAt = this.satByNorad.get(LOOKOUT_NORAD)?.currentPos;
@@ -2166,6 +2169,8 @@ export class App {
         const t = uiStore.romanStoryT;
         const missionView = !storyOn && this.romanMissionOn ? this.romanMission.view(romanStore.sim, this.missionFrame(dt, epoch)) : null;
         const storyView = storyOn ? this.story.view(t) : missionView ?? TRACKER_VIEW;
+        // LOOKOUT-1's own mission: Roman's downlink is not part of it, and its label lands on the targets.
+        this.deepSpace.quiet = commandOn && !gameStore.isFlagship;
         this.deepSpace.update(epochToUnix(epoch) * 1000, gmstDeg * DEG2RAD, dt, window.innerWidth, window.innerHeight, storyView);
         // Contact shade on the hardware, close in, on screens with room for it;
         // not through the x-ray, which draws its own edges.

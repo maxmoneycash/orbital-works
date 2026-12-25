@@ -162,7 +162,7 @@ export const SCENARIOS: Scenario[] = [
     targets: [{ id: 'depot', name: 'DEPOT-1', norad: 99003, aheadDeg: 30, altKm: 575 }],
     brief: 'DEPOT-1 is 30° ahead of you in your own plane, at 575 km. Get alongside it within 24 h: lower is faster, so drop below it to catch up, then climb to stop beside it.' },
   { id: 'short-notice', medals: [10, 13.5], name: 'Short notice', level: 3, spawn: 'contact', rules: { hours: 16, goal: 3, startDv: 56 },
-    brief: '3 targets in 16 h. The inspector is already up: it starts hunting at your first contact, before you have a picture.' },
+    brief: '3 targets in 16 h. OBJECT A is already up: it starts hunting at your first contact, before you have a picture.' },
   { id: 'assembly', medals: [14, 18], name: 'Assembly', level: 4, kind: 'rendezvous', incDeg: 82, rules: { hours: 36, startDv: 126 },
     targets: [
       { id: 'module', name: 'MODULE-A', norad: 99004, aheadDeg: 25, altKm: 525 },
@@ -457,8 +457,8 @@ export class Sim {
       contact: null, seen: 0, rangeKm: Infinity, closing: false,
     };
     orbitPos(this.orbit, t0, this.pSat);
-    if (this.rv) { this.measureTarget(t0); this.say(`Lookout-1 is in orbit, ${Math.round(this.rv.rangeKm).toLocaleString('en-US')} km from ${scenario.targets![0].name}.`, 'info'); }
-    else this.say('Lookout-1 is in orbit. Camera open, surveying on every lit pass.', 'info');
+    if (this.rv) { this.measureTarget(t0); this.say(`LOOKOUT-1 is in orbit, ${Math.round(this.rv.rangeKm).toLocaleString('en-US')} km from ${scenario.targets![0].name}. Catch it within ${this.r.hours} hours.`, 'info'); }
+    else this.say(`LOOKOUT-1 is in orbit. Photograph ${this.r.goal} of the ${SITES.length} targets and get the pictures home within ${this.r.hours} hours.`, 'info');
   }
 
   get home() { return SITES.filter((s) => this.sites[s.id] === 'home').length; }
@@ -536,7 +536,7 @@ export class Sim {
       ins.closing = ins.rangeKm < before - 1e-6;
       // Out of dazzling range with the cover still on: the moment to open it again.
       if (!this.shutterOpen && ins.mode !== 'dry' && before <= this.r.dazzleKm && ins.rangeKm > this.r.dazzleKm) {
-        this.say('The inspector has drifted out of dazzling range. The camera is safe to open.', 'good');
+        this.say('OBJECT A has drifted out of dazzling range. The camera is safe to open.', 'good');
         this.alert++;
       }
       let seen: Place | null = null;
@@ -549,11 +549,11 @@ export class Sim {
           ins.seen++;
           this.startChase();
           const more = ins.chasesLeft === 0 ? 'That should be the last of its propellant.' : `It has propellant for ${ins.chasesLeft === 1 ? 'one more chase' : `${ins.chasesLeft} more chases`}.`;
-          this.say(`The inspector burned over its control ship ${seen.name.replace('Control ship ', '')}. It is coming after you again. ${more}`, 'bad');
+          this.say(`OBJECT A burned over its control ship ${seen.name.replace('Control ship ', '')}. It is coming after you again. ${more}`, 'bad');
           this.alert++;
         } else {
           ins.mode = 'dry';
-          this.say('The inspector passed its control ship and did not move. It looks out of propellant.', 'good');
+          this.say('OBJECT A passed its control ship and did not move. It looks out of propellant.', 'good');
           this.alert++;
         }
       }
@@ -563,7 +563,7 @@ export class Sim {
           ins.orbit = reanchor(ins.orbit, t, { altKm: ins.targetAlt });
           ins.mode = 'shadow';
           this.rev++;
-          this.say(`The inspector has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. It will dazzle your camera over every lit site.`, 'bad');
+          this.say(`OBJECT A has matched your orbit and is holding ${Math.round(rangeKm(this.pSat, orbitPos(ins.orbit, t, this.pIns)))} km away. It will dazzle your camera over every lit site.`, 'bad');
           this.alert++;
         } else if (Math.abs(gap) <= this.r.parkDeg) {
           // It arrived where you used to be: it has to hear from its ship before it can follow.
@@ -600,7 +600,7 @@ export class Sim {
         const names = this.stored.map((id) => SITES.find((s) => s.id === id)!.name);
         for (const id of this.stored) this.sites[id] = 'home';
         this.stored = [];
-        this.say(`${names.join(' and ')} downlinked over ${seen.name}. ${this.home} of ${this.r.goal} home.`, 'good');
+        this.say(`${names.join(' and ')} sent home over ${seen.name}. ${this.home} of ${this.r.goal} home.`, 'good');
         // The targets left have changed, so the best course may have too: stop and look.
         this.alert++;
         if (this.threat && ins.mode === 'dormant') this.spawnInspector();
@@ -701,7 +701,7 @@ export class Sim {
     orbitPos(ins.orbit, t, this.pIns);
     ins.rangeKm = rangeKm(this.pSat, this.pIns);
     this.rev++;
-    this.say('An uncatalogued object has moved into your orbital plane, below and behind you. It is closing.', 'bad');
+    this.say('OBJECT A, an unknown satellite, is coming up behind you to blind your camera.', 'bad');
     this.alert++;
   }
 

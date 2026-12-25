@@ -113,10 +113,11 @@ export function formatMHzRange(minMHz: number, maxMHz: number): string {
 
 /** Format seconds as clock-style countdown: "1:05:30" or "5:30". */
 export function fmtCountdown(sec: number): string {
+  sec = Math.round(sec); // before it is split, or 5:59.6 reads 5:60
   if (sec <= 0) return '0:00';
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
-  const s = Math.round(sec % 60);
+  const s = sec % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
@@ -132,14 +133,16 @@ export function fmtCountdownCompact(sec: number): string {
 
 /** Format seconds as pass duration: "5m30s". */
 export function fmtDuration(sec: number): string {
+  sec = Math.round(sec); // before it is split, or 5:59.6 reads 5:60
   const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  const s = sec % 60;
   return `${m}m${String(s).padStart(2, '0')}s`;
 }
 
 /** Format seconds as "m:ss" duration (for charts/timelines). */
 export function fmtDurationClock(sec: number): string {
+  sec = Math.round(sec); // before it is split, or 5:59.6 reads 5:60
   const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  const s = sec % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
 }
