@@ -12,7 +12,7 @@ import * as THREE from 'three';
 
 export type BodyName = 'roman' | 'jwst' | 'euclid' | 'moon' | 'sun';
 
-interface Series { horizons: string; t0: number; step: number; n: number; xyz: number[]; /** What follows it, in longer steps. */ later?: Series }
+interface Series { horizons: string; t0: number; step: number; n: number; xyz: number[]; /** What follows it, in longer steps. */ later?: Series; /** Where JPL's files leave a hole and the path is a curve drawn from either side of it, Unix ms. */ holes?: [number, number][] }
 export interface DeepSpace {
   source: string;
   frame: string;
@@ -24,7 +24,7 @@ let pending: Promise<DeepSpace> | null = null;
 
 /** Load once, on first use. */
 export function loadDeepSpace(): Promise<DeepSpace> {
-  pending ??= fetch('/data/deep-space.json?v=20261225').then((r) => {
+  pending ??= fetch('/data/deep-space.json?v=20261225b').then((r) => {
     if (!r.ok) throw new Error(`deep-space.json: ${r.status}`);
     return r.json() as Promise<DeepSpace>;
   });
@@ -36,6 +36,17 @@ export function loadDeepSpace(): Promise<DeepSpace> {
 export function span(ds: DeepSpace, body: BodyName): [number, number] {
   const s = ds.bodies[body], e = s.later ?? s;
   return [s.t0, e.t0 + (e.n - 1) * e.step * 1000];
+}
+
+/** The first hole in JPL's files for a body that begins after `t`, Unix ms. */
+export function nextHole(ds: DeepSpace, body: BodyName, t: number): [number, number] | null {
+  for (let s: Series | undefined = ds.bodies[body]; s; s = s.later) { const h = s.holes?.find(([a]) => a > t); if (h) return h; }
+  return null;
+}
+/** Whether a body's place at `t` is drawn across a hole in JPL's files. */
+export function bridged(ds: DeepSpace, body: BodyName, t: number): boolean {
+  for (let s: Series | undefined = ds.bodies[body]; s; s = s.later) if (s.holes?.some(([a, b]) => t > a && t < b)) return true;
+  return false;
 }
 
 /** The same with Roman's path only as far as its first part goes: what the mission in the game flies on from. */

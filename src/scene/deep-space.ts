@@ -16,7 +16,7 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { DRAW_SCALE } from '../constants';
 import { geodeticToEci } from '../astro/geodetic';
-import { loadDeepSpace, positionAt, span, wayOut, l2At, C_KM_S, type DeepSpace, type BodyName } from '../roman/ephem';
+import { loadDeepSpace, positionAt, span, wayOut, bridged, nextHole, l2At, C_KM_S, type DeepSpace, type BodyName } from '../roman/ephem';
 import { STATIONS, MIN_ELEVATION, type Station } from '../roman/sim';
 import { RomanInOrbit, REST, type OrbitState } from './roman-orbit';
 import { uiStore } from '../stores/ui.svelte';
@@ -113,6 +113,8 @@ export class DeepSpaceLayer {
   private romanPts: number[] = [];
   private romanTimes: number[] = [];
   private tracks: Line2[] = [];
+  /** Roman's path beyond a hole in the file it comes from. */
+  private romanOn: Line2 | null = null;
   private moonRing: Line2 | null = null;
   private beam: Line2;
   private beamMat: LineMaterial;
@@ -285,7 +287,8 @@ export class DeepSpaceLayer {
     // Roman: its path to half a year from now, faint and dashed (most of a
     // loop round L2), with the flown part drawn bright over it up to now.
     const [r0, r1] = span(ds, 'roman');
-    this.romanTimes = this.times('roman', r0, this.flown ? r1 : Math.max(now, r0) + 185 * DAY);
+    const until = this.flown ? r1 : Math.max(now, r0) + 185 * DAY, hole = this.flown ? null : nextHole(ds, 'roman', now);
+    this.romanTimes = this.times('roman', r0, hole ? Math.min(hole[0], until) : until);
     // The mission's path is four times as long, and is redrawn through a jump: every four hours is plenty past the first bend.
     if (this.flown) this.romanTimes = this.romanTimes.filter((_, i, all) => i < 144 || i % 8 === 0 || i === all.length - 1);
     const rp = this.synodic('roman', this.romanTimes, now);
@@ -294,6 +297,13 @@ export class DeepSpaceLayer {
     this.romanPts = rp;
     this.romanTrack = this.line(rp, future);
     this.romanPast = this.line(rp, this.mat(0x44ff44, 2.2, 0.95, true));
+    // JPL's file has a hole ahead: nothing is drawn across it, and the path goes on after it.
+    this.romanOn = null;
+    const after = hole && hole[1] < until ? this.synodic('roman', this.times('roman', hole[1], until), now) : [];
+    if (after.length > 6) {
+      const m = this.mat(0x44ff44, 1.2, 0.38, true); m.dashSize = 1.6; m.gapSize = 1.6;
+      this.tracks.push(this.romanOn = this.line(after, m));
+    }
     this.romanCum = [0];
     for (let i = 3; i < rp.length; i += 3) {
       const d = Math.hypot(rp[i] - rp[i - 3], rp[i + 1] - rp[i - 2], rp[i + 2] - rp[i - 1]);
@@ -330,7 +340,7 @@ export class DeepSpaceLayer {
   }
 
   private applyLive() {
-    for (const m of [this.romanTrack?.material, this.romanPast?.material, this.beamMat] as (LineMaterial | undefined)[]) m?.color.copy(this.live);
+    for (const m of [this.romanTrack?.material, this.romanPast?.material, this.romanOn?.material, this.beamMat] as (LineMaterial | undefined)[]) m?.color.copy(this.live);
     this.markers.get('roman')!.material.color.copy(this.live);
     this.pulse.material.color.copy(this.live);
   }
@@ -483,7 +493,7 @@ export class DeepSpaceLayer {
     const hk = journey ? positionAt(ds, 'roman', tHead)!.length() : rk.length();
     (L.get('roman')!.el.lastElementChild as HTMLElement).textContent = journey
       ? ` · day ${Math.max(0, Math.floor((tHead - r0) / DAY))} · ${Math.round(hk).toLocaleString('en-US')} km`
-      : ` · ${Math.round(hk).toLocaleString('en-US')} km${now > r1 ? ' (predict ends)' : this.flown && now > span(wayOut(this.published!), 'roman')[1] ? ' (simulated)' : ''}`;
+      : ` · ${Math.round(hk).toLocaleString('en-US')} km${now > r1 ? ' (predict ends)' : !this.flown && bridged(ds, 'roman', now) ? ' (estimated)' : this.flown && now > span(wayOut(this.published!), 'roman')[1] ? ' (simulated)' : ''}`;
     if (jw) L.get('jwst')!.at.copy(toRender(jw));
     if (eu) L.get('euclid')!.at.copy(toRender(eu));
     if (l2) L.get('l2')!.at.copy(toRender(l2));

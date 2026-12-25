@@ -59,6 +59,50 @@ def rows(text: str):
     return out
 
 
+def bridge(P, i0, i1, h):
+    """Rows i0..i1 of P (positions, h seconds apart) from the path on either side of them:
+    the curve of fifth degree that leaves with the speed and pull it had and arrives with those it has."""
+    d1 = lambda i, s: [(-11 * P[i][c] + 18 * P[i + s][c] - 9 * P[i + 2 * s][c] + 2 * P[i + 3 * s][c]) / (6 * h * s) for c in range(3)]
+    d2 = lambda i, s: [(2 * P[i][c] - 5 * P[i + s][c] + 4 * P[i + 2 * s][c] - P[i + 3 * s][c]) / (h * h) for c in range(3)]
+    a, b = i0 - 1, i1 + 1
+    T = (b - a) * h
+    va, vb, aa, ab = d1(a, -1), d1(b, 1), d2(a, -1), d2(b, 1)
+    out = []
+    for i in range(i0, i1 + 1):
+        u = (i - a) * h / T
+        u2, u3, u4, u5 = u * u, u ** 3, u ** 4, u ** 5
+        k = (1 - 10 * u3 + 15 * u4 - 6 * u5, 10 * u3 - 15 * u4 + 6 * u5, (u - 6 * u3 + 8 * u4 - 3 * u5) * T, (-4 * u3 + 7 * u4 - 3 * u5) * T,
+             (u2 - 3 * u3 + 3 * u4 - u5) * T * T / 2, (u3 - 2 * u4 + u5) * T * T / 2)
+        out.append([k[0] * P[a][c] + k[1] * P[b][c] + k[2] * va[c] + k[3] * vb[c] + k[4] * aa[c] + k[5] * ab[c] for c in range(3)])
+    return out
+
+
+def mend(name, r, h):
+    """Horizons answers 0, 0, 0 where a spacecraft's files leave a hole. Returns the rows and the holes, as Unix ms."""
+    P = [list(x[1:]) for x in r]
+    holes, i = [], 0
+    while i < len(P):
+        if any(P[i]):
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(P) and not any(P[j + 1]):
+            j += 1
+        if i < 4 or j + 4 >= len(P):
+            sys.exit(f"{name}: a hole at the end of the path")
+        # How good is it? The same length of path, a little later, where the truth is known.
+        n = j - i + 1
+        k = j + 12
+        off = max(math.dist(x, y) for x, y in zip(bridge(P, k, k + n - 1, h), P[k:k + n])) if k + n + 4 < len(P) else float("nan")
+        for m, x in enumerate(bridge(P, i, j, h)):
+            P[i + m] = x
+        ms = lambda q: round((r[q][0] - 2440587.5) * 86400000)
+        holes.append([ms(i - 1), ms(j + 1)])
+        print(f"{name:7s} hole of {n} rows, {n * h / 86400:.1f} days, bridged; the same bridge elsewhere is off by at most {off:,.0f} km")
+        i = j + 1
+    return [(r[q][0], *P[q]) for q in range(len(P))], holes
+
+
 def last_epoch(text: str) -> str | None:
     """Horizons says where a spacecraft's predict ends; take it as the stop."""
     marker = 'after A.D. '
@@ -87,10 +131,12 @@ def main():
             sys.exit(f"{name}: no rows")
         jd0 = r[0][0]
         dt = (r[1][0] - jd0) * 86400.0
+        r, holes = mend(name, r, dt)
         far = max(math.sqrt(x * x + y * y + z * z) for _, x, y, z in r)
         print(f"{name:7s} {len(r):5d} rows  {start} -> {stop}  max {far:,.0f} km")
         return {
             "horizons": cmd,
+            **({"holes": holes} if holes else {}),
             "t0": round((jd0 - 2440587.5) * 86400000),  # Unix ms (TDB, ~69 s from UTC: ignored)
             "step": round(dt),
             "n": len(r),
