@@ -23,6 +23,10 @@ by or endorsed by NASA or any company named in it.
 - The original's name, author and licence in the menu.
 - Our title and link preview.
 - The intro film plays once per device, not once per browser session.
+- **Land** (`src/land/`, ours): fly Starship down to her own pad by hand, from the button beside
+  Drive or straight from `/moon?land`. It uses the base's own ship, exhaust, dust and terrain;
+  `Touchdown.fly` and `AssetManager.pilot` were added for it. `src/land/flight.ts` is all of the
+  flying, and `npx tsx scripts/moon-balance.ts` checks that every descent can be landed.
 - `film/`, `docs/` and `scripts/new-update.mjs` were left out.
 
 To take in a newer version of the original, compare it with `c039333` and apply the

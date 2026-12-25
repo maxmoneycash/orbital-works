@@ -54,6 +54,7 @@ function topbar(): string {
       <nav class="views panel" aria-label="Camera views">${data.views.map(viewButton).join('')}</nav>
       <div class="top-actions">
         <button class="icon-btn accent roomy" type="button" data-act="drive" aria-label="Drive a rover" title="Drive a rover (G)">${icon.wheel}<span class="btn-label">Drive</span></button>
+        <button class="icon-btn roomy" type="button" data-act="land" aria-label="Land Starship" title="Land Starship">${icon.land}<span class="btn-label">Land</span></button>
         <button class="icon-btn roomy" type="button" data-act="tour" aria-label="Guided tour" title="Guided tour in arrival order (T)">${icon.route}<span class="btn-label">Tour</span></button>
         <button class="icon-btn roomy" type="button" data-act="photo" aria-label="Photo mode" title="Photo mode (P)">${icon.camera}</button>
         <button class="icon-btn" type="button" data-act="updates" aria-expanded="false" aria-controls="panel-updates" title="Moon Base updates (U)">
@@ -92,6 +93,7 @@ function menu(): string {
       </div>
       <div class="menu-section">
         ${action('drive', icon.wheel, 'Drive a rover', 'G', 'only-compact')}
+        ${action('land', icon.land, 'Land Starship', '', 'only-compact')}
         ${action('tour', icon.route, 'Guided tour', 'T')}
         ${action('photo', icon.camera, 'Photo mode', 'P')}
         ${action('measure', icon.ruler, 'Measure a distance', 'M', '', 'aria-pressed="false"')}

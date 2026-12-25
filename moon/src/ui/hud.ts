@@ -41,6 +41,7 @@ export const INTRO_UNAVAILABLE = 'The intro video is not available right now.';
 
 export interface HudActions extends Actions {
   drive(): void;
+  land(): void;
 }
 
 /** The full-screen directory has slid in after this long. */
@@ -397,6 +398,7 @@ export class Hud {
       share: () => this.share(),
       photo: () => this.photo.set(true),
       drive: () => this.actions.drive(),
+      land: () => this.actions.land(),
       'show-asset-timeline': () => this.showSelectedOnTimeline(),
       'watch-landing': () => this.watchLanding(),
     };

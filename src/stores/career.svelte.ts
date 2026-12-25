@@ -115,6 +115,9 @@ function mission(id: string, chapter: number, xp: number, hint: string): Step {
   return { id, chapter, xp, hint, mission: sc, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null, point: () => launchButton(id) };
 }
 
+/** The Moon base is a page of its own: what it has kept says whether Starship has stood there (moon/src/land). */
+const landedOnMoon = () => { try { return (JSON.parse(localStorage.getItem('mbe:land') || '{}').landed ?? 0) > 0; } catch { return false; } };
+
 export const STEPS: Step[] = [
   // Spotter: see one satellite properly.
   { id: 'find-iss', chapter: 0, xp: 50, title: 'Find the ISS', hint: 'Search for ISS and select it.',
@@ -221,6 +224,8 @@ export const STEPS: Step[] = [
   { id: 'moon', chapter: 3, xp: 100, title: 'Visit the Moon base', hint: 'NASA’s plan for the lunar south pole, year by year. Take a rover out while you are there.',
     show: () => { location.assign('/moon'); },
     check: () => { try { return localStorage.getItem('mbe:introPlayed') != null || Object.keys(localStorage).some((k) => k.startsWith('mbe:')); } catch { return false; } } },
+  { id: 'moon-land', chapter: 3, xp: 200, title: 'Land on the Moon', hint: 'Bring Starship down to her pad at the Moon base. No air: nothing slows her but her engines.',
+    show: () => { location.assign('/moon?land'); }, check: landedOnMoon },
   { id: 'voyage', chapter: 3, xp: 150, title: 'Fly into deep space', hint: 'Take Starship inside one of NASA’s pictures.',
     show: () => { uiStore.openVoyage(); },
     point: () => dock('Deep space') },

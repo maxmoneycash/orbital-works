@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { assetById, data } from './data';
 import { placeById, viewOfRidge } from './data/places';
 import type { DriveMode } from './drive/drive';
+import type { LandMode } from './land/land';
 import { loadSurvey, sameSites, type SavedSurvey } from './drive/survey';
 import { isArrived, visualState } from './logic';
 import type { QualitySetting } from './scene/quality';
@@ -34,6 +35,8 @@ declare global {
       /** Draw calls, triangles, smoothed frame time and the active graphics tier. */
       stats: () => RenderStats;
       setQuality: (setting: QualitySetting) => void;
+      /** The descent under way, for automation. */
+      landing: () => LandMode['flight'];
       /** Which Earth day map is in use: the NASA Blue Marble image or the procedural fallback. */
       earth: () => string;
     };
@@ -90,6 +93,10 @@ let surveyOnButton: SavedSurvey | null = null;
 let ready = false;
 let entered = false;
 let resumePlaying = false;
+/** Starship, flown down to her pad by hand (src/land); `?land` in the address goes straight there. */
+let landing: LandMode | null = null;
+let approaching = false;
+const landsFirst = new URLSearchParams(location.search).has('land');
 
 const intro = new Intro({
   isSceneReady: () => ready,
@@ -167,6 +174,9 @@ const actions: HudActions = {
   drive() {
     drive().catch(() => hud?.toast('Drive mode could not be loaded. Check the connection and try again.'));
   },
+  land() {
+    land().catch(() => hud?.toast('The landing could not be loaded. Check the connection and try again.'));
+  },
 };
 
 /** The code of the drive is fetched this long (ms) after the interface has appeared. */
@@ -211,7 +221,7 @@ function onBoardingKey(e: KeyboardEvent) {
 
 /** Takes the wheel. */
 async function drive() {
-  if (!world || !hud || !entered) return;
+  if (!world || !hud || !entered || landing?.active) return;
   if (boarding) {
     // Called off and wanted again, before the first attempt has come to its end.
     boardAgain = calledOff;
@@ -286,6 +296,51 @@ async function board(world: World, app: Hud) {
   await driving.enter(borrowedFullBase ? Math.floor(store.state.year) : null);
 }
 
+/** Flies Starship down to her pad, on the base as it is when she stands there. */
+async function land() {
+  if (!world || !hud || !entered || boarding || approaching || driving?.active || landing?.active) return;
+  const app = hud;
+  const w = world;
+  const ship = data.assets.find((a) => a.model === 'starship-hls');
+  if (!ship) return;
+  approaching = true;
+  try {
+    const { LandMode } = await import('./land/land');
+    landing ??= new LandMode(w, ship, {
+      mount: document.getElementById('app')!,
+      onChange: (active, landed) => {
+        app.setSuspended(active);
+        if (active) return;
+        const { lent, selected } = beforeLanding;
+        // She has landed: the timeline has got that far. She has not: it goes back to where it was.
+        if (lent) store.set({ buildMode: 'year', ...(landed && { year: Math.max(store.state.year, ship.arrivalYear + 0.05) }) });
+        w.assets.finish();
+        if (landsFirst) history.replaceState(history.state, '', location.pathname + location.hash);
+        if (landed) actions.select(ship.id);
+        else comeBack(w, app, selected);
+      },
+    });
+    const isHidden = visualState(ship, store.state) !== 'solid';
+    beforeLanding.lent = !isArrived(ship, store.state);
+    beforeLanding.selected = store.state.selectedId;
+    store.set({
+      selectedId: null,
+      updatesOpen: false,
+      explorerOpen: store.state.explorerOpen && !isDirectoryModal(),
+      playing: false,
+      tourStep: -1,
+      ...(beforeLanding.lent && { buildMode: 'full' }),
+      ...(isHidden && { category: 'all', statuses: [], phases: [], search: '' }),
+    });
+    w.assets.finish();
+    if (!landing.enter()) app.toast('Starship is not there to be flown.');
+  } finally {
+    approaching = false;
+  }
+}
+/** The landing borrowed the full base, and what was selected before it. */
+const beforeLanding = { lent: false, selected: null as string | null };
+
 /** Nobody can drive before the first rover has landed, so the drive shows the base as it will be then. */
 function needsFullBase(): boolean {
   const rover = data.assets.find((a) => a.model === 'ltv');
@@ -306,7 +361,7 @@ function isSurveyOfThisBase({ sites }: SavedSurvey): boolean {
 }
 
 /** Driving, framing a photo or still arriving: clicks on the scene do not pick anything. */
-const sceneIsForLooking = () => driving?.active || hud?.photographing || world?.rig.isScripted;
+const sceneIsForLooking = () => driving?.active || landing?.active || hud?.photographing || world?.rig.isScripted;
 
 /**
  * Takes the view that belongs to the present address, on a flight or, with `cut`, at once. Returns false if it has
@@ -336,7 +391,7 @@ function enter(cinematic: boolean, film: RunningFilm | null = null) {
   if (entered || !world || !hud) return;
   entered = true;
   const app = hud;
-  loader.hide();
+  if (!landsFirst) loader.hide();
   world.start();
   if (shared.selectedId) actions.select(shared.selectedId);
   const isPlaced = takeView(world, app, true);
@@ -345,6 +400,13 @@ function enter(cinematic: boolean, film: RunningFilm | null = null) {
     prefetchDrive();
   };
   app.trail.adopt();
+  if (landsFirst) {
+    open();
+    void land()
+      .catch(() => undefined)
+      .finally(() => loader.hide());
+    return;
+  }
   if (cinematic && !isPlaced && !shared.selectedId && !prefersReducedMotion()) {
     arrive(world, OVERVIEW, HABITAT, { film, onSettled: open });
   } else {
@@ -370,7 +432,10 @@ async function boot() {
           if (!hud?.hasJustPicked) actions.select(null);
           return true;
         },
-        beforeFrame: (dt) => driving?.update(dt),
+        beforeFrame: (dt) => {
+          driving?.update(dt);
+          landing?.update(dt);
+        },
         onFrame: (dt) => hud?.frame(dt),
         onQuality: (p) => hud?.paintQuality(p),
       },
@@ -400,6 +465,7 @@ async function boot() {
   w.renderer.domElement.addEventListener('webglcontextlost', () => {
     callOff();
     driving?.exit(true);
+    landing?.exit();
   });
   recoverFromContextLoss(w.renderer.domElement, hud);
   await w.warmUp(true);
@@ -438,6 +504,7 @@ async function boot() {
     },
     stats: () => w.stats(),
     setQuality: (setting) => w.quality.setSetting(setting),
+    landing: () => landing?.flight ?? null,
     earth: () => w.sky.earthSource,
   };
 
@@ -454,6 +521,7 @@ window.addEventListener('popstate', () => {
   intro.skip();
   callOff();
   driving?.exit(true);
+  landing?.exit();
   hud.closeOverlays();
   // The tour gives back the filters it had put aside, which must not end up on top of what follows.
   store.set({ tourStep: -1 });

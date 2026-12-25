@@ -53,6 +53,7 @@ export const icon = {
   filter: svg('<path d="M4 7h16M7 12h10M10 17h4"/>'),
   panel: svg('<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>'),
   wheel: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M3.4 10.2c4-1.4 13.2-1.4 17.2 0M10.6 14.1 8.4 20M13.4 14.1l2.2 5.9"/>'),
+  land: svg('<path d="M12 2.500c2.300 2.200 3.200 4.900 3.200 7.700v5.300H8.800v-5.300c0-2.800.9-5.500 3.200-7.700z"/><path d="M8.800 11.500 6 15v2.500M15.200 11.500 18 15v2.500M12 15.500v2.300M4 21.500h16"/>'),
   center: svg('<circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/>'),
   download: svg('<path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/>'),
   prev: svg('<path d="m15 18-6-6 6-6"/>'),

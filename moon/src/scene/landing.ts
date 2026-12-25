@@ -393,4 +393,63 @@ export class Touchdown {
     dust.uniforms.uFlame.value.set(power * 0.5 * reach * Math.exp(-altitude / (6 * size)), flame);
     dust.mesh.visible = s > starts;
   }
+
+  // ---- flown by hand (src/land) ----
+  private scoured = 0;
+  private cleared = 0;
+  private strength = 0;
+
+  /**
+   * Puts the lander where whoever flies it has got to.
+   * @param at from its place on the pad, in the frame of the asset
+   * @param turn how it leans
+   * @param power what its engines give, 0 to 1
+   * @param t seconds, for the flicker
+   * @param ground height of the ground under it, in the same frame
+   * @param blast more dust than its engines would raise: it has come down hard
+   */
+  fly(at: THREE.Vector3, turn: THREE.Quaternion, power: number, t: number, dt: number, ground = 0, blast = 0) {
+    const { spec, plume, dust, wash } = this;
+    const { size } = spec;
+    spec.body.position.set(at.x, this.rest + at.y, at.z);
+    spec.body.quaternion.copy(turn);
+    this.altitude = at.y;
+    const above = Math.max(0, at.y - ground);
+    const flutter = 0.94 + 0.06 * Math.sin(t * 71) * Math.sin(t * 29);
+    this.object.visible = true;
+    this.object.position.set(at.x, ground, at.z);
+    plume.mesh.visible = power > 0.01;
+    plume.uniforms.uPower.value = power * flutter;
+    plume.uniforms.uFlow.value = t;
+    plume.uniforms.uGround.value = this.object.parent ? this.object.parent.position.y + ground + PAD_Y : 0;
+    const flame = above + this.nozzleY;
+    wash.uniforms.uPower.value = power * flutter * 26 * size * size;
+    wash.uniforms.uHeight.value = flame + 0.4;
+    // Burnt in pulses the dust comes and goes; it only races away for good once the engines have been out for a while.
+    const wanted = Math.max(blast, Math.min(1, power * 1.8) * Math.exp(-((above / (15 * size)) ** 2)) * 2.6);
+    this.strength += (wanted - this.strength) * (1 - Math.exp(-dt / (wanted > this.strength ? 0.12 : 0.9)));
+    if (this.strength > 0.02) this.scoured += dt;
+    else this.scoured = 0;
+    this.cleared = power > 0.02 || blast > 0 ? 0 : this.cleared + dt;
+    const tail = above < 1 ? this.cleared * DUST_SPEED * size * 1.25 : 0;
+    dust.uniforms.uBlast.value.set(1.6 * size, this.scoured * DUST_SPEED * size, tail, above < 1 ? Math.max(wanted, 2.4 * Math.exp(-this.cleared * 0.8)) : this.strength);
+    dust.uniforms.uFlow.value = t + 20;
+    const reach = 1 / (1 + (this.nozzleY / (3 * size)) ** 2);
+    dust.uniforms.uFlame.value.set(power * 0.5 * reach * Math.exp(-above / (6 * size)), flame);
+    dust.mesh.visible = this.scoured > 0 && !(above < 1 && this.cleared > CLEARING);
+  }
+
+  /** Back on its pad, as `pose` expects it. */
+  settle() {
+    this.spec.body.position.set(0, this.rest, 0);
+    this.spec.body.quaternion.identity();
+    this.spec.body.visible = true;
+    this.object.position.set(0, 0, 0);
+    this.scoured = this.cleared = this.strength = 0;
+    this.pose(CLEARING);
+  }
+
+  get body() {
+    return this.spec.body;
+  }
 }

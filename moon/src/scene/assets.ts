@@ -91,6 +91,8 @@ interface Entry {
   ghost: THREE.ShaderMaterial;
   marker: SiteMarker;
   touchdown: Touchdown | null;
+  /** Somebody is flying it (src/land). */
+  piloted: boolean;
   state: VisualState;
   arrival: Arrival;
   /** Seconds since it came, touched down or its build began; negative while that is still to come. */
@@ -559,6 +561,7 @@ export class AssetManager {
       ghost: hologramMaterial(uniforms),
       marker,
       touchdown,
+      piloted: false,
       state: 'solid',
       arrival: 'none',
       clock: 1e6,
@@ -649,9 +652,24 @@ export class AssetManager {
     this.dress(e);
   }
 
+  /**
+   * Hands a lander to whoever flies it (src/land), with nothing ashore yet; or takes it back, standing on its pad
+   * as if it had never been away.
+   */
+  pilot(id: string, on: boolean): { touchdown: Touchdown; root: THREE.Group } | null {
+    const e = this.entries.get(id);
+    if (!e?.touchdown || (on && e.state !== 'solid')) return null;
+    this.finishArrival(e);
+    e.piloted = on;
+    e.clock = 1e6;
+    if (!on) e.touchdown.settle();
+    this.dress(e);
+    return { touchdown: e.touchdown, root: e.root };
+  }
+
   /** True while anything is being built or flown in. */
   get busy(): boolean {
-    for (const e of this.entries.values()) if (e.arrival !== 'none') return true;
+    for (const e of this.entries.values()) if (e.arrival !== 'none' || e.piloted) return true;
     return false;
   }
 
@@ -713,8 +731,8 @@ export class AssetManager {
   /** Lights, tracks and other decor only make sense on a real, undimmed asset. */
   private showDecor(e: Entry) {
     const here = e.state === 'solid' && e.arrival !== 'waiting';
-    const flying = e.arrival === 'landing' && e.clock < STANDS;
-    const loaded = e.arrival === 'landing' && e.clock < UNLOADS;
+    const flying = e.piloted || (e.arrival === 'landing' && e.clock < STANDS);
+    const loaded = e.piloted || (e.arrival === 'landing' && e.clock < UNLOADS);
     for (const o of e.model.lander?.unloaded ?? []) o.visible = !loaded;
     for (const { object, ground, aboard, cargo } of e.decor) {
       const absent = (aboard && flying) || (cargo && loaded) || (!ground && e.arrival === 'building');

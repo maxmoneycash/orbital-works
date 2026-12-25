@@ -1,0 +1,369 @@
+/*
+ * Landing Starship. The same screen as the catch at home (src/ui/CatchGame.svelte): how high, how fast, what
+ * fuel is left, and nothing else. White on the picture; no boxes.
+ */
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/geist-var-latin.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Serif';
+  src: url('/fonts/instrument-serif-normal-latin.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+.land {
+  --edge: 40px;
+  --low: calc(40px + env(safe-area-inset-bottom));
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  color: #fff;
+  font: 400 16px/1.5 'Geist', ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.land[hidden],
+.land [hidden] {
+  display: none !important;
+}
+.land i,
+.land em {
+  font-style: normal;
+}
+.land p,
+.land h2 {
+  margin: 0;
+}
+.land button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.land button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+  border-radius: 27px;
+}
+
+.land-hands {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+.land[data-stage='fly'] .land-hands {
+  cursor: none;
+}
+.land-dark {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.7s ease;
+}
+.land-dark.on {
+  opacity: 1;
+  transition-duration: 0.28s;
+}
+
+.land-read {
+  position: absolute;
+  left: calc(var(--edge) + env(safe-area-inset-left));
+  bottom: var(--low);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 30px rgba(0, 0, 0, 0.45);
+}
+.land-read b {
+  display: block;
+  font-size: clamp(64px, 7.6vw, 122px);
+  font-weight: 600;
+  line-height: 0.84;
+  letter-spacing: -0.055em;
+}
+.land-read span {
+  display: block;
+  margin-top: 16px;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.2;
+  transition: color 0.2s;
+}
+.land-read .late {
+  color: #ffb35c;
+}
+.land-tank {
+  width: 150px;
+  height: 2px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.land-tank i {
+  display: block;
+  height: 100%;
+  background: #fff;
+  transform-origin: 0 50%;
+}
+
+.land-name {
+  position: absolute;
+  inset: calc(7% + env(safe-area-inset-top)) 0 auto;
+  text-align: center;
+  font: 400 clamp(48px, 6vw, 92px) / 0.92 'Instrument Serif', Georgia, serif;
+  letter-spacing: -0.02em;
+  text-shadow: 0 0 40px rgba(0, 0, 0, 0.5);
+}
+.land-name,
+.land-tell {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+.land-name.on,
+.land-tell.on {
+  opacity: 1;
+}
+.land-tell {
+  position: absolute;
+  inset: auto 0 calc(var(--low) + 4px);
+  text-align: center;
+  font-size: 18px;
+  text-shadow: 0 0 14px rgba(0, 0, 0, 0.8);
+  transition-duration: 0.2s;
+}
+.land-tell.now {
+  font-size: 26px;
+  font-weight: 500;
+}
+
+.land-cross {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.land-stick {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.land-stick::before {
+  content: '';
+  position: absolute;
+  inset: -46px;
+  border-radius: 50%;
+  background: radial-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.18));
+}
+.land-stick i {
+  position: absolute;
+  left: -17px;
+  top: -17px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.78);
+}
+.land .land-burn {
+  position: absolute;
+  right: calc(20px + env(safe-area-inset-right));
+  bottom: calc(30px + env(safe-area-inset-bottom));
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  background: radial-gradient(rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.14) 62%, rgba(255, 255, 255, 0.05));
+  touch-action: none;
+  transition:
+    transform 0.15s,
+    background 0.15s;
+}
+.land:not([data-stage='fly']) .land-burn,
+.land:not([data-stage='fly']) .land-cross {
+  display: none;
+}
+.land .land-burn.on {
+  transform: scale(1.12);
+  background: radial-gradient(#fff, rgba(255, 196, 110, 0.62) 55%, rgba(255, 120, 30, 0.1));
+}
+
+.land-end {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 220px calc(var(--edge) + env(safe-area-inset-right)) var(--low) calc(var(--edge) + env(safe-area-inset-left));
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0.2) 50%, transparent);
+  pointer-events: none;
+  animation: land-in 0.6s ease-out;
+}
+@keyframes land-in {
+  from {
+    opacity: 0;
+  }
+}
+.land-end button {
+  pointer-events: auto;
+}
+.land-end h2 {
+  font: 400 clamp(64px, 10.5vw, 168px) / 0.88 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  letter-spacing: -0.026em;
+}
+.land-end p {
+  margin-top: 18px;
+  font-size: 19px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.land-act {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.land .land-bit {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  opacity: 0.88;
+  filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.6));
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+.land-bit svg {
+  width: 25px;
+  height: 25px;
+}
+.land .land-go,
+.land .land-glass {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  padding: 0 26px 0 22px;
+  border-radius: 27px;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.land .land-go {
+  background: #fff;
+  color: #000;
+}
+.land-go svg {
+  width: 20px;
+  height: 20px;
+}
+.land .land-glass {
+  padding: 0 24px;
+  background: rgba(255, 255, 255, 0.18);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+.land-go:active,
+.land-glass:active,
+.land-bit:active {
+  transform: scale(0.94);
+}
+.land .land-x {
+  position: absolute;
+  top: calc(18px + env(safe-area-inset-top));
+  left: calc(var(--edge) - 14px + env(safe-area-inset-left));
+}
+.land-kept {
+  position: absolute;
+  inset: 46% 0 auto;
+  text-align: center;
+  font-size: 22px;
+  text-shadow: 0 0 20px #000;
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .land {
+    --edge: 22px;
+    --low: calc(24px + env(safe-area-inset-bottom));
+  }
+  .land-read {
+    left: 0;
+    right: 0;
+    top: calc(20px + env(safe-area-inset-top));
+    bottom: auto;
+    display: grid;
+    justify-items: center;
+  }
+  .land-read b {
+    font-size: 48px;
+    line-height: 1;
+  }
+  .land-read span {
+    margin-top: 2px;
+    font-size: 18px;
+  }
+  .land-tank {
+    width: 110px;
+    margin-top: 9px;
+  }
+  .land-end {
+    display: block;
+  }
+  .land-end h2 {
+    font-size: clamp(56px, 19vw, 100px);
+  }
+  .land-act {
+    margin-top: 28px;
+  }
+  .land-act .land-bit:first-child {
+    margin-left: -12px;
+  }
+  .land .land-glass {
+    margin-left: auto;
+  }
+  .land-name {
+    top: calc(17% + env(safe-area-inset-top));
+  }
+  .land-tell {
+    bottom: calc(var(--low) + 150px);
+  }
+}
+@media (max-height: 480px) {
+  .land {
+    --low: calc(16px + env(safe-area-inset-bottom));
+  }
+  .land-read b {
+    font-size: 60px;
+  }
+  .land-read span {
+    margin-top: 8px;
+    font-size: 17px;
+  }
+  .land-end h2 {
+    font-size: 72px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .land-end {
+    animation: none;
+  }
+}

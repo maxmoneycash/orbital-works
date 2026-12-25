@@ -410,7 +410,9 @@
         var asked = null;
         var seen = false;
         try {
-          asked = new URLSearchParams(location.search).get('intro');
+          asked = new URLSearchParams(location.search);
+          // Whoever comes to land Starship comes straight in.
+          asked = asked.has('land') ? '0' : asked.get('intro');
           seen = localStorage.getItem('mbe:introPlayed') === '1';
         } catch (e) {}
         var net = navigator.connection || {};

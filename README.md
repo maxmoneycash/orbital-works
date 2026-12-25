@@ -72,6 +72,10 @@ at it. It happens on the live pad of the front page. `src/catch/` is all of the
 flying, with nothing drawn in it; `npx tsx scripts/catch-balance.ts` sends five
 kinds of pilot through every flight and fails if it stops being fair.
 
+**Landing on the Moon.** Then take her to the Moon base: [/moon?land](https://orbital-works.vercel.app/moon?land).
+A sixth of the weight and no air, so nothing slows her but her engines; the same two
+hands, the Earth over the hills, and when she stands you are in the base, in 2028.
+
 ![The booster falling through cloud toward rings of light, burning over the launch site, held in the arms, and lost](docs/screenshots/catch.webp)
 
 **Deep sky: NASA's pictures, from the inside.** The Pillars of Creation, the
