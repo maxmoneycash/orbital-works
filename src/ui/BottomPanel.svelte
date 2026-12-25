@@ -1,15 +1,10 @@
 <script lang="ts">
   import { uiStore } from '../stores/ui.svelte';
-  import { isLite } from '../lite';
   import { rotatorStore } from '../stores/rotator.svelte';
   import { beamStore } from '../stores/beam.svelte';
   import { timeStore } from '../stores/time.svelte';
   import { fmtCountdown } from '../format';
 
-  const hash = __COMMIT_HASH__;
-  const version = __COMMIT_DATE__ ? 'v' + __COMMIT_DATE__.slice(2, 10).replace(/-/g, '') : '';
-  const liteMode = isLite;
-  const liteClickable = !__FORCED_TEXTURE_QUALITY__;
 
   let showRotator = $derived(
     rotatorStore.status === 'connected' && !uiStore.rotatorOpen
@@ -45,13 +40,6 @@
         <span class="rot-state idle">IDLE</span>
       {/if}
     </span>
-  {:else}
-    {#if liteMode}
-      <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-      <div class="lite-badge" class:clickable={liteClickable} onclick={() => { if (liteClickable) { uiStore.settingsOpen = true; if (uiStore.isMobile) uiStore.openMobileSheet('settings'); } }}>[lite mode]</div>
-    {/if}
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <span class="about-link" onclick={() => uiStore.infoModalOpen = true}>orbital works{#if version}<span class="dot">&middot;</span><span class="build">{version}</span>{/if}{#if hash}<span class="dot">&middot;</span><span class="build">{hash}</span>{/if}</span>
   {/if}
 </div>
 
@@ -64,17 +52,6 @@
     line-height: 1.4;
     color: var(--scene-text-dim);
   }
-  .about-link {
-    cursor: pointer;
-    pointer-events: auto;
-  }
-  .about-link:hover { color: var(--scene-text); }
-  .dot { padding: 0 4px; }
-  .build { opacity: 0.5; }
-  .lite-badge { opacity: 0.5; margin-bottom: 2px; }
-  .lite-badge.clickable { cursor: pointer; }
-  .lite-badge.clickable:hover { opacity: 1; }
-
   .rot-line {
     display: flex;
     align-items: center;

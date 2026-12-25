@@ -245,8 +245,7 @@
     border-bottom: 1px solid var(--border);
   }
   .lbl {
-    font-size: 10px; color: var(--text-ghost);
-    text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap;
+    font-size: 11.5px; color: var(--text-ghost); white-space: nowrap;
   }
   .live {
     padding: 7px 12px; font-size: 11px; line-height: 1.45;
@@ -254,8 +253,7 @@
   }
   .live b { color: var(--text); }
   .tag {
-    display: inline-block; font-size: 9px; letter-spacing: 0.6px;
-    text-transform: uppercase; color: var(--live);
+    display: inline-block; font-size: 10.5px; color: var(--live);
     border: 1px solid var(--live); border-radius: 2px;
     padding: 0 4px; margin-right: 6px;
   }
@@ -272,7 +270,7 @@
     font: inherit; cursor: pointer; padding: 0;
   }
   .warn {
-    margin: 0 12px 6px; padding: 5px 8px; font-size: 10.5px; line-height: 1.4;
+    margin: 0 12px 6px; padding: 5px 16px; font-size: 10.5px; line-height: 1.4;
     color: var(--text-dim); border-left: 2px solid var(--warning);
   }
   .ctrls { padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 4px; }

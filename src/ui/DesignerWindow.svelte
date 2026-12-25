@@ -780,7 +780,7 @@
   .row { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; gap: 8px; }
   .go {
     background: var(--accent); color: var(--bg); border: none; padding: 5px 12px;
-    font: inherit; font-size: 10px; text-transform: uppercase; letter-spacing: .1em;
+    font: inherit; font-size: 11.5px;
     cursor: pointer; font-weight: bold;
   }
   .go:disabled { opacity: .45; cursor: default; }
@@ -795,8 +795,8 @@
 
   /* Saved designs. Present only when there are some, so a first-time visitor
      sees the prompt box and nothing else. */
-  .recent { padding: 7px 8px; border-bottom: 1px solid var(--border); }
-  .rlbl { font-size: 8.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-ghost); }
+  .recent { padding: 7px 16px; border-bottom: 1px solid var(--border); }
+  .rlbl { font-size: 10.5px; color: var(--text-ghost); }
   .rlist { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
   .ritem { display: flex; align-items: stretch; border-radius: 7px; overflow: hidden; }
   .ritem:hover, .ritem.on { background: var(--card-bg); }
@@ -828,7 +828,7 @@
   /* Only ever shown to someone who arrived on another person's link. It is the
      one place in the app where a hard call to action is warranted. */
   .shared {
-    padding: 9px 8px 10px;
+    padding: 9px 16px 10px;
     border-bottom: 1px solid var(--border);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
@@ -843,12 +843,12 @@
   .sidea:disabled { opacity: .45; cursor: default; }
   .sidea.own { color: var(--text-ghost); }
 
-  .head { display: flex; align-items: baseline; gap: 8px; padding: 8px 8px 2px; }
+  .head { display: flex; align-items: baseline; gap: 8px; padding: 8px 16px 2px; }
   .head b { font-size: 14px; }
   .op { font-size: 10px; color: var(--text-dim); }
   .fly { margin-left: auto; flex-shrink: 0; }
   @media (max-width: 767px) { .fly :global(button) { min-height: 44px; } }
-  .sub { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 8px 8px; font-size: 9.5px; color: var(--text-ghost); text-transform: uppercase; letter-spacing: .08em; }
+  .sub { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 8px 8px; font-size: 11.5px; color: var(--text-ghost); }
 
   .viewport {
     height: 300px; position: relative; overflow: hidden;
@@ -863,13 +863,12 @@
   .tip b { display: block; font-size: 10.5px; }
   .tip span { font-size: 9px; color: var(--text-dim); }
   .vhint { position: absolute; bottom: 5px; right: 7px; z-index: 2; pointer-events: none; font-size: 8.5px; color: var(--text-ghost); }
-  .ctrl { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .ctrl { padding: 6px 16px; display: flex; flex-direction: column; gap: 2px; }
 
   .tabs { display: flex; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
   .tab {
     flex: 1; background: none; border: none; border-right: 1px solid var(--border);
-    color: var(--text-ghost); font: inherit; font-size: 9px; text-transform: uppercase;
-    letter-spacing: .09em; padding: 6px 2px; cursor: pointer;
+    color: var(--text-ghost); font: inherit; font-size: 10.5px; padding: 6px 2px; cursor: pointer;
   }
   .tab:last-child { border-right: none; }
   .tab:hover { color: var(--text); }
@@ -878,14 +877,14 @@
 
   .blurb { padding: 8px; font-size: 10.5px; line-height: 1.55; color: var(--text-dim); }
   .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; border-top: 1px solid var(--border); }
-  .cell { padding: 6px 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .cell .lbl { display: block; font-size: 8.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-ghost); }
+  .cell { padding: 6px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .cell .lbl { display: block; font-size: 10.5px; color: var(--text-ghost); }
   .cell b { font-size: 12.5px; }
   .cell b.bad { color: var(--danger); }
 
   .bars { padding: 8px; display: flex; flex-direction: column; gap: 3px; }
   .brow { display: grid; grid-template-columns: 88px 1fr 62px; align-items: center; gap: 7px; font-size: 9.5px; }
-  .bc { text-transform: uppercase; letter-spacing: .06em; font-size: 8.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bc { font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bc.dim { color: var(--text-ghost); text-transform: none; letter-spacing: 0; padding-left: 6px; }
   .btrack { height: 7px; background: var(--card-bg); border: 1px solid var(--border); }
   .bfill { height: 100%; background: var(--text-dim); }
@@ -901,23 +900,23 @@
   .warn.error b { color: var(--danger); }
   .warn.warn { border-left-color: var(--warning); }
   .warn.warn b { color: var(--warning); }
-  .clean { padding: 10px 8px; font-size: 10.5px; line-height: 1.5; color: var(--text-dim); }
+  .clean { padding: 10px 16px; font-size: 10.5px; line-height: 1.5; color: var(--text-dim); }
 
-  .rationale { padding: 6px 8px 8px; border-top: 1px solid var(--border); }
-  .rl { font-size: 8.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-ghost); }
+  .rationale { padding: 6px 16px 8px; border-top: 1px solid var(--border); }
+  .rl { font-size: 10.5px; color: var(--text-ghost); }
   .rationale p { font-size: 10.5px; line-height: 1.55; color: var(--text-dim); margin-top: 3px; }
   .note { padding: 0 8px 8px; font-size: 9.5px; color: var(--warning); }
 
-  .detail { padding: 7px 8px; background: var(--card-bg); border-bottom: 1px solid var(--border); }
+  .detail { padding: 7px 16px; background: var(--card-bg); border-bottom: 1px solid var(--border); }
   .dh { display: flex; align-items: baseline; gap: 6px; }
   .cat { font-size: 8.5px; color: var(--text-ghost); letter-spacing: .1em; }
-  .gen { font-size: 8.5px; color: var(--accent); text-transform: uppercase; letter-spacing: .08em; }
+  .gen { font-size: 10.5px; color: var(--accent); }
   .detail p { font-size: 10.5px; line-height: 1.5; color: var(--text-dim); margin: 4px 0; }
   .dm { display: flex; gap: 10px; font-size: 9.5px; color: var(--text-ghost); flex-wrap: wrap; }
 
   .bom { padding-bottom: 4px; }
-  .cat-row { padding: 6px 8px 2px; }
-  .cn { font-size: 8.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-ghost); }
+  .cat-row { padding: 6px 16px 2px; }
+  .cn { font-size: 10.5px; color: var(--text-ghost); }
   .part {
     display: flex; align-items: center; gap: 6px; width: 100%; background: none;
     border: none; color: var(--text); font: inherit; font-size: 10.5px;
@@ -928,7 +927,7 @@
   .pm { color: var(--text-ghost); font-size: 9.5px; }
   .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex: 0 0 auto; }
 
-  .refine { display: flex; gap: 5px; padding: 7px 8px; border-top: 1px solid var(--border); }
+  .refine { display: flex; gap: 5px; padding: 7px 16px; border-top: 1px solid var(--border); }
   .refine input {
     flex: 1; min-width: 0; background: var(--card-bg); color: var(--text);
     border: 1px solid var(--border); font: inherit; font-size: 10px; padding: 4px 6px;
@@ -936,7 +935,7 @@
   .refine input:focus { outline: none; border-color: var(--accent); }
   .rgo {
     background: none; border: 1px solid var(--border); color: var(--text-dim);
-    font: inherit; font-size: 9px; text-transform: uppercase; letter-spacing: .09em;
+    font: inherit; font-size: 10.5px;
     padding: 4px 9px; cursor: pointer;
   }
   .rgo:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }

@@ -1,16 +1,8 @@
 <script lang="ts">
   import { uiStore } from '../stores/ui.svelte';
   import { ViewMode } from '../types';
-  import { ICON_2D, ICON_3D, ICON_SKY, ICON_RTX } from './shared/icons';
+  import { ICON_2D, ICON_3D, ICON_SKY } from './shared/icons';
   import { getElevation, isElevationLoaded } from '../astro/elevation';
-  import { settingsStore } from '../stores/settings.svelte';
-  import { findMatchingPreset, getPresetSettings } from '../graphics';
-
-  let rtxOn = $derived(findMatchingPreset(settingsStore.graphics) === 'rtx');
-
-  function toggleRtx() {
-    settingsStore.applyGraphics(getPresetSettings(rtxOn ? 'standard' : 'rtx'));
-  }
 
   function formatCoord(val: number, pos: string, neg: string): string {
     const dir = val >= 0 ? pos : neg;
@@ -28,19 +20,17 @@
 
 <div class="stats-panel">
   <span class="hud-line">
-    <span class="fps" style="color:{uiStore.fpsColor}">{uiStore.fpsDisplay} FPS</span>
-    <span class="sep">&middot;</span>
-    <span class="sats">{uiStore.satCount < 0 ? 'Loading...' : `${uiStore.satCount} sats`}{#if !uiStore.isMobile && uiStore.satStatusExtra}&nbsp;({uiStore.satStatusExtra}){/if}</span>
+    {#if uiStore.satCount < 0}<span class="sats">Loading</span>{/if}
     {#if showButton}
-      <button class="refresh-btn" title={buttonTitle} onclick={() => uiStore.onRefreshTLE?.()}>↻</button>
+      <button class="refresh-btn" title={buttonTitle} aria-label={buttonTitle} onclick={() => uiStore.onRefreshTLE?.()}>↻</button>
     {/if}
   </span>
   {#if uiStore.isMobile}
-    <button class="mode-toggle" disabled={uiStore.viewMode === ViewMode.VIEW_SKY} onclick={() => uiStore.onToggleViewMode?.()}>
+    <button class="mode-toggle" aria-label={uiStore.viewMode === ViewMode.VIEW_3D ? 'Show the map' : 'Show the globe'} disabled={uiStore.viewMode === ViewMode.VIEW_SKY} onclick={() => uiStore.onToggleViewMode?.()}>
       {@html uiStore.viewMode === ViewMode.VIEW_SKY ? ICON_SKY : uiStore.viewMode === ViewMode.VIEW_3D ? ICON_2D : ICON_3D}
     </button>
   {/if}
-  <div class="coords" class:visible={uiStore.cursorLatLon !== null}>
+  <div class="coords" class:visible={uiStore.cursorLatLon !== null && uiStore.observerWindowOpen}>
     {#if uiStore.cursorLatLon}
       {formatCoord(uiStore.cursorLatLon.lat, 'N', 'S')}, {formatCoord(uiStore.cursorLatLon.lon, 'E', 'W')}{#if cursorElev !== null}, {cursorElev}m{/if}
     {:else}
@@ -48,10 +38,6 @@
     {/if}
   </div>
 </div>
-
-{#if uiStore.isMobile && uiStore.viewMode === ViewMode.VIEW_3D}
-  <button class="rtx-toggle" class:active={rtxOn} onclick={toggleRtx}>{@html ICON_RTX}</button>
-{/if}
 
 <style>
   .stats-panel {
@@ -64,14 +50,6 @@
     font-size: 12px;
     color: var(--scene-text);
     white-space: nowrap;
-  }
-  .fps {
-    font-size: 12px;
-    font-weight: bold;
-  }
-  .sep {
-    color: var(--scene-text-dim);
-    font-size: 12px;
   }
   .sats {
     color: var(--scene-text);
@@ -100,9 +78,10 @@
     opacity: 1;
   }
   .mode-toggle {
-    background: var(--ui-bg);
-    border: 1px solid var(--border);
-    color: var(--text-faint);
+    background: none;
+    border: 0;
+    color: var(--scene-text);
+    filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.6));
     width: 36px;
     height: 36px;
     display: flex;
@@ -112,31 +91,8 @@
     margin-left: auto;
     margin-top: 9px;
   }
-  .mode-toggle:hover { color: var(--text-dim); border-color: var(--border-hover); }
-  .mode-toggle :global(svg) { width: 16px; height: 16px; }
-  .rtx-toggle {
-    position: fixed;
-    top: 36px;
-    left: 10px;
-    background: var(--ui-bg);
-    border: 1px solid var(--border);
-    color: var(--text-ghost);
-    font-family: inherit;
-    font-size: 11px;
-    font-weight: bold;
-    letter-spacing: 0.5px;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    cursor: pointer;
-    z-index: 10;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .rtx-toggle :global(svg) { width: 24px; height: 16px; }
-  .rtx-toggle:hover { color: var(--text-dim); border-color: var(--border-hover); }
-  .rtx-toggle.active { color: var(--accent); border-color: var(--accent); }
+  .mode-toggle:hover { color: var(--text); }
+  .mode-toggle :global(svg) { width: 20px; height: 20px; }
   @media (max-width: 767px) {
     .coords { display: none; }
   }

@@ -26,16 +26,16 @@
 <style>
     /* Loading screen — must render before JS */
     @font-face {
-      font-family: 'Overpass Mono';
-      src: url('/textures/ui/overpass-mono.ttf') format('truetype');
-      font-weight: 400;
+      font-family: 'Geist';
+      src: url('/fonts/geist-var-latin.woff2') format('woff2');
+      font-weight: 300 700;
       font-display: swap;
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body {
       width: 100%; height: 100%; overflow: hidden;
       background: var(--bg, #000);
-      font-family: 'Overpass Mono', 'Courier New', monospace;
+      font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
       color: var(--text, #fff);
     }
     #loading-screen {
@@ -49,6 +49,10 @@
       margin: 4px; height: calc(100% - 8px);
     }
     #loading-screen .msg { margin-bottom: 16px; font-size: 18px; color: var(--text, #fff); }
+    /* The plain look: a line that fills, and nothing to read. */
+    html:not([data-theme-style]) #loading-screen .bar-outer { width: 180px; height: 2px; border: 0; border-radius: 1px; overflow: hidden; background: rgba(255, 255, 255, 0.16); }
+    html:not([data-theme-style]) #loading-screen .bar-inner { height: 100%; margin: 0; background: var(--text, #fff); }
+    html:not([data-theme-style]) #loading-screen .msg { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     #loading-screen .mode-hint {
       margin-top: 8px; font-size: 11px; color: var(--warning, #e8a735);
       cursor: pointer; opacity: 0; transition: opacity 0.5s;

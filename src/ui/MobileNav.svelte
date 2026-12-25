@@ -3,7 +3,7 @@
   import MobileSheet from './shared/MobileSheet.svelte';
   import {
     ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
-    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_STARSHIP, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY, ICON_NEBULA, ICON_CATCH, ICON_MOON } from './shared/icons';
+    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_STARSHIP, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY, ICON_NEBULA, ICON_CATCH, ICON_MOON, ICON_PLANET } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { careerStore } from '../stores/career.svelte';
 
@@ -90,7 +90,7 @@
     {/if}
     <button class="more-item" onclick={() => { uiStore.closeMobileSheet(); uiStore.onPlanetButtonClick?.(); }}>
       <span class="more-icon">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="5.5" ry="2" transform="rotate(-20 8 8)"/></svg>
+        {@html ICON_PLANET}
       </span>
       <span class="more-label">Solar System</span>
     </button>
@@ -121,8 +121,8 @@
     padding: 5px;
     gap: 2px;
     border-radius: 20px;
-    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-    background: color-mix(in srgb, var(--ui-bg) 66%, transparent);
+    border: 0;
+    background: color-mix(in srgb, var(--ui-bg) var(--glass, 64%), transparent);
     -webkit-backdrop-filter: blur(22px) saturate(1.6);
     backdrop-filter: blur(22px) saturate(1.6);
     box-shadow:
@@ -161,14 +161,13 @@
   .nav-tab.active {
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .nav-tab:hover:not(.active) { color: var(--text-dim); background: color-mix(in srgb, var(--text) 7%, transparent); }
   .nav-icon { position: relative; display: flex; align-items: center; justify-content: center; }
   /* A career step done with the sheet shut: the live dot, as on the dock's Command pill. */
   .nav-icon .live { position: absolute; top: -2px; right: -5px; width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 8px var(--live, #44ff44); }
-  .nav-icon :global(svg) { width: 20px; height: 20px; }
-  .nav-label { font-size: 9.5px; letter-spacing: 0.04em; }
+  .nav-icon :global(svg) { width: 23px; height: 23px; }
+  .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   .more-menu {
     display: flex;

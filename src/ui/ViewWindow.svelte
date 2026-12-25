@@ -168,10 +168,8 @@
     gap: 4px;
   }
   .section-header {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
   }
   .toggle-label {
     display: flex;

@@ -1,6 +1,6 @@
 ---
 name: Orbital Works
-description: A real-time satellite tracker and spacecraft hardware console on a pure-black field. The console is set in Overpass Mono; the Roman story adds Instrument Serif and Geist.
+description: A real-time satellite tracker and spacecraft hardware console on a pure-black field. Geist for text and numbers, Instrument Serif for the big words, soft glass, no outlines.
 colors:
   live-green: "#44ff44"
   console-accent: "#66aaff"
@@ -27,91 +27,91 @@ colors:
   mirror-coat: "#f3f1ea"
 typography:
   display:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "clamp(28px, min(3.3vw, 5vh), 46px)"
     fontWeight: 600
     lineHeight: 1.02
     letterSpacing: "-0.035em"
   headline:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "clamp(18px, 1.9vw, 26px)"
     fontWeight: 600
     lineHeight: 1.12
     letterSpacing: "-0.02em"
   title:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "19px"
     fontWeight: 600
     lineHeight: 1.15
     letterSpacing: "-0.02em"
   figure:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "34px"
     fontWeight: 500
     lineHeight: 1
     letterSpacing: "-0.03em"
   body:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "14.5px"
     fontWeight: 400
     lineHeight: 1.5
   body-small:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "12.5px"
     fontWeight: 400
     lineHeight: 1.5
   label:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "11px"
     fontWeight: 400
     lineHeight: 1.5
   provenance-tag:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "10px"
     fontWeight: 500
     letterSpacing: "0.06em"
   console-window-title:
-    fontFamily: "Overpass Mono, Courier New, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "11px"
     fontWeight: 400
     letterSpacing: "1px"
   story-title:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "clamp(30px, 4vw, 46px)"
     fontWeight: 600
     lineHeight: 1.04
     letterSpacing: "-0.02em"
   story-title-phone:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "32px"
     fontWeight: 600
     lineHeight: 1.04
     letterSpacing: "-0.02em"
   story-title-short:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "26px"
     fontWeight: 600
     lineHeight: 1.04
     letterSpacing: "-0.02em"
   story-heading:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "clamp(24px, 2.8vw, 34px)"
     fontWeight: 600
     lineHeight: 1.08
     letterSpacing: "-0.015em"
   story-heading-short:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "21px"
     fontWeight: 600
     lineHeight: 1.08
     letterSpacing: "-0.015em"
   story-body:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.6
   story-body-short:
-    fontFamily: "Overpass Mono, ui-monospace, monospace"
+    fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "13.5px"
     fontWeight: 400
     lineHeight: 1.5
@@ -209,11 +209,24 @@ components:
 
 # Design System: Orbital Works
 
+## The look (since 2026-12-25; it wins over anything below that disagrees)
+
+At the owner's direction: "remove as much text and borders and ui as you can make it look sleek as fuck."
+
+- **The picture is the page.** Earth, the pad, the telescope's pictures fill the screen. Nothing opens over them until it is asked for: on a first visit the tracker shows a globe and one small bar.
+- **One face.** Geist everywhere, with tabular figures; Instrument Serif for the big words. Overpass Mono is left to the four themes made of it (`html[data-theme-style]`) and to element sets typed by hand.
+- **No outlines.** Windows, sheets and the dock are blurred glass with round corners. Inside them `--border` is a 9% tint (`global.css`), so a rule is a breath and a track still shows. Buttons and fields are soft fills; the one to press is white. Over a picture a control is a bare white icon with a small shadow.
+- **No labels on labels.** Section names are sentence case and quiet. No capitals, no letterspacing, no numerals, no eyebrows, no key hints, no units spelled out where the shape says it.
+- **One thing at a time.** A list names things; what a thing is appears when it is the one to do next, or when it is opened. Readouts, targets and logs sit behind one *Details* line that stays as it was left.
+- **Say it when it matters.** The clock shows only when it is not simply now; the pin only once somebody has said where they are; "Loading" only while loading.
+- **The rare tools fold.** The dock holds the places, Command and Search; the rest come out from "…". The guide points at "…" first when what it wants is inside.
+- The themes keep their own looks: every rule of this one is scoped to `html:not([data-theme-style])`.
+
 ## Overview
 
 **Creative North Star: "The Instrument Console"**
 
-Orbital Works is a black-field instrument. Everything sits on pure black (#000), is set in one monospace family, Overpass Mono, and is drawn with grey hairlines rather than filled surfaces. Colour is scarce and it means something. The theme's live green marks what is active, measured, or confirmed. Amber marks what is estimated. The coloured fields that remain belong to the objects themselves, whether that is a satellite's ground track or the Roman observatory's silver blankets and red-orange solar substrate. The interface never supplies decorative colour of its own.
+Orbital Works is a black-field instrument. Everything sits on pure black (#000), is set in Geist, and sits on soft glass without outlines. Colour is scarce and it means something. The theme's live green marks what is active, measured, or confirmed. Amber marks what is estimated. The coloured fields that remain belong to the objects themselves, whether that is a satellite's ground track or the Roman observatory's silver blankets and red-orange solar substrate. The interface never supplies decorative colour of its own.
 
 The system has two registers built from the same materials. The **tracker console** is dense: draggable windows with a thin titlebar, 9 to 12px text, a floating blurred dock, and twelve interchangeable themes behind CSS variables on `:root`. The **Roman story** is the landing: a scroll over the 3D scene, with nothing to click. One continuous camera move runs from Earth out along Roman's real path to the observatory and through it, and everything on screen — the camera, the flown track, the unfolding, the x-ray scan, the light, the exposure, the downlink, the parts coming apart — is a function of how far the page has been scrolled, so scrolling back plays it in reverse. The tracker's windows, dock, satellites and markers step aside until the story ends or is skipped. (The full-screen explorer, the Roman pane and the tabbed in-orbit view that preceded it were retired on 2026-09-27.) Density changes between the two registers. The vocabulary does not.
 
@@ -221,7 +234,7 @@ Hardware must read as hardware. The 3D stage uses ACES filmic tone mapping, a wa
 
 **Key Characteristics:**
 - Pure black ground, with no tinted background washes behind the interface.
-- One family, Overpass Mono, for every role from the 46px display size down to the 10px tags.
+- One family, Geist, for every role from the 46px display size down to the 10px tags.
 - Live green (#44ff44 in the default theme) is the only UI accent in the explorer, and it always means "active, measured, confirmed".
 - Structure comes from hairlines (1px, grey or 14% ink) and scrims, never from filled cards.
 - 3D objects appear in their real flight materials. The UI palette never tints the hardware.
@@ -261,9 +274,9 @@ Mostly black and warm off-white, one functional green, one amber reserved for es
 
 ## Typography
 
-**Display Font:** Overpass Mono (with ui-monospace, monospace)
-**Body Font:** Overpass Mono
-**Label/Mono Font:** Overpass Mono
+**Display Font:** Instrument Serif in the story, Catch and deep space; Geist elsewhere
+**Body Font:** Geist
+**Label Font:** Geist, tabular figures
 
 **Character:** In the console a single engineered monospace carries every role. Hierarchy comes from size, weight (400 / 500 / 600) and negative tracking at large sizes. The console loads `/textures/ui/overpass-mono.ttf` at 400.
 
@@ -271,8 +284,8 @@ Mostly black and warm off-white, one functional green, one amber reserved for es
 - **Story title** (Instrument Serif 400, clamp(54px, 6.1vw, 112px), 0.92, -0.022em): the opening, two lines.
 - **Story heading** (Instrument Serif 400, clamp(46px, 5.4vw, 88px), 0.94, -0.018em): one per chapter; 40 to 52px on phones.
 - **Story body** (Geist 400, 17px, 1.6, ink-2, max 36ch, pretty wrap): 15.5px on phones.
-- **Eyebrow** (Overpass Mono 500, 11.5px, uppercase, 0.2em opening from 0.45em as it arrives): the act's numeral in live green, a 28px hairline, the chapter's name.
-- **Fine print** (Overpass Mono 400, 11px, ink-3): credits and caveats.
+- **Small line** (Geist 400, 15px, ink-2): over the opening title only.
+- **Fine print** (Geist 400, 11px, ink-3): credits and caveats.
 
 ### Hierarchy
 - **Display** (600, clamp(28px, min(3.3vw, 5vh), 46px), 1.02, -0.035em, balanced wrap): explorer chapter headlines; 26px on phones.
@@ -286,7 +299,7 @@ Mostly black and warm off-white, one functional green, one amber reserved for es
 - **Console Window Title** (400, 11px, 1px tracking, uppercase, ghost grey): draggable-window titlebars only.
 
 ### Named Rules
-**The One Family Rule (console).** In the tracker console Overpass Mono is the only typeface. The Roman story's serif and sans stay inside the story; do not carry them into the console's windows.
+**The One Family Rule.** Geist is the only text face, in the tracker and the story alike; Instrument Serif is for the big words.
 
 **The Tags Are Type Rule.** Provenance tags are set inline at 10px/500 in their tag colour, next to the value they qualify, with the tag's full meaning in an `<abbr title>`. They are part of the line and do not go in footnotes.
 
@@ -400,7 +413,7 @@ An 11px ink-2 caption on the caption scrim, 3px 7px padding, positioned by measu
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep the ground pure black (#000) and set everything in Overpass Mono.
+- **Do** keep the ground pure black (#000) and set everything in Geist.
 - **Do** use the theme's `--live` for anything active, measured, selected or published, and for nothing else.
 - **Do** tag every hardware figure PUB, DER or EST inline, in the tag colours, with its meaning in `title`.
 - **Do** draw structure with 1px hairlines (`hairline` in the explorer, `--border` in the console) and back floating text with the 62% caption scrim.

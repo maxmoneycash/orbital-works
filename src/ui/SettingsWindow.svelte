@@ -368,15 +368,11 @@
 
 <style>
   .section-header {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
     font-weight: normal;
-    text-transform: uppercase;
-    letter-spacing: 1px;
     margin: 10px 0 6px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+    padding-bottom: 4px;  }
   .section-header:first-child { margin-top: 0; }
   .row {
     display: flex;

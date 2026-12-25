@@ -183,9 +183,9 @@
   .tel { width: 372px; max-height: min(74vh, 700px); overflow-y: auto; font-size: 12px; color: var(--text); }
   .tel.mobile { width: auto; max-height: none; overflow: visible; font-size: 14px; }
 
-  .head { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--ui-bg); z-index: 1; }
+  .head { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px 8px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--ui-bg); z-index: 1; }
   .mobile .head { padding: 0 0 10px; position: static; background: none; }
-  .live { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 10px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--live); }
+  .live { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 11.5px; font-weight: 600; color: var(--live); }
   .mobile .live { font-size: 11px; }
   .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px var(--live); animation: beat 1.6s ease-in-out infinite; }
   .live.off { color: var(--text-dim); }
@@ -194,7 +194,7 @@
   .sum { margin: 0; color: var(--text-dim); line-height: 1.4; }
   .sum b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-  .state { display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 12px; color: var(--text-dim); line-height: 1.45; }
+  .state { display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 16px; color: var(--text-dim); line-height: 1.45; }
   .mobile .state { padding: 14px 0; }
   .state.failed { display: grid; gap: 10px; }
   .state p { margin: 0; }

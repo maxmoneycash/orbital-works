@@ -470,10 +470,8 @@
   }
   .edit-btn:hover { color: var(--text-dim); }
   .pass-count {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
   }
   /* Filter bar (compact inline) */
   .filter-bar {
@@ -540,23 +538,17 @@
     z-index: 2;
   }
   .th {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     white-space: nowrap;
   }
 
   /* Day group headers */
   .day-header {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     padding: 5px 8px 4px;
-    background: var(--ui-bg);
-    border-bottom: 1px solid var(--border);
-    position: sticky;
+    background: var(--ui-bg);    position: sticky;
     z-index: 1;
   }
 

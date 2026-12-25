@@ -130,7 +130,7 @@
   .census { width: 340px; max-height: min(72vh, 640px); overflow-y: auto; font-size: 12px; color: var(--text); }
   .census.mobile { width: auto; max-height: none; overflow: visible; font-size: 14px; }
 
-  .state { display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 12px; color: var(--text-dim); }
+  .state { display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 16px; color: var(--text-dim); }
   .state.failed { display: grid; gap: 10px; }
   .state p { margin: 0; }
   .breathe { width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: breathe 1.2s ease-in-out infinite alternate; }
@@ -139,7 +139,7 @@
   .mobile .action { min-height: 44px; }
   .action:hover { border-color: var(--live); }
 
-  .sum { padding: 10px 12px 4px; }
+  .sum { padding: 10px 16px 4px; }
   .mobile .sum { padding: 2px 0 4px; }
   .big { margin: 0; font-size: 13px; color: var(--text-dim); }
   .big b { font-size: 20px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
@@ -147,7 +147,7 @@
   .sub { margin: 4px 0 0; color: var(--text-dim); line-height: 1.45; }
   .link { font: inherit; color: var(--live); background: none; border: none; padding: 0 0 0 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
-  h4 { margin: 10px 12px 2px; font-size: 10px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-ghost); }
+  h4 { margin: 10px 12px 2px; font-size: 11.5px; font-weight: 500; color: var(--text-ghost); }
   .mobile h4 { margin: 12px 0 2px; font-size: 11px; }
   .rows { list-style: none; margin: 0; padding: 0; }
   .row {
@@ -175,7 +175,7 @@
   .swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--c); justify-self: center; }
   .swatch.debris { width: 6px; height: 6px; opacity: 0.75; }
 
-  .pick { padding: 10px 12px 6px; border-bottom: 1px solid var(--border); }
+  .pick { padding: 10px 16px 6px; border-bottom: 1px solid var(--border); }
   .mobile .pick { padding: 2px 0 10px; }
   .pick-head { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
   .pick h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }

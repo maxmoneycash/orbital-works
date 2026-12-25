@@ -48,4 +48,11 @@
     padding-top: 6px;
     border-top: 1px solid var(--border);
   }
+
+  /* Out of the way until the row is pointed at; always there under a finger. */
+  @media (hover: hover) {
+    :global(html:not([data-theme-style])) .info-tip { opacity: 0; transition: opacity 0.15s; }
+    :global(html:not([data-theme-style]) :is(label, .slider-row, h4):hover) .info-tip, :global(html:not([data-theme-style])) .info-tip:hover { opacity: 1; }
+  }
+  :global(html:not([data-theme-style])) .info-tip-content { border: 0; border-radius: 12px; background: color-mix(in srgb, var(--tooltip-bg) 96%, transparent); box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55); }
 </style>

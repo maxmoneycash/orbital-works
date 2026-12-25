@@ -292,31 +292,30 @@
 <style>
   .an { min-width: 320px; max-width: 360px; display: flex; flex-direction: column; }
   @media (max-width: 767px) { .an { min-width: unset; max-width: unset; width: 100%; } }
-  .pick { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .pick { padding: 8px 16px; border-bottom: 1px solid var(--border); }
   .viewport {
     height: 240px; position: relative; overflow: hidden;
     border-bottom: 1px solid var(--border); background: var(--card-bg);
   }
-  .ctrl { padding: 6px 12px; }
+  .ctrl { padding: 6px 16px; }
   .blurb, .caution {
     margin: 0; padding: 0 12px 8px;
     font-size: 11px; line-height: 1.5; color: var(--text-dim);
   }
-  .caution { color: var(--text-ghost); border-left: 2px solid var(--warning); margin: 0 12px 8px; padding: 4px 8px; }
+  .caution { color: var(--text-ghost); border-left: 2px solid var(--warning); margin: 0 12px 8px; padding: 4px 16px; }
   .caution b { color: var(--warning); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
   .cell {
-    padding: 6px 12px; display: flex; flex-direction: column; gap: 1px;
+    padding: 6px 16px; display: flex; flex-direction: column; gap: 1px;
     border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
   }
   .cell:nth-child(2n) { border-right: none; }
   .cell b { font-size: 14px; color: var(--text); font-weight: 500; }
   .cell b.bad { color: var(--danger); }
   .lbl {
-    font-size: 9px; color: var(--text-ghost);
-    text-transform: uppercase; letter-spacing: 0.5px;
+    font-size: 10.5px; color: var(--text-ghost);
   }
-  .detail { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .detail { padding: 8px 16px; border-bottom: 1px solid var(--border); }
   .dh { display: flex; align-items: baseline; gap: 8px; }
   .dh b { color: var(--text); font-size: 13px; }
   .cat { font-size: 9px; letter-spacing: 0.8px; color: var(--live); }
@@ -325,7 +324,7 @@
   .bom { max-height: 220px; overflow-y: auto; }
   .bc {
     font-size: 9px; letter-spacing: 1px; color: var(--text-ghost);
-    padding: 8px 12px 2px;
+    padding: 8px 16px 2px;
   }
   .br {
     display: grid; grid-template-columns: 1fr auto; column-gap: 8px;

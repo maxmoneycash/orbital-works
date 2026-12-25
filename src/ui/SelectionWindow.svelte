@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { GAME_NORADS } from '../stores/game.svelte';
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import Checkbox from './shared/Checkbox.svelte';
@@ -138,6 +139,14 @@
   }
 
   const fmt = (n: number, d = 1) => n.toFixed(d);
+
+  // It comes by itself with the first satellite chosen, and goes with the last. For the game's own, the game says what there is to say.
+  let had = 0;
+  $effect(() => {
+    const n = uiStore.selectedSatData.filter((x) => !GAME_NORADS.has(x.noradId)).length;
+    if (n && !had) uiStore.selectionWindowOpen = true; else if (!n && had) uiStore.selectionWindowOpen = false;
+    had = n;
+  });
 </script>
 
 {#snippet selIcon()}<span class="title-icon">{@html ICON_SELECTION}</span>{/snippet}
@@ -345,10 +354,8 @@
     margin-bottom: 6px;
   }
   .count {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     flex: 1;
   }
 
@@ -453,9 +460,7 @@
   }
   .lock-label {
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    font-size: 10px;
+    font-size: 11.5px;
   }
   .lock-value {
     color: var(--text-dim);

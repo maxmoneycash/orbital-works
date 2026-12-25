@@ -373,8 +373,18 @@ body.sys-on #gl{visibility:visible!important}
 .pid .pz.foc [data-p]:not(.sel){opacity:.32}
 .pid .pz.foc .sel .vs,.pid .pz.foc path.sel,.pid .pz.foc rect.sel{stroke:#fff}
 
-html.emb #hud{transition:opacity .5s ease-out}html.pad #hud{opacity:0!important;pointer-events:none!important}
+html.emb #hud{transition:opacity .5s ease-out}html.emb #capL{display:none}html.pad #hud{opacity:0!important;pointer-events:none!important}
 html.emb :is(#top,#intro,#debrief,#banner,#skipBtn,#freeBtn,#sBar,#tl,#ctrls>:not(#bSnd)){display:none!important}
+/* Shown inside Orbital Works: the picture first. Every number left out here is in the lab. On its own page nothing changes. */
+html.framed :is(#evo,#capL,#goal .fr,#intro p,.in .db-p,.in-b #inSnd){display:none!important}
+html.framed #top{display:block;padding-top:calc(env(safe-area-inset-top,0px) + 22px);background:none}
+html.framed #top .hd{max-width:min(44vw,360px);align-items:center;filter:drop-shadow(0 0 5px rgba(0,0,0,.6))}html.framed .gen .lbl{display:none}html.framed #fleetCv{opacity:.8}
+html.framed #sysTop{padding-top:calc(env(safe-area-inset-top,0px) + 18px);background:none}html.framed #sysX{width:48px;height:48px;border:0;background:none}html.framed #sysX svg{width:25px;height:25px}
+html.framed .in{max-width:none;align-items:center;gap:26px;padding:0;overflow:visible;border:0;border-radius:0;background:none;box-shadow:none}html.framed .in::before,html.framed .in::after{display:none}
+html.framed .in h3{font-size:clamp(34px,5.2vw,76px);text-align:center;text-shadow:0 2px 30px rgba(0,0,0,.45)}
+html.framed .in-b button.go{min-height:54px;padding:0 38px;color:#000;background:#fff;border-color:#fff}
+html.framed :is(#freeBtn,#skipBtn){border:0;background:none;filter:drop-shadow(0 0 5px rgba(0,0,0,.6))}html.framed :is(#freeBtn,#skipBtn) svg{width:25px;height:25px;stroke:#fff}
+html.framed .db:not(.in){border:0;border-radius:18px;background:rgba(6,9,14,.62);-webkit-backdrop-filter:blur(26px) saturate(1.4);backdrop-filter:blur(26px) saturate(1.4)}html.framed .db:not(.in)::before,html.framed .db:not(.in)::after{display:none}html.framed .db-t{border:0;padding-left:0;background:none}
 </style>
 </head>
 <body>
@@ -12769,6 +12779,7 @@ const SYS = (() => {
 
   function open(o) {
     o = o || {}; const el = $('sys'); if (!el) return;
+    if (document.documentElement.classList.contains('framed')) window.parent.postMessage({ src: 'starship', inside: true }, location.origin);
     st.open = true; st.hold = !!o.hold; st.auto = !!o.autoClose; st.onClose = o.onClose || null; st.touched = false; st.ended = false; st.man = 0; st.dir = -1; st.jump = true;
     st.t = o.t !== undefined ? o.t : T0; st.p = tToP(st.t); st.play = true; st.view = o.view || 'x';
     el.hidden = false; document.body.classList.add('sys-on'); requestAnimationFrame(() => el.classList.add('on'));
@@ -12779,6 +12790,7 @@ const SYS = (() => {
   }
   function close() {
     if (!st.open) return; st.open = false; cancelAnimationFrame(st.raf);
+    if (document.documentElement.classList.contains('framed')) window.parent.postMessage({ src: 'starship', inside: false }, location.origin);
     const el = $('sys'); el.classList.remove('on'); document.body.classList.remove('sys-on');
     setTimeout(() => { if (!st.open) el.hidden = true; }, 260);
     const S = st.s3; if (S && S.setRaptor) S.setRaptor(false); if (S && S.release) S.release();
@@ -16679,6 +16691,7 @@ const SYS = (() => {
 
   function start(data) {
     if (EMB) { data = null; anaSeen = true; TS.cine = 'short'; document.documentElement.classList.add('emb'); if (EMB.pad) embPad(); }
+    else if (window.parent !== window) document.documentElement.classList.add('framed');
     resize(); grads(); startGlobe(); buildPlanets();
     let st = data && data.v ? data : null;
     if (!st && !EMB) { try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { st = null; } }

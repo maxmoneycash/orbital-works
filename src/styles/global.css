@@ -5,8 +5,9 @@
   font-display: swap;
 }
 
-/* The Roman story's faces (SIL Open Font License): Instrument Serif for its
-   headings, Geist for its text. Latin subsets, self-hosted. */
+/* The app's faces (SIL Open Font License): Geist for its text and numbers,
+   Instrument Serif for the big words. Latin subsets, self-hosted. Overpass Mono
+   is for the themes that are made of it, and for element sets typed by hand. */
 @font-face {
   font-family: 'Instrument Serif';
   src: url('/fonts/instrument-serif-normal-latin.woff2') format('woff2');
@@ -116,9 +117,22 @@
 html, body {
   width: 100%; height: 100%; overflow: hidden;
   background: var(--bg);
-  font-family: 'Overpass Mono', 'Courier New', monospace;
+  font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
   color: var(--text);
   overscroll-behavior: none; touch-action: none;
+}
+html[data-theme-style] body { font-family: 'Overpass Mono', 'Courier New', monospace; }
+/* How solid the glass is. A light theme's goes muddy over black sky unless it is nearly solid. */
+html { --glass: 64%; }
+html[style*="color-scheme: light"] { --glass: 92%; }
+
+/* Inside the windows and sheets a line is a breath, not a border. */
+html:not([data-theme-style]) :is(.draggable-window, .sheet) {
+  --border: color-mix(in srgb, var(--text) 9%, transparent);
+  --border-hover: color-mix(in srgb, var(--text) 24%, transparent);
+  --text-ghost: color-mix(in srgb, var(--text) 56%, transparent);
 }
 canvas { display: block; }
 

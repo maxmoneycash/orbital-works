@@ -468,10 +468,8 @@
     gap: 4px;
   }
   .section-header {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
   }
   .source-list {
     display: flex;
@@ -646,8 +644,6 @@
   }
   .visual-format {
     color: var(--text-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
   }
   .visual-table-wrap {
     flex: 1;
@@ -672,9 +668,7 @@
   }
   .vth {
     color: var(--text-ghost);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    font-size: 11.5px;
     white-space: nowrap;
     padding: 0 4px;
   }

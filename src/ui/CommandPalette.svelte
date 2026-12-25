@@ -325,7 +325,7 @@
           oninput={onInput}
           class="palette-input"
           type="text"
-          placeholder={satMode ? 'Search satellites...' : epochMode ? 'Unix timestamp...' : 'Search actions...'}
+          placeholder={satMode ? 'Search satellites' : epochMode ? 'Unix timestamp' : 'Search'} aria-label="Search"
           spellcheck="false"
           autocomplete="off"
         />
@@ -345,8 +345,7 @@
                 onclick={() => { uiStore.onSelectSatellite?.(sr.noradId); close(); }}
                 onmouseenter={() => selectedIndex = i}
               >
-                <span class="item-category">Satellite</span>
-                <span class="item-label">{sr.name} <span style="color:var(--text-ghost);font-size:11px">#{sr.noradId}</span></span>
+                <span class="item-label">{sr.name} <span style="color:var(--text-ghost);font-size:11px">{sr.noradId}</span></span>
               </div>
             {/each}
           {/if}
@@ -372,16 +371,6 @@
           {/if}
         {/if}
       </div>
-      <div class="palette-footer">
-        {#if epochMode}
-          <span><kbd>Enter</kbd> jump</span>
-          <span><kbd>Esc</kbd> back</span>
-        {:else}
-          <span><kbd>&uarr;</kbd><kbd>&darr;</kbd> navigate</span>
-          <span><kbd>Enter</kbd> select</span>
-          <span><kbd>Esc</kbd> {satMode ? 'back' : 'close'}</span>
-        {/if}
-      </div>
     </div>
   </div>
 {/if}
@@ -394,15 +383,19 @@
     display: flex;
     justify-content: center;
     padding-top: 15vh;
-    background: var(--modal-overlay);
+    background: color-mix(in srgb, var(--modal-overlay) 45%, transparent);
   }
 
   .palette {
-    background: var(--modal-bg);
-    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--modal-bg) max(72%, var(--glass, 64%)), transparent);
+    -webkit-backdrop-filter: blur(30px) saturate(1.5);
+    backdrop-filter: blur(30px) saturate(1.5);
+    border-radius: 20px;
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
     width: 90%;
-    max-width: 480px;
-    max-height: 400px;
+    max-width: 520px;
+    max-height: 440px;
     display: flex;
     flex-direction: column;
     align-self: flex-start;
@@ -411,7 +404,6 @@
   .palette-input-row {
     display: flex;
     align-items: center;
-    border-bottom: 1px solid var(--border);
   }
 
   .back-btn {
@@ -431,24 +423,26 @@
     border: none;
     outline: none;
     color: var(--text);
-    font-size: 14px;
+    font-size: 19px;
     font-family: inherit;
-    padding: 10px 12px;
+    padding: 18px 20px 14px;
   }
   .palette-input::placeholder { color: var(--text-ghost); }
 
   .palette-list {
     overflow-y: auto;
     flex: 1;
+    padding: 0 8px 10px;
   }
 
   .palette-item {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
+    padding: 8px 12px;
+    border-radius: 10px;
     cursor: pointer;
-    font-size: 13px;
+    font-size: 14px;
     color: var(--text-dim);
   }
   .palette-item:hover,
@@ -470,10 +464,7 @@
 
   .item-shortcut {
     color: var(--text-ghost);
-    font-size: 11px;
-    background: var(--kbd-bg);
-    padding: 1px 5px;
-    border: 1px solid var(--border);
+    font-size: 12px;
   }
 
   .palette-empty {
@@ -481,22 +472,5 @@
     color: var(--text-ghost);
     font-size: 13px;
     text-align: center;
-  }
-
-  .palette-footer {
-    display: flex;
-    gap: 12px;
-    padding: 6px 12px;
-    border-top: 1px solid var(--border);
-    font-size: 11px;
-    color: var(--text-ghost);
-  }
-  .palette-footer kbd {
-    background: var(--kbd-bg);
-    border: 1px solid var(--border);
-    padding: 0 3px;
-    font-family: inherit;
-    font-size: 10px;
-    color: var(--text-faint);
   }
 </style>

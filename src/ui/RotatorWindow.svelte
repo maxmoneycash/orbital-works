@@ -120,7 +120,7 @@
   const CY = SIZE / 2;
   const R_MAX = (SIZE - 60) / 2;
   const INFO_H = 20;
-  const font = "'Overpass Mono', monospace";
+  const font = "'Geist', system-ui, sans-serif";
 
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let ctx: CanvasRenderingContext2D | null = null;
@@ -1402,12 +1402,13 @@
   }
   .radar-input {
     width: 58px;
-    font-size: 10px;
-    font-family: 'Overpass Mono', monospace;
-    background: var(--ui-bg);
-    border: 1px solid var(--border);
-    color: var(--text-dim);
-    padding: 1px 3px;
+    font-size: 11px;
+    font-family: inherit;
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--text);
+    padding: 2px 6px;
     box-sizing: border-box;
   }
   .radar-input:hover { border-color: var(--border-hover); }
@@ -1579,15 +1580,11 @@
     box-sizing: border-box;
   }
   .section-header {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
     font-weight: normal;
-    text-transform: uppercase;
-    letter-spacing: 1px;
     margin: 10px 0 6px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+    padding-bottom: 4px;  }
   .section-header:first-child { margin-top: 0; }
   .row {
     display: flex;
@@ -1607,14 +1604,10 @@
     margin-top: 8px;
   }
   .guide-details summary {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 1px;
     cursor: pointer;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+    padding-bottom: 4px;  }
   .guide-details summary:hover { color: var(--text-dim); }
   .guide-body {
     margin-top: 6px;

@@ -297,30 +297,27 @@
 
     <div class="words">
       <section class="ch hero" bind:this={sections.hero} style={styleOf('hero')}>
-        <p class="eyebrow">NASA <i></i> Launched 30 August 2026</p>
+        <p class="eyebrow">Launched 30 August 2026</p>
         <h1>{@render lines(['Nancy Grace Roman', '<em>Space Telescope</em>'])}</h1>
         {#if v?.distKm != null}
           <p class="body">Day {day}. It is <b>{km(v.distKm)} km</b> from Earth, in orbit around L2.</p>
         {:else}
           <p class="body">Day {day}, in orbit around L2.</p>
         {/if}
-        <p class="cue"><i></i>Scroll to follow it</p>
+        <p class="cue" title="Scroll to follow it"><i></i></p>
       </section>
 
       <section class="ch" bind:this={sections.out} style={styleOf('out')}>
-        <p class="eyebrow"><span>I</span> The way out</p>
         <h2>{@render lines([`${day} days <em>out</em>`])}</h2>
         <p class="body">{#if moonDate}It passed the Moon’s distance on {moonDate}.{' '}{/if}On 11 December it settled into orbit around Sun–Earth L2, about 1.5 million km from Earth, where JWST and Euclid already circle.</p>
       </section>
 
       <section class="ch" bind:this={sections.arrive} style={styleOf('arrive')}>
-        <p class="eyebrow"><span>I</span> The observatory</p>
         <h2>{@render lines(['Hubble’s mirror,', '<em>a far wider eye</em>'])}</h2>
         <p class="body">A 2.4 m mirror, the size of Hubble’s, feeding a camera that takes in 200 times as much sky at once as Hubble’s infrared camera.</p>
       </section>
 
       <section class="ch" bind:this={sections.unfold} style={styleOf('unfold')}>
-        <p class="eyebrow"><span>I</span> Unfolding</p>
         <h2>{@render lines(['Folded', '<em>for launch</em>'])}</h2>
         <p class="body">It rode a Falcon Heavy folded up, and opened in space in three moves.</p>
         <ol class="steps body">
@@ -331,19 +328,16 @@
       </section>
 
       <section class="ch" bind:this={sections.sun} style={styleOf('sun')}>
-        <p class="eyebrow"><span>I</span> Power and shade</p>
         <h2>{@render lines(['One side', '<em>to the Sun</em>'])}</h2>
         <p class="body">Six solar panels make about 4 kW and double as its sun shield. Behind them the telescope stays in shade, and cold.</p>
       </section>
 
       <section class="ch" bind:this={sections.apart} style={styleOf('apart')}>
-        <p class="eyebrow"><span>I</span> Every part</p>
         <h2>{@render lines(['Taken', '<em>apart</em>'])}</h2>
         <p class="body">The telescope, its two instruments, and the spacecraft that carries them: 12.7 metres end to end, and 8,000 kg at launch.</p>
       </section>
 
       <section class="ch" bind:this={sections.light} style={styleOf('light')}>
-        <p class="eyebrow"><span>II</span> How it works</p>
         <h2>{@render lines(['Follow', '<em>the light</em>'])}</h2>
         <p class="now body"><b>{stop[0]}</b>{stop[1]}</p>
         <div class="ticks body" aria-hidden="true">
@@ -352,7 +346,6 @@
       </section>
 
       <section class="ch" bind:this={sections.image} style={styleOf('image')}>
-        <p class="eyebrow"><span>II</span> The camera</p>
         <h2>{@render lines(['300 million', '<em>pixels</em>'])}</h2>
         <p class="body">Eighteen detectors, 4,096 pixels square, at −183 °C. Ahead of them a wheel turns eight filters, a grism or a prism into the beam, from visible red to 2.3 microns in the infrared.</p>
         <div class="spectrum body" aria-label="Filter bands from 0.48 to 2.3 microns">
@@ -367,14 +360,12 @@
       </section>
 
       <section class="ch" bind:this={sections.corona} style={styleOf('corona')}>
-        <p class="eyebrow"><span>II</span> The coronagraph</p>
         <h2>{@render lines(['Blotting out', '<em>a star</em>'])}</h2>
         <p class="body">A technology demonstration. Two deformable mirrors, 48 × 48 actuators each, reshape the starlight to dig a dark hole beside a star, where a planet ten million times fainter can show. It saw first light on 22 September.</p>
         <p class="fine body">Illustrating the instrument’s requirement: 10<sup>−7</sup> contrast, 6–9 λ/D from the star, at 575 nm.</p>
       </section>
 
       <section class="ch" bind:this={sections.home} style={styleOf('home')}>
-        <p class="eyebrow"><span>II</span> Sending it home</p>
         <h2>{@render lines(['1.4 terabytes', '<em>a day</em>'])}</h2>
         <p class="body">The 1.7 m dish sends up to 500 Mb/s over Ka-band, the most data of any NASA astrophysics mission, to three stations.</p>
         <ul class="stations body">
@@ -385,49 +376,42 @@
       </section>
 
       <section class="ch" bind:this={sections.first} style={styleOf('first')}>
-        <p class="eyebrow"><span>III</span> What it will see</p>
         <h2>{@render lines(['First', '<em>photons</em>'])}</h2>
         <p class="body">The very first starlight to reach the Wide Field Instrument, this September. The stars are rings because the optics are not yet in focus: this frame is where the team starts aligning them.</p>
         <p class="fine body">NASA Goddard / Tyler Desjardins (STScI)</p>
       </section>
 
       <section class="ch" bind:this={sections.fov} style={styleOf('fov')}>
-        <p class="eyebrow"><span>III</span> Andromeda</p>
         <h2>{@render lines(['Two hundred', '<em>Hubbles</em>'])}</h2>
         <p class="body">One Roman pointing covers as much sky as 218 frames from Hubble’s infrared camera. Hubble’s map of Andromeda took 411 pointings, from 2010 to 2013; Roman could survey the galaxy nearly 1,500 times faster.</p>
         <p class="fine body">Simulated Roman pointing: NASA, STScI, B. F. Williams (University of Washington)</p>
       </section>
 
       <section class="ch" bind:this={sections.bulge} style={styleOf('bulge')}>
-        <p class="eyebrow"><span>III</span> The heart of the Milky Way</p>
         <h2>{@render lines(['Hundreds of millions', '<em>of stars</em>'])}</h2>
         <p class="body">Toward the galaxy’s centre, Roman will photograph 1.7 square degrees every 12.1 minutes, for six seasons of about 72 days.</p>
         <p class="fine body">Simulated field, one detector: Matthew Penny (LSU)</p>
       </section>
 
       <section class="ch" bind:this={sections.lens} style={styleOf('lens')}>
-        <p class="eyebrow"><span>III</span> Planets in the dark</p>
         <h2>{@render lines(['A star', '<em>that brightens</em>'])}</h2>
         <p class="body">When one star drifts in front of another, its gravity bends the farther star’s light and brightens it for weeks. A planet adds a blip of hours to a day. Roman should find over a thousand planets this way, down to the mass of Mars, and some 100,000 more as they cross their stars.</p>
         <p class="fine body">Drawn from the lens equation, for a Jupiter-mass planet around a Sun-like star. The real ring is about a thousandth of an arcsecond across: Roman sees only the brightening.</p>
       </section>
 
       <section class="ch" bind:this={sections.web} style={styleOf('web')}>
-        <p class="eyebrow"><span>III</span> The dark universe</p>
         <h2>{@render lines(['A billion', '<em>galaxies</em>'])}</h2>
         <p class="body">Over 5,000 square degrees, Roman will measure the shapes of some 600 million galaxies and the distances to 19 million, and catch about 14,000 type Ia supernovae: a map of how dark energy has stretched the universe.</p>
         <p class="fine body">The web drawn here is generated, not observed.</p>
       </section>
 
       <section class="ch" bind:this={sections.deep} style={styleOf('deep')}>
-        <p class="eyebrow"><span>III</span> Deep field</p>
         <h2>{@render lines(['Three hundred', '<em>deep fields</em>'])}</h2>
         <p class="body">A simulated Roman deep field: more than 10 million galaxies, over 300 times the area of the Hubble Ultra Deep Field, which took Hubble hundreds of hours.</p>
         <p class="fine body">Simulation: N. Drakos et al. (UC Santa Cruz)</p>
       </section>
 
       <section class="ch" bind:this={sections.end} style={styleOf('end')}>
-        <p class="eyebrow"><span>Day {day}</span> Now</p>
         {#if v?.distKm != null}
           <h2>{@render lines([`${km(v.distKm)} km`, '<em>from home</em>'])}</h2>
         {:else}
@@ -452,12 +436,12 @@
 
     <nav class="nav" bind:this={navEl} aria-label="The story’s three acts">
       <button type="button" class="mark" onclick={() => go(0)} aria-label="Back to the start">
-        <i aria-hidden="true"></i><span>Roman</span>
+        <span>Roman</span>
       </button>
       <div class="acts">
         {#each ACTS as a, i (a.id)}
-          <button type="button" class="act" class:on={i === act} aria-current={i === act ? 'step' : undefined} onclick={() => go(a.from)}>
-            <span class="n">{['I', 'II', 'III'][i]}</span><span class="lbl">{a.label}</span>
+          <button type="button" class="act" class:on={i === act} aria-label={a.label} aria-current={i === act ? 'step' : undefined} onclick={() => go(a.from)}>
+            <i class="dot" aria-hidden="true"></i><span class="lbl">{a.label}</span>
             <i class="bar" aria-hidden="true"><b style="transform: scaleX({actFill(a.from, a.to)})"></b></i>
           </button>
         {/each}
@@ -478,14 +462,13 @@
     --ink-3: rgba(242, 241, 236, 0.5);
     --serif: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
     --sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-    --mono: 'Overpass Mono', ui-monospace, monospace;
+    --mono: 'Geist', ui-sans-serif, system-ui, sans-serif;
     --gutter: clamp(22px, 5.5vw, 104px);
     --safe-t: env(safe-area-inset-top, 0px);
     --safe-r: env(safe-area-inset-right, 0px);
     --safe-b: env(safe-area-inset-bottom, 0px);
     --safe-l: env(safe-area-inset-left, 0px);
     --glass: rgba(14, 15, 18, 0.46);
-    --hair: rgba(255, 255, 255, 0.09);
     position: fixed; inset: 0; z-index: 50;
     touch-action: pan-y;
     font-family: var(--sans); color: var(--ink);
@@ -512,16 +495,8 @@
   }
   .hero { width: min(920px, 60vw); }
 
-  /* Eyebrow: the act's numeral and the chapter, in mono, opening out as it arrives. */
-  .eyebrow {
-    display: flex; align-items: center; gap: 12px; margin: 0 0 22px;
-    font: 500 11.5px/1 var(--mono); text-transform: uppercase; color: var(--ink-2);
-    letter-spacing: calc(0.2em + (1 - var(--pin)) * 0.25em);
-    opacity: calc(var(--pin) * (1 - var(--pout)));
-  }
-  .eyebrow span { display: inline-flex; align-items: center; color: var(--live, #44ff44); letter-spacing: 0.12em; }
-  .eyebrow span::after { content: ''; display: inline-block; width: 28px; height: 1px; margin-left: 12px; background: rgba(242, 241, 236, 0.28); transform-origin: left; transform: scaleX(var(--pin)); }
-  .eyebrow i { width: 4px; height: 4px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 10px var(--live, #44ff44); }
+  /* The one small line, over the title. */
+  .eyebrow { margin: 0 0 18px; font: 400 15px/1.3 var(--sans); color: var(--ink-2); opacity: calc(var(--pin) * (1 - var(--pout))); }
 
   h1, h2 { margin: 0 0 22px; font-family: var(--serif); font-weight: 400; color: var(--ink); text-wrap: balance; }
   h1 { font-size: clamp(54px, 6.1vw, 112px); line-height: 0.92; letter-spacing: -0.022em; }
@@ -542,12 +517,12 @@
   }
   p.body { margin: 0 0 14px; max-width: 36ch; font-size: 17px; line-height: 1.6; font-weight: 400; color: var(--ink-2); text-wrap: pretty; }
   p.body b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
-  .into { display: inline-flex; align-items: center; gap: 14px; min-height: 48px; margin: 6px 0 4px; padding: 0 20px; border: 0; background: var(--live, #44ff44); color: #000; font: 600 16px/1.2 var(--sans); cursor: pointer; pointer-events: auto; }
+  .into { display: inline-flex; align-items: center; gap: 14px; min-height: 54px; margin: 6px 0 4px; padding: 0 28px; border: 0; border-radius: 999px; background: #fff; color: #000; font: 500 16px/1.2 var(--sans); cursor: pointer; pointer-events: auto; }
   .into svg { width: 17px; height: 17px; }
   .into:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
   .fine.body { font: 400 11px/1.55 var(--mono); color: var(--ink-3); letter-spacing: 0.01em; max-width: 46ch; margin-top: 18px; }
-  .cue { margin-top: 34px; display: flex; align-items: center; gap: 12px; font: 500 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.2em; color: var(--ink-3); }
-  .cue i { width: 1px; height: 34px; background: linear-gradient(var(--live, #44ff44), transparent); animation: cue 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
+  .cue { margin-top: 34px; display: flex; align-items: center; gap: 12px; }
+  .cue i { width: 2px; height: 46px; border-radius: 1px; background: linear-gradient(#fff, transparent); animation: cue 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
   @keyframes cue { 0% { transform: scaleY(0); transform-origin: top; } 50% { transform: scaleY(1); transform-origin: top; } 51% { transform-origin: bottom; } 100% { transform: scaleY(0); transform-origin: bottom; } }
   /* The opening: the title rises in on arrival, before any scroll. */
   .hero .line > span { animation: rise 1.4s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(0.25s + var(--i) * 0.12s); }
@@ -556,18 +531,18 @@
   @keyframes fade { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
 
   .steps { list-style: none; margin: 20px 0 0; padding: 0; display: grid; gap: 12px; }
-  .steps li { font-size: 14px; line-height: 1.5; color: var(--ink-3); padding-left: 16px; border-left: 1px solid rgba(242, 241, 236, 0.14); transition: color 0.35s, border-color 0.35s; }
-  .steps li span { display: block; font: 500 11px/1.6 var(--mono); letter-spacing: 0.06em; color: inherit; font-variant-numeric: tabular-nums; }
+  .steps li { font-size: 14px; line-height: 1.5; color: var(--ink-3); transition: color 0.35s; }
+  .steps li span { display: block; font: 400 12.5px/1.6 var(--mono); color: inherit; font-variant-numeric: tabular-nums; }
   .steps li em { font-style: normal; }
   .steps li.done { color: var(--ink-2); }
-  .steps li.on { color: var(--ink); border-left-color: var(--live, #44ff44); }
+  .steps li.on { color: var(--ink); }
   .steps li.on span { color: var(--live, #44ff44); }
 
   .now { min-height: 5.2em; }
-  .now b { display: block; color: var(--live, #44ff44); font: 500 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: 0.16em; margin-bottom: 8px; }
+  .now b { display: block; color: var(--live, #44ff44); font: 500 15px/1.4 var(--mono); margin-bottom: 6px; }
   .ticks { display: flex; gap: 5px; margin-top: 4px; }
   .ticks i { width: 20px; height: 2px; border-radius: 1px; background: rgba(242, 241, 236, 0.16); transition: background 0.25s; }
-  .ticks i.done { background: var(--live, #44ff44); box-shadow: 0 0 8px rgba(68, 255, 68, 0.5); }
+  .ticks i.done { background: #fff; }
 
   /* The camera's filters across the spectrum, the one in the beam lit. */
   .spectrum { position: relative; margin: 22px 0 6px; max-width: 420px; }
@@ -585,11 +560,10 @@
   .axis .vis { color: rgba(242, 241, 236, 0.42); }
 
   .stations { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 6px; }
-  .stations li { display: flex; align-items: baseline; gap: 10px; font-size: 14px; color: var(--ink-3); padding: 8px 12px; border-radius: 10px; border: 1px solid transparent; }
+  .stations li { display: flex; align-items: baseline; gap: 10px; font-size: 14px; color: var(--ink-3); padding: 5px 0; }
   .stations li b { font-weight: 500; color: var(--ink-2); min-width: 7.5em; }
   .stations li span { font-size: 13px; }
-  .stations li em { margin-left: auto; font: 500 10px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.14em; color: var(--live, #44ff44); font-style: normal; }
-  .stations li.on { background: rgba(68, 255, 68, 0.06); border-color: rgba(68, 255, 68, 0.22); }
+  .stations li em { margin-left: auto; font: 500 13px/1 var(--mono); color: var(--live, #44ff44); font-style: normal; }
   .stations li.on b { color: var(--ink); }
 
   /* ---------------------------------------------------------- the navigation */
@@ -600,16 +574,13 @@
   }
   @keyframes nav-in { from { opacity: 0; transform: translate3d(0, -10px, 0); } }
   .nav > * { pointer-events: auto; }
-  .mark, .acts, .skip {
-    background: var(--glass); border: 1px solid var(--hair); border-radius: 999px;
-    -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 12px 36px rgba(0, 0, 0, 0.35);
-  }
+  /* Bare over the scene, like the rest of the app: only the acts sit on glass, so the one under way can be seated. */
+  .acts { background: var(--glass); border-radius: 999px; -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%); }
+  .mark, .skip { background: none; border: 0; filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.6)); }
   .mark {
-    display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 18px 0 15px; cursor: pointer;
-    font: italic 400 22px/1 var(--serif); color: var(--ink); letter-spacing: -0.01em;
+    display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 12px 0 6px; cursor: pointer;
+    font: italic 400 26px/1 var(--serif); color: var(--ink); letter-spacing: -0.01em;
   }
-  .mark i { width: 7px; height: 7px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 12px var(--live, #44ff44); }
   .acts { position: relative; z-index: 0; display: flex; align-items: stretch; padding: 4px; gap: 2px; }
   .act {
     position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px 0 14px; border: 0; border-radius: 999px;
@@ -623,33 +594,31 @@
     opacity: 0; transform: scale(0.94); transition: opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .act.on::before { opacity: 1; transform: none; }
-  .act .n { font: 500 10px/1 var(--mono); letter-spacing: 0.08em; color: rgba(242, 241, 236, 0.38); transition: color 0.3s; }
+  .act .dot { display: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .act:hover { color: var(--ink-2); }
   .act.on { color: var(--ink); }
-  .act.on .n { color: var(--live, #44ff44); }
   .act .bar { position: absolute; left: 16px; right: 16px; bottom: 5px; height: 1.5px; border-radius: 1px; background: rgba(242, 241, 236, 0.1); overflow: hidden; }
-  .act .bar b { position: absolute; inset: 0; background: var(--live, #44ff44); transform-origin: left; opacity: 0.85; }
+  .act .bar b { position: absolute; inset: 0; background: #fff; transform-origin: left; opacity: 0.85; }
   .act:focus-visible, .mark:focus-visible, .skip:focus-visible { outline: 1.5px solid var(--live, #44ff44); outline-offset: 2px; }
   .skip {
     display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 18px; cursor: pointer;
-    font: 500 13px/1 var(--sans); color: var(--ink-2); transition: color 0.25s, border-color 0.25s, background 0.25s;
+    font: 500 14px/1 var(--sans); color: var(--ink); transition: color 0.25s;
   }
   .skip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-  .skip:hover { color: var(--ink); border-color: rgba(68, 255, 68, 0.4); background: rgba(20, 24, 20, 0.6); }
+  .skip:hover { color: var(--ink); }
   .skip:hover svg { transform: translateX(3px); }
 
   .model-note {
     position: fixed; left: 62%; top: 46%; transform: translate(-50%, -50%);
     display: flex; flex-direction: column; align-items: center; gap: 10px;
-    font: 500 11px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); text-align: center; white-space: nowrap;
+    font: 400 14px/1 var(--mono); color: var(--ink-2); text-align: center; white-space: nowrap;
   }
   .model-note .breathe { width: 5px; height: 5px; border-radius: 50%; background: var(--live, #44ff44); animation: breathe 1.2s ease-in-out infinite alternate; }
   @keyframes breathe { from { opacity: 1; } to { opacity: 0.25; } }
   .model-note button {
     min-height: 44px; padding: 0 18px; font: inherit; color: var(--ink);
-    background: var(--glass); border: 1px solid var(--hair); border-radius: 999px; cursor: pointer;
+    background: var(--glass); border: 0; border-radius: 999px; cursor: pointer;
   }
-  .model-note button:hover, .model-note button:active { border-color: var(--live, #44ff44); }
 
   .veil { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.2s linear; }
   .veil.on { opacity: 1; }
@@ -673,8 +642,8 @@
   /* Names on the model (drawn by roman-orbit.ts). */
   :global(.roman-tag) {
     position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none;
-    font: 500 11px/18px 'Overpass Mono', ui-monospace, monospace; color: rgba(242, 241, 236, 0.92);
-    letter-spacing: 0.04em; text-transform: uppercase; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95), 0 0 2px #000;
+    font: 500 11px/18px 'Geist', ui-sans-serif, system-ui, sans-serif; color: rgba(242, 241, 236, 0.92);
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95), 0 0 2px #000;
     transition: opacity 0.15s linear;
   }
   :global(.roman-tag.strong) { color: var(--live, #44ff44); }
@@ -698,14 +667,14 @@
     p.body { font-size: 15.5px; line-height: 1.55; margin-bottom: 10px; }
     .fine.body { margin-top: 10px; font-size: 10px; }
     .nav { top: calc(10px + var(--safe-t)); left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); gap: 6px; }
-    .mark { height: 40px; padding: 0 12px 0 11px; font-size: 19px; gap: 7px; }
+    .mark { height: 40px; padding: 0 8px 0 12px; font-size: 23px; }
     .acts { padding: 3px; }
     .act { height: 34px; padding: 0 11px; gap: 6px; font-size: 12.5px; }
-    .act:not(.on) .lbl { display: none; }
+    .act:not(.on) .lbl, .act:not(.on) .bar { display: none; }
+    .act:not(.on) .dot { display: block; }
     .act .bar { left: 10px; right: 10px; bottom: 4px; }
     .skip { height: 40px; width: 40px; padding: 0; justify-content: center; }
     .skip span { display: none; }
-    .stations li { padding: 5px 10px; }
     :global(.roman-tag) { font-size: 10.5px; }
   }
 
@@ -720,7 +689,8 @@
     .cue { margin-top: 12px; }
     .steps { margin-top: 8px; gap: 6px; }
     .nav { top: calc(8px + var(--safe-t)); }
-    .act:not(.on) .lbl { display: none; }
+    .act:not(.on) .lbl, .act:not(.on) .bar { display: none; }
+    .act:not(.on) .dot { display: block; }
   }
 
   /* Where space is short, the launch steps show only their times; the one

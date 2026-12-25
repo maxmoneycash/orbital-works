@@ -91,7 +91,7 @@
   .label {
     position: absolute;
     font-size: 10px;
-    font-family: 'Overpass Mono', monospace;
+    font-family: 'Geist', system-ui, sans-serif;
     color: var(--beam-reticle);
     white-space: nowrap;
     text-shadow: 0 0 3px var(--scene-shadow);

@@ -99,14 +99,13 @@
 <style>
   .cn { width: 320px; max-height: 70vh; overflow-y: auto; }
   .pop { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); }
-  .pr { padding: 6px 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .pr span { display: block; font-size: 8.5px; text-transform: uppercase; letter-spacing: .09em; color: var(--text-ghost); }
+  .pr { padding: 6px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .pr span { display: block; font-size: 10.5px; color: var(--text-ghost); }
   .pr b { font-size: 13px; }
   .pr.dim b { color: var(--text-dim); }
-  .asof { padding: 6px 8px; font-size: 9px; color: var(--text-ghost); line-height: 1.5; }
+  .asof { padding: 6px 16px; font-size: 9px; color: var(--text-ghost); line-height: 1.5; }
   .sec {
-    padding: 7px 8px 3px; font-size: 8.5px; text-transform: uppercase;
-    letter-spacing: .1em; color: var(--text-ghost); border-top: 1px solid var(--border);
+    padding: 7px 16px 3px; font-size: 10.5px; color: var(--text-ghost); border-top: 1px solid var(--border);
   }
   .shell {
     display: block; width: 100%; background: none; border: none; color: var(--text);
@@ -122,9 +121,9 @@
   .licbar { position: absolute; inset: 0 auto 0 0; background: var(--border); }
   .obsbar { position: absolute; inset: 0 auto 0 0; background: var(--live); }
   .planes { font-size: 8.5px; color: var(--text-ghost); }
-  .note { padding: 4px 8px 8px; font-size: 10px; line-height: 1.55; color: var(--text-dim); }
+  .note { padding: 4px 16px 8px; font-size: 10px; line-height: 1.55; color: var(--text-dim); }
   .facts { border-top: 1px solid var(--border); }
-  .fr { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; font-size: 9.5px; }
+  .fr { display: flex; justify-content: space-between; gap: 8px; padding: 3px 16px; font-size: 9.5px; }
   .fr span { color: var(--text-ghost); }
   .fr b { color: var(--text-dim); font-weight: normal; }
 </style>

@@ -241,18 +241,18 @@
     <!-- Filters -->
     <div class="sdb-filters">
       <div class="sdb-frow">
-        <span class="sdb-flabel">status</span>
+        <span class="sdb-flabel">Status</span>
         {#each STATUSES as status}
           <Button size="xs" active={filterStatuses.has(status)} onclick={() => toggleStatus(status)}>{STATUS_LABELS[status]}</Button>
         {/each}
-        <span class="sdb-flabel">service</span>
+        <span class="sdb-flabel">Service</span>
         <Button size="xs" active={filterService === 'Amateur'} onclick={() => toggleService('Amateur')}>Amateur</Button>
         <Button size="xs" active={filterService === 'Meteorological'} onclick={() => toggleService('Meteorological')}>Meteo</Button>
-        <span class="sdb-flabel">data</span>
+        <span class="sdb-flabel">Data</span>
         <Button size="xs" active={filterTle} onclick={() => filterTle = !filterTle}>Loaded TLE</Button>
       </div>
       <div class="sdb-frow">
-        <span class="sdb-flabel">freq</span>
+        <span class="sdb-flabel">Frequency</span>
         <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMin} placeholder="Min" />
         <span class="sdb-fsep-dash">&mdash;</span>
         <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMax} placeholder="Max" />
@@ -405,18 +405,18 @@
     <!-- Filters -->
     <div class="sdb-filters">
       <div class="sdb-frow">
-        <span class="sdb-flabel">status</span>
+        <span class="sdb-flabel">Status</span>
         {#each STATUSES as status}
           <Button size="xs" active={filterStatuses.has(status)} onclick={() => toggleStatus(status)}>{STATUS_LABELS[status]}</Button>
         {/each}
-        <span class="sdb-flabel">service</span>
+        <span class="sdb-flabel">Service</span>
         <Button size="xs" active={filterService === 'Amateur'} onclick={() => toggleService('Amateur')}>Amateur</Button>
         <Button size="xs" active={filterService === 'Meteorological'} onclick={() => toggleService('Meteorological')}>Meteo</Button>
-        <span class="sdb-flabel">data</span>
+        <span class="sdb-flabel">Data</span>
         <Button size="xs" active={filterTle} onclick={() => filterTle = !filterTle}>Loaded TLE</Button>
       </div>
       <div class="sdb-frow">
-        <span class="sdb-flabel">freq</span>
+        <span class="sdb-flabel">Frequency</span>
         <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMin} placeholder="Min" />
         <span class="sdb-fsep-dash">&mdash;</span>
         <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMax} placeholder="Max" />
@@ -496,10 +496,8 @@
   }
   :global(.sdb-fnum) { width: 48px; }
   .sdb-flabel {
-    font-size: 8px;
+    font-size: 10.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     margin: 0 2px;
   }
   .sdb-fsep { width: 6px; }
@@ -551,17 +549,13 @@
     color: var(--text-ghost);
   }
   .sdb-item-tle {
-    font-size: 7px;
+    font-size: 10.5px;
     color: var(--live);
     border: 1px solid var(--live);
     padding: 0 2px;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
   }
   .sdb-item-status {
-    font-size: 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
+    font-size: 10.5px;
     padding: 0 3px;
     border: 1px solid var(--border);
     color: var(--text-ghost);
@@ -638,9 +632,7 @@
   }
   .sat-norad { font-size: 11px; color: var(--text-faint); }
   .sat-status {
-    font-size: 9px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    font-size: 10.5px;
     padding: 0 4px;
     border: 1px solid var(--border);
     color: var(--text-ghost);
@@ -684,12 +676,8 @@
 
   /* Section label */
   .section-label {
-    font-size: 9px;
-    color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 2px;
+    font-size: 10.5px;
+    color: var(--text-ghost);    padding-bottom: 2px;
     margin-bottom: 4px;
   }
 

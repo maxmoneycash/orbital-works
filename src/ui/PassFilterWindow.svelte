@@ -272,7 +272,7 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    const font = '"Overpass Mono", monospace';
+    const font = '"Geist", system-ui, sans-serif';
 
     // Grid rings
     ctx.strokeStyle = palette.grid;

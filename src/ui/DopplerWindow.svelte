@@ -157,7 +157,7 @@
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    const font = '"Overpass Mono", monospace';
+    const font = '"Geist", system-ui, sans-serif';
     const pass = selectedPass;
 
     if (!pass) {
@@ -901,10 +901,8 @@
     gap: 4px;
   }
   .lbl {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     white-space: nowrap;
   }
   .unit {
@@ -1008,15 +1006,11 @@
     box-sizing: border-box;
   }
   .section-header {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
     font-weight: normal;
-    text-transform: uppercase;
-    letter-spacing: 1px;
     margin: 10px 0 6px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+    padding-bottom: 4px;  }
   .section-header:first-child { margin-top: 0; }
   .row {
     display: flex;
@@ -1053,14 +1047,10 @@
     margin-top: 8px;
   }
   .guide-details summary {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 1px;
     cursor: pointer;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+    padding-bottom: 4px;  }
   .guide-details summary:hover { color: var(--text-dim); }
   .guide-body {
     margin-top: 6px;

@@ -110,7 +110,7 @@
   if (!modal && rememberOpen) {
     const key = id || title;
     if (key) {
-      const saved = localStorage.getItem(`${WIN_PREFIX}${key}_open`);
+      const saved = localStorage.getItem(`${WIN_PREFIX}${key}_open2`);
       if (saved !== null) open = saved === 'true';
     }
   }
@@ -274,7 +274,7 @@
       zIndex = ++topZ;
     }
     prevOpen = open;
-    if (winKey && !modal && rememberOpen) localStorage.setItem(sKey('open'), String(open));
+    if (winKey && !modal && rememberOpen) localStorage.setItem(sKey('open2'), String(open));
   });
 
   // External bring-to-front trigger — track focus value change
@@ -508,6 +508,15 @@
   .window-footer:not(:has(*)) {
     display: none;
   }
+
+  :global(html:not([data-theme-style])) .draggable-window { border: 0; border-radius: 18px; background: color-mix(in srgb, var(--modal-bg) var(--glass, 64%), transparent); -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45); }
+  :global(html:not([data-theme-style])) .window-titlebar { padding: 12px 14px 0 16px; border-bottom: 0; background: none; }
+  :global(html:not([data-theme-style])) .window-title { font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0; }
+  :global(html:not([data-theme-style])) .window-title :global(.title-icon) { display: none; }
+  :global(html:not([data-theme-style])) .window-body:not(.no-pad) { padding: 10px 16px 16px; }
+  :global(html:not([data-theme-style])) .window-body.no-pad { margin-top: 8px; border-radius: 0 0 18px 18px; overflow: hidden; }
+  :global(html:not([data-theme-style])) .window-footer { border-top: 0; padding: 0 16px 13px; }
+  @supports not (backdrop-filter: blur(4px)) { :global(html:not([data-theme-style])) .draggable-window { background: var(--modal-bg); } }
 
   /* Snap guide lines */
   .snap-guide-v {

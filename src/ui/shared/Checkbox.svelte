@@ -68,4 +68,10 @@
     height: 2px;
     background: var(--cb-color, var(--accent));
   }
+
+  :global(html:not([data-theme-style])) .cb { border: 0; border-radius: 32%; background: color-mix(in srgb, var(--text) 17%, transparent); }
+  :global(html:not([data-theme-style])) .cb:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 28%, transparent); }
+  :global(html:not([data-theme-style])) .cb:checked, :global(html:not([data-theme-style])) .cb:checked:hover:not(:disabled) { background: var(--cb-color, var(--text)); }
+  :global(html:not([data-theme-style])) .cb:checked::after { content: none; }
+  :global(html:not([data-theme-style])) .cb:focus-visible { outline: 1.5px solid var(--text); outline-offset: 2px; }
 </style>

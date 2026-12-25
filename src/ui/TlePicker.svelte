@@ -1,16 +1,11 @@
 <script lang="ts">
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
-  import { onMount } from 'svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
-  import { ICON_SEARCH, ICON_STARSHIP, ICON_NEBULA, ICON_CATCH, ICON_MOON, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+  import { ICON_SEARCH, ICON_STARSHIP, ICON_NEBULA, ICON_CATCH, ICON_MOON, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { ViewMode } from '../types';
-
-  let canvasEl: HTMLCanvasElement | undefined = $state();
-
-  onMount(() => { uiStore.planetCanvasEl = canvasEl; });
 
   /**
    * The dock's tools, in groups. Each names itself (a tooltip and the
@@ -53,6 +48,11 @@
     ] },
   ];
 
+  /** Search is always there; the rest of the tools come out when asked for, and stay out until they are put away. */
+  const SEARCH = GROUPS[0].tools[0];
+  let tools = $state((() => { try { return localStorage.getItem('orbital_dock_tools') === 'true'; } catch { return false; } })());
+  function fold() { tools = !tools; try { localStorage.setItem('orbital_dock_tools', String(tools)); } catch { /* private window */ } }
+
   let sourceLabel = $derived.by(() => {
     const n = sourcesStore.enabledSources.length;
     if (n === 0) return 'No sources';
@@ -62,27 +62,27 @@
 </script>
 
 <div class="toolbar">
-  <button class="planet-btn" title="Solar System Explorer" aria-label="Solar System Explorer" onclick={() => uiStore.onPlanetButtonClick?.()}>
-    <canvas bind:this={canvasEl} width="56" height="56"></canvas>
-  </button>
-
   <div class="dock" role="toolbar" aria-label="Tools">
     <!-- The Roman story, the app's front door, gets a named pill. -->
-    <button class="feature" class:active={uiStore.romanStoryActive} data-tip="The Roman Space Telescope story" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
-      <i class="live" aria-hidden="true"></i>{@html ICON_TELESCOPE}<span>Roman</span>
+    <button class="feature" class:active={uiStore.romanStoryActive} data-tip="Roman telescope" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
+      {@html ICON_TELESCOPE}<span>Roman</span>
     </button>
-    <button class="feature" data-tip="Starship Evolution: forty rockets learn to fly" aria-label="Starship Evolution" onclick={() => (uiStore.starship = 'free')}>
+    <button class="feature" data-tip="Starship" aria-label="Starship Evolution" onclick={() => (uiStore.starship = 'free')}>
       {@html ICON_STARSHIP}<span>Starship</span>
     </button>
-    <button class="feature" data-tip="Deep space: fly Starship into NASA's pictures" aria-label="Deep space" onclick={() => { uiStore.openVoyage(); }}>
+    <button class="feature" data-tip="Deep space" aria-label="Deep space" onclick={() => { uiStore.openVoyage(); }}>
       {@html ICON_NEBULA}<span>Deep space</span>
     </button>
-    <a class="feature" href="/catch" data-tip="Catch: bring the booster home" aria-label="Catch">{@html ICON_CATCH}<span>Catch</span></a>
-    <a class="feature" href="/moon" data-tip="Moon base: NASA's plan for the south pole" aria-label="Moon base">{@html ICON_MOON}<span>Moon</span></a>
+    <a class="feature" href="/catch" data-tip="Catch" aria-label="Catch">{@html ICON_CATCH}<span>Catch</span></a>
+    <a class="feature" href="/moon" data-tip="Moon base" aria-label="Moon base">{@html ICON_MOON}<span>Moon</span></a>
+    <button class="feature" class:active={uiStore.orreryMode} data-tip={uiStore.orreryMode ? 'Back to Earth' : 'Solar system'} aria-label="Solar System" onclick={() => uiStore.onPlanetButtonClick?.()}>{@html ICON_PLANET}</button>
     <!-- Command: the career and the mission, in one window over this tracker. -->
-    <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command: career and missions · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
+    <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
       {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>
     </button>
+    <button class="icon-btn" data-tip={SEARCH.tip} aria-label={SEARCH.tip} onclick={SEARCH.run}>{@html SEARCH.icon}</button>
+    <button class="icon-btn more" class:active={tools} data-tip={tools ? 'Put the tools away' : 'More tools'} aria-label="More tools" aria-expanded={tools} onclick={fold}><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.500" cy="8" r="1.300"/><circle cx="8" cy="8" r="1.300"/><circle cx="12.500" cy="8" r="1.300"/></svg></button>
+    {#if tools}
     <span class="sep" aria-hidden="true"></span>
     <button class="source-btn" class:active={uiStore.dataSourcesOpen} data-tip="Data sources · D" aria-label="Data sources" onclick={() => uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen}>
       <span class="source-icon">{@html ICON_DATA_SOURCES}</span>
@@ -91,13 +91,14 @@
     {#each GROUPS as g (g.label)}
       <span class="sep" aria-hidden="true"></span>
       <div class="group" role="group" aria-label={g.label}>
-        {#each g.tools as tool (tool.tip)}
+        {#each g.tools.filter((t) => t !== SEARCH) as tool (tool.tip)}
           <button class="icon-btn" class:active={tool.on?.()} data-tip={tool.tip} aria-label={tool.tip} aria-pressed={tool.on ? !!tool.on() : undefined} disabled={tool.off?.()} onclick={tool.run}>
             {#if tool.icon}{@html tool.icon}{:else}{@html uiStore.viewMode === ViewMode.VIEW_3D ? ICON_2D : ICON_3D}{/if}
           </button>
         {/each}
       </div>
     {/each}
+    {/if}
   </div>
 </div>
 
@@ -118,8 +119,8 @@
     gap: 2px;
     padding: 5px;
     border-radius: 18px;
-    border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-    background: color-mix(in srgb, var(--ui-bg) 66%, transparent);
+    border: 0;
+    background: color-mix(in srgb, var(--ui-bg) var(--glass, 64%), transparent);
     -webkit-backdrop-filter: blur(22px) saturate(1.6);
     backdrop-filter: blur(22px) saturate(1.6);
     box-shadow:
@@ -149,7 +150,7 @@
     border: 1px solid transparent;
     border-radius: 11px;
     background: none;
-    color: var(--text-faint);
+    color: color-mix(in srgb, var(--text) 82%, transparent);
     font-family: inherit;
     cursor: pointer;
     transition: color .18s ease, background-color .18s ease, border-color .18s ease;
@@ -167,7 +168,6 @@
   .icon-btn.active {
     color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
-    border-color: color-mix(in srgb, var(--accent) 22%, transparent);
   }
   .icon-btn.active::before {
     content: '';
@@ -199,16 +199,15 @@
     padding: 0 14px 0 12px;
     color: var(--text);
     font-size: 12.5px;
-    background: color-mix(in srgb, var(--text) 6%, transparent);
-    border-color: color-mix(in srgb, var(--text) 10%, transparent);
+    background: none;
   }
   a.feature { text-decoration: none; }
   .feature :global(svg) { width: 15px; height: 15px; }
   .feature span { margin-top: 2px; letter-spacing: 0.02em; }
   /* The places to go say their names when they are pointed at; only the game says it all the time. */
   .feature:not(.game) span { display: none; }
-  .feature .live { width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 10px var(--live, #44ff44); }
-  .feature:hover { background: color-mix(in srgb, var(--text) 11%, transparent); border-color: color-mix(in srgb, var(--live, #44ff44) 40%, transparent); }
+  .feature .live { position: absolute; top: 7px; left: 23px; width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); }
+  .feature:hover { background: color-mix(in srgb, var(--text) 11%, transparent); }
   .feature.active { color: var(--accent); }
 
   /* Names, on hover or keyboard focus, after a beat: a glass chip above. */
@@ -220,7 +219,6 @@
     z-index: 2;
     padding: 6px 10px;
     border-radius: 9px;
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
     background: color-mix(in srgb, var(--ui-bg) 94%, transparent);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     color: var(--text);
@@ -247,27 +245,6 @@
     .icon-btn:hover :global(svg) { transform: none; }
   }
 
-  .planet-btn {
-    background: none;
-    border: none;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-end;
-    margin-right: 8px;
-    margin-bottom: 12px;
-  }
-  .planet-btn canvas {
-    width: 36px;
-    height: 36px;
-    transition: filter 0.15s, transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    display: block;
-  }
-  .planet-btn:hover canvas { filter: brightness(1.4); transform: scale(1.06); }
 
   /* Three named pills: their words go first on a small laptop. */
   @media (max-width: 1240px) {

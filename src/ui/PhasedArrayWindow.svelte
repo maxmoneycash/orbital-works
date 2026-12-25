@@ -114,7 +114,7 @@
     const cx = w / 2, cy = h - 12, R = Math.min(w / 2 - 10, h - 24);
 
     // polar grid: rings every 10 dB, radials every 30°
-    g.strokeStyle = grid; g.lineWidth = 1; g.font = '8px monospace'; g.fillStyle = dim;
+    g.strokeStyle = grid; g.lineWidth = 1; g.font = '9px Geist, system-ui, sans-serif'; g.fillStyle = dim;
     for (let db = 0; db >= FLOOR; db -= 10) {
       const r = R * (1 - db / FLOOR);
       g.beginPath(); g.arc(cx, cy, r, Math.PI, 2 * Math.PI); g.stroke();
@@ -255,10 +255,10 @@
 
 <style>
   .pa { width: 330px; }
-  .pick { display: flex; align-items: center; gap: 8px; padding: 8px 8px 4px; }
+  .pick { display: flex; align-items: center; gap: 8px; padding: 8px 16px 4px; }
   .freq { font-size: 9px; color: var(--text-ghost); white-space: nowrap; }
   canvas { display: block; width: 100%; height: 190px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .ctrl { padding: 6px 8px 2px; }
+  .ctrl { padding: 6px 16px 2px; }
   .follow {
     display: block; width: calc(100% - 16px); margin: 0 8px 8px; background: none;
     border: 1px solid var(--border); color: var(--text-dim); font: inherit; font-size: 9.5px;
@@ -266,8 +266,8 @@
   }
   .follow.on { border-color: var(--accent); color: var(--accent); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
-  .cell { padding: 6px 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .cell .lbl { display: block; font-size: 8.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-ghost); }
+  .cell { padding: 6px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .cell .lbl { display: block; font-size: 10.5px; color: var(--text-ghost); }
   .cell b { font-size: 13px; }
   .cell b.bad { color: var(--danger); }
   .note { padding: 8px; font-size: 10px; line-height: 1.55; color: var(--text-dim); }

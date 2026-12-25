@@ -40,7 +40,7 @@ function ensureStyle() {
       background: var(--tooltip-bg, #111);
       border: 1px solid var(--border, #333);
       color: var(--text-dim, #aaa);
-      font-family: 'Overpass Mono', monospace;
+      font-family: 'Geist', system-ui, sans-serif;
       font-size: 11px;
       line-height: 1.5;
       padding: 6px 10px;

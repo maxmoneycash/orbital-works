@@ -26,13 +26,6 @@ export class OrreryController {
   private _promotedPlanet: PromotedPlanet | null = null;
   private pendingHiTex: THREE.Texture | null = null;
 
-  // Mini planet spinner for the picker button
-  private miniRenderer!: THREE.WebGLRenderer;
-  private miniScene = new THREE.Scene();
-  private miniCamera = new THREE.PerspectiveCamera(40, 1, 0.1, 10);
-  private miniSphere!: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
-  private miniTextureId = '';
-
   constructor(
     private scene3d: THREE.Scene,
     private camera3d: THREE.PerspectiveCamera,
@@ -195,17 +188,6 @@ export class OrreryController {
   // ====================== Planet picker UI ======================
 
   updatePlanetPickerUI(): void {
-    const thumbUrl = this._activePlanet?.thumbnailUrl ?? '/textures/earth/thumb.webp';
-    if (this.miniTextureId !== thumbUrl) {
-      this.miniTextureId = thumbUrl;
-      new THREE.TextureLoader().load(thumbUrl, (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        const old = this.miniSphere.material.map;
-        this.miniSphere.material.map = tex;
-        this.miniSphere.material.needsUpdate = true;
-        if (old) old.dispose();
-      });
-    }
     uiStore.activePlanetId = this._activePlanet?.id ?? null;
   }
 
@@ -222,27 +204,6 @@ export class OrreryController {
     } catch {
       return false;
     }
-  }
-
-  /** Initialize the mini planet renderer once the Svelte canvas is available */
-  initMiniRenderer(): void {
-    const tryInit = () => {
-      const miniCanvas = uiStore.planetCanvasEl;
-      if (!miniCanvas) {
-        requestAnimationFrame(tryInit);
-        return;
-      }
-      this.miniRenderer = new THREE.WebGLRenderer({ canvas: miniCanvas, alpha: true, antialias: true });
-      this.miniRenderer.setSize(56, 56);
-      this.miniRenderer.setPixelRatio(window.devicePixelRatio);
-      const geo = new THREE.SphereGeometry(1, 32, 32);
-      const mat = new THREE.MeshBasicMaterial();
-      this.miniSphere = new THREE.Mesh(geo, mat);
-      this.miniScene.add(this.miniSphere);
-      this.miniCamera.position.z = 3.2;
-      this.updatePlanetPickerUI();
-    };
-    tryInit();
   }
 
   // ====================== Per-frame updates ======================
@@ -284,18 +245,6 @@ export class OrreryController {
           this.pendingHiTex = null;
         }
       }
-    }
-  }
-
-  /**
-   * Render the mini planet spinner.
-   * Called from animate() every frame.
-   */
-  renderMini(dt: number): void {
-    const showMini = (!this._orreryMode || this._promotedPlanet) && this.miniSphere?.material.map;
-    if (showMini) {
-      this.miniSphere.rotation.y += 0.1 * dt;
-      this.miniRenderer.render(this.miniScene, this.miniCamera);
     }
   }
 

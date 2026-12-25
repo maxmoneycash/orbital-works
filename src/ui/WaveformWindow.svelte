@@ -86,7 +86,7 @@
         g.fillRect(pad + i * bw, h - 18 - bh, Math.max(1, bw - 1), on ? bh : 3);
       }
       g.globalAlpha = 1;
-      g.fillStyle = dim; g.font = '8px monospace';
+      g.fillStyle = dim; g.font = '9px Geist, system-ui, sans-serif';
       g.fillText('guard', pad + 1, h - 6);
       g.fillText(`${usable} active subcarriers · ${(OFDM.subcarrierHz / 1000).toFixed(2)} kHz spacing`, pad + 42, h - 6);
       g.fillText('guard', w - pad - 28, h - 6);
@@ -112,7 +112,7 @@
         x ? g.lineTo(pad + x, y) : g.moveTo(pad + x, y);
       });
       g.strokeStyle = live; g.lineWidth = 1.2; g.stroke();
-      g.fillStyle = dim; g.font = '8px monospace';
+      g.fillStyle = dim; g.font = '9px Geist, system-ui, sans-serif';
       // PAPR is why OFDM needs a backed-off, linear amplifier.
       const papr = 10 * Math.log10((peak * peak) / (vals.reduce((a, v) => a + v * v, 0) / vals.length));
       g.fillText(`${carriers} subcarriers summed · PAPR ${papr.toFixed(1)} dB · symbol ${OFDM.symbolUs} µs`, pad, h - 6);
@@ -144,7 +144,7 @@
           g.fillRect(cx + ix - 1, cy + iy - 1, 2, 2);
         }
       }
-      g.fillStyle = dim; g.font = '8px monospace';
+      g.fillStyle = dim; g.font = '9px Geist, system-ui, sans-serif';
       g.fillText(`${mcs.mod} · Es/N0 ${esno.toFixed(1)} dB · needs ${mcs.req} dB`, pad, h - 4);
     }
   }
@@ -250,15 +250,14 @@
   .tabs { display: flex; border-bottom: 1px solid var(--border); }
   .tab {
     flex: 1; background: none; border: none; border-right: 1px solid var(--border);
-    color: var(--text-ghost); font: inherit; font-size: 9px; text-transform: uppercase;
-    letter-spacing: .09em; padding: 6px 2px; cursor: pointer;
+    color: var(--text-ghost); font: inherit; font-size: 10.5px; padding: 6px 2px; cursor: pointer;
   }
   .tab:last-child { border-right: none; }
   .tab:hover { color: var(--text); }
   .tab.on { color: var(--live); background: var(--card-bg); }
   canvas { display: block; width: 100%; height: 165px; border-bottom: 1px solid var(--border); }
-  .ctrl { padding: 6px 8px 0; }
-  .mcs { padding: 2px 8px 6px; }
+  .ctrl { padding: 6px 16px 0; }
+  .mcs { padding: 2px 16px 6px; }
   .row {
     display: grid; grid-template-columns: 1fr auto auto; gap: 8px; width: 100%;
     background: none; border: none; border-left: 2px solid transparent;
@@ -270,8 +269,8 @@
   .row.pick { border-left-color: var(--live); }
   .rate { color: var(--text-ghost); min-width: 68px; text-align: right; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
-  .cell { padding: 6px 8px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-  .cell .lbl { display: block; font-size: 8.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--text-ghost); }
+  .cell { padding: 6px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .cell .lbl { display: block; font-size: 10.5px; color: var(--text-ghost); }
   .cell b { font-size: 12.5px; }
   .cell b.bad { color: var(--danger); }
   .note { padding: 8px; font-size: 10px; line-height: 1.55; color: var(--text-dim); }

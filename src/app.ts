@@ -1210,6 +1210,10 @@ export class App {
       this.activeLock = TargetLock.EARTH;
       this.camera.setTargetDistance(12);
     };
+    /** The first look at the tracker: in from far out, to where Earth fills the middle of the screen. */
+    const arrive = () => {
+      if (this.activeLock === TargetLock.EARTH && this.camera.distance > 30) this.camera.setTargetDistance(11 / Math.min(1, (innerWidth / innerHeight) * 1.25));
+    };
     careerStore.start();
     uiStore.onDoorLaunch = () => { this.catchUp(); boardMission(); };
     uiStore.onDoor = () => {
@@ -1220,7 +1224,7 @@ export class App {
       uiStore.doorFlown = false;
       if (way === 'launch') flyMission();
       else if (way === 'roman') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory?.(0); }
-      else if (way === 'tracker') welcomePhone();
+      else if (way === 'tracker') { arrive(); welcomePhone(); }
       else if (way === 'voyage') { uiStore.voyageFrom = 'tracker'; uiStore.voyage = 'pick'; }
     };
     try {
@@ -1232,6 +1236,7 @@ export class App {
       // The front door is up, or was and has been answered while this loaded.
       else if (window.__door) { if (uiStore.doorFlying) uiStore.onDoorLaunch(); else uiStore.onDoor(); }
       else if (!q.get('d') && (q.has('story') || q.has('record')) && q.get('story') !== '0') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory(0); }
+      else if (!q.get('d')) arrive();
     } catch { /* no story without a location */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
 
@@ -1375,9 +1380,6 @@ export class App {
     // Load elevation grid in background (skip in lite mode — getElevation() returns 0m)
     if (!this.liteMode) loadElevation();
     this.updateObserverMarker();
-
-    // Mini planet renderer — wait for Svelte to mount the canvas
-    this.orreryCtrl.initMiniRenderer();
 
     this.orreryCtrl.updatePlanetPickerUI();
   }
@@ -1536,7 +1538,7 @@ export class App {
   }
 
   private updateObserverMarker() {
-    if (!observerStore.isSet) {
+    if (!observerStore.isSet || !observerStore.chosen) {
       this.markerManager.updateGroupMarkers('observer', []);
       this.mapRenderer.updateGroupMarkers('observer', [], '#ff8800', this.overlayEl);
       return;
@@ -2376,9 +2378,6 @@ export class App {
       this.renderer.render(this.scene2d, this.camera2d);
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     }
-
-    // Mini planet spinner
-    this.orreryCtrl.renderMini(dt);
 
     // Keep reactive sat count in sync for UI components (view-independent)
     uiStore.selectedSatCount = this.selectedSats.size;

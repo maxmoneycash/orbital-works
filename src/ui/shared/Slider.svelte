@@ -84,4 +84,8 @@
     .slider-md::-webkit-slider-thumb { width: 20px; height: 20px; border-radius: 50%; }
     .slider-md::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; }
   }
+
+  :global(html:not([data-theme-style])) .slider { border-radius: 4px; background: color-mix(in srgb, var(--text) 16%, transparent); }
+  :global(html:not([data-theme-style])) .slider::-webkit-slider-thumb { border-radius: 50%; background: var(--text); }
+  :global(html:not([data-theme-style])) .slider::-moz-range-thumb { border-radius: 50%; background: var(--text); }
 </style>

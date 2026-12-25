@@ -520,7 +520,7 @@ export class ScienceStage {
     g.globalAlpha = this.alpha * r(p, 0.08, 0.2);
     const minutes = Math.round(frameNo * 12.1);
     const hh = String(Math.floor(minutes / 60)).padStart(2, '0'), mm = String(minutes % 60).padStart(2, '0');
-    g.font = `500 ${11 * dpr}px "Overpass Mono", ui-monospace, monospace`;
+    g.font = `500 ${11 * dpr}px "Geist", system-ui, sans-serif`;
     g.fillStyle = 'rgba(242,241,236,0.75)';
     g.textAlign = 'right';
     const x = f.x + f.w - 24 * dpr, y = f.y + 30 * dpr + (this.layout.mobile ? 56 * dpr : 40 * dpr);
@@ -586,7 +586,7 @@ export class ScienceStage {
     const i0 = Math.floor(at), aNow = A_PLANET[i0] ?? 1;
     g.fillStyle = '#44ff44';
     g.beginPath(); g.arc(X(at), Y(aNow), 3.2 * dpr, 0, Math.PI * 2); g.fill();
-    g.font = `500 ${11 * dpr}px "Overpass Mono", ui-monospace, monospace`;
+    g.font = `500 ${11 * dpr}px "Geist", system-ui, sans-serif`;
     g.fillStyle = 'rgba(242,241,236,0.7)';
     g.fillText(`BRIGHTNESS  ×${aNow.toFixed(1)}`, gx, gy - 10 * dpr);
     g.textAlign = 'right';
@@ -680,7 +680,7 @@ export class ScienceStage {
     const g = this.ann;
     g.globalAlpha = open;
     const step = p < 0.42 ? 'The star, unmasked' : p < 0.55 ? 'Mask in: the core is gone' : p < 0.75 ? 'Deformable mirrors dig the dark hole' : 'A planet, ten million times fainter';
-    g.font = `500 ${11 * dpr}px "Overpass Mono", ui-monospace, monospace`;
+    g.font = `500 ${11 * dpr}px "Geist", system-ui, sans-serif`;
     g.textAlign = 'center';
     g.fillStyle = p >= 0.75 ? 'rgba(68,255,68,0.95)' : 'rgba(242,241,236,0.85)';
     g.fillText(step.toUpperCase(), cx, cy + R + 22 * dpr);
@@ -719,7 +719,7 @@ export class ScienceStage {
     const g = this.ann, dpr = this.layout.dpr;
     const was = g.globalAlpha;
     g.globalAlpha = was * a;
-    g.font = `500 ${11.5 * dpr}px "Overpass Mono", ui-monospace, monospace`;
+    g.font = `500 ${11.5 * dpr}px "Geist", system-ui, sans-serif`;
     g.shadowColor = 'rgba(0,0,0,0.9)';
     g.shadowBlur = 8 * dpr;
     g.fillStyle = color;
@@ -733,7 +733,7 @@ export class ScienceStage {
   /** A leader from a point to two lines of text. */
   private callout(x0: number, y0: number, x1: number, y1: number, title: string, sub: string) {
     const g = this.ann, dpr = this.layout.dpr;
-    g.font = `500 ${11.5 * dpr}px "Overpass Mono", ui-monospace, monospace`;
+    g.font = `500 ${11.5 * dpr}px "Geist", system-ui, sans-serif`;
     const w = Math.max(g.measureText(title).width, g.measureText(sub).width);
     // Near the right edge the leader turns back and the words sit to its left.
     const flip = x1 + 24 * dpr + w > g.canvas.width - 12 * dpr;
@@ -759,7 +759,7 @@ export class ScienceStage {
     g.shadowBlur = 16 * dpr;
     g.fillStyle = color;
     g.fillText(n, x, y);
-    g.font = `500 ${11 * dpr}px "Overpass Mono", ui-monospace, monospace`;
+    g.font = `500 ${11 * dpr}px "Geist", system-ui, sans-serif`;
     g.fillStyle = 'rgba(242,241,236,0.8)';
     g.fillText(label.toUpperCase(), x, y + 22 * dpr);
     g.shadowBlur = 0;

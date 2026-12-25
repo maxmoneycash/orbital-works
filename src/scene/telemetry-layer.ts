@@ -75,7 +75,7 @@ export class TelemetryLayer {
     const chip = () => {
       const d = document.createElement('div');
       Object.assign(d.style, {
-        position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap', font: '500 11px/15px "Overpass Mono", ui-monospace, monospace',
+        position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap', font: '500 11px/15px "Geist", system-ui, sans-serif',
         color: '#f2f1ec', background: 'rgba(0,0,0,0.72)', padding: '2px 7px 2px 6px',
         borderLeft: '1px solid var(--live)', letterSpacing: '0.01em', willChange: 'transform',
       } satisfies Partial<CSSStyleDeclaration>);

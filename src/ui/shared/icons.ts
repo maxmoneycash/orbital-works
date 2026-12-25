@@ -15,13 +15,12 @@ export const ICON_SETTINGS = '<svg viewBox="0 0 16 16" fill="currentColor"><path
 
 export const ICON_HELP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M6 6.5a2 2 0 0 1 3.9.5c0 1.5-2 1.5-2 3" stroke-linecap="round"/><circle cx="8" cy="12" r="0.5" fill="currentColor" stroke="none"/></svg>';
 
-export const ICON_3D = '<svg viewBox="0 0 16 16" fill="currentColor" stroke="none"><text x="8" y="12" font-size="11" font-weight="bold" font-family="sans-serif" text-anchor="middle">3D</text></svg>';
+export const ICON_3D = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.2"/><path d="M1.800 8h12.400M8 1.800c4 3.700 4 8.700 0 12.400M8 1.800c-4 3.700-4 8.700 0 12.400"/></svg>';
 
-export const ICON_2D = '<svg viewBox="0 0 16 16" fill="currentColor" stroke="none"><text x="8" y="12" font-size="11" font-weight="bold" font-family="sans-serif" text-anchor="middle">2D</text></svg>';
+export const ICON_2D = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M1.800 4.200 6 2.500l4 1.700 4.200-1.700v9.300L10 13.500l-4-1.700-4.200 1.700zM6 2.500v9.300M10 4.200v9.300"/></svg>';
 
 export const ICON_SKY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2.5v11"/><path d="M4 4.5q4 3 8 0" stroke-width="1"/><path d="M4 11.5q4-3 8 0" stroke-width="1"/></svg>';
 
-export const ICON_RTX = '<svg viewBox="0 0 24 16" fill="currentColor" stroke="none"><text x="12" y="12" font-size="11" font-weight="bold" font-family="sans-serif" text-anchor="middle">RTX</text></svg>';
 
 export const ICON_PASSES = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 14V8"/><path d="M4 12l4-4 4 4"/><path d="M3 4.5a7 7 0 0 1 10 0"/><path d="M5.5 6.5a4 4 0 0 1 5 0"/></svg>';
 
@@ -79,3 +78,4 @@ export const ICON_RADAR = '<svg viewBox="0 0 16 16" fill="none" stroke="currentC
 export const ICON_FEEDBACK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10V6"/><path d="M6 12V4"/><path d="M9 11V5"/><path d="M12 13V3"/></svg>';
 
 export const ICON_WARN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.5L1 14.5h14z"/><line x1="8" y1="6" x2="8" y2="10" stroke-linecap="round"/><circle cx="8" cy="12.5" r="0.7" fill="currentColor" stroke="none"/></svg>';
+export const ICON_PLANET = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="3.900"/><path d="M4.300 9.700C2.500 11 1.400 12.200 1.700 12.800c.500.900 4-.500 7.700-2.900s6.200-5 5.700-5.900c-.400-.600-2-.200-4.100.700"/></svg>';

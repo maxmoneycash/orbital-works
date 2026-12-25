@@ -12,6 +12,9 @@
   import { uiStore } from '../stores/ui.svelte';
   import { SAFE_MIN, ROMAN_LAUNCH, type SafeId } from '../game/roman';
 
+  /** The fold the whole Command window shares: what is there to be looked up. */
+  let { details, unfold }: { details: boolean; unfold: () => void } = $props();
+
   const g = gameStore, r = romanStore;
   const s = $derived(r.snap);
   const [GOLD, SILVER] = $derived(g.scenario.years ?? [0, 0]);
@@ -124,6 +127,8 @@
     <div class="vt plain">Roman</div>
     <p class="brief">NASA’s Roman Space Telescope is free of its rocket, folded up and on battery. Unfold it, keep it on course, bring it through a solar storm, stop it at L2, 1.5 million km out, and take its first picture.</p>
     <p class="note">What is left in its tanks is how long it can work: gold for {GOLD} years, silver for {SILVER}.{best != null ? ` Your best is ${n1(best)}.` : ''}</p>
+    <button class="fold" aria-expanded={details} onclick={unfold}><span>Details</span><svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={details} aria-hidden="true"><polygon points="0,0 10,0 5,6"/></svg></button>
+    {#if details}
     <div class="sec">To know</div>
     <ul>
       <li>Keep the Sun off the optics until the cover is up.</li>
@@ -133,6 +138,7 @@
     <div class="sec">Real and simulated</div>
     <p class="note first">Real: its path as JPL published it to 19 October 2026, its three stations, the Sun, what unfolds, and how near the Sun it may look. Simulated: the path after that, the course error, propellant, battery, heating times, the storm and every burn.</p>
     <p class="note">NASA’s team unfolded it over two days, and its camera saw its first starlight on the way. Here the picture waits for L2. Your upgrades stay with LOOKOUT-1.</p>
+    {/if}
     {#if r.failed}<p class="note">Its path did not load. <Button size="xs" onclick={() => r.load()}>Try again</Button></p>{/if}
   {:else}
     {#if verdict}
@@ -161,7 +167,7 @@
       {/if}
       {@render tank()}
     {:else}
-      {#if uiStore.isMobile && s.log.length && !s.insertion.on}
+      {#if (uiStore.isMobile || !details) && s.log.length && !s.insertion.on}
         {@const last = s.log[s.log.length - 1]}
         <p class="latest {last.tone}">{last.text}</p>
       {/if}
@@ -246,21 +252,24 @@
             <span class="dl">Off course</span><span class="dv" class:bad={s.miss > 8}>{n1(s.miss)} m/s ±{Math.round(s.sigma * 100)}% · {n1(s.missLater)} tomorrow</span>
           {/if}
           {#if s.stage !== 'safe'}<span class="dl">Link</span><span class="dv" class:live={!!s.contact}>{s.contact ?? `none · ${clock(s.next)}`}</span>{/if}
-          {#if !s.parts[0].done || s.battery < 99}<span class="dl">Battery</span><span class="dv" class:bad={s.battery < 50}>{Math.round(s.battery)}%{s.parts[0].done ? ', charging' : ''}</span>{/if}
-          {#if s.optics >= (s.coverUp ? 30 : 1)}<span class="dl">Sun on the optics</span><span class="dv" class:bad={s.optics >= 30}>{Math.round(s.optics)}% of the limit</span>{/if}
+          {#if s.battery < 50 || (details && (!s.parts[0].done || s.battery < 99))}<span class="dl">Battery</span><span class="dv" class:bad={s.battery < 50}>{Math.round(s.battery)}%{s.parts[0].done ? ', charging' : ''}</span>{/if}
+          {#if s.optics >= 30 || (details && s.optics >= 1 && !s.coverUp)}<span class="dl">Sun on the optics</span><span class="dv" class:bad={s.optics >= 30}>{Math.round(s.optics)}% of the limit</span>{/if}
+          {#if details}
           <span class="dl">From Earth</span><span class="dv">{km(s.distKm)} km</span>
           <span class="dl">From L2</span><span class="dv">{km(s.l2Km)} km{#if s.simulated}{' '}<abbr title="JPL’s published path ends on 19 October 2026. From there it is flown forward under the gravity of the Earth, the Moon and the Sun.">SIM</abbr>{/if}</span>
+          {/if}
         </div>
       {/if}
     {/if}
 
     {#if s.stage !== 'settle'}
-      <div class="sec">Log</div>
+      <button class="fold" aria-expanded={details} onclick={unfold}><span>Details</span><svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={details} aria-hidden="true"><polygon points="0,0 10,0 5,6"/></svg></button>
+      {#if details}<div class="sec">Log</div>
       <ol class="log">
         {#each [...s.log].reverse() as l (l.n)}
           <li class={l.tone}><time>Day {Math.floor((l.t - ROMAN_LAUNCH) / 86400)}</time><span>{l.text}</span></li>
         {/each}
-      </ol>
+      </ol>{/if}
     {/if}
   {/if}
 </div>
@@ -275,7 +284,13 @@
   .note.first { margin-top: 0; }
   ul { list-style: none; margin: 0; padding: 0; color: var(--text-dim); line-height: 1.45; }
   li + li { margin-top: 3px; }
-  .sec { margin: 10px 0 4px; font-size: 10px; color: var(--text-ghost); text-transform: uppercase; letter-spacing: 0.5px; }
+  .fold { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 8px; padding: 5px 0; background: none; border: 0; font: inherit; font-size: 12px; color: var(--text-ghost); text-align: left; cursor: pointer; }
+  .fold:hover { color: var(--text-dim); }
+  .fold svg { transition: transform 0.15s; }
+  .fold svg.rotated { transform: rotate(180deg); }
+  .phone .fold { min-height: 44px; }
+  @media (prefers-reduced-motion: reduce) { .fold svg { transition: none; } }
+  .sec { margin: 10px 0 4px; font-size: 11.5px; color: var(--text-ghost); }
 
   .latest { margin: 0 0 8px; line-height: 1.45; color: var(--text); }
   .latest.good { color: var(--live); }

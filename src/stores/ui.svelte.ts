@@ -109,14 +109,14 @@ class UIStore {
   infoModalOpen = $state(false);
   settingsOpen = $state(false);
   observerWindowOpen = $state(false);
-  timeWindowOpen = $state(true);
+  timeWindowOpen = $state(false);
   // Rendering toggles: in the dock, not open by default. Command, Selection and Time are.
   viewWindowOpen = $state(false);
   commandPaletteOpen = $state(false);
   commandPaletteSatMode = $state(false);
 
   // Selection window
-  selectionWindowOpen = $state(true);
+  selectionWindowOpen = $state(false);
   selectionWindowFocus = $state(0);
   lastAddedSatNoradId = $state<number | null>(null);
   singleSelectMode = $state(false);
@@ -340,7 +340,6 @@ class UIStore {
 
   // DOM refs — set by components, read by App for direct positioning
   satInfoEl: HTMLDivElement | null = null;
-  planetCanvasEl: HTMLCanvasElement | null = null;
 
   // Data sources window
   dataSourcesOpen = $state(false);

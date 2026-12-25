@@ -18,7 +18,8 @@
   let isPausedOrWarp = $derived(timeStore.paused || timeStore.warping);
 </script>
 
-<div class="top-panel">
+<!-- The clock says something only when it is not simply now. -->
+<div class="top-panel" class:quiet={timeStore.isRealtime && !isPausedOrWarp}>
   <span class="hud-line" class:alert={isPausedOrWarp}>
     {compactDatetime()} ·
     {#if timeStore.paused && uiStore.isMobile}
@@ -32,9 +33,11 @@
 <style>
   .top-panel {
     position: absolute;
-    top: 7px;
-    left: 10px;
+    top: 14px;
+    left: 18px;
+    transition: opacity 0.3s;
   }
+  .top-panel.quiet { opacity: 0; }
   .hud-line {
     font-size: 12px;
     color: var(--scene-text);

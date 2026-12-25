@@ -31,4 +31,12 @@
   .inp-sm { font-size: 11px; padding: 2px 4px; }
   .inp-md { font-size: 13px; padding: 3px 6px; }
   .inp-lg { font-size: 12px; padding: 4px 8px; }
+
+  :global(html:not([data-theme-style])) .inp { border-color: transparent; border-radius: 9px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+  :global(html:not([data-theme-style])) .inp:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--text) 12%, transparent); }
+  :global(html:not([data-theme-style])) .inp:focus { border-color: color-mix(in srgb, var(--text) 38%, transparent); }
+  :global(html:not([data-theme-style])) .inp-xs { font-size: 11px; padding: 2px 6px; }
+  :global(html:not([data-theme-style])) .inp-sm { font-size: 12px; padding: 4px 8px; }
+  :global(html:not([data-theme-style])) .inp-md { font-size: 14px; padding: 6px 11px; }
+  :global(html:not([data-theme-style])) .inp-lg { font-size: 13px; padding: 6px 11px; }
 </style>

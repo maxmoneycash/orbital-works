@@ -16,6 +16,8 @@ class ObserverStore {
   });
 
   isSet = $state(true);
+  /** Somebody has said where they are; until then it is Greenwich, and not worth a pin. */
+  chosen = $state(false);
 
   onLocationChange: ((loc: ObserverLocation) => void) | null = null;
 
@@ -25,14 +27,14 @@ class ObserverStore {
       try {
         const parsed = JSON.parse(saved);
         this.location = { ...this.location, ...parsed };
-        this.isSet = true;
+        this.isSet = this.chosen = true;
       } catch { /* use default */ }
     }
   }
 
   setLocation(loc: Partial<ObserverLocation>) {
     this.location = { ...this.location, ...loc };
-    this.isSet = true;
+    this.isSet = this.chosen = true;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.location));
     this.onLocationChange?.(this.location);
   }

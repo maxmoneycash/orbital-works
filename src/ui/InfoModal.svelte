@@ -135,9 +135,7 @@
   }
   .kb-label {
     color: var(--text-ghost);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    font-size: 11.5px;
     width: 42px;
     flex-shrink: 0;
   }

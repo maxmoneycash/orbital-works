@@ -96,13 +96,17 @@
 <style>
   .sheet {
     position: fixed;
-    bottom: calc(var(--mobile-nav-footprint) + env(safe-area-inset-bottom, 0px));
+    --under: calc(var(--mobile-nav-footprint) + env(safe-area-inset-bottom, 0px));
+    bottom: 0;
+    padding-bottom: var(--under);
     left: 0;
     width: 100%;
-    max-height: calc(35vh);
+    max-height: calc(35vh + var(--under));
     z-index: 500;
-    background: var(--modal-bg);
-    border-top: 1px solid var(--border);
+    background: color-mix(in srgb, var(--modal-bg) max(78%, var(--glass, 64%)), transparent);
+    -webkit-backdrop-filter: blur(28px) saturate(1.5);
+    backdrop-filter: blur(28px) saturate(1.5);
+    border-radius: 22px 22px 0 0;
     display: flex;
     flex-direction: column;
     transition: transform 0.15s ease-out;
@@ -111,7 +115,7 @@
     transition: none;
   }
   /* Kept in sync with the camera's view offset in app.ts. */
-  .sheet.tall { max-height: 46vh; }
+  .sheet.tall { max-height: calc(46vh + var(--under)); }
   .sheet-handle {
     display: flex;
     align-items: center;
@@ -130,19 +134,18 @@
   .sheet-titlebar {
     display: flex;
     align-items: center;
-    padding: 2px 12px 6px;
+    padding: 2px 14px 8px;
     gap: 6px;
   }
   .sheet-title {
-    font-size: 11px;
-    color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 1px;
+    font-size: 15px;
+    color: var(--text);
     display: flex;
     align-items: center;
     gap: 5px;
     flex: 1;
   }
+  :global(html:not([data-theme-style])) .sheet-title :global(.title-icon) { display: none; }
   .sheet-title :global(.title-icon) {
     display: inline-flex;
     align-items: center;
@@ -170,9 +173,8 @@
     min-height: 0;
   }
   .sheet-footer {
-    border-top: 1px solid var(--border);
     padding: 4px 14px 3px;
-    padding-bottom: calc(3px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: 6px;
   }
   .sheet-footer:not(:has(*)) {
     display: none;

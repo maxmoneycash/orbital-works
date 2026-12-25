@@ -194,9 +194,9 @@ export class DeepSpaceLayer {
     const el = document.createElement('div');
     el.className = 'ds-label' + (id === 'roman' ? ' ds-roman' : '');
     Object.assign(el.style, {
-      position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap', font: '11px/1.35 "Overpass Mono", ui-monospace, monospace',
+      position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap', font: '11px/1.35 "Geist", system-ui, sans-serif',
       color: id === 'roman' ? 'var(--live, #44ff44)' : 'rgba(242,241,236,0.72)', display: 'none',
-      padding: '2px 6px', background: 'rgba(0,0,0,0.55)', borderLeft: `1px solid ${id === 'roman' ? 'var(--live, #44ff44)' : 'rgba(242,241,236,0.3)'}`,
+      padding: '2px 6px', textShadow: '0 0 6px #000, 0 1px 2px #000',
       pointerEvents: pick ? 'auto' : 'none', cursor: pick ? 'pointer' : 'default', transform: 'translate(12px, -50%)',
     } satisfies Partial<CSSStyleDeclaration>);
     el.innerHTML = `<b style="font-weight:600">${text}</b><span></span>`;
@@ -508,7 +508,7 @@ export class DeepSpaceLayer {
     // Far labels only once the camera is out far enough to make sense of them.
     const far = this.camera.position.length() > 60;
     for (const [id, lb] of L) {
-      const want = view.labels.has(id) && has.get(id)! && (far || id === 'roman' || id === 'beam');
+      const want = view.labels.has(id) && has.get(id)! && (far || id === 'roman');
       const p = this.tmp.copy(lb.at).project(this.camera);
       const on = want && p.z < 1 && p.x > -1.05 && p.x < 1.05 && p.y > -1.05 && p.y < 1.05;
       if (on !== lb.on) { lb.el.style.display = on ? '' : 'none'; lb.on = on; }

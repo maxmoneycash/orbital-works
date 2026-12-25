@@ -151,7 +151,7 @@ export class CensusLayer {
     this.hoverTip = document.createElement('div');
     Object.assign(this.hoverTip.style, {
       position: 'absolute', left: '0', top: '0', padding: '3px 7px', whiteSpace: 'nowrap', display: 'none',
-      font: '500 11px/15px "Overpass Mono", ui-monospace, monospace', color: '#f2f1ec',
+      font: '500 11px/15px "Geist", system-ui, sans-serif', color: '#f2f1ec',
       background: 'rgba(0,0,0,0.72)', borderLeft: '1px solid rgba(242,241,236,0.5)',
     } satisfies Partial<CSSStyleDeclaration>);
     this.labelHost.append(this.ring, this.hoverTip);
@@ -166,7 +166,7 @@ export class CensusLayer {
       const label = document.createElement('div');
       label.textContent = text;
       Object.assign(label.style, {
-        position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap', font: '500 11px/14px "Overpass Mono", ui-monospace, monospace',
+        position: 'absolute', left: '0', top: '0', whiteSpace: 'nowrap', font: '500 11px/14px "Geist", system-ui, sans-serif',
         color: 'rgba(242,241,236,0.62)', textShadow: '0 1px 8px #000, 0 0 2px #000',
       } satisfies Partial<CSSStyleDeclaration>);
       this.labelHost.append(label);

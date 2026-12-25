@@ -96,8 +96,8 @@
     /* The overlay turns pointer events back on for its children; the ring must never take a click. */
     pointer-events: none !important;
     border-radius: 10px;
-    border: 1.5px solid var(--live, #44ff44);
-    box-shadow: 0 0 14px color-mix(in srgb, var(--live, #44ff44) 45%, transparent), inset 0 0 8px color-mix(in srgb, var(--live, #44ff44) 25%, transparent);
+    border: 1.5px solid #fff;
+    box-shadow: 0 0 18px rgba(0, 0, 0, 0.5);
     transition: left .25s cubic-bezier(0.16, 1, 0.3, 1), top .25s cubic-bezier(0.16, 1, 0.3, 1), width .25s cubic-bezier(0.16, 1, 0.3, 1), height .25s cubic-bezier(0.16, 1, 0.3, 1);
   }
   /* A second ring breathes out from the first, so the eye finds it on a busy screen. */
@@ -106,7 +106,7 @@
     position: absolute;
     inset: -2px;
     border-radius: 12px;
-    border: 1.5px solid var(--live, #44ff44);
+    border: 1.5px solid #fff;
     animation: breathe 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
   }
   /* A satellite on the globe gets a round ring. */
@@ -125,7 +125,6 @@
     gap: 8px;
     padding: 6px 10px;
     border-radius: 9px;
-    border: 1px solid color-mix(in srgb, var(--live, #44ff44) 45%, transparent);
     background: color-mix(in srgb, var(--ui-bg) 94%, transparent);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     color: var(--text);
@@ -146,7 +145,6 @@
     transform: translateY(calc(-100% - 10px));
     padding: 6px 10px;
     border-radius: 9px;
-    border: 1px solid color-mix(in srgb, var(--live, #44ff44) 45%, transparent);
     background: color-mix(in srgb, var(--ui-bg) 94%, transparent);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     color: var(--live, #44ff44);

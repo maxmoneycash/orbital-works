@@ -198,7 +198,7 @@
         <Input class="obs-input" type="number" min="0" step="1" bind:value={obsAlt} onblur={applyObserver} />
       </div>
     </div>
-    <Button class="geo-btn" onclick={useMyLocation}>Use My Location</Button>
+    <Button class="geo-btn" onclick={useMyLocation}>Use my location</Button>
 
     <!-- Antenna -->
     <h4 class="section-header">Antenna</h4>
@@ -276,15 +276,11 @@
   }
 
   .section-header {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-ghost);
     font-weight: normal;
-    text-transform: uppercase;
-    letter-spacing: 1px;
     margin: 12px 0 8px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--border);
-  }
+    padding-bottom: 4px;  }
   .section-header:first-child { margin-top: 0; }
 
   /* Location fields (same as former SettingsWindow observer section) */

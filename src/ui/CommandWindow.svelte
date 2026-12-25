@@ -56,6 +56,10 @@
   function toMission() { view = 'mission'; }
   let tall = $state(typeof innerHeight === 'number' ? innerHeight : 0);
   /** Too little height for the whole plan: it would cover the clock. */
+  /** The readouts, the targets and the log: a press away, and as they were left. */
+  const kept = () => { try { return localStorage.getItem('orbital_command_details') === 'true'; } catch { return false; } };
+  let details = $state(kept());
+  function unfold() { details = !details; try { localStorage.setItem('orbital_command_details', String(details)); } catch { /* private window */ } }
   const folds = $derived(uiStore.isMobile || tall < 1040);
   /** Where there is little room the build starts folded: the suggested one can launch as it is. */
   let buildOpen = $state(false);
@@ -321,9 +325,7 @@
   </div>
 {/snippet}
 {#snippet footer()}
-  {#if view === 'career'}
-    <div class="foot"><span class="hint">Steps complete when you do them.</span><span class="hint">{c.done.length} of {STEPS.length}</span></div>
-  {:else if g.phase === 'build'}
+  {#if view === 'career'}{:else if g.phase === 'build'}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
       {#if g.isFlagship}<Button size="sm" active disabled={!romanStore.ready} onclick={() => g.flyRoman()}>Take over</Button>
@@ -416,9 +418,9 @@
   <div class="daily">
     <div class="what">
       <span class="name">Daily · {dsc?.name}</span>
-      <span class="how">{dbest != null ? `Won in ${took(dbest)}. A faster run keeps the better time.` : `Launch ${new Date(d.t * 1000).toISOString().slice(11, 16)} UTC today, the same sky and the standard satellite for everyone.`}</span>
+      {#if dbest != null}<span class="how">Won in {took(dbest)}</span>{/if}
     </div>
-    <Button size="xs" disabled={g.phase === 'ops'} title={g.phase === 'ops' ? 'Finish or abandon the mission under way first' : 'Fly today’s challenge'} onclick={() => c.flyDaily()}>Fly</Button>
+    <Button size="xs" disabled={g.phase === 'ops'} title={g.phase === 'ops' ? 'Finish or abandon the mission under way first' : 'Today’s challenge: the same sky and satellite for everyone'} onclick={() => c.flyDaily()}>Fly</Button>
     <span class="pill" class:won={dbest != null}>{dbest != null ? 'won' : `+${DAILY_XP}`}</span>
   </div>
 
@@ -426,6 +428,7 @@
     {@const steps = STEPS.filter((x) => x.chapter === ch)}
     {@const n = steps.filter((x) => c.done.includes(x.id)).length}
     {@const isOpen = chapterOpen(ch)}
+    {@const next = steps.find((x) => !c.done.includes(x.id))?.id}
     <button class="chapter" class:now={ch === c.chapter} class:complete={n === steps.length} aria-expanded={isOpen} onclick={() => toggleChapter(ch)}>
       <span>{name}</span>
       <span class="count">{n}/{steps.length}</span>
@@ -434,16 +437,18 @@
     {#if isOpen}
       {#each steps as step (step.id)}
         {@const done = c.done.includes(step.id)}
-        <div class="step" class:done class:guiding={c.guiding === step.id}>
-          <Checkbox size="sm" checked={done} disabled />
+        {@const now = !done && (c.guiding === step.id || (c.guiding == null && step.id === next))}
+        {@const hint = uiStore.isMobile ? step.hint.replace('Double-click', 'Double-tap') : step.hint}
+        <div class="step" class:done class:now class:guiding={c.guiding === step.id}>
+          <i class="tick" aria-hidden="true"></i>
           <div class="what">
-            <span class="name">{step.title}</span>
-            {#if !done}<span class="how">{uiStore.isMobile ? step.hint.replace('Double-click', 'Double-tap') : step.hint}</span>{/if}
+            {#if !done && !c.locked(step) && (step.show || step.point)}<button class="name" title={now ? undefined : hint} onclick={() => (c.guiding === step.id ? c.stopGuide() : c.guide(step.id))}>{step.title}</button>{:else}<span class="name">{step.title}</span>{/if}
+            {#if now}<span class="how">{hint}</span>{/if}
           </div>
           {#if !done && c.locked(step)}<span class="pill">{c.locked(step)}</span>
-          {:else if !done && c.guiding === step.id}<Button size="xs" active title="Stop the guide (Esc)" onclick={() => c.stopGuide()}>Stop</Button>
-          {:else if !done && (step.show || step.point)}<Button size="xs" title="Ring the control that does it" onclick={() => c.guide(step.id)}>Show</Button>{/if}
-          <span class="pill">+{step.xp}</span>
+          {:else if c.guiding === step.id}<Button size="xs" active title="Stop the guide (Esc)" onclick={() => c.stopGuide()}>Stop</Button>
+          {:else if now && (step.show || step.point)}<Button size="xs" title="Ring the control that does it" onclick={() => c.guide(step.id)}>Show</Button>{/if}
+          {#if !done}<span class="pill">+{step.xp}</span>{/if}
         </div>
       {/each}
     {/if}
@@ -456,9 +461,8 @@
       {@render career()}
     {:else if g.phase === 'off'}
       <button class="mission sky" onclick={() => { uiStore.openVoyage(); }}>
-        <img src="{import.meta.env.BASE_URL}voyage/strip.webp?v=3" alt="" width="330" height="90" />
+        <img src="{import.meta.env.BASE_URL}voyage/strip.webp?v=4" alt="" width="330" height="90" />
         <span class="row"><span class="name">Fly into deep space</span>{#if voyageStore.golds}<span class="pill won">{voyageStore.golds} gold</span>{/if}<span class="pill" class:won={voyageStore.all === voyageStore.outOf}>{voyageStore.all} of {voyageStore.outOf} found</span></span>
-        <span class="how">Take Starship inside the telescope’s first pictures. Each thing you find there pays.</span>
       </button>
       <button class="chapter now" aria-expanded={shopOpen} onclick={() => (shopOpen = !shopOpen)}>
         <span>Upgrades</span>
@@ -469,18 +473,17 @@
       {#each MISSIONS as sc (sc.id)}
         {@const locked = g.challenged === sc.id ? null : g.locked(sc, c.level)}
         {@const best = g.wins[sc.id]}
-        <button class="mission" class:flagship={!!sc.years} disabled={!!locked} onclick={() => g.open(sc.id)}>
+        <button class="mission" class:flagship={!!sc.years} disabled={!!locked} title={sc.brief} onclick={() => g.open(sc.id)}>
           <span class="row">
             <span class="name">{sc.name}</span>
             {#if locked}<span class="pill">{locked}</span>
             {:else if best != null}<span class="pill won">{medalFor(sc, best)} · {bestOf(sc, best)}</span>
             {:else}<span class="pill">{money(missionPay(sc))}</span>{/if}
           </span>
-          <span class="how">{sc.brief}</span>
         </button>
       {/each}
     {:else if g.isFlagship}
-      <RomanMission />
+      <RomanMission {details} {unfold} />
     {:else if g.phase === 'build'}
       <div class="vt plain">{g.scenario.name}</div>
       <p class="brief">{g.scenario.brief}</p>
@@ -533,7 +536,7 @@
         <span class="name" class:dim={!g.byStarship}>Watch the Starship launch</span>
       </label>
 
-      <div class="sec">Forecast <abbr class="est" title="Estimated by flying this orbit forward {R.hours} h with no opposition">EST</abbr></div>
+      <div class="sec" title="Estimated by flying this orbit forward {R.hours} h with no opposition">Forecast</div>
       {#if f && g.isRendezvous}
         {@const first = g.scenario.targets?.[0]}
         <div class="grid">
@@ -585,7 +588,8 @@
           <span class="name">{s.outcome === 'won' ? `Alongside ${rv.name}` : `${rv.name} is ${gapWords(rv.gapDeg)}`}</span>
           {#if rv.total > 1 && !verdict}<span class="ghost">{rv.idx + 1} of {rv.total}</span>{/if}
         </div>
-        <div class="grid">
+        {#if !verdict && !details}<p class="brisk">{s.contact ? s.contact : waiting ? `Contact ${waiting}` : 'No contact'} · {s.dv} m/s</p>{/if}
+        {#if details}<div class="grid">
           <span class="dl">Target</span><span class="dv strong">{rv.name}{rv.total > 1 ? ` · ${rv.idx + 1} of ${rv.total}` : ''}</span>
           {#if !verdict}
             <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
@@ -597,14 +601,15 @@
             <span class="dl">Propellant</span><span class="dv">{s.dv} m/s{rv.carrying ? ` · burns ×${R.carry}` : ''}</span>
             {#if rv.evades != null}<span class="dl">It can run</span><span class="dv" class:bad={rv.evades > 0}>{rv.evades ? `${rv.evades} more ${rv.evades === 1 ? 'time' : 'times'}` : 'no more'}</span>{/if}
           {/if}
-        </div>
+        </div>{/if}
       {:else}
       <div class="goal">
         <span class="pips" aria-hidden="true">{#each { length: R.goal } as _, i (i)}<i class:home={i < s.home} class:aboard={i >= s.home && i < s.home + s.stored.length}></i>{/each}</span>
         <span class="name">{s.home} of {R.goal} pictures home</span>
         {#if s.stored.length && !verdict}<span class="ghost">{s.stored.length} on board</span>{/if}
       </div>
-      <div class="grid">
+      {#if !verdict && !details}<p class="brisk"><span class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact}, jammed` : s.contact) : waiting ? `Contact ${waiting}` : 'No contact'}</span> · {burnsLeft} {burnsLeft === 1 ? 'burn' : 'burns'} left</p>{/if}
+      {#if details}<div class="grid">
         {#if !verdict}
           <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
           <span class="dl">Link</span>
@@ -614,14 +619,15 @@
           <span class="dl">Camera</span><span class="dv" class:bad={s.hits > 0}>{s.shutterOpen ? 'open' : 'covered'} · {R.sensorHits - s.hits}/{R.sensorHits}</span>
           <span class="dl">Memory</span><span class="dv">{s.stored.length} of {R.memory}</span>
         {/if}
-      </div>
+      </div>{/if}
       {/if}
 
-      <div class="sats">
+      <button class="chapter details" aria-expanded={details} onclick={unfold}><span>Details</span><svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={details} aria-hidden="true"><polygon points="0,0 10,0 5,6"/></svg></button>
+      {#if details}<div class="sats">
         <button class="sat" onclick={() => show(LOOKOUT_NORAD)} title="Select and follow {LOOKOUT_NAME}">{LOOKOUT_NAME}</button>
         {#if s.inspector}<button class="sat hostile" onclick={() => show(OBJECT_NORAD)} title="Select and follow {OBJECT_NAME}">{OBJECT_NAME}</button>{/if}
         {#if s.rv && s.outcome !== 'won'}<button class="sat" onclick={() => show(s.rv!.norad)} title="Select and follow {s.rv.name}">{s.rv.name}</button>{/if}
-      </div>
+      </div>{/if}
 
       {#if !s.rv && !verdict}
         {#if timeStore.warping}
@@ -634,7 +640,7 @@
           </button>
         {:else}
         <div class="courses">
-          <div class="sec">Course <abbr class="est" title="Estimated by flying each height to the end with nobody interfering">EST</abbr><span>until {R.goal} are home</span></div>
+          <div class="sec" title="Estimated by flying each height to the end with nobody interfering">Course<span>until {R.goal} are home</span></div>
           {#each courses as c (c.altKm)}
             <button class="course" class:on={s.heading === c.altKm} class:mark={advice?.mark === 'burn' && c.altKm !== s.altKm} aria-pressed={s.heading === c.altKm} onclick={() => g.setCourse(c.altKm)}>
               <span class="name">{c.label}</span>
@@ -713,7 +719,7 @@
         {/each}
       {/if}
 
-      {#if s.rv || g.isRendezvous}
+      {#if details}{#if s.rv || g.isRendezvous}
         <div class="sec">Rendezvous</div>
         {#each g.scenario.targets ?? [] as x, i (x.id)}
           {@const state = s.outcome === 'won' || (s.rv && i < s.rv.idx) ? 'done' : s.rv && i === s.rv.idx ? 'next' : 'later'}
@@ -739,7 +745,7 @@
         {#each (verdict ? [...s.log] : s.log.slice(0, -1)).reverse() as l (l.t + l.text)}
           <li class={l.tone}><time>{clock(l.t - (s.t - s.elapsed))}</time><span>{l.text}</span></li>
         {/each}
-      </ol>
+      </ol>{/if}
     {/if}
   </div>
 {/snippet}
@@ -787,8 +793,11 @@
   .mw.ops > .courses ~ .advice:not(.orders-h ~ .advice) { margin-top: 8px; }
   .mw.ops > .orders { order: 5; }
   .mw.ops > .queued { order: 6; }
-  .mw.ops > .grid { order: 7; margin-top: 10px; }
-  .mw.ops > .sats { order: 8; }
+  .mw.ops > .brisk { order: 1; margin: 0 0 8px; color: var(--text-muted); }
+  .brisk .bad { color: var(--danger-bright); }
+  .mw.ops > .details { order: 7; }
+  .mw.ops > .grid { order: 8; margin-top: 4px; }
+  .mw.ops > .sats { order: 9; }
   .mw.phone .orders :global(button) { min-height: 44px; padding: 0 14px; font-size: 12px; }
   .mw.phone .course, .mw.phone .buildline, .mw.phone .chapter { min-height: 44px; }
   .mw.phone .craft :global(button), .mw.phone .buy :global(button), .mw.phone .sale :global(button) { min-height: 44px; padding: 0 12px; font-size: 12px; }
@@ -798,13 +807,12 @@
   .mw.phone .stat { padding: 4px 0; }
   .buildline {
     display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%;
-    margin-top: 10px; padding: 8px 0; background: none; border: none;
-    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    margin-top: 10px; padding: 6px 0; background: none; border: none;
     color: var(--text); font: inherit; text-align: left; cursor: pointer;
   }
   .buildline .change { color: var(--accent); flex-shrink: 0; }
   .buildline .change.live, .sec .live, .chapter .count.live { color: var(--live); }
-  .buildline + .buildline { margin-top: 0; border-top: none; }
+  .buildline + .buildline { margin-top: 0; }
 
   /* The satellite: a button each, then a bar for each thing it is good or bad at. */
   .craft { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -858,23 +866,25 @@
   @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } .bar.lit i, .bar.up i { animation: none; } }
   .fresh { margin: 6px 0 0; color: var(--live); }
   .fresh.up { margin-top: 2px; color: var(--text); }
-  .daily { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; padding: 6px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .daily { display: flex; align-items: flex-start; gap: 6px; margin-top: 12px; padding: 4px 0; }
 
   .chapter {
     display: flex; align-items: center; gap: 6px; width: 100%;
-    margin-top: 10px; padding: 3px 0; background: none; border: none; border-bottom: 1px solid var(--border);
-    font: inherit; font-size: 10px; letter-spacing: 0.5px; text-transform: uppercase;
+    margin-top: 6px; padding: 5px 0; background: none; border: none;
+    font: inherit; font-size: 12px;
     color: var(--text-ghost); cursor: pointer; text-align: left;
   }
   .chapter:hover { color: var(--text-dim); }
   .chapter.now { color: var(--text-dim); }
   .chapter .count { margin-left: auto; font-variant-numeric: tabular-nums; letter-spacing: 0; }
   .chapter.complete .count { color: var(--live); }
+  .chapter.details svg { margin-left: auto; }
   .chapter svg { transition: transform 0.15s; }
   .chapter svg.rotated { transform: rotate(180deg); }
 
   .step { display: flex; align-items: flex-start; gap: 6px; padding: 4px 0; }
-  .step :global(input), .step :global(.checkbox) { margin-top: 1px; }
+  .tick { flex: none; width: 6px; height: 6px; margin: 5px 4px 0 1px; border-radius: 50%; background: color-mix(in srgb, var(--text) 22%, transparent); } .step.done .tick { background: var(--live); } .step.now .tick { background: var(--text); }
+  button.name { padding: 0; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; } button.name:hover { color: var(--live); } .step:not(.now, .done) .name { color: var(--text-muted); }
   .what { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
   .what .name { white-space: normal; }
   .how { color: var(--text-ghost); line-height: 1.4; }
@@ -891,12 +901,10 @@
 
   .sec {
     display: flex; align-items: baseline; gap: 6px;
-    margin: 10px 0 4px;
-    font-size: 10px; color: var(--text-ghost);
-    text-transform: uppercase; letter-spacing: 0.5px;
+    margin: 12px 0 4px;
+    font-size: 12px; color: var(--text-ghost);
   }
   .sec span { text-transform: none; letter-spacing: 0; margin-left: auto; }
-  .est { color: var(--warning-bright); text-decoration: none; cursor: help; letter-spacing: 0.06em; }
 
   .row { display: flex; align-items: center; gap: 6px; padding: 2px 0; min-height: 20px; }
   .row.check { cursor: pointer; }
@@ -924,7 +932,7 @@
   .dv.live { color: var(--live); }
   .dv.bad { color: var(--danger-bright); }
 
-  .pill { font-size: 10px; color: var(--text-faint); background: var(--ui-bg); padding: 1px 4px; white-space: nowrap; margin-left: auto; }
+  .pill { font-size: 11px; color: var(--text-faint); padding: 1px 0; white-space: nowrap; margin-left: auto; }
 
   .sats { display: flex; gap: 4px; margin-top: 8px; }
   .sat {
@@ -966,15 +974,15 @@
 
   .mission {
     display: flex; flex-direction: column; gap: 2px; width: 100%;
-    padding: 6px 0 7px; background: none; border: none; border-bottom: 1px solid var(--border);
+    padding: 7px 0; background: none; border: none;
     font: inherit; text-align: left; color: inherit; cursor: pointer;
   }
   .mission.sky { padding-top: 0; }
-  .mission.sky img { display: block; width: 100%; height: 72px; object-fit: cover; margin-bottom: 6px; }
+  .mission.sky img { display: block; width: 100%; height: 92px; object-fit: cover; margin-bottom: 8px; border-radius: 12px; }
   .mission:hover:not(:disabled) .name { color: var(--text-muted); }
   .mission:disabled { cursor: default; }
-  /* The end of the program: set apart from the eight before it, in the station's own accent. */
-  .mission.flagship { margin-top: 10px; padding: 8px 0 8px 8px; border-bottom: none; border-left: 2px solid var(--accent); }
+  /* The end of the program: set apart from the eight before it. */
+  .mission.flagship { margin-top: 8px; }
   .mission:disabled .name, .mission:disabled .how { opacity: 0.45; }
   .pill.won { color: var(--live); }
   .vt.plain { color: var(--text); margin-bottom: 2px; }

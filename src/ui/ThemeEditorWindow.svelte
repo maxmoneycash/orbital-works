@@ -328,14 +328,10 @@
     background: none;
     border: none;
     color: var(--text-ghost);
-    font-size: 11px;
+    font-size: 12px;
     font-family: inherit;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
     padding: 6px 0 4px;
-    cursor: pointer;
-    border-bottom: 1px solid var(--border);
-  }
+    cursor: pointer;  }
   .group-header:hover { color: var(--text-faint); }
 
   .group-arrow {

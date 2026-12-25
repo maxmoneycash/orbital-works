@@ -91,7 +91,7 @@ const PHONE: Record<string, () => Element | null> = {
   'Deep space': () => more('Deep space'),
 };
 /** A dock button, by the start of its name; on a phone, the same tool in the bottom bar or More. */
-const dock = (name: string) => (uiStore.isMobile ? PHONE[name]?.() ?? null : document.querySelector(`.dock button[aria-label^="${name}"]`));
+const dock = (name: string) => (uiStore.isMobile ? PHONE[name]?.() ?? null : document.querySelector(`.dock button[aria-label^="${name}"]`) ?? document.querySelector('.dock .more[aria-expanded="false"]'));
 /** A button in one of the tracker's windows, by its text. */
 function button(windowTitle: string, text: string): Element | null {
   for (const w of document.querySelectorAll('.draggable-window')) {
@@ -162,7 +162,7 @@ export const STEPS: Step[] = [
   { id: 'sources', chapter: 1, xp: 50, title: 'Load more of the sky', hint: 'Turn on another data source in Data sources: Starlink, weather, stations, debris.',
     show: () => open('dataSourcesOpen', 'sources'),
     check: () => sourcesStore.enabledSources.length >= 2,
-    point: () => (uiStore.dataSourcesOpen || uiStore.activeMobileSheet === 'sources' ? null : uiStore.isMobile ? dock('Data sources') : q('.dock .source-btn')) },
+    point: () => (uiStore.dataSourcesOpen || uiStore.activeMobileSheet === 'sources' ? null : dock('Data sources')) },
   { id: 'constellation', chapter: 1, xp: 50, title: 'Count the shells', hint: "Open Constellation: Starlink's licensed shells against what is up.",
     show: () => open('constellationOpen'),
     check: () => uiStore.constellationOpen,
@@ -226,10 +226,10 @@ export const STEPS: Step[] = [
     show: () => { uiStore.openVoyage(); } },
   { id: 'voyage-lap', chapter: 3, xp: 200, title: 'Fly a lap', hint: 'Through every ring of light in one picture, against the clock.',
     show: () => { uiStore.openVoyage(); } },
-  { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the Solar System explorer, the planet at the bottom left.',
+  { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the solar system.',
     show: () => uiStore.onPlanetButtonClick?.(),
     check: () => uiStore.orreryMode,
-    point: () => (uiStore.isMobile ? dock('Solar System') : q('.planet-btn')) },
+    point: () => dock('Solar System') },
 
   // Commander: run a satellite.
   { id: 'launch', chapter: 4, xp: 100, title: 'Launch LOOKOUT-1', hint: 'Choose an orbit and two ground stations, then launch.',

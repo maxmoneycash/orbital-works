@@ -68,7 +68,7 @@ export function readChallenge(q: URLSearchParams): Challenge | null {
 export const SHARE_URL = 'https://orbital-works.vercel.app/command';
 
 function savedOpen(): boolean {
-  try { return localStorage.getItem('orbital_command_open') !== 'false'; } catch { return true; }
+  try { return localStorage.getItem('orbital_command_open2') === 'true'; } catch { return false; }
 }
 
 /** Imaging builds the game tries at each launch moment, to start the player from one that forecasts a win. */
@@ -166,7 +166,7 @@ class GameStore {
   snap = $state<Snapshot | null>(null);
   speed = $state<number>(60);
 
-  /** The Command window, on wide screens (phones use the sheet): open on a first visit, then as it was left. */
+  /** The Command window, on wide screens (phones use the sheet): shut until it is asked for, then as it was left. */
   windowOpen = $state(savedOpen());
 
   /** The running game. Not reactive: read it every frame. */

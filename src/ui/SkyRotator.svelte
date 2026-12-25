@@ -49,7 +49,7 @@
     top: 50%;
     transform: translateY(-50%);
     font-size: 10px;
-    font-family: 'Overpass Mono', monospace;
+    font-family: 'Geist', system-ui, sans-serif;
     color: var(--rotator);
     white-space: nowrap;
     text-align: right;

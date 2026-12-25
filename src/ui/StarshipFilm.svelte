@@ -19,6 +19,10 @@
   import { careerStore } from '../stores/career.svelte';
   import { isLite } from '../lite';
   import CatchGame from './CatchGame.svelte';
+  import { ICON_NEBULA } from './shared/icons';
+
+  const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const CLOSE = svg('<path d="M4 4l8 8M12 4l-8 8"/>'), SKIP = svg('<path d="M3.500 3.500L9 8l-5.500 4.500zM12.300 3.500v9"/>');
 
   /** How long a press waits for the 3D before the mission starts without it. */
   const PATIENCE = 12_000;
@@ -174,6 +178,8 @@
   }
   function onMessage(e: MessageEvent) {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
+    // Looking inside the vehicle: that view has its own way out, so ours steps aside.
+    if (typeof e.data.inside === 'boolean') { inside = e.data.inside; return; }
     if (mode === 'pad') onDoorPhase(e.data.phase);
     else if (e.data.phase === 'done') leave(true);
     // No 3D here: the satellite still launches.
@@ -199,6 +205,8 @@
   });
 
   // The words give way to the launch: the keyboard goes to the one control left.
+  let inside = $state(false);
+  $effect(() => { if (!mode) inside = false; });
   let skip: HTMLButtonElement | undefined = $state();
   $effect(() => { if (pressed && skip) untrack(() => skip?.focus({ preventScroll: true })); });
 </script>
@@ -213,11 +221,10 @@
         src={address(shown)}></iframe>
     {/key}
     {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} leave={leaveCatch} />{/if}
-    {#if shown === 'launch' || (shown === 'pad' && flying)}<p class="aboard">LOOKOUT-1 is aboard</p>{/if}
     {#if shown === 'free'}
-      <div class="ways"><button class="leave" onclick={onward}>Fly to deep sky</button><button class="leave" onclick={() => leave()}>Back to tracker</button></div>
+      <div class="ways" class:away={inside}><button class="leave" aria-label="Deep space" title="Deep space" onclick={onward}>{@html ICON_NEBULA}</button><button class="leave" aria-label="Back to the tracker" title="Back to the tracker" onclick={() => leave()}>{@html CLOSE}</button></div>
     {:else if shown !== 'pad' || pressed}
-      <button class="leave" bind:this={skip} onclick={() => leave()}>Skip to orbit</button>
+      <button class="leave" bind:this={skip} aria-label="Skip to orbit" title="Skip to orbit" onclick={() => leave()}>{@html SKIP}</button>
     {/if}
   </div>
 {/if}
@@ -230,15 +237,16 @@
   .door:not(.live) { background: none; }
   .door iframe { opacity: 0; }
   .door.live iframe { opacity: 1; transition: opacity 0.9s ease-out; }
-  .aboard, .leave { position: absolute; top: calc(16px + env(safe-area-inset-top)); margin: 0; font: inherit; font-size: 13px; line-height: 44px; color: #fff; }
-  .aboard { left: 20px; pointer-events: none; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
-  .leave { right: 16px; padding: 0 16px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.35); cursor: pointer; }
+  /* Nothing on the picture but a way on: bare, like the rest of the ways out. */
+  .leave { position: absolute; top: calc(18px + env(safe-area-inset-top)); right: calc(26px + env(safe-area-inset-right)); width: 48px; height: 48px; padding: 0; display: grid; place-items: center; background: none; border: 0; color: #fff; opacity: 0.88; filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.6)); cursor: pointer; transition: opacity 0.2s, transform 0.2s; }
+  .leave :global(svg) { width: 25px; height: 25px; }
+  .leave:active { transform: scale(0.94); }
   .ways { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); display: flex; gap: 8px; }
   .ways .leave { position: static; }
-  /* Starship's own readings run the width of a phone's top: under them, one above the other. */
-  @media (max-width: 767px) and (orientation: portrait) { .ways { top: calc(122px + env(safe-area-inset-top)); flex-direction: column; } }
-  .leave:hover { border-color: #fff; }
-  .leave:focus-visible { outline: 1px solid #fff; outline-offset: 0; }
+  .ways.away { display: none; }
+  @media (max-width: 767px) { .ways { top: calc(6px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); gap: 0; } }
+  .leave:hover { opacity: 1; }
+  .leave:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 24px; }
   @keyframes in { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .starship { animation: none; } .door.live iframe { transition: none; } }
 </style>

@@ -206,12 +206,11 @@
       >
     {:else}
       <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-      <span class="nv" onclick={() => startEdit(field, value, wide ? 4 : 2)}>{pad(value, wide ? 4 : 2)}</span>
+      <span class="nv" title={label} onclick={() => startEdit(field, value, wide ? 4 : 2)}>{pad(value, wide ? 4 : 2)}</span>
     {/if}
     <button class="nb" onclick={() => nudge(field, -1)}>
       <svg viewBox="0 0 10 6" width="10" height="6" fill="currentColor"><polygon points="0,0 10,0 5,6"/></svg>
     </button>
-    <span class="nl">{label}</span>
   </div>
 {/snippet}
 
@@ -241,13 +240,13 @@
     {#if timeStore.isRealtime}
       <span class="rt-dot" title="Real time"></span>
     {/if}
-    <button class="now-btn" onclick={() => timeStore.jumpToNow()}>Now</button>
+    {#if !timeStore.isRealtime}<button class="now-btn" onclick={() => timeStore.jumpToNow()}>Now</button>{/if}
   </div>
 {/snippet}
 
 {#snippet scrubStrip()}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrub-strip" bind:this={scrubStripEl} onpointerdown={onScrubStart} style="touch-action:none">
+  <div class="scrub-strip" title="Drag to run time back or forward" bind:this={scrubStripEl} onpointerdown={onScrubStart} style="touch-action:none">
     <div class="scrub-track">
       <div class="scrub-center-line"></div>
       {#if timeStore.scrubActive}
@@ -258,15 +257,7 @@
         ></div>
       {/if}
     </div>
-    <div class="scrub-labels">
-      <span class="scrub-hint">&#9664; REW</span>
-      {#if timeStore.scrubActive}
-        <span class="scrub-speed">{scrubSpeedLabel(timeStore.scrubOffset)}</span>
-      {:else}
-        <span class="scrub-speed-idle">drag to scrub</span>
-      {/if}
-      <span class="scrub-hint">FF &#9654;</span>
-    </div>
+    {#if timeStore.scrubActive}<div class="scrub-labels"><span class="scrub-speed">{scrubSpeedLabel(timeStore.scrubOffset)}</span></div>{/if}
   </div>
 {/snippet}
 
@@ -329,13 +320,13 @@
 
     {#if uiStore.timeTab === 'datetime'}
       <div class="nudge-row">
-        {@render nudgeGroup('year', year, 'yr', true)}
-        {@render nudgeGroup('month', month, 'mo')}
-        {@render nudgeGroup('day', day, 'dy')}
+        {@render nudgeGroup('year', year, 'Year', true)}
+        {@render nudgeGroup('month', month, 'Month')}
+        {@render nudgeGroup('day', day, 'Day')}
         <span class="sep"></span>
-        {@render nudgeGroup('hour', hour, 'hr')}
-        {@render nudgeGroup('min', min, 'mn')}
-        {@render nudgeGroup('sec', sec, 'sc')}
+        {@render nudgeGroup('hour', hour, 'Hour')}
+        {@render nudgeGroup('min', min, 'Minute')}
+        {@render nudgeGroup('sec', sec, 'Second')}
         <span class="utc-label">{settingsStore.timezoneAbbr}</span>
       </div>
     {:else}
@@ -367,11 +358,11 @@
 {/snippet}
 
 {#if uiStore.isMobile}
-  <MobileSheet id="time" title="Time Control" icon={timeIcon} headerExtra={headerTabs}>
+  <MobileSheet id="time" title="Time" icon={timeIcon} headerExtra={headerTabs}>
     {@render mobileContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="time-control" title="Time Control" icon={timeIcon} headerExtra={headerTabs} bind:open={uiStore.timeWindowOpen} initialX={10} initialY={34}>
+  <DraggableWindow id="time-control" title="Time" icon={timeIcon} headerExtra={headerTabs} bind:open={uiStore.timeWindowOpen} initialX={10} initialY={34}>
     {@render desktopContent()}
   </DraggableWindow>
 {/if}
@@ -391,17 +382,19 @@
     gap: 4px;
   }
   .tb {
-    background: var(--ui-bg);
-    border: 1px solid var(--border);
-    color: var(--text-dim);
-    padding: 4px 7px;
+    background: none;
+    border: 0;
+    border-radius: 999px;
+    color: var(--text);
+    padding: 8px 9px;
     cursor: pointer;
     line-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
   }
-  .tb:hover { border-color: var(--border-hover); color: var(--text); }
+  .tb:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+  .tb:focus-visible, .now-btn:focus-visible { outline: 1.5px solid var(--text); }
   .tb.play { min-width: 30px; }
   .speed {
     font-size: 13px;
@@ -423,16 +416,17 @@
     50% { opacity: 0.3; }
   }
   .now-btn {
-    background: var(--ui-bg);
-    border: 1px solid var(--border);
-    color: var(--text-faint);
-    font-size: 11px;
+    background: color-mix(in srgb, var(--text) 11%, transparent);
+    border: 0;
+    border-radius: 999px;
+    color: var(--text);
+    font-size: 12px;
     font-family: inherit;
-    padding: 3px 8px;
+    padding: 4px 12px;
     cursor: pointer;
     margin-left: auto;
   }
-  .now-btn:hover { border-color: var(--border-hover); color: var(--text-dim); }
+  .now-btn:hover { background: color-mix(in srgb, var(--text) 20%, transparent); }
 
   /* ─── Desktop nudge row ─── */
   .nudge-row {
@@ -442,7 +436,7 @@
     gap: 3px;
   }
   .sep { width: 10px; }
-  .utc-label { color: var(--text-ghost); font-size: 10px; margin-left: 2px; padding-top: 26px; }
+  .utc-label { color: var(--text-ghost); font-size: 11px; margin-left: 4px; padding-top: 25px; }
   .ng {
     display: flex;
     flex-direction: column;
@@ -485,14 +479,6 @@
     outline: none;
   }
   .ng.wide .nv, .ng.wide .nv-input { width: 3.2em; }
-  .nl {
-    font-size: 9px;
-    color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-top: 1px;
-    margin-bottom: 6px;
-  }
 
   /* ─── Tab bar ─── */
   .tab-bar {
@@ -512,10 +498,8 @@
     padding: 12px 0;
   }
   .epoch-label {
-    font-size: 10px;
+    font-size: 11.5px;
     color: var(--text-ghost);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
   }
   .epoch-value, .epoch-input {
     font-size: 18px;
@@ -553,12 +537,12 @@
     align-items: baseline;
     justify-content: center;
     gap: 8px;
-    padding: 4px 0;
+    padding: 9px 0;
     cursor: pointer;
-    border: 1px solid var(--border);
-    background: var(--ui-bg);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 8%, transparent);
   }
-  .mobile-datetime:active { border-color: var(--border-hover); }
+  .mobile-datetime:active { background: color-mix(in srgb, var(--text) 14%, transparent); }
   .mobile-date {
     font-size: 15px;
     color: var(--text);
@@ -588,17 +572,19 @@
   }
   .scrub-track {
     position: relative;
-    height: 24px;
-    background: var(--ui-bg);
-    border: 1px solid var(--border);
+    height: 26px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text) 8%, transparent);
     overflow: hidden;
   }
   .scrub-center-line {
     position: absolute;
     left: 50%;
-    top: 0;
-    bottom: 0;
-    width: 1px;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
     background: var(--text-ghost);
   }
   .scrub-fill {
@@ -613,23 +599,12 @@
   }
   .scrub-labels {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 3px 2px 0;
-  }
-  .scrub-hint {
-    font-size: 9px;
-    color: var(--text-ghost);
-    letter-spacing: 0.5px;
+    justify-content: center;
+    padding: 5px 2px 0;
   }
   .scrub-speed {
     font-size: 11px;
     color: var(--text);
     font-weight: bold;
-  }
-  .scrub-speed-idle {
-    font-size: 9px;
-    color: var(--text-ghost);
-    letter-spacing: 0.5px;
   }
 </style>
