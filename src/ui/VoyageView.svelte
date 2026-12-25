@@ -79,18 +79,20 @@
   /** What to say about it. */
   const about = $derived.by(() => {
     const c = chosen, p = place; if (!c || !p) return null;
-    if (c.kind === 'find') { const i = p.finds.findIndex((f) => f.id === c.id), f = p.finds[i]; return { title: f.title, sub: `${i + 1} of ${p.finds.length}`, text: f.text, img: `${base}${p.id}/${f.id}.webp`, key: 'From Earth', value: f.far ?? p.far.replace(/ away$/, ''), swatch: '' }; }
+    if (c.kind === 'find') { const i = p.finds.findIndex((f) => f.id === c.id), f = p.finds[i]; if (!f) return null; return { title: f.title, sub: `${i + 1} of ${p.finds.length}`, text: f.text, img: `${base}${p.id}/${f.id}.webp`, key: 'From Earth', value: f.far ?? p.far.replace(/ away$/, ''), swatch: '' }; }
     if (c.kind === 'star') return { title: `Star ${(c.n + 1).toLocaleString('en-US')}`, sub: c.n ? `${th(c.n + 1)} brightest of ${counts.stars.toLocaleString('en-US')} here` : 'The brightest one here', text: 'Its place in the sky and its colour are Roman’s. How deep it sits is modelled.', img: '', key: 'Colour in the picture', value: tone(c.color), swatch: `rgb(${c.color.map((x) => Math.round(x * 255)).join(',')})` };
     if (c.kind === 'galaxy') { const lean = Math.round((c.disc ?? 0) * 57.3); return { title: `Galaxy ${c.n + 1}`, sub: c.n ? `${th(c.n + 1)} largest of ${counts.galaxies.toLocaleString('en-US')} here` : 'The largest one here', text: 'Cut out of Roman’s picture, light and all. How far away it is drawn is modelled, from its size and colour.', img: '', key: 'Shape', value: c.disc ? (lean < 25 ? 'A disc, nearly face on' : lean > 65 ? 'A disc, nearly edge on' : `A disc, leaning ${lean}°`) : 'Smooth and round', swatch: '' }; }
     return null;
   });
 
   // ── Coming and going ──
-  function show(id: string) { panel = null; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); uiStore.voyage = id; }
+  /** Another picture: nothing of the last one may still be on screen when it changes. */
+  function to(id: string | null) { stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; news = null; panel = null; stick = null; uiStore.voyage = id; }
+  function show(id: string) { if (id === mode) { panel = null; return; } history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); to(id); }
   function leave() { uiStore.closeVoyage(); }
   function onPop() {
     const m = location.pathname.match(/^\/sky(?:\/([a-z0-9]+))?\/?$/); if (!m) { if (uiStore.voyage) { uiStore.voyage = null; uiStore.releaseTracker(); } return; }
-    uiStore.voyage = m[1] && placeById(m[1]) ? m[1] : 'pick';
+    const id = m[1] && placeById(m[1]) ? m[1] : 'pick'; if (id !== mode) to(id);
   }
   /** The address is the view: send it to someone and they are there. */
   function viewFrom(search: string): View | null {
@@ -561,7 +563,7 @@
   /* ── Narrow: words on a card, controls in rows under it ── */
   .deep:not(.wide) { --edge: 12px; }
   .deep:not(.wide) .low { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-  .deep:not(.wide) .scale { padding-left: 4px; }
+  .deep:not(.wide) .scale { padding-left: 4px; align-self: flex-start; }
   .deep:not(.wide) .tell { font-size: 14px; padding: 0 20px 4px; }
   .deep:not(.wide) .low .fine { display: none; }
   .deep:not(.wide) .main > :global(*) { flex: 1 1 auto; justify-content: center; }

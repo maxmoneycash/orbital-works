@@ -24,7 +24,7 @@ let pending: Promise<DeepSpace> | null = null;
 
 /** Load once, on first use. */
 export function loadDeepSpace(): Promise<DeepSpace> {
-  pending ??= fetch('/data/deep-space.json').then((r) => {
+  pending ??= fetch('/data/deep-space.json?v=20261225').then((r) => {
     if (!r.ok) throw new Error(`deep-space.json: ${r.status}`);
     return r.json() as Promise<DeepSpace>;
   });

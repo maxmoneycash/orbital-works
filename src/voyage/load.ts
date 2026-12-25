@@ -8,7 +8,10 @@ export interface StarList { n: number; /** x, y across the picture (0..1, y up),
 export interface GalaxyList { n: number; rows: Float32Array; atlas: THREE.Texture; size: [number, number] }
 export interface PlaceData extends GasMaps { id: string; stars: StarList; galaxies?: GalaxyList; glare?: GlareCells; finds: number[]; /** 32 pixels of the gas across, for lighting the ship by where it is. */ tint: { w: number; h: number; rgb: Float32Array }; /** How far back the gas is, coarsely, for the ship to keep in front of it; and how much there is. */ floor: { w: number; h: number; back: Float32Array; much: Float32Array } }
 
-export const base = `${import.meta.env.BASE_URL}voyage/`;
+import { EDITION } from './places';
+
+/** Where a file of a place is. */
+export const file = (path: string) => `${import.meta.env.BASE_URL}voyage/${path}?v=${EDITION}`;
 /** A file, with a second and third try: a phone's connection drops for a moment more often than it is gone. */
 export async function get(url: string): Promise<Response> {
   for (let n = 0; ; n++) {
@@ -20,7 +23,7 @@ export async function get(url: string): Promise<Response> {
 /** A picture, decoded. By image tag, not as a blob: browsers keep big blobs in files of their own, and when those go missing nothing loads. */
 export async function bitmap(url: string): Promise<ImageBitmap> {
   for (let n = 0; ; n++) {
-    const i = new Image(); i.src = n ? `${url}?${n}` : url;
+    const i = new Image(); i.src = n ? `${url}&try=${n}` : url;
     try { await i.decode(); return await createImageBitmap(i, { imageOrientation: 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
     catch (e) { if (n > 1) throw e; }
     await new Promise((next) => setTimeout(next, 500 * (n + 1)));
@@ -43,15 +46,15 @@ export function starList(buf: ArrayBuffer, n = Math.floor(buf.byteLength / 10)):
 }
 /** What there is of a find close by: Roman's full-size picture of its clouds, and the stars the whole picture was too coarse for. */
 export async function loadNear(place: string, id: string): Promise<{ image: ImageBitmap; stars: StarList }> {
-  const [image, buf] = await Promise.all([bitmap(`${base}${place}/${id}-near.webp`), get(`${base}${place}/${id}-stars.bin`).then((r) => r.arrayBuffer())]); return { image, stars: starList(buf) };
+  const [image, buf] = await Promise.all([bitmap(file(`${place}/${id}-near.webp`)), get(file(`${place}/${id}-stars.bin`)).then((r) => r.arrayBuffer())]); return { image, stars: starList(buf) };
 }
 
 export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}): Promise<PlaceData> {
   let done = 0; const step = <T>(p: Promise<T>) => p.then((v) => { onProgress(++done / 4); return v; });
-  const dir = `${base}${id}/`;
+  const at = (name: string) => file(`${id}/${name}`);
   const [meta, gasBmp, formBmp, starBuf] = await Promise.all([
-    step(get(dir + 'place.json').then((r) => r.json() as Promise<{ aspect: number; lo: number; hi: number; stars: number; finds: number[]; galaxies?: number; atlas?: [number, number]; thick?: number; soft?: number; glare?: [number, number] }>)),
-    step(bitmap(dir + 'gas.webp')), step(bitmap(dir + 'form.webp')), step(get(dir + 'stars.bin').then((r) => r.arrayBuffer())),
+    step(get(at('place.json')).then((r) => r.json() as Promise<{ aspect: number; lo: number; hi: number; stars: number; finds: number[]; galaxies?: number; atlas?: [number, number]; thick?: number; soft?: number; glare?: [number, number] }>)),
+    step(bitmap(at('gas.webp'))), step(bitmap(at('form.webp'))), step(get(at('stars.bin')).then((r) => r.arrayBuffer())),
   ]);
   const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(gasBmp, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
   for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
@@ -83,10 +86,10 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
 
   let galaxies: GalaxyList | undefined;
   if (meta.galaxies && meta.atlas) {
-    const [rows, bmp] = await Promise.all([get(dir + 'galaxies.bin').then((r) => r.arrayBuffer()), bitmap(dir + 'atlas.webp')]);
+    const [rows, bmp] = await Promise.all([get(at('galaxies.bin')).then((r) => r.arrayBuffer()), bitmap(at('atlas.webp'))]);
     const atlas = new THREE.Texture(bmp as unknown as HTMLImageElement); atlas.flipY = false; atlas.minFilter = THREE.LinearMipmapLinearFilter; atlas.magFilter = THREE.LinearFilter; atlas.anisotropy = 4; atlas.needsUpdate = true;
     galaxies = { n: meta.galaxies, rows: new Float32Array(rows), atlas, size: meta.atlas };
   }
-  const glare = meta.glare ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(await (await get(dir + 'glare.bin')).arrayBuffer()) } : undefined;
+  const glare = meta.glare ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(await (await get(at('glare.bin'))).arrayBuffer()) } : undefined;
   return { id, floor, galaxies, glare, gas, form, more: moreT, aspect: meta.aspect, lo: meta.lo, hi: meta.hi, thick: meta.thick ?? 0.2, soft: meta.soft ?? 0, finds: meta.finds, stars: starList(starBuf, meta.stars), tint };
 }

@@ -4,7 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PLACES } from './src/voyage/places';
+import { PLACES, EDITION } from './src/voyage/places';
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -145,7 +145,7 @@ export default defineConfig({
           (html: string) => html.replace('</title>', `</title>${first.map((f) => `\n  <link rel="preload" href="${f}" as="image">`).join('')}`),
         ].reduce((html, step) => step(html), index));
         sky('sky.html', '/sky', 'Fly into Roman’s pictures', 'NASA’s new space telescope sent home its first seven pictures in December 2026. Each one is a place now. Go inside with Starship. Free, in your browser.', '/voyage/og.jpg', []);
-        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} One of the Roman space telescope’s first pictures, as a place to explore with Starship. Free, in your browser.`, `/voyage/${p.id}/og.jpg`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/gas.webp`]);
+        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} One of the Roman space telescope’s first pictures, as a place to explore with Starship. Free, in your browser.`, `/voyage/${p.id}/og.jpg`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/gas.webp?v=${EDITION}`]);
 
         // Precache separate copies so ordinary URLs never become cache-first.
         fs.mkdirSync(path.join(dir, 'offline'), { recursive: true });
@@ -249,7 +249,7 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'voyage-cache',
-              expiration: { maxEntries: 90, purgeOnQuotaError: true }
+              expiration: { maxEntries: 220, purgeOnQuotaError: true }
             }
           },
           {

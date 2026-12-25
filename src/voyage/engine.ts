@@ -13,7 +13,7 @@ import { Galaxies, Closeups } from './galaxies';
 import { Glare } from './glare';
 import { Ring } from './ring';
 import { Ship, LENGTH } from './ship';
-import { loadPlace, loadNear, bitmap, base, type PlaceData } from './load';
+import { loadPlace, loadNear, bitmap, file, type PlaceData } from './load';
 import type { PlaceDef } from './places';
 
 export type Stage = 'loading' | 'picture' | 'arriving' | 'explore' | 'fly';
@@ -86,7 +86,7 @@ export class Voyage {
     const u = this.gas.mat.uniforms, A = d.aspect; u.uEye.value = EYE; this.sun.fromArray(place.look.sun); u.uSun.value.copy(this.sun); u.uFree.value = place.look.free ? 1 : 0;
     this.finds = place.finds.map((f, i) => { const deep = f.z ?? d.finds[i] - (f.before ?? 0.15); return { kind: 'find' as const, id: f.id, n: i, p: this.spot(f.x, f.y, deep), deep, u: f.x, v: f.y, color: this.colorAt(f.x, f.y), from: f.from ?? clamp(3.9 * f.w * A * (EYE + deep) / EYE, 0.055, place.look.near ?? 1.05) }; });
     const cuts = place.finds.map((f, i) => ({ f, t: this.finds[i] })).filter((x) => x.f.cut); this.galaxies = d.galaxies ? new Galaxies(d, this.gas.mat.uniforms, cuts.map(({ f }) => ({ u: f.x + f.cut!.oval[0] * f.w / 2, v: f.y - f.cut!.oval[1] * f.w / 2 * A, r: f.w * A * Math.min(f.cut!.oval[2], f.cut!.oval[3]) * 0.7 }))) : null;
-    if (cuts.length) Promise.all(cuts.map(async ({ f, t }) => ({ at: t.p, half: f.w * A * (EYE + t.deep) / EYE, image: await bitmap(`${base}${place.id}/${f.id}.webp`), oval: f.cut!.oval, slope: f.cut!.slope, gain: f.cut!.gain ?? 1.1 }))).then((list) => { if (this.data === d) this.closeups = new Closeups(list); else for (const c of list) c.image.close(); }).catch((e) => console.warn('close-ups', e));
+    if (cuts.length) Promise.all(cuts.map(async ({ f, t }) => ({ at: t.p, half: f.w * A * (EYE + t.deep) / EYE, image: await bitmap(file(`${place.id}/${f.id}.webp`)), oval: f.cut!.oval, slope: f.cut!.slope, gain: f.cut!.gain ?? 1.1 }))).then((list) => { if (this.data === d) this.closeups = new Closeups(list); else for (const c of list) c.image.close(); }).catch((e) => console.warn('close-ups', e));
     const n = Math.min(d.stars.n, this.lite ? 30000 : Infinity); this.starAt = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const z = d.stars.at[i * 3 + 2], s = (z + EYE) / EYE; this.starAt[i * 3] = (d.stars.at[i * 3] * 2 - 1) * A * s; this.starAt[i * 3 + 1] = (1 - d.stars.at[i * 3 + 1] * 2) * s; this.starAt[i * 3 + 2] = -z; }
     this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env; this.rescale();
     if (view) this.restore(view); else this.begin();
@@ -164,7 +164,7 @@ export class Voyage {
   }
 
   // ── Hands ──
-  drag(dx: number, dy: number, dt: number) { if (this.stage !== 'explore' || this.trip) return; const k = 0.0062; this.want.az -= dx * k; this.want.el = clamp(this.want.el + dy * k, -1.45, 1.45); this.holding = true; this.idle = 0; const f = Math.min(1, 0.35); this.spin.az += (-dx * k / Math.max(0.004, dt) - this.spin.az) * f; this.spin.el += (dy * k / Math.max(0.004, dt) - this.spin.el) * f; }
+  drag(dx: number, dy: number, dt: number) { if (this.stage !== 'explore' || this.trip) return; const k = 0.0068; this.want.az -= dx * k; this.want.el = clamp(this.want.el + dy * k, -1.45, 1.45); this.holding = true; this.idle = 0; const f = Math.min(1, 0.35); this.spin.az += (-dx * k / Math.max(0.004, dt) - this.spin.az) * f; this.spin.el += (dy * k / Math.max(0.004, dt) - this.spin.el) * f; }
   /** Let go: it carries on, slowing. Held still first, it does not. */
   release(still: boolean) { this.holding = false; if (still) this.spin = { az: 0, el: 0 }; this.spin.az = clamp(this.spin.az, -2.6, 2.6); this.spin.el = clamp(this.spin.el, -1.8, 1.8); }
   zoom(by: number) { if (this.stage !== 'explore' || this.trip) return; this.want.d = clamp(this.want.d * by, NEAR, FAR); this.idle = 0; }
