@@ -5,17 +5,17 @@ on. Runs in the browser, on desktop and on phones, with no account.
 
 **Live: [orbital-works.vercel.app](https://orbital-works.vercel.app)**
 
-![The tracker: live telemetry from SatNOGS ground stations on the left, the ISS selected with its passes, and a phased-array beam steered at it](docs/screenshots/hero.webp)
+![A mission over the live Earth: a satellite, the one hunting it, and three choices](docs/screenshots/hero.webp)
 
 Propagates the public catalogue with SGP4 against live orbital elements,
 renders it on a textured Earth, and tells you when things fly over you and how
 bright they will be. It streams the frames that volunteer ground stations are
 decoding from satellites right now, draws everything humanity has left in
-orbit, and a space program to run among them: it opens on Starship on the pad,
-with one button that puts your first satellite in orbit.
+orbit, and has a space program to run among them: it opens on Starship on the pad,
+and one button puts your first satellite in orbit.
 
 <p align="center">
-  <img src="docs/screenshots/phones.webp" width="860" alt="On a phone: the Roman story, the live telemetry sheet and the orbital census" />
+  <img src="docs/screenshots/phones.webp" width="860" alt="On a phone: the career over the live Earth, Starship swinging upright, and Starship on the Moon" />
 </p>
 
 ## What's in it
@@ -76,7 +76,9 @@ kinds of pilot through every flight and fails if it stops being fair.
 A sixth of the weight and no air, so nothing slows her but her engines; the same two
 hands, the Earth over the hills, and when she stands you are in the base, in 2028.
 
-![The booster falling through cloud toward rings of light, burning over the launch site, held in the arms, and lost](docs/screenshots/catch.webp)
+![Starship coming down to the Moon base through rings of light, over the pad, landed with the Earth behind her, and tipping over](docs/screenshots/moon.webp)
+
+![Starship falling on her belly over golden cloud, swinging upright on her engines, held in the arms, and lost](docs/screenshots/catch.webp)
 
 **Deep sky: NASA's pictures, from the inside.** The Pillars of Creation, the
 Christmas Tree Cluster and the seven pictures the Roman space telescope sent home

@@ -243,7 +243,7 @@ export default defineConfig({
       manifest: {
         name: 'Orbital Works',
         short_name: 'Orbital Works',
-        description: 'A satellite game played on a live 3D tracker. Launch on Starship, run your satellite from the ground and outwit a hostile one, among thousands of real satellites where they are now. Free, in your browser.',
+        description: 'Launch Starship, catch her on the way home, land on the Moon and fly into NASA’s pictures, around a live globe of thousands of real satellites.',
         theme_color: '#101010',
         background_color: '#101010',
         display: 'standalone',
