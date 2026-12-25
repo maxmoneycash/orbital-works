@@ -9,7 +9,7 @@
   <script>(function(){var k='ow-recovered';function recover(){try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');}catch(e){}var go=function(){location.reload();};if(window.caches)caches.keys().then(function(n){return Promise.all(n.filter(function(x){return x.indexOf('pages')===0;}).map(function(x){return caches.delete(x);}));}).then(go,go);else go();}addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SCRIPT'&&/\/assets\//.test(t.src||''))recover();},true);addEventListener('vite:preloadError',function(e){e.preventDefault();recover();});addEventListener('unhandledrejection',function(e){var m=String(e.reason&&e.reason.message||e.reason||'');if(/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(m))recover();});addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(e){}},15000);});})();</script>
   <!-- The front door: at the bare address the page opens on Starship standing on the pad. It is drawn from this file, so it is there
        (and its button works) before any code or 3D has loaded; StarshipFilm.svelte takes it over. A link to anything else skips it. -->
-  <script>(function(){var q=new URLSearchParams(location.search),skip=['m','command','d','story','record'].some(function(k){return q.has(k);})||/^\/(command|starship|sky)(?![a-z0-9-])/i.test(location.pathname);if(/^\/sky(?![a-z0-9-])/i.test(location.pathname))document.documentElement.dataset.sky='';if(skip)return;window.__door={pick:null,at:0,on:null};document.documentElement.dataset.door='open';document.documentElement.classList.add('has-door');var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
+  <script>(function(){var q=new URLSearchParams(location.search),skip=['m','command','d','story','record'].some(function(k){return q.has(k);})||/^\/(command|starship|sky)(?![a-z0-9-])/i.test(location.pathname);if(/^\/sky(?![a-z0-9-])/i.test(location.pathname))document.documentElement.dataset.sky='';if(skip)return;window.__door={pick:null,at:0,on:null};document.documentElement.dataset.door=/^\/catch\/?$/.test(location.pathname)?'catch':'open';document.documentElement.classList.add('has-door');var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
   <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();if(!window.__door&&!/^\/sky(?![a-z0-9-])/i.test(location.pathname)){var pe=document.createElement('link');pe.rel='preload';pe.as='image';pe.crossOrigin='anonymous';pe.href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';document.head.appendChild(pe);}</script>
@@ -121,7 +121,7 @@
     /* ── The front door ── data-door on <html>: open, go (pressed, the 3D still on its way), flying, or gone; has-door for good. */
     #pad-still, #front-door, #door-wait { position: fixed; visibility: hidden; opacity: 0; transition: opacity 0.4s ease-out, visibility 0s 0.4s; }
     html[data-door="open"] #front-door,
-    html:is([data-door="open"], [data-door="go"]) #pad-still { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out; }
+    html:is([data-door="open"], [data-door="go"], [data-door="catch"]) #pad-still { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out; }
     #pad-still {
       inset: 0; z-index: 2999; background: #14161d;
       background-image: linear-gradient(#1b2740 0%, #3d4a68 38%, #8a7680 60%, #c79a78 72%, #1b1816 72.4%, #0b0a0a 100%);
@@ -173,6 +173,7 @@
       #front-door .fd-foot { height: 48px; }
       #front-door details p { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
     }
+    @media (max-width: 560px) { #front-door .fd-acts { display: grid; grid-template-columns: 1fr 1fr; } #front-door .fd-launch { padding: 0 20px 0 17px; } }
     @media (max-width: 359px) { #front-door .fd-launch, #front-door .fd-sky { font-size: 15px; } #front-door .fd-sky { padding-right: 18px; } }
     @media (max-height: 420px) { #front-door .fd-acts { margin-top: 14px; } }
     @media (prefers-reduced-motion: reduce) { #pad-still, #front-door, #door-wait, #front-door * { transition: none !important; } }
@@ -240,6 +241,7 @@
     <p class="fd-line">Launch a satellite and fly it among the real ones in orbit right now.</p>
     <div class="fd-acts">
       <button type="button" class="fd-launch" data-go="launch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1.6c1.6 1.4 2.2 3.3 2.2 5.2v7.4H5.8V6.8C5.8 4.9 6.4 3 8 1.6z"/><path d="M5.8 10.5L3.7 12.8v1.400h2.100M10.200 10.5l2.100 2.300v1.400h-2.100M8 14.200v1.300"/></svg><span id="door-label">Launch</span></button>
+      <a class="fd-sky" href="/catch" data-go="catch"><img src="/catch.webp" width="40" height="40" alt="" decoding="async" fetchpriority="low">Catch</a>
       <a class="fd-sky" href="/sky" data-go="voyage"><img src="/voyage/door.webp?v=4" width="40" height="40" alt="" decoding="async" fetchpriority="low">Deep space</a>
     </div>
     </div>
@@ -262,7 +264,7 @@
           if (d.on) { d.on(t.dataset.go); return; }
           // The app is still loading: remember the choice, and show it was heard.
           d.pick = t.dataset.go; d.at = Date.now();
-          if (d.pick === 'launch') html.dataset.door = 'go'; else delete html.dataset.door;
+          if (d.pick === 'launch') html.dataset.door = 'go'; else if (d.pick === 'catch') html.dataset.door = 'catch'; else delete html.dataset.door;
         });
       })();
     </script>

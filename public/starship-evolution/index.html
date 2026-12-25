@@ -4826,7 +4826,7 @@ function makeV3D(T3) {
     if (typeof makeRaptorKit === 'function') { try { stripEngines(boostG, true); stripEngines(shipG, false); } catch (e) { if (window.console) console.warn('strip', e); } }
     bakeHull(boostG, MS); bakeHull(shipG, MS); TU.uCap.value = sLenM + 0.5 - 2.7;
     // keep the cargo door its own mesh (it opens for the Starlink deploy); everything else merges per material
-    const notDoor = (o) => { for (let q = o; q; q = q.parent) if (/^Cargo[ _]Door/.test(q.name)) return false; return true; };
+    const notDoor = (o) => { for (let q = o; q; q = q.parent) if (/^Cargo[ _]Door|^Flap_/.test(q.name)) return false; return true; };
     try { mergeMeshes(boostG, notDoor); mergeMeshes(shipG, notDoor); } catch (e) { if (window.console) console.warn('merge', e); }
     try { addRaptors(boostG, engB); addRaptors(shipG, engS); } catch (e) { if (window.console) console.warn('raptors', e); }
     pitchRoot = new THREE.Group(); yawRoot = new THREE.Group(); pitchRoot.add(yawRoot); scene.add(pitchRoot);
@@ -6585,10 +6585,122 @@ function makeV3D(T3) {
     } else { PG.slow = 0; PG.fast = 0; }
   }
 
+  // ---- the catch game: it flies, this draws. s = { p:[x,y,z] base of the stage, q:[x,y,z,w], thr:0..1, n:0|3|13|33, gimbal:[rx,rz], fins:[rudder,B,A], flaps:[aftL,aftR,fwdL,fwdR],
+  // arms:{y,open,slew}, frost:0..1, gone, boom:[x,y,z] (once), cam:{p,t,up,fov,near,cut,shake} }, metres and radians
+  const CT = { on: false, ship: false, ring: [0, 0, 0], boomT: -1, b: V(0, 0, 0), soot: 0.7 }, CAX = V(0, 1, 0), FN = { m: null };
+  // rings of light down to the tower: as wide as they are told, never thinner than a line on the screen
+  const CR = []; let crG = null;
+  function catchRings(L) {
+    if (!crG) { const n = 96, m = 8, p = [], ix = []; for (let i = 0; i <= n; i++) for (let j = 0; j < m; j++) { const a = i / n * 6.28318531; p.push(Math.cos(a), Math.sin(a), j / m * 6.28318531); } for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const a = i * m + j, b = i * m + (j + 1) % m, c = a + m, d = b + m; ix.push(a, c, b, b, c, d); } crG = new THREE.BufferGeometry(); crG.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); crG.setIndex(ix); }
+    for (let i = 0; i < Math.max(L.length, CR.length); i++) {
+      const r = L[i]; let m = CR[i]; if (!r) { if (m) m.visible = false; continue; }
+      if (!m) { m = CR[i] = new THREE.Mesh(crG, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uR: { value: 1 }, uT: { value: 1 }, uC: { value: new THREE.Color() } }, vertexShader: 'uniform float uR, uT; void main() { vec3 p = vec3(position.x, 0., position.y) * (uR + cos(position.z) * uT); p.y += sin(position.z) * uT; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.); }', fragmentShader: 'uniform vec3 uC; void main() { gl_FragColor = vec4(uC, 1.); }' })); m.frustumCulled = false; m.renderOrder = 9; scene.add(m); }
+      const u = m.material.uniforms; m.visible = r.a > 0.004; m.position.set(r.x, r.y, r.z); u.uR.value = r.r; u.uT.value = clamp(cam.position.distanceTo(m.position) * 0.0016, 0.22, 2.6) * (r.w || 1); u.uC.value.setRGB(r.c[0] * r.a, r.c[1] * r.a, r.c[2] * r.a);
+    }
+  }
+  // what is left of those that did not make it: a torn hull, standing where it came down, on burnt ground
+  const CW = []; let cwG = null, cwM = null, cwS = null, cwL = [];
+  function catchWrecks(L) {
+    if (!cwG) {
+      const n = 26, m = 12, p = [], ix = [], h = (a, b) => { const v = Math.sin(a * 12.99 + b * 78.23) * 43758.5; return v - Math.floor(v); };
+      for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) { const a = (i % n) / n * 6.28318531, y = j / m, tear = j === m ? 0.30 * h(i % n, 3) + 0.10 * Math.sin(a * 2) : 0, r = 4.45 * (1 - 0.16 * h(i % n, j) * sstep(0, 1, y) - 0.10 * Math.sin(a * 3 + j) * y); p.push(Math.cos(a) * r, y - tear * 0.8, Math.sin(a) * r); }
+      for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { if (h(i, j * 7 + 1) < 0.10 * j / m) continue; const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1; ix.push(a, c, b, b, c, d); }
+      cwG = new THREE.BufferGeometry(); cwG.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); cwG.setIndex(ix); cwG.computeVertexNormals();
+      cwM = new THREE.MeshStandardMaterial({ color: 0x4a423a, roughness: 0.78, metalness: 0.5, side: THREE.DoubleSide });
+      cwS = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, vertexShader: 'varying vec2 q; void main() { q = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'varying vec2 q; void main() { float a = atan(q.y, q.x), r = length(q) * (1. + .16 * sin(a * 5. + 1.) + .10 * sin(a * 11.)); gl_FragColor = vec4(.012, .010, .008, .86 * smoothstep(1., .25, r)); }' });
+    }
+    cwL = L || [];
+    for (let i = 0; i < Math.max(cwL.length, CW.length); i++) {
+      const w = cwL[i]; let g = CW[i]; if (!w) { if (g) g.visible = false; continue; }
+      if (!g) { g = CW[i] = new THREE.Group(); const hull = new THREE.Mesh(cwG, cwM), q = 1, sc = new THREE.Mesh(new THREE.BufferGeometry(), cwS); hull.castShadow = hull.receiveShadow = true; sc.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-q, 0, -q, q, 0, -q, q, 0, q, -q, 0, q], 3)); sc.geometry.setIndex([0, 2, 1, 0, 3, 2]); sc.renderOrder = 2; g.add(hull, sc); g.hull = hull; g.sc = sc; scene.add(g); }
+      g.visible = true; g.position.set(w.x, 0, w.z); g.hull.scale.set(1, w.tall, 1); g.hull.rotation.set(0, 0, 0); g.hull.quaternion.setFromUnitVectors(V(0, 1, 0), V(w.lean[0], 1, w.lean[1]).normalize()); g.sc.position.y = 0.25; g.sc.scale.setScalar(30 + w.tall * 0.4);
+    }
+  }
+  function catchBegin(o) {
+    if (!st.ready) return false;
+    o = o || {}; if (!LD.built) buildLand();
+    FC.on = false; FC.scene = ''; basePre = -1; LD.on = LD.coda = false; if (LD.crew) LD.crew.visible = false;   // no free camera, no launch lighting, no landing film
+    clearDyn(); setSize(1); if (o.preset !== undefined) setPreset(o.preset);
+    for (const p of [plumeB, plumeR, LD.plume]) setPlume(p, 0);
+    for (const g of [pitchRoot, repPitch, LD.pitch, glowB, glowR, LD.glow]) g.visible = false;
+    CT.on = true; CT.ship = o.vehicle === 'ship'; CT.boomT = -1; CT.ring.fill(0); CT.soot = o.soot === undefined ? 0.7 : o.soot;
+    catchWrecks(o.wrecks); catchRings([]); CT.blast = 0;
+    // a layer of cloud to come down through
+    for (const p of P) if (p.k === K_SKY) p.on = false;
+    if (o.clouds) { const banks = []; for (let i = 0; i < 9; i++) { const a = i * 2.4 + rnd(), r = 150 + 620 * Math.sqrt((i + rnd()) / 9); banks.push([Math.cos(a) * r, (rnd() - 0.5) * 120, Math.sin(a) * r]); }
+      // (in banks, each of several puffs run together; thin where she comes through)
+      for (let i = 0, n = Math.round((mobile ? 52 : 110) * o.clouds); i < n; i++) { const b = banks[i % banks.length], a = rnd() * 6.283, r = 190 * Math.sqrt(rnd()), z = 230 + rnd() * 270, x = b[0] + Math.cos(a) * r * 1.5, y = b[1] + (rnd() - 0.4) * 80, w = b[2] + Math.sin(a) * r * 1.5; puff(o.over[0] + x, o.over[1] + y, o.over[2] + w, 0, 0, 0, z, z, 1e9, (0.13 + rnd() * 0.20) * sstep(40, 300, Math.hypot(x, w)) + 0.03, K_SKY, 1.3 + rnd() * 0.8); } }
+    repYaw.rotation.y = 0; engLight.distance = NIGHT.k ? 320 : 140; LZ.has = false;   // yaw 0: the catch fins lie over the arms
+    return { bLen, sLen, radius: 4.33 };
+  }
+  function steerFins(d) {   // the three fins are one instanced mesh: each piece turns about its own fin's spoke
+    if (!FN.m) { FN.m = repB.getObjectByName('gridFins'); FN.b = []; FN.k = []; FN.y = 0;
+      for (let i = 0; i < FN.m.count; i++) { const M = new THREE.Matrix4(); FN.m.getMatrixAt(i, M); const e = M.elements, a = Math.atan2(e[14], e[12]); FN.b.push(M); FN.k.push(Math.abs(a) < 0.8 ? 0 : a > 0 ? 1 : 2); FN.y += e[13] / FN.m.count; } }
+    const at = (y) => new THREE.Matrix4().makeTranslation(0, y, 0), T = [0, 1.5708, -1.5708].map((a, j) => at(FN.y).multiply(new THREE.Matrix4().makeRotationAxis(V(Math.cos(a), 0, Math.sin(a)), d[j])).multiply(at(-FN.y)));
+    for (let i = 0; i < FN.m.count; i++) FN.m.setMatrixAt(i, tmpM.multiplyMatrices(T[FN.k[i]], FN.b[i])); FN.m.instanceMatrix.needsUpdate = true;
+  }
+  function catchFrame(s, dt, W, H, dpr) {
+    if (!CT.on) return null;
+    resize(W, H, dpr); time += dt; renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
+    const ship = CT.ship, G = ship ? LD.pitch : repPitch, Y = ship ? LD.yaw : repYaw, pl = ship ? LD.plume : plumeR, gl = ship ? LD.glow : glowR, len = ship ? sLen : bLen;
+    // the vehicle
+    G.visible = !s.gone; G.position.fromArray(s.p); G.quaternion.fromArray(s.q); Y.scale.setScalar(sizeK);
+    if (s.fins && !ship) steerFins(s.fins);
+    if (s.flaps && ship) LD.flaps.forEach((f, i) => { f.o.rotation.copy(f.r0); f.o.rotateY((/_L$/.test(f.o.name) ? 1 : -1) * s.flaps[i]); });   // + folds away from the belly
+    G.updateMatrixWorld(true); CAX.set(0, 1, 0).applyQuaternion(G.quaternion); engW.set(0, 0, 0); Y.localToWorld(engW);
+    FU.uBase.value.copy(G.position); FU.uAxis.value.copy(CAX); FU.uFrost.value = s.frost || 0; FU.uB.value.set(2, 2 + len * 0.25); FU.uS.value.set(1e4, 1e4);
+    // the engines, in rings of 3, 10 and 20
+    const n = s.gone || !(s.thr > 0) ? 0 : s.n, R = CT.ring, dark = R[0] === 0;
+    [0, 3, 13].forEach((k, i) => { R[i] = clamp(R[i] + (n > k ? dt / 0.4 : -dt / 0.25), 0, 1); });
+    const f = R[0] * (0.6 + 0.4 * s.thr) * (0.96 + 0.04 * Math.sin(time * 41)), m = R[1], a = R[2], L = lerp(lerp(22, 36, m), 78, a) + lerp(lerp(24, 36, m), 48, a) * s.thr;
+    if (dark && R[0] > 0) flash(0.5 * clamp(60 / Math.max(15, cam.position.distanceTo(engW)), 0, 1), 1, 0.85, 0.62);
+    pl.rotation.set(s.gimbal ? s.gimbal[0] : 0, 0, s.gimbal ? s.gimbal[1] : 0); setPlume(pl, f, L, lerp(lerp(1.9, 3.4, m), 4.7, a), 0, time, undefined, R);
+    rapSet(ship ? LD.ship : repB, (i) => { const v = ship ? (engS[i].vac ? 0 : f) : f * R[i < 3 ? 0 : i < 13 ? 1 : 2]; RF[0] = v; RF[1] = 0; RF[2] = heatStep(ship ? RH.s : RH.r, i, v, dt, 2.5, 0.3); return RF; }, 70);
+    engLight.color.copy(ENGC); engLight.position.copy(engW).addScaledVector(CAX, -10); engLight.intensity = 9000 * FGL.li * f * lerp(0.7, 1, m);
+    gl.visible = f > 0.01; gl.position.copy(engW).addScaledVector(CAX, -4); gl.scale.setScalar(16 + 16 * f); gl.material.color.setRGB(3.4, 2.7, 1.9); gl.material.opacity = lerp(0.1, 0.42, Math.max(NIGHT.k, FGL.dawn)) * f;
+    volFire(engW, CAX, L * 0.6, f * FGL.k, lerp(4.5, 7, m), f > 0.01, s.gone ? 0 : len); PSEG.on = f > 0.01; PSEG.a.copy(engW); PSEG.b.copy(engW).addScaledVector(CAX, -L * 0.7);
+    // dust where the exhaust meets the ground
+    const hg = engW.y / Math.max(0.35, CAX.y), kG = f * sstep(170, 30, hg);
+    for (let k = 60 * kG * dt * (st.q >= 2 ? 1 : 0.6); k > 0; k--) if (rnd() < k) {
+      const w = rnd() * 6.283, c = Math.cos(w), z = Math.sin(w), v = 26 + rnd() * 44, q = puff(engW.x - CAX.x * hg + c * 9, 2 + rnd() * 4, engW.z - CAX.z * hg + z * 9, c * v, 1 + rnd() * 4, z * v, 10, 44 + rnd() * 40, 4 + rnd() * 4, 0.6, K_BLAST, 1.3);
+      if (q) q.dust = 0.25 + 0.4 * rnd();
+    }
+    setArms(s.arms.y, s.arms.open, 0, OLM_H + bLen + 7, s.arms.slew || 0);
+    catchRings(s.rings || []);
+    if (cwL.length && rnd() < dt * 2.2) { const w = cwL[(rnd() * cwL.length) | 0]; puff(w.x + w.lean[0] * w.tall, w.tall * 0.8, w.z + w.lean[1] * w.tall, 2 + rnd() * 3, 6 + rnd() * 4, rnd() * 2 - 1, 5, 26 + rnd() * 16, 5 + rnd() * 3, 0.5, K_DARK); }
+    // the loss: the tanks go one after the other, and the ground throws up what was on it
+    if (CT.boomT >= 0 && CT.blast < 2 && CT.boomT + dt > (CT.blast ? 0.62 : 0.24)) { const b = CT.b, k = CT.blast++; boom(b.x + (rnd() - 0.5) * 26, Math.max(8, b.y + (k ? 26 : -14)), b.z + (rnd() - 0.5) * 26, k ? 1.0 : 1.15); if (!k && b.y < 150) for (let i = 0; i < (mobile ? 22 : 34); i++) { const a = (i + rnd()) / 34 * 6.28 * (mobile ? 1.55 : 1), v = 70 + rnd() * 60, q = puff(b.x + Math.cos(a) * 14, 3, b.z + Math.sin(a) * 14, Math.cos(a) * v, 2 + rnd() * 5, Math.sin(a) * v, 9, 50 + rnd() * 34, 3.4 + rnd() * 2.4, 0.8, K_BLAST, 1.4); if (q) q.dust = 0.7; } }
+    if (s.boom && CT.boomT < 0) {
+      const b = CT.b.fromArray(s.boom); CT.boomT = 0; boom(b.x, b.y, b.z, 1.3); flash(clamp(300 / Math.max(60, cam.position.distanceTo(b)), 0.2, 1.3), 1, 0.8, 0.55);
+      for (let i = 0; i < SPK.max; i++) { const w = rnd() * 6.283, e = rnd() * 1.4, v = 30 + rnd() * 110; spark(b.x, b.y, b.z, Math.cos(w) * Math.cos(e) * v, Math.sin(e) * v, Math.sin(w) * Math.cos(e) * v, 1.2 + rnd() * 2.2, 0.15 + rnd() * 0.3, 1.2); }
+    }
+    if (CT.boomT >= 0 && (CT.boomT += dt) < 0.5) {
+      const u = 1 - CT.boomT / 0.5; gl.visible = true; gl.position.copy(CT.b); gl.scale.setScalar(250 - 120 * u); gl.material.color.setRGB(1, 0.62, 0.3); gl.material.opacity = 0.7 * u * u;
+      engLight.position.copy(CT.b); engLight.intensity = 60000 * u; engLight.distance = 420;
+    }
+    st.au.e = f; stepClouds(dt, engW.x, engW.y - 8, engW.z, f); stepFx(dt);
+    // the camera, then the picture
+    const c = s.cam; if (c.cut) LZ.has = false;
+    cam.position.fromArray(c.p); cam.up.fromArray(c.up || [0, 1, 0]); cam.lookAt(c.t[0], c.t[1], c.t[2]); cam.fov = c.fov || 45; cam.aspect = W / H; cam.far = 1500000;
+    cam.near = c.near || clamp(cam.position.distanceTo(G.position) * 0.02, 0.5, 8); if (cam.view && cam.view.enabled) cam.clearViewOffset(); cam.updateProjectionMatrix(); PX.ca = Math.min(1.4, c.shake || 0) * 0.003;
+    sunLight.target.position.set(0, 0, 0); sunLight.position.copy(sunDir).multiplyScalar(900); if (s.p[1] < 450 && (!mobile || (++shF & 1))) renderer.shadowMap.needsUpdate = true;
+    writeClouds(); lensTick(dt);
+    LZ.cam = cam; LZ.key = 'catch'; LZ.sun = padSun(); LZ.shut = 0.6; if (G.visible) lensBody(G, len, 8.5);
+    if (f > 0.02) lensHeat(engW, tB.copy(engW).addScaledVector(CAX, -Math.min(90, Math.max(8, hg))), 5, 15, f);
+    pondMirror(W, H); present(() => { SPU.value = CT.soot; renderer.render(scene, cam); }, W, H, 'pad');   // present() zeroes SPU, so it is set here
+    return { d: cam.position.distanceTo(engW), e: f * Math.sqrt((3 * R[0] + 10 * m + 20 * a) / 33), h: s.p[1] };
+  }
+  function catchEnd() {
+    if (!CT.on) return; CT.on = false; clearDyn(); catchRings([]); catchWrecks([]); for (const p of P) if (p.k === K_SKY) p.on = false;
+    for (const p of [plumeR, LD.plume]) { setPlume(p, 0); p.rotation.set(0, 0, 0); }
+    for (const g of [repPitch, LD.pitch, glowR, LD.glow]) g.visible = false;
+    engLight.intensity = 0; engLight.distance = NIGHT.k ? 320 : 75 + 120 * FGL.dawn; FU.uFrost.value = 1; SPU.value = 0; LZ.has = false;
+  }
+
   let DBGC = null;
   return {
     padCam(q) { DBGC = q || null; },
-    init, begin, launchFrame, replayBegin, replayFrame, landBegin, landFrame, landEnd, setPreset, degrade, perfTick, dissolve, flash, clear: clearDyn,
+    catchBegin, catchFrame, catchEnd, init, begin, launchFrame, replayBegin, replayFrame, landBegin, landFrame, landEnd, setPreset, degrade, perfTick, dissolve, flash, clear: clearDyn,
     get renderer() { return renderer; }, get lib() { return THREE; }, skyKit() { return SK; },
     space() { if (!SP && renderer && typeof makeSpace3D === 'function') { try { SP = makeSpace3D({ THREE, renderer, mobile, fc: FC, present: (fn, W, H, mode, ci) => present(fn, W, H, mode, ci), warmRT: () => (comp && st.q >= 1 ? (LZ.ok ? LZ.rt : comp.readBuffer) : null), dissolve, model: () => (st.ready ? { boostG, shipG, bLenM, sLenM, MS, makePlume, setPlume, glowTex, FU, engB, engS, rapSet, heatStep, puffTex, wind: shipG.userData.wind || [1, 0], flaps: shipG.userData.flaps || [], HOT } : null), pad: { kit: () => (st.ready ? padKit() : null), rig: kitRig, arms: rigArms, OLM_H, TX, T_TOP } }); } catch (e) { if (window.console) console.warn('space view', e); SP = null; } } return SP; },
     systems() { if (!SYS3 && renderer && st.ready && typeof makeSystems3D === 'function') { try { SYS3 = makeSystems3D({ THREE, renderer, mobile, present: (fn, W, H, mode) => present(fn, W, H, mode), resize: (w, h, dpr) => resize(w, h, dpr), model: () => (st.ready ? { boostG, shipG, engB, engS, MS } : null) }); } catch (e) { if (window.console) console.warn('systems view', e); SYS3 = null; } } return SYS3; },
@@ -16711,6 +16823,21 @@ const SYS = (() => {
       return { on: G3.on, stage, t: +world.t.toFixed(1), h: c ? Math.round(c.h) : -1, lbl: G3.v.label, style: G3.style, full: G3.full, log: o.log ? G3.dbgLog : undefined, cams: o.cams ? G3.dbgCams : undefined };
     }, get cam() { return cam; }, get ms() { return [+msEma.toFixed(2), DPR]; }, get pip() { return null; }, get MS() { return MS; }, get HC() { return HC; }, setEra(k) { world.era = k; world.eraGen = 0; },
   };
+  Object.assign(window.__starship, {
+    catchBegin(o) {
+      if (!v3ok()) return false;
+      PAUSE = true; G3.etx = G3.spPre = true; freeSet(false); if (!G3.v.k0) G3.v.k0 = G3.v.dims.sizeK;
+      document.documentElement.classList.add('emb', 'pad'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); glc.classList.add('on');
+      return G3.v.catchBegin(o);
+    },
+    catchFrame(s, dt, real) {   // dt may be slowed; real is the frame's true length, for the quality governor
+      const r = G3.lost ? null : G3.v.catchFrame(s, dt, W, H, DPR); if (!r) return r; G3.v.perfTick(real || dt);
+      if (SND.on && SND.ctx && SND.ctx.state === 'running') auMix(SND, SND.ctx.currentTime, { on: true, e: r.e, d: Math.min(r.d, 700), hm: r.h, wp: 8, sp: 0, vent: 0 });
+      return r;
+    },
+    catchCue(k) { if (k === 'clank') auClank(0.05); else { auBoom(0.05, 1); auBoom(0.25, 0.8); } }, catchSound: auSet,
+    catchEnd() { G3.v.catchEnd(); G3.v.begin({ size: G3.v.k0, yaw: -0.6, preset: G3.preset }); G3.v.k0 = 0; if (EMB) { EMB.still = false; EMB.warm = 0; } PAUSE = false; last = 0; },
+  });
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) { try { hot.snapshot(() => snapshot()); } catch (e) { /* not available */ } }
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});

@@ -6,7 +6,8 @@
   'pad'    the front door. The stack stands venting on the pad behind the name
            and the button (both drawn by index.html, so they are up before any
            code). Pressed, the count starts in the same scene and the flight
-           ends in a mission.
+           ends in a mission. Or the same scene, a minute later: the booster
+           coming home, to be caught (CatchGame.svelte).
   'launch' one flight that carries LOOKOUT-1 up, from the Command window.
   'free'   the whole of Starship Evolution.
 -->
@@ -17,6 +18,7 @@
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
   import { isLite } from '../lite';
+  import CatchGame from './CatchGame.svelte';
 
   /** How long a press waits for the 3D before the mission starts without it. */
   const PATIENCE = 12_000;
@@ -34,6 +36,8 @@
   let live = $state(false);
   let pressed = $state(false);
   let flying = $state(false);
+  /** The booster is being brought home, on the same pad. */
+  let catching = $state(false);
   /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
   let failed = false;
   let late = 0, quiet = 0;
@@ -72,7 +76,8 @@
   }
 
   function choose(way: DoorWay, at = Date.now()) {
-    if (uiStore.starship !== 'pad' || pressed) return;
+    if (uiStore.starship !== 'pad' || pressed || catching) return;
+    if (way === 'catch') { if (failed) return; clearTimeout(quiet); if (location.pathname !== '/catch') history.pushState({ fromDoor: true }, '', '/catch'); catching = true; html().dataset.door = 'catch'; return; }
     // Back returns to the door from wherever it led. The tracker and the story have addresses of their own, to reload or keep.
     history.pushState({ fromDoor: true }, '', way === 'tracker' ? '/?story=0' : way === 'voyage' ? '/sky' : way === 'roman' ? '/?story' : gameStore.phase === 'ops' ? '/command' : undefined);
     if (way !== 'launch') { shutDoor(way); return; }
@@ -83,16 +88,19 @@
     say('launch');
     late = window.setTimeout(() => shutDoor('launch'), Math.max(0, PATIENCE - (Date.now() - at)));
   }
+  /** Put the stack back on the pad, and the door up again. */
+  function endCatch() { catching = false; try { (frame?.contentWindow as unknown as { __starship?: { catchEnd(): void } } | null)?.__starship?.catchEnd(); } catch { /* never got that far */ } html().dataset.door = 'open'; if (!isLite && live) quiet = window.setTimeout(() => uiStore.releaseTracker(), 4000); }
+  function leaveCatch() { if (history.state?.fromDoor) history.back(); else { history.replaceState({ door: true }, '', '/'); endCatch(); } }
   function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
 
   function onDoorPhase(phase: string) {
     if (phase === 'fail') {
-      failed = true; live = false;
+      failed = true; live = false; if (catching) { leaveCatch(); return; }
       if (pressed) shutDoor('launch'); else uiStore.releaseTracker();
     } else if (phase === 'pad') {
       live = true;
       if (pressed) say('launch');
-      if (!isLite) { clearTimeout(quiet); quiet = window.setTimeout(() => uiStore.releaseTracker(), 1500); }
+      if (!isLite && !catching) { clearTimeout(quiet); quiet = window.setTimeout(() => uiStore.releaseTracker(), 1500); }
     } else if (phase === 'count') {
       clearTimeout(late);
       live = flying = uiStore.doorFlying = true;
@@ -115,10 +123,12 @@
     }
     door.on = choose;
     // This page's own place in the history, so coming back to it is known from passing by it.
-    history.replaceState({ ...history.state, door: true, fromDoor: undefined }, '');
+    // (A link straight to the catch has the door behind it.)
+    const straight = location.pathname === '/catch'; history.replaceState({ ...history.state, door: true, fromDoor: undefined }, '', straight ? '/' : undefined);
     openDoor();
-    if (door.pick) choose(door.pick, door.at);
+    if (straight) choose('catch'); else if (door.pick) choose(door.pick, door.at);
     const onPop = (e: PopStateEvent) => {
+      if (catching) { endCatch(); return; }
       if (e.state?.door) {
         // Back out of a launch: the mission set up behind it was never flown.
         if (flying && gameStore.phase === 'build') gameStore.close();
@@ -170,7 +180,7 @@
     else if (e.data.phase === 'fail' && mode === 'launch') leave();
   }
   function onKey(e: KeyboardEvent) {
-    if (!mode) return;
+    if (!mode || catching) return;
     // At the front door the tracker's shortcuts are not there yet to press.
     if (mode === 'pad') e.stopImmediatePropagation();
     if (e.key === 'Escape' && (mode !== 'pad' || pressed)) leave();
@@ -202,6 +212,7 @@
       <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
         src={address(shown)}></iframe>
     {/key}
+    {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} leave={leaveCatch} />{/if}
     {#if shown === 'launch' || (shown === 'pad' && flying)}<p class="aboard">LOOKOUT-1 is aboard</p>{/if}
     {#if shown === 'free'}
       <div class="ways"><button class="leave" onclick={onward}>Fly to deep sky</button><button class="leave" onclick={() => leave()}>Back to tracker</button></div>

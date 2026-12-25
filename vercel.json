@@ -13,6 +13,8 @@
     { "source": "/s", "destination": "/api/s" },
     { "source": "/command", "destination": "/command.html" },
     { "source": "/command/", "destination": "/command.html" },
+    { "source": "/catch", "destination": "/catch.html" },
+    { "source": "/catch/", "destination": "/catch.html" },
     { "source": "/sky", "destination": "/sky.html" },
     { "source": "/sky/", "destination": "/sky.html" },
     { "source": "/sky/:place(pillars|tree|carina|orion|abell|fornax|lmc|core|betacar)", "destination": "/sky-:place.html" },

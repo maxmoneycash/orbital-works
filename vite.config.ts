@@ -145,6 +145,8 @@ export default defineConfig({
           (html: string) => html.replace('</title>', `</title>${first.map((f) => `\n  <link rel="preload" href="${f}" as="image">`).join('')}`),
         ].reduce((html, step) => step(html), index));
         sky('sky.html', '/sky', 'Fly into deep space', 'The Pillars of Creation, the Christmas Tree, and the first pictures of NASA’s newest space telescope. Each one is a place now. Fly Starship through it, against the clock. Free, in your browser.', `/voyage/og.jpg?v=${EDITION}`, []);
+        // And the catch, which opens on the front door's own picture of the pad.
+        fs.writeFileSync(path.join(dir, 'catch.html'), [(html: string) => html.replace(/<title>[^<]*<\/title>/, '<title>Catch the booster · Orbital Works</title>'), ...[['name', 'description'], ['property', 'og:description']].map(([a, k]) => meta(a, k, 'Super Heavy is falling at 200 metres a second. Burn at the right moment and let the tower’s arms take it. Three boosters, and every flight is harder. Free, in your browser.')), meta('property', 'og:title', 'Catch the booster'), meta('property', 'og:image', `${siteUrl}/catch-og.jpg`), meta('property', 'og:url', `${siteUrl}/catch`)].reduce((html, step) => step(html), index));
         for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} ${p.whose ?? 'One of the Roman space telescope’s first pictures'}, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
 
         // Precache separate copies so ordinary URLs never become cache-first.

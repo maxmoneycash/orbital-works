@@ -20,7 +20,7 @@ export interface RomanView {
 /** Where the front door leads: into a mission by way of the launch, the tracker, or the Roman story. */
 /** /sky chooses one of Roman's pictures to fly through; /sky/orion is one. */
 const voyageAt = (path: string) => { const m = path.match(/^\/sky(?:\/([a-z0-9]+))?\/?$/); return m ? m[1] ?? 'pick' : null; };
-export type DoorWay = 'launch' | 'tracker' | 'roman' | 'voyage';
+export type DoorWay = 'launch' | 'tracker' | 'roman' | 'voyage' | 'catch';
 declare global {
   interface Window {
     /** Set by index.html when the page opens on the front door: a choice made before the app was up, when, and who hears the next one. */
