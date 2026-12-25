@@ -94,14 +94,14 @@
     const m = location.pathname.match(/^\/sky(?:\/([a-z0-9]+))?\/?$/); if (!m) { if (uiStore.voyage) { uiStore.voyage = null; uiStore.releaseTracker(); } return; }
     const id = m[1] && placeById(m[1]) ? m[1] : 'pick'; if (id !== mode) to(id);
   }
-  /** The address is the view: send it to someone and they are there. */
+  /** The address is the view: send it to someone and they are there. (`r`, not `d`: the array designer takes `d` for its own.) */
   function viewFrom(search: string): View | null {
     const q = new URLSearchParams(search), at = (q.get('at') ?? '').split(',').map(Number), n = (k: string, or: number, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or; };
     if (!q.has('at') || at.length !== 3 || !at.every((x) => Number.isFinite(x) && Math.abs(x) < 6)) return null;
-    return { at: [at[0], at[1], at[2]], d: n('d', 1, 0.04, 8), az: n('az', 0, -7, 7), el: n('el', 0, -1.45, 1.45), on: q.get('on') };
+    return { at: [at[0], at[1], at[2]], d: n('r', 1, 0.02, 8), az: n('az', 0, -7, 7), el: n('el', 0, -1.45, 1.45), on: q.get('on') };
   }
   let saved = '', savedAt = 0;
-  const address = (v: Voyage) => { const a = v.view; return `/sky/${place!.id}?at=${a.at.join(',')}&d=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
+  const address = (v: Voyage) => { const a = v.view; return `/sky/${place!.id}?at=${a.at.join(',')}&r=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
   function remember(v: Voyage, now: number) { if (now - savedAt < 1200 || v.stage !== 'explore' || v.readout.travelling || v.waiting > 3) return; const s = address(v); if (s !== saved) { saved = s; savedAt = now; history.replaceState(history.state, '', s); } }
   async function share() {
     if (!engine || !place) return; const url = location.origin + (engine.stage === 'explore' ? address(engine) : `/sky/${place.id}`);

@@ -76,7 +76,7 @@ class SoundStore {
     this.lastFrame = performance.now();
     if (!this.on || !this.synth || !this.ctx) return;
     if ((push != null) !== this.audible) this.hush(push == null);
-    if (push != null) this.synth.hold({ ...SILENT, bed: 1, thrust: 0.10 + 0.5 * push });
+    if (push != null) this.synth.hold({ ...SILENT, bed: 1, thrust: push < 0.04 ? 0 : 0.06 + 0.54 * push });
   }
   /** Something found. */
   chime() { if (this.on && this.ctx?.state === 'running') this.play('good'); }

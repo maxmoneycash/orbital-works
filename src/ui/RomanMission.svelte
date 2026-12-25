@@ -156,7 +156,8 @@
           <span class="dl">Roman’s best</span><span class="dv live">{n1(best ?? s.score)} years</span>
         </div>
         <p class="note">Everything stays open: the missions, the daily, and more years for Roman.</p>
-        <div class="end"><Button size="sm" active onclick={story}>See the real Roman’s story</Button></div>
+        <p class="note">The real Roman reached L2 on 11 December 2026, and has sent home its first pictures.</p>
+        <div class="end"><Button size="sm" active onclick={() => uiStore.openVoyage()}>Fly into its pictures</Button><Button size="sm" onclick={story}>See its story</Button></div>
       {/if}
       {@render tank()}
     {:else}
@@ -334,7 +335,7 @@
   .frame img { display: block; width: 100%; aspect-ratio: 1; transition: clip-path 0.25s linear; }
   figcaption { margin-top: 5px; color: var(--text-ghost); line-height: 1.45; }
   .paid { margin-bottom: 4px; }
-  .end { margin: 8px 0 12px; }
+  .end { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; }
   .end :global(button) { width: 100%; justify-content: center; }
   .phone .end :global(button) { min-height: 44px; }
 

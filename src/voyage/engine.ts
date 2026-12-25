@@ -64,7 +64,7 @@ export class Voyage {
   // Flying
   private pos = new THREE.Vector3(); private yaw = 0; private pitch = 0; private rate = { yaw: 0, pitch: 0 }; private speed = 0; private push = 0; private bank = 0; private chase = 0; private eyeAt = new THREE.Vector3(); private lookAt = new THREE.Vector3(); private turn = 1;
   private t = 0; private clock = 0; private open = 0; private fade = 0; private ringK = 0; private frameK = 0; private hue = new THREE.Color(1, 0.75, 0.5); private last = new THREE.Vector3(); private move = new THREE.Vector3();
-  private w = 1; private h = 1; private k: number; private slow = 0; private quick = 0; private brisk = 0; /** The screen's own time for a frame. */ private beat = 1 / 60; /** Times it has had to draw coarser: slower each time to try finer again. */ private wary = 0;
+  private w = 1; private h = 1; private k: number; private slow = 0; private quick = 0; private brisk = 0; /** The screen's own time for a frame. */ private beat = 1 / 60; /** Times it has had to draw coarser: slower each time to try finer again. */ private wary = 0; private dpr = 1; /** Share of the full sharpness, on a machine that cannot keep up with it. */ private res = 1;
 
   constructor(canvas: HTMLCanvasElement, private lite: boolean, private calm = false) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', alpha: false });
@@ -74,7 +74,9 @@ export class Voyage {
     this.screen.frustumCulled = false; this.back.add(this.screen); this.scene.add(this.ship.group, this.ship.lights);
   }
 
-  size(w: number, h: number, dpr: number) { this.w = w; this.h = h; this.renderer.setPixelRatio(Math.min(dpr, this.lite ? 2 : 1.75)); this.renderer.setSize(w, h, false); this.cam.aspect = w / h; this.rescale(); }
+  size(w: number, h: number, dpr: number) { this.w = w; this.h = h; this.dpr = dpr; this.cam.aspect = w / h; this.fit(); }
+  /** As sharp as the screen, up to as many pixels as a good laptop draws in a few milliseconds; fewer where that is still too many. */
+  private fit() { const most = this.lite ? 1.7e6 : 3.3e6; this.renderer.setPixelRatio(Math.min(this.dpr, this.lite ? 2 : 1.75, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); this.rescale(); }
   private rescale() { const r = this.renderer.getPixelRatio(); this.gas.size(this.w * r, this.h * r, this.k); this.sky?.size(this.w * r, this.h * r); for (const n of this.fine.ready.values()) n?.sky.size(this.w * r, this.h * r); }
 
   // ── Arriving ──
@@ -320,9 +322,14 @@ export class Voyage {
     this.brisk = dt < 0.0105 ? Math.min(90, this.brisk + 1) : Math.max(0, this.brisk - 0.2); if (this.brisk >= 90) this.beat = 1 / 120;
     const lo = this.lite ? 0.26 : 0.34, hi = this.lite ? 0.55 : 0.85, fine = this.lite ? 0.42 : 0.55;
     if (dt > 0.024 || (dt > this.beat * 1.45 && this.k > fine)) { this.slow++; this.quick = 0; } else { this.slow = Math.max(0, this.slow - 1); if (dt < this.beat * 1.12) this.quick++; else this.quick = 0; }
-    if (this.slow > 24 && this.k > lo) { this.k = Math.max(lo, this.k * 0.85); this.slow = 0; this.rescale(); this.wary = Math.min(6, this.wary + 1); } else if (this.quick > 240 * (1 + this.wary) && this.k < hi) { this.k = Math.min(hi, this.k * 1.12); this.quick = 0; this.rescale(); }
+    if (this.slow > 24) {
+      this.slow = 0; this.wary = Math.min(6, this.wary + 1);
+      if (this.k > lo) { this.k = Math.max(lo, this.k * 0.85); this.rescale(); } else if (dt > 0.024 && this.res > 0.55) { this.res *= 0.86; this.fit(); }
+    } else if (this.quick > 240 * (1 + this.wary)) {
+      this.quick = 0; if (this.res < 1) { this.res = Math.min(1, this.res * 1.12); this.fit(); } else if (this.k < hi) { this.k = Math.min(hi, this.k * 1.12); this.rescale(); }
+    }
   }
-  get detail() { return this.k; }
+  get detail() { return this.k * this.res; }
   /** How hard the engines push, 0 to 1. */
   get thrust() { return this.push; }
   dispose() { this.place = null; this.clear(); this.gas.dispose(); this.ship.dispose(); this.ring.dispose(); this.env?.dispose(); this.screen.geometry.dispose(); this.screen.material.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
