@@ -13,7 +13,7 @@ NASA/NSF; image processing: NASA/CXC/SAO/L. Frattare & J. Major.
 """
 import sys
 import cv2, numpy as np
-src, out = sys.argv[1:3]; BOX = (225, 85, 1064, 1330); W, H = 8064, 10080      # of NASA's picture at 1500 across: left, top, width, height
+src, out = sys.argv[1:3]; BOX = (240, 120, 945, 1260); W, H = 6048, 8064      # of NASA's picture at 1500 across: left, top, width, height
 nasa = cv2.imread(f'{src}/ngc2264.tif'); cone = cv2.imread(f'{src}/cone.jpg'); A = cv2.resize(nasa, (1500, 1500), interpolation=cv2.INTER_AREA)
 
 # Where one lies on the other: by the stars they share.

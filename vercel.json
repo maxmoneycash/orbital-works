@@ -15,7 +15,7 @@
     { "source": "/command/", "destination": "/command.html" },
     { "source": "/sky", "destination": "/sky.html" },
     { "source": "/sky/", "destination": "/sky.html" },
-    { "source": "/sky/:place(carina|orion|abell|fornax|lmc|core|betacar)", "destination": "/sky-:place.html" },
+    { "source": "/sky/:place(pillars|tree|carina|orion|abell|fornax|lmc|core|betacar)", "destination": "/sky-:place.html" },
     { "source": "/((?!api/|assets/|s$).*)", "destination": "/index.html" }
   ],
   "headers": [

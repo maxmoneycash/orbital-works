@@ -115,5 +115,19 @@ Roman's first pictures          NASA, STScI, Caltech/IPAC, released 7 December
                                 laid over a modelled depth, with the brightest
                                 stars cut out, by scripts/voyage. NASA
                                 and STScI do not endorse this app.
+Pillars of Creation             NASA, ESA, CSA, STScI; image processing Joseph
+(public/voyage/pillars)         DePasquale, Anton Koekemoer, Alyssa Pagan
+                                (STScI). Released 19 October 2022; cropped, and
+                                laid over a modelled depth
+Christmas Tree Cluster          X-ray: NASA/CXC/SAO; optical: T.A. Rector
+(public/voyage/tree)            (NRAO/AUI/NSF and NOIRLab/NSF/AURA) and B.A.
+                                Wolpa (NOIRLab/NSF/AURA), CC BY 4.0
+                                (noirlab.edu/public/images/noao-04493);
+                                infrared: NASA/NSF/IPAC/CalTech/Univ. of
+                                Massachusetts; image processing: NASA/CXC/SAO/
+                                L. Frattare & J. Major. NASA's composite of 19
+                                December 2023, with its optical picture at full
+                                size laid under it in NASA's colours
+                                (scripts/voyage/tree.py), over a modelled depth
 Starship sky reflections        Poly Haven, CC0
 Starship typefaces              Archivo, Newsreader; SIL OFL 1.1

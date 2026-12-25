@@ -144,8 +144,8 @@ export default defineConfig({
           (html: string) => html.replace(/<title>[^<]*<\/title>/, `<title>${title} · Orbital Works</title>`), meta('name', 'description', desc), meta('property', 'og:title', title), meta('property', 'og:description', desc), meta('property', 'og:image', `${siteUrl}${image}`), meta('property', 'og:url', `${siteUrl}${url}`),
           (html: string) => html.replace('</title>', `</title>${first.map((f) => `\n  <link rel="preload" href="${f}" as="image">`).join('')}`),
         ].reduce((html, step) => step(html), index));
-        sky('sky.html', '/sky', 'Fly into Roman’s pictures', 'NASA’s new space telescope sent home its first seven pictures in December 2026. Each one is a place now. Fly Starship through it, against the clock. Free, in your browser.', `/voyage/og.jpg?v=${EDITION}`, []);
-        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} One of the Roman space telescope’s first pictures, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
+        sky('sky.html', '/sky', 'Fly into deep space', 'The Pillars of Creation, the Christmas Tree, and the first pictures of NASA’s newest space telescope. Each one is a place now. Fly Starship through it, against the clock. Free, in your browser.', `/voyage/og.jpg?v=${EDITION}`, []);
+        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} ${p.whose ?? 'One of the Roman space telescope’s first pictures'}, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
 
         // Precache separate copies so ordinary URLs never become cache-first.
         fs.mkdirSync(path.join(dir, 'offline'), { recursive: true });

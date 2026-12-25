@@ -1,9 +1,10 @@
 /**
- * Roman's first pictures, released by NASA on 7 December 2026, as places to fly.
+ * NASA's pictures of deep space, as places to fly: Roman's first seven, released
+ * on 7 December 2026, Webb's Pillars of Creation and Chandra's Christmas tree.
  *
- * What is true of each comes from NASA's release and its guided pictures; the
- * positions of the finds are where they are in the picture. How far back each
- * thing sits is modelled (scripts/voyage/shape.py), and the screen says so.
+ * What is true of each comes from NASA's release; the positions of the finds are
+ * where they are in the picture. How far back each thing sits is modelled
+ * (scripts/voyage/ground.py), and the screen says so.
  */
 
 export interface Find {
@@ -39,15 +40,30 @@ export interface PlaceDef {
   finds: Find[];
   look: { /** Where the light on Starship comes from. */ sun: [number, number, number]; /** Half heights a second, not hurrying. */ cruise?: number; /** How far off a find is first looked at, at most, half heights. */ near?: number; /** Which side it is first seen from: round, and above, radians from Earth's. */ from?: [number, number]; /** Light-year rulings on the picture, half heights apart. */ rule?: number };
   credit: string;
+  /** When it was released, and what it is one of, when it is not one of Roman's first. */
+  when?: string; whose?: string;
   /** The way round for a lap (src/voyage/lap.ts): points of it, across and down the picture and half heights behind it (scripts/voyage/way.py); the time that earns gold; how the ship that did it flew; and the edition of all that, to raise when the way changes. */
   lap?: { way: [number, number, number][]; gold: number; pace: string; v: number };
 }
 
 /** Raise it when anything in public/voyage is made again: browsers keep those files for a week, and they only fit each other. */
-export const EDITION = 9;
+export const EDITION = 10;
 
 const IMG = 'NASA, STScI, Caltech/IPAC';
 export const PLACES: PlaceDef[] = [
+  {
+    id: 'pillars', name: 'Pillars of Creation', middle: '70% 38%', kind: 'Mountains of cold gas', far: '6,500 light-years away', wide: '8 light-years across', ly: 5.1,
+    line: 'Three mountains of gas and dust, light-years tall, with stars being born inside.',
+    model: 'Every pixel is Webb’s. How deep things are is modelled: the warm dust stands in front of the cold blue light.',
+    finds: [
+      { id: 'tallest', title: 'The tallest pillar', text: 'Four light-years of cold gas and dust, from foot to tip.', x: 0.767, y: 0.266, before: 0.03, w: 0.2, from: 0.8 },
+      { id: 'red', title: 'A star, breaking out', text: 'The red is gas, thrown out by a star that is still forming.', x: 0.869, y: 0.464, before: 0.02, w: 0.1, from: 0.4 },
+      { id: 'third', title: 'Boiling away', text: 'Starlight from above is wearing these pillars down.', x: 0.860, y: 0.623, before: 0.02, w: 0.1, from: 0.45 },
+      { id: 'spire', title: 'The spire', text: 'A dense knot at its tip shields all the gas behind it.', x: 0.283, y: 0.640, before: 0.02, w: 0.1, from: 0.6 },
+    ],
+    look: { sun: [0.3, 0.9, 0.2], near: 0.9 }, credit: 'NASA, ESA, CSA, STScI', when: 'October 2022', whose: 'The Webb telescope’s most famous picture',
+    lap: { v: 1, gold: 17, pace: 'AQAREAAnwQNZAiMFAhFs8_5O7M1V37Ir8bn5ALnJDNifFveDGQKFEQ-FHz6dMG7LCmkK5ks98SNiAOls9A', way: [[0.596, 0.44, -0.291], [0.68, 0.327, -0.3], [0.752, 0.224, -0.309], [0.602, 0.222, -0.2], [0.446, 0.221, -0.153], [0.291, 0.229, -0.16], [0.222, 0.32, -0.248], [0.221, 0.447, -0.297], [0.228, 0.58, -0.295], [0.222, 0.711, -0.384], [0.307, 0.78, -0.503], [0.488, 0.779, -0.471], [0.638, 0.779, -0.356], [0.762, 0.722, -0.358], [0.78, 0.597, -0.437], [0.728, 0.485, -0.356]] },
+  },
   {
     id: 'carina', name: 'Carina Nebula', middle: '47% 55%', kind: 'Where stars are made', far: '7,600 light-years away', wide: '180 light-years across', ly: 56,
     line: 'Two million stars, and a hollow big enough to fly into.',
@@ -127,6 +143,19 @@ export const PLACES: PlaceDef[] = [
     lap: { v: 2, gold: 32, pace: 'AgAkDABU4QUX_NcJBf0gzfYPyOYL0M_23ri_4761-L_lA8QI_9Af9ec17wg48TtG9W9LBm5SGDo5IiEmLA0dMfwmL-ApHLkWD6XtB77aC9HZEs26It-JJ_6eBgS67A7M4yHZ5zfk9EHx_kH8BToIBTIZCCcmBQ', way: [[0.74, 0.619, -0.604], [0.711, 0.538, -0.383], [0.623, 0.635, -0.224], [0.497, 0.728, -0.217], [0.337, 0.729, -0.254], [0.325, 0.604, -0.186], [0.443, 0.506, -0.13], [0.555, 0.414, -0.211], [0.677, 0.305, -0.262], [0.709, 0.26, -0.455], [0.547, 0.261, -0.556], [0.351, 0.261, -0.537], [0.261, 0.302, -0.624], [0.26, 0.471, -0.696], [0.261, 0.661, -0.664], [0.317, 0.738, -0.522], [0.503, 0.74, -0.568], [0.704, 0.739, -0.58]] },
   },
   {
+    id: 'tree', name: 'Christmas Tree', middle: '46% 34%', kind: 'A tree of newborn stars', far: '2,500 light-years away', wide: '35 light-years across', ly: 23,
+    line: 'A cloud shaped like a tree, hung with young stars. The lights are X-rays.',
+    model: 'NASA’s picture, on the sharper one it was made from. How deep things are is modelled from how brightly they glow. The green is NASA’s choice, for the season; the blue and white lights are young stars that Chandra saw in X-rays.',
+    finds: [
+      { id: 'top', title: 'The top of the tree', text: 'The Cone Nebula, a pillar of cold gas seven light-years long.', x: 0.445, y: 0.150, before: 0.03, w: 0.2, from: 0.75 },
+      { id: 'lights', title: 'The lights', text: 'Newborn stars, bright in X-rays.', x: 0.473, y: 0.344, before: 0.02, w: 0.1, from: 0.36 },
+      { id: 'smon', title: 'S Monocerotis', text: 'One giant star lights most of this cloud.', x: 0.580, y: 0.607, before: 0.02, w: 0.1, from: 0.42 },
+      { id: 'fur', title: 'The Fox Fur Nebula', text: 'Cold dust, combed by starlight.', x: 0.419, y: 0.659, before: 0.02, w: 0.1, from: 0.4 },
+    ],
+    look: { sun: [0.2, -0.2, 0.3] }, credit: 'NASA, CXC, SAO, NOIRLab, T.A. Rector, B.A. Wolpa, 2MASS', when: 'December 2023', whose: 'NASA’s Christmas Tree Cluster',
+    lap: { v: 1, gold: 16, pace: 'AQASEQArAgDGBlwJDr-3DO7EDw-tDCO1-wbM-vLaCvjhFgvfCx3o_Cb79iYU-iQ_ARNdBwV5-_Nk5t8z79oU-w', way: [[0.521, 0.206, -0.583], [0.443, 0.304, -0.565], [0.355, 0.392, -0.615], [0.358, 0.501, -0.666], [0.476, 0.583, -0.652], [0.573, 0.663, -0.598], [0.483, 0.745, -0.605], [0.337, 0.783, -0.673], [0.466, 0.8, -0.699], [0.619, 0.793, -0.64], [0.753, 0.741, -0.634], [0.796, 0.636, -0.694], [0.799, 0.513, -0.703], [0.785, 0.397, -0.651], [0.75, 0.299, -0.571], [0.66, 0.219, -0.533]] },
+  },
+  {
     id: 'betacar', name: 'Beta Carinae', middle: '50% 50%', kind: 'A star, switched off', far: '113 light-years away', wide: 'a tiny patch of sky round one star', ly: 0.00008,
     line: 'Roman can cancel a star’s glare, to look for planets beside it. This is the first time it did.',
     model: 'This one is a measurement, not a place. Every square of Roman’s movie stands as high as it was bright, in the movie’s own colours. Go on and the movie runs.',
@@ -140,4 +169,6 @@ export const PLACES: PlaceDef[] = [
     lap: { v: 1, gold: 25, pace: 'AQAdEQBDSwLg9fQFkZUUK6YwQ8RSQPRnMhhJEiUjHiYLByr3-DvW8zHO9ifp_Sf9_CEP9iI08wVb7d5X2_M5zQkc2hcT5h8G7SD38yLZ9xKkC_CZGfKJB_qO-eW177zM6w', way: [[0.604, 0.866, -0.337], [0.46, 0.867, -0.449], [0.329, 0.814, -0.585], [0.241, 0.694, -0.727], [0.21, 0.517, -0.852], [0.312, 0.344, -0.844], [0.491, 0.364, -0.846], [0.573, 0.553, -0.884], [0.718, 0.666, -0.808], [0.807, 0.509, -0.78], [0.753, 0.319, -0.769], [0.707, 0.186, -0.624], [0.735, 0.14, -0.399], [0.864, 0.143, -0.344], [0.862, 0.297, -0.359], [0.867, 0.439, -0.466], [0.865, 0.606, -0.424], [0.867, 0.771, -0.435], [0.766, 0.866, -0.352]] },
   },
 ];
+/** In the order they are shown: at Christmas, the tree first. */
+export const SHOWN = ((d) => (d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() < 7) ? [...PLACES].sort((a, b) => +(b.id === 'tree') - +(a.id === 'tree')) : PLACES))(new Date());
 export const placeById = (id: string) => PLACES.find((p) => p.id === id);

@@ -34,7 +34,8 @@ if R['kind'] == 'cloud':
     form = cv2.imread(f'{work}/form-kept.webp' if os.path.exists(f'{work}/form-kept.webp') else f'{out}/form.webp', 0).astype(np.float32) / 255; h = form.shape[0] // 5; d = meta['lo'] + small(form[:h]) * (meta['hi'] - meta['lo']); dust = small(form[4 * h:]) if form.shape[0] >= 5 * h else 0 * d
     d = g(d, .008) - R.get('dust', .05) * g(dust, R.get('wide', .03))
 else:       # no form was made for these: a gentle one. Bright is near, and some places are known to be further back.
-    d = R.get('at', 0) - R.get('rise', .3) * (g(L, .05) / max(1e-6, np.percentile(g(L, .05), 99.8))).clip(0, 1) ** R.get('power', .7)
+    if R['kind'] == 'warm': L = np.clip((low[..., 2] - low[..., 0]) * 1.5 + .35 * L, 0, 1)      # warm dust stands in front of cold light
+    w = R.get('soft', .05); d = R.get('at', 0) - R.get('rise', .3) * (g(L, w) / max(1e-6, np.percentile(g(L, w), 99.8))).clip(0, 1) ** R.get('power', .7)
     for b in R.get('hollows', []): d += b['deep'] * np.exp(-((((U - b['x']) * 2 * A) ** 2 + ((V - b['y']) * 2) ** 2) / b['r'] ** 2))
     if R.get('roll'): n = cv2.resize(rng.standard_normal((7, 9)).astype(np.float32), (nx + 1, ny + 1), interpolation=cv2.INTER_CUBIC); d += R['roll'] * g(n, .12)
 # No slope steeper than this: a picture has one line of pixels for a cliff.

@@ -60,8 +60,9 @@ published figures, or estimated. It is built headlessly in Blender from
 with a QC pass that measures the built meshes against NASA's published
 dimensions and its flight-configuration renders.
 
-**Deep sky: Roman's first pictures, from the inside.** The seven pictures NASA
-released on 7 December 2026, as places you can go into with Starship, at
+**Deep sky: NASA's pictures, from the inside.** The Pillars of Creation, the
+Christmas Tree Cluster and the seven pictures the Roman space telescope sent home
+in December 2026, as places you can go into with Starship, at
 [/sky](https://orbital-works.vercel.app/sky). Each opens exactly as released,
 then opens up. Drag to look round, scroll to go closer, click anything to go
 there, or take the controls: the picture becomes the ground, and its rim rises
@@ -69,11 +70,11 @@ round you. Each has one lap through rings of light, with a clock, medals that
 pay into Command and a ship to chase. A lap packs into a link, so a friend races
 your flight itself. No account and no server.
 
-![Starship flying through rings of light: over the Carina Nebula, through the leftover light of Beta Carinae, over the Orion Nebula, and among the galaxies of Abell 3128](docs/screenshots/deep-sky.webp)
+![Starship flying through rings of light: over the Pillars of Creation, over the Christmas Tree Cluster, over the Carina Nebula, and among the galaxies of Abell 3128](docs/screenshots/deep-sky.webp)
 
 What you fly over is NASA's picture itself, at up to 11,000 pixels across, laid
 over a shape: every point sits on the line it was photographed along, so from
-where Roman was it is the released picture, and from anywhere else a landscape
+where the telescope was it is the released picture, and from anywhere else a landscape
 made of it. Only how deep each thing sits is modelled. The brightest stars and
 the galaxies nearest to us are cut out to stand in front, and what they hid is
 carried on from right beside it. The picture comes in squares at three

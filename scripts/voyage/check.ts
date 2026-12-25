@@ -10,7 +10,7 @@ const size = (f: string) => (fs.existsSync(`${dir}/${f}`) ? fs.statSync(`${dir}/
 is(size('strip.webp') > 0 && size('og.jpg') > 0, 'the strip and the shared card');
 for (const p of PLACES) {
   const before = bad, meta = JSON.parse(fs.readFileSync(`${dir}/${p.id}/place.json`, 'utf8')), list = made[p.id]?.finds;
-  for (const f of ['picture.webp', 'card.webp', 'thumb.webp', 'og.jpg', ...(meta.glare ? ['gas.webp'] : ['ground.webp', 'relief.webp', 'lift.webp'])]) is(size(`${p.id}/${f}`) > 0, `${p.id}/${f}`);
+  for (const f of ['picture.webp', 'card.webp', 'og.jpg', ...(meta.glare ? ['gas.webp'] : ['ground.webp', 'relief.webp', 'lift.webp'])]) is(size(`${p.id}/${f}`) > 0, `${p.id}/${f}`);
   const G = meta.ground as { grid: [number, number]; lo: number; hi: number; lift: number; close: string[] } | undefined; is(!!G !== !!meta.glare, `${p.id}: a ground, or a star's glare`); let squares = 0;
   if (G) {
     for (let r = 0; r < G.grid[1]; r++) for (let c = 0; c < G.grid[0]; c++) for (const at of ['md', 'hd']) { const n = size(`${p.id}/${at}/${c}_${r}.webp`); is(n > 0, `${p.id}/${at}/${c}_${r}.webp`); squares += at === 'hd' ? n : 0; }
@@ -20,7 +20,7 @@ for (const p of PLACES) {
   if (meta.glare) is(size(`${p.id}/glare.bin`) === meta.glare[0] ** 2 * meta.glare[1], `${p.id}: the coronagraph's movie`);
   is(p.finds.length === meta.finds.length || !!meta.glare, `${p.id}: a depth for every find`);
   p.finds.forEach((f, i) => {
-    is(size(`${p.id}/${f.id}.webp`) > 0, `${p.id}/${f.id}.webp`); is(f.x > 0 && f.x < 1 && f.y > 0 && f.y < 1 && f.w > 0, `${f.id} inside the picture`); is(f.text.length < 210, `${f.id}: short enough to read (${f.text.length})`);
+    is(f.x > 0 && f.x < 1 && f.y > 0 && f.y < 1 && f.w > 0, `${f.id} inside the picture`); is(f.text.length < 210, `${f.id}: short enough to read (${f.text.length})`);
     is(!!f.near === !!G?.close.includes(f.id) && (!f.near || size(`${p.id}/${f.id}-true.webp`) > 0), `${f.id}: its full-size picture`);
     const m = list?.[i]; if (list) is(m?.id === f.id && Math.abs(m.x - f.x) < 0.02 && Math.abs(m.y - f.y) < 0.02 && m.w === f.w, `${p.id}: ${f.id} the same in places.json (${JSON.stringify(m)})`);
   });

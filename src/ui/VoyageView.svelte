@@ -12,7 +12,7 @@
   import { uiStore } from '../stores/ui.svelte';
   import { soundStore } from '../stores/sound.svelte';
   import { voyageStore } from '../stores/voyage.svelte';
-  import { PLACES, placeById } from '../voyage/places';
+  import { SHOWN, placeById } from '../voyage/places';
   import type { Voyage, Thing, Stage, View, Readout } from '../voyage/engine';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
@@ -71,7 +71,7 @@
   let onto = false;
 
   const open = $derived(stage === 'explore' || stage === 'fly');
-  const following = $derived(place ? PLACES[(PLACES.indexOf(place) + 1) % PLACES.length] : null);
+  const following = $derived(place ? SHOWN[(SHOWN.indexOf(place) + 1) % SHOWN.length] : null);
   const nextFind = $derived(place?.finds.find((f) => !here.includes(f.id)) ?? null);
   const best = $derived(place ? voyageStore.best[place.id] ?? null : null);
   const about = $derived(chosen?.kind === 'find' ? place?.finds.find((f) => f.id === chosen!.id) ?? null : null);
@@ -256,11 +256,11 @@
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
-  <div class="deep" class:quiet bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Fly into Roman’s pictures'} transition:fade={{ duration: still ? 0 : 350 }}>
+  <div class="deep" class:quiet bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Fly into deep space'} transition:fade={{ duration: still ? 0 : 350 }}>
     {#if !place}
-      <h1 class="unseen">Fly into Roman’s pictures</h1>
+      <h1 class="unseen">Fly into deep space</h1>
       <div class="pick">
-        {#each PLACES as p, i (p.id)}
+        {#each SHOWN as p, i (p.id)}
           <button style="--n: {i}" onclick={() => show(p.id)}>
             <img src="{base}{p.id}/{touch ? 'card' : 'picture'}.webp" alt="" style="object-position: {p.middle}" decoding="async" />
             <span>{p.name}</span>
@@ -268,7 +268,7 @@
           </button>
         {/each}
       </div>
-      <p class="by">NASA, STScI, Caltech/IPAC</p>
+      <p class="by">NASA, ESA, CSA, STScI, CXC, NOIRLab, Caltech/IPAC</p>
       <div class="tl">{@render bit('Back to the tracker', I.back, leave)}</div>
     {:else}
       {#key `${place.id}${again}`}
@@ -341,7 +341,7 @@
               <p>{place.far}. {place.model}</p>
               <p>{touch ? 'Drag to look round, pinch to go closer, tap anything to go there. Flying: drag to steer, hold the disc to boost.' : 'Drag to look round, scroll to go closer, click anything to go there. F flies: steer with the mouse, the arrow keys or a controller, hold the button or space to boost, R starts again.'}</p>
               <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button></p>
-              <p class="small">Picture: {place.credit}, December 2026. NASA does not endorse this game.</p>
+              <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. NASA does not endorse this game.</p>
             </div>
             {@render bit('Close', I.close, () => (sheet = false))}
           </div>
@@ -486,6 +486,7 @@
     .pick img { filter: brightness(0.8); }
     .pick button::after { inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), transparent 70%); }
     .by { display: none; }
+    .pick button:first-child { flex-grow: 1.9; }
     .pick span { opacity: 1; left: 22px; bottom: 14px; font-size: 30px; }
     .pick b { left: auto; right: 22px; bottom: 17px; font-size: 16px; }
     .say { right: 22px; max-width: none; bottom: calc(var(--low) + 76px); }
