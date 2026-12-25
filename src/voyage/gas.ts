@@ -33,7 +33,7 @@ const FRAG = /* glsl */ `
   in vec2 vNdc; uniform vec2 uJit;
   uniform sampler2D tGas, tForm, tMore; uniform sampler3D tNoise;
   uniform mat4 uInvProj, uWorld; uniform vec3 uCam, uSun;
-  uniform float uEye, uAspect, uOpen, uBillow, uHaze, uSeed, uFine, uGain, uShade, uDense, uThick, uSoft, uSharp, uNearK, uLoose, uFree, uBroad; uniform vec2 uRange; uniform sampler2D tNear; uniform vec4 uNear;
+  uniform float uEye, uAspect, uOpen, uBillow, uHaze, uSeed, uFine, uGain, uShade, uDense, uThick, uSoft, uSharp, uNearK, uLoose, uFree, uBroad, uRound; uniform vec2 uRange; uniform sampler2D tNear; uniform vec4 uNear;
 
   // Where a point of space is in the picture: xy in the picture (y down), z the widening of the view there. Depth grows away from Earth, -z.
   vec3 toPicture(vec3 p) { float s = max((uEye - p.z) / uEye, .02); return vec3(p.x / (uAspect * s) * .5 + .5, .5 - p.y / s * .5, s); }
@@ -48,7 +48,7 @@ const FRAG = /* glsl */ `
     return mix(c, texture(tNear, q * .5 + .5, uSharp).rgb, uNearK * smoothstep(1., .60, m));
   }
   // Roman's picture has straight sides; the cloud has none. As it opens, its edge breaks up and rounds off.
-  float coast(vec2 q, float n) { vec2 e = min(q, 1. - q) * vec2(uAspect, 1.) * 2., c = q * 2. - 1.; float m = smoothstep(.02, .34, min(e.x, e.y) + n * .34) * smoothstep(1.34, .86, length(c) + n * .5); return mix(1., m, uOpen); }
+  float coast(vec2 q, float n) { vec2 e = min(q, 1. - q) * vec2(uAspect, 1.) * 2., c = q * 2. - 1.; float m = smoothstep(.02, .34, min(e.x, e.y) + n * .34) * smoothstep(uRound, uRound * .64, length(c) + n * .5); return mix(1., m, uOpen); }
   void main() {
     vec4 h = uInvProj * vec4(vNdc + uJit, 1., 1.); vec3 rd = normalize((uWorld * vec4(normalize(h.xyz / h.w), 0.)).xyz), ro = uCam;
     // Between the nearest gas and the furthest.
@@ -188,7 +188,7 @@ export class Gas {
     this.target = new THREE.WebGLRenderTarget(4, 4, { count: 2, type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: 'in vec3 position;' + VERT, fragmentShader: FRAG, defines: { STEPS: steps }, depthTest: false, depthWrite: false,
-      uniforms: { tGas: { value: null }, tForm: { value: null }, tMore: { value: null }, tNoise: { value: this.noise }, uInvProj: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uEye: { value: 2.4 }, uAspect: { value: 1 }, uOpen: { value: 1 }, uBillow: { value: 0 }, uHaze: { value: 0 }, uSeed: { value: 0 }, uFine: { value: 0.4 }, uGain: { value: 1 }, uShade: { value: 0 }, uDense: { value: 1 }, uSun: { value: new THREE.Vector3(0, 0, 0.1) }, uJit: { value: new THREE.Vector2() }, uSharp: { value: 0 }, tNear: { value: null }, uNear: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0.1) }, uNearK: { value: 0 }, uLoose: { value: 1 }, uFree: { value: 0 }, uBroad: { value: 4.6 }, uThick: { value: 0.2 }, uSoft: { value: 0 }, uRange: { value: new THREE.Vector2(-0.5, 0.8) } },
+      uniforms: { tGas: { value: null }, tForm: { value: null }, tMore: { value: null }, tNoise: { value: this.noise }, uInvProj: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uEye: { value: 2.4 }, uAspect: { value: 1 }, uOpen: { value: 1 }, uBillow: { value: 0 }, uHaze: { value: 0 }, uSeed: { value: 0 }, uFine: { value: 0.4 }, uGain: { value: 1 }, uShade: { value: 0 }, uDense: { value: 1 }, uSun: { value: new THREE.Vector3(0, 0, 0.1) }, uJit: { value: new THREE.Vector2() }, uSharp: { value: 0 }, tNear: { value: null }, uNear: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0.1) }, uNearK: { value: 0 }, uLoose: { value: 1 }, uFree: { value: 0 }, uBroad: { value: 4.6 }, uRound: { value: 1.34 }, uThick: { value: 0.2 }, uSoft: { value: 0 }, uRange: { value: new THREE.Vector2(-0.5, 0.8) } },
     });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const m = new THREE.Mesh(g, this.mat); m.frustumCulled = false; this.scene.add(m);

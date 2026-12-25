@@ -40,12 +40,12 @@ export interface PlaceDef {
   /** The same in three words, when it is not the depth. */
   real?: string;
   finds: Find[];
-  look: { sun: [number, number, number]; dense?: number; haze?: number; shade?: number; billow?: number; stars?: number; cruise?: number; /** How far off a find is first looked at, half heights. */ near?: number; /** Which side it is first seen from: round, and above, radians from Earth's. */ from?: [number, number]; /** How much of the gas's light is left once inside, where the stars that made it are drawn themselves: 0 to 1. */ glow?: number; /** Light-year rulings on the picture, half heights apart. */ rule?: number; /** The dust is whole clouds standing free, not threads on a wall. */ free?: boolean; /** The stars filled in between Roman's brightest (src/voyage/crowd.ts). */ crowd?: CrowdLook; /** How many times wider a near star is drawn, at most: less in a whole galaxy, where none is ever near. */ grow?: number; /** Contrast given back once inside, where gas lies in front of gas: 0 to 1. */ punch?: number };
+  look: { sun: [number, number, number]; dense?: number; haze?: number; shade?: number; billow?: number; stars?: number; cruise?: number; /** How far off a find is first looked at, half heights. */ near?: number; /** Which side it is first seen from: round, and above, radians from Earth's. */ from?: [number, number]; /** How much of the gas's light is left once inside, where the stars that made it are drawn themselves: 0 to 1. */ glow?: number; /** Light-year rulings on the picture, half heights apart. */ rule?: number; /** The dust is whole clouds standing free, not threads on a wall. */ free?: boolean; /** The stars filled in between Roman's brightest (src/voyage/crowd.ts). */ crowd?: CrowdLook; /** How soon a place ends toward the picture's corners, half pictures from its middle: less, and it is rounder. */ round?: number; /** How many times wider a near star is drawn, at most: less in a whole galaxy, where none is ever near. */ grow?: number; /** Contrast given back once inside, where gas lies in front of gas: 0 to 1. */ punch?: number };
   credit: string;
 }
 
 /** Raise it when anything in public/voyage is made again: browsers keep those files for a week, and they only fit each other. */
-export const EDITION = 5;
+export const EDITION = 6;
 
 const IMG = 'NASA, STScI, Caltech/IPAC';
 export const PLACES: PlaceDef[] = [
@@ -119,7 +119,7 @@ export const PLACES: PlaceDef[] = [
       { id: 'crowd', title: 'Waiting for a flicker', text: 'Every speck is a sun. Roman will come back again and again to watch hundreds of millions of them. A brief flicker can give away a planet.', x: 0.720, y: 0.200, z: 0.05, w: 0.008, near: 0.016 },
       { id: 'centre', title: 'The middle of everything', text: 'The whole galaxy turns round this spot. In the crush of stars sits a black hole as heavy as four million suns.', x: 0.398, y: 0.6235, z: 0.12, w: 0.03, near: 0.05 },
     ],
-    look: { free: true, punch: 0.15, from: [0.09, 0.05], sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.12, billow: 0.5, stars: 0.014, cruise: 0.13, glow: 0.6, crowd: { gain: 0.10, much: 1, at: 0.2, deep: 0.8, light: 0.09 } }, credit: IMG,
+    look: { free: true, round: 1.08, punch: 0.15, from: [0.09, 0.05], sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.12, billow: 0.5, stars: 0.014, cruise: 0.13, glow: 0.6, crowd: { gain: 0.10, much: 1, at: 0.2, deep: 0.8, light: 0.09 } }, credit: IMG,
   },
   {
     id: 'betacar', name: 'Beta Carinae', kind: 'A star, switched off', far: '113 light-years away', wide: 'a tiny patch of sky round one star', ly: 0.00008,

@@ -15,12 +15,14 @@ export const POINT = /* glsl */ `
   float width(float M, float b) { return mix(clamp(pow(M * .42, .62), 1., uGrow), 1., .62 * smoothstep(12., 160., b)); }
   // No star is green, whatever the noise in a faint one says.
   vec3 starlight(vec3 c) { c = max(c, 0.); c.g = min(c.g, .5 * (c.r + max(c.b, c.r * .55))); return c / max(max(c.r, c.g), max(c.b, .01)); }
+  // Drawn as a line, its light is spread along the line.
+  float spread(float len, float px) { return 1. / (1. + 1.15 * len / px); }
   float reach(float b) { return clamp(3.4 * sqrt(pow(b * 1.2 + 1., .6667) - .55), 3.4, 44.); }`;
 const VERT = /* glsl */ `
   precision highp float;
   in vec3 position; in vec3 color; in float flux;
   uniform mat4 viewMatrix, projectionMatrix; uniform vec3 uCam, uMove; uniform vec2 uView; uniform sampler2D tLight, tWhere;
-  uniform float uEye, uAspect, uOpen, uSize, uSpikes, uGain;${POINT}
+  uniform float uEye, uAspect, uOpen, uSize, uSpikes, uGain, uRound;${POINT}
   out vec3 vCol; out float vSpike, vPx, vB; out vec2 vStreak;
   void main() {
     float z = position.z * uOpen, s = (z + uEye) / uEye;
@@ -33,13 +35,13 @@ const VERT = /* glsl */ `
     b *= mix(1., by, smoothstep(far - .05, far + .05, r) * uOpen);
     b *= smoothstep(.006, .03, r);
     // The field thins out toward its edge, star by star, instead of stopping at a line.
-    float lot = fract(sin(dot(position.xy, vec2(127.1, 311.7))) * 43758.5453); vec2 ed = min(position.xy, 1. - position.xy) * vec2(uAspect, 1.) * 2.; b *= mix(1., step(lot * .30, min(ed.x, ed.y)) * step(length(position.xy * 2. - 1.) + lot * .35, 1.38), uOpen);
+    float lot = fract(sin(dot(position.xy, vec2(127.1, 311.7))) * 43758.5453); vec2 ed = min(position.xy, 1. - position.xy) * vec2(uAspect, 1.) * 2.; b *= mix(1., step(lot * .30, min(ed.x, ed.y)) * step(length(position.xy * 2. - 1.) + lot * uRound * .26, uRound * 1.03), uOpen);
     b = min(1.06 * pow(b, .86), 500.); vSpike = uSpikes * smoothstep(10., 60., flux);
     vPx = reach(b); vB = b; float px = uSize * width(M, b) * vPx;
     // Moving fast, a star is a line.
     vec4 e2 = viewMatrix * vec4(p + uMove, 1.); vec4 c2 = projectionMatrix * e2; vec2 m = (c2.xy / max(c2.w, .001) - gl_Position.xy / gl_Position.w) * uView * .5;
     float len = min(length(m), 60. * uSize); if (e2.z > -.01 || e.z > -.01) len = 0.;
-    vStreak = len > .5 ? m / length(m) * len : vec2(0.);
+    vStreak = len > .5 ? m / length(m) * len : vec2(0.); vB *= spread(len, px);
     gl_PointSize = (px + len) * (vSpike > .01 ? 3.4 : 1.); vSpike = vSpike > .01 ? vSpike : 0.;
     vStreak /= gl_PointSize; // From afar a point needs its colour made plain; a near or a bright one shows its own, which is close to white.
     float plain = smoothstep(9., 2.4, M) * smoothstep(60., 14., flux); vCol = pow(starlight(mix(vec3(dot(color, vec3(.3, .55, .15))), color, mix(1.25, 1.7, plain))), vec3(mix(1.15, 1.35, plain)));
@@ -83,7 +85,7 @@ export class Sky {
     g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('color', new THREE.BufferAttribute(p.stars.color.slice(0, n * 3), 3, true)); g.setAttribute('flux', new THREE.BufferAttribute(p.stars.flux.slice(0, n), 1));
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-      uniforms: { uCam: { value: new THREE.Vector3() }, uMove: { value: new THREE.Vector3() }, uView: { value: new THREE.Vector2(1, 1) }, tLight: gas.light, tWhere: { value: gas.target.textures[1] }, uEye: gas.mat.uniforms.uEye, uAspect: { value: p.aspect }, uOpen: gas.mat.uniforms.uOpen, uSize: { value: 1 }, uSpikes: { value: 0 }, uGain: { value: 0.35 }, uGrow: { value: grow } },
+      uniforms: { uCam: { value: new THREE.Vector3() }, uMove: { value: new THREE.Vector3() }, uView: { value: new THREE.Vector2(1, 1) }, tLight: gas.light, tWhere: { value: gas.target.textures[1] }, uEye: gas.mat.uniforms.uEye, uAspect: { value: p.aspect }, uOpen: gas.mat.uniforms.uOpen, uRound: gas.mat.uniforms.uRound, uSize: { value: 1 }, uSpikes: { value: 0 }, uGain: { value: 0.35 }, uGrow: { value: grow } },
     });
     this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.scene.add(this.points);
   }

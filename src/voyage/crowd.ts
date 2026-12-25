@@ -29,7 +29,7 @@ const VERT = /* glsl */ `
   precision highp float; precision highp int;
   in vec4 cell;
   uniform mat4 viewMatrix, projectionMatrix; uniform vec3 uCam, uAhead, uMove; uniform vec2 uView, uTilt; uniform sampler2D tLight, tWhere, tGas, tHues;
-  uniform float uEye, uAspect, uOpen, uSize, uGain, uMuch, uAt, uDeep, uLit, uCool, uHalf, uTexels;${POINT}
+  uniform float uEye, uAspect, uOpen, uSize, uGain, uMuch, uAt, uDeep, uLit, uCool, uHalf, uTexels, uRound;${POINT}
   out vec3 vCol; out float vSpike, vPx, vB; out vec2 vStreak;
   uvec3 mixed(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v; }
   void main() {
@@ -38,7 +38,7 @@ const VERT = /* glsl */ `
     uvec3 k = mixed(uvec3(c + 1048576) + uint(cell.w) * 7919u), k2 = mixed(k); vec3 h = vec3(k) / 4294967295., h2 = vec3(k2) / 4294967295., p = (vec3(c) + h) * size;
     vec3 o3 = abs(p - mid) / (size * uHalf); float inside = 1. - smoothstep(.72, .96, max(o3.x, max(o3.y, o3.z))); if (inside <= 0.) return;
     // Where that is in the picture, and whether there is one there.
-    float s = max((uEye - p.z) / uEye, .02); vec2 uv = vec2(p.x / (uAspect * s) * .5 + .5, .5 - p.y / s * .5); vec2 ed = min(uv, 1. - uv) * vec2(uAspect, 1.) * 2.; if (min(ed.x, ed.y) < h2.z * .30 || length(uv * 2. - 1.) > 1.38 - h2.z * .35) return;
+    float s = max((uEye - p.z) / uEye, .02); vec2 uv = vec2(p.x / (uAspect * s) * .5 + .5, .5 - p.y / s * .5); vec2 ed = min(uv, 1. - uv) * vec2(uAspect, 1.) * 2.; if (min(ed.x, ed.y) < h2.z * .30 || length(uv * 2. - 1.) > uRound * (1.03 - h2.z * .26)) return;
     float off = (-p.z - uAt - (uv.x * 2. - 1.) * uAspect * uTilt.x - (1. - uv.y * 2.) * uTilt.y) / uDeep; vec3 there = textureLod(tGas, uv, clamp(log2(size * uTexels * .10), 1., 3.6)).rgb; there *= there;      // finely enough that a lane of dust is a lane with few stars in it
     float lum = dot(there, vec3(.3, .55, .15)); if (h2.x > uMuch * exp(-.5 * off * off) * (uLit > 0. ? pow(min(1., lum / uLit), 1.4) : 1.)) return;
     vec4 e = viewMatrix * vec4(p, 1.); if (e.z > -.002) return; vec4 q4 = projectionMatrix * e; if (abs(q4.x) > q4.w * 1.05 || abs(q4.y) > q4.w * 1.05) return;
@@ -48,7 +48,7 @@ const VERT = /* glsl */ `
     vec2 q = q4.xy / q4.w * .5 + .5; float far = texture(tWhere, q).r, by = texture(tLight, q).a; b *= mix(1., by, smoothstep(far - .05, far + .05, r));
     b = min(1.06 * pow(b, .86), 60.); if (b < .012) return;
     vPx = reach(b); vB = b; float px = uSize * width(M, b) * vPx;
-    vec4 c2 = projectionMatrix * (viewMatrix * vec4(p + uMove, 1.)); vec2 m = (c2.xy / max(c2.w, .001) - q4.xy / q4.w) * uView * .5; float len = min(length(m), 60. * uSize); if (c2.w < .01) len = 0.; if (len > .5) vStreak = m / length(m) * len;
+    vec4 c2 = projectionMatrix * (viewMatrix * vec4(p + uMove, 1.)); vec2 m = (c2.xy / max(c2.w, .001) - q4.xy / q4.w) * uView * .5; float len = min(length(m), 60. * uSize); if (c2.w < .01) len = 0.; if (len > .5) vStreak = m / length(m) * len; vB *= spread(len, px);
     gl_Position = q4; gl_PointSize = px + len; vStreak /= gl_PointSize;
     vec3 hue = mix(texture(tHues, vec2(fract(h.x * 37.), .5)).rgb, vec3(.62, .78, 1.), uCool * step(.35, h.y)) * mix(vec3(1.), there / max(max(there.r, there.g), max(there.b, .02)), .45);
     vCol = pow(starlight(hue), vec3(1.7));
@@ -66,7 +66,7 @@ export class Crowd {
     const g = gas.mat.uniforms, U = (value: unknown) => ({ value });
     this.mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
       uniforms: { uCam: U(new THREE.Vector3()), uAhead: U(new THREE.Vector3()), uMove: U(new THREE.Vector3()), uView: U(new THREE.Vector2(1, 1)), uTilt: U(new THREE.Vector2(...(look.tilt ?? [0, 0]))), tLight: gas.light, tWhere: U(gas.target.textures[1]), tGas: g.tGas, tHues: U(this.hues),
-        uEye: g.uEye, uAspect: U(p.aspect), uOpen: g.uOpen, uSize: U(1), uGain: U(look.gain), uMuch: U(look.much), uAt: U(look.at), uDeep: U(look.deep), uLit: U(look.light ?? 0), uCool: U(look.cool ?? 0), uGrow: U(3.6), uHalf: U(side / 2), uTexels: U((p.gas.image as { width: number }).width / 2 / p.aspect) } });
+        uEye: g.uEye, uRound: g.uRound, uAspect: U(p.aspect), uOpen: g.uOpen, uSize: U(1), uGain: U(look.gain), uMuch: U(look.much), uAt: U(look.at), uDeep: U(look.deep), uLit: U(look.light ?? 0), uCool: U(look.cool ?? 0), uGrow: U(3.6), uHalf: U(side / 2), uTexels: U((p.gas.image as { width: number }).width / 2 / p.aspect) } });
     const pts = new THREE.Points(this.geo, this.mat); pts.frustumCulled = false; this.scene.add(pts);
   }
   size(w: number, h: number) { this.mat.uniforms.uView.value.set(w, h); this.mat.uniforms.uSize.value = Math.max(1, h / 800); }

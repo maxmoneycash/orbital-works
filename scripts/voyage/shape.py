@@ -85,6 +85,10 @@ held = np.zeros_like(d)
 for b in R.get('balls', []):   # a galaxy: as deep as it is wide
     q = np.hypot((X - (b['x'] * 2 - 1) * A) / b['rx'], (Y - (1 - b['y'] * 2)) / b['ry']); far = b.get('reach', 1.4); T = np.sqrt(np.clip(1 - (q / far) ** 2, 0, 1)) * np.clip(b.get('core', 0.2) + q * 1.6, 0, 1); thick = np.maximum(thick * (q > far), b['deep'] * T + 0.01); N = N * (1 - np.clip(1.4 - q, 0, 1)) + (b.get('much', 1.2) * np.clip(blur(L, 2) * 3.2, 0, 1) ** 0.7 + 0.02) * np.clip(1.4 - q, 0, 1)
     d = d * (1 - np.clip((1.3 - q) * 3, 0, 1)) + b.get('z', 0) * np.clip((1.3 - q) * 3, 0, 1); held = np.maximum(held, np.clip((1.42 - q) * 2.4, 0, 1))
+if R.get('balls'):   # a small bright thing in a galaxy's glow is as deep as it is wide, not as deep as the galaxy, or from the side it is a needle
+    small = np.clip((blur(L, 4) - blur(L, 22)) / np.maximum(blur(L, 22), .02) * 2.2 - .20, 0, 1)
+    for b in R['balls']: small *= np.clip((np.hypot((X - (b['x'] * 2 - 1) * A) / b['rx'], (Y - (1 - b['y'] * 2)) / b['ry']) - .22) * 12, 0, 1)
+    small = np.clip(blur(small, 6) * 1.6, 0, 1); thick = thick * (1 - small) + .016 * small
 if R.get('alone'): N = N * held   # nothing but the galaxies glows: the faint sky between them is not a sheet of gas
 if R.get('only'): N = N * np.clip(blur(L, 5) * R['only'], 0, 1)
 edge = cv2.distanceTransform((mask > 0.5).astype(np.uint8), cv2.DIST_L2, 5) / W
