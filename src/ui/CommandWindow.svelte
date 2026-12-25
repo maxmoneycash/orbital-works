@@ -457,7 +457,7 @@
     {:else if g.phase === 'off'}
       <button class="mission sky" onclick={() => { uiStore.openVoyage(); }}>
         <img src="{import.meta.env.BASE_URL}voyage/strip.webp?v=2" alt="" width="330" height="90" />
-        <span class="row"><span class="name">Fly into Roman’s pictures</span><span class="pill" class:won={voyageStore.all === voyageStore.outOf}>{voyageStore.all} of {voyageStore.outOf} found</span></span>
+        <span class="row"><span class="name">Fly into Roman’s pictures</span>{#if voyageStore.golds}<span class="pill won">{voyageStore.golds} gold</span>{/if}<span class="pill" class:won={voyageStore.all === voyageStore.outOf}>{voyageStore.all} of {voyageStore.outOf} found</span></span>
         <span class="how">Take Starship inside the telescope’s first pictures. Each thing you find there pays.</span>
       </button>
       <button class="chapter now" aria-expanded={shopOpen} onclick={() => (shopOpen = !shopOpen)}>

@@ -333,7 +333,7 @@ export class Voyage {
       if (n.what === 'start' || n.what === 'ring' || n.what === 'done') this.kick = 1; if (n.what === 'done') { this.rest = 1e-4; this.beside = w.gates[L.first].k; this.goal = -1; }
       if (n.what === 'start') { this.rings!.pop(L.first, false); if (had !== L.first) this.rings!.forget(); } else if (n.what !== 'off') this.rings!.pop(had, n.what === 'missed'); if (n.what === 'off') this.rings!.forget(); this.onLap(n);
     }
-    if (L.on) this.goal = L.next;
+    if (L.on) { this.goal = L.next; L.hard += this.push * dt; }
     else if (!L.done && (this.goalWait -= dt) <= 0) {
       this.goalWait = 0.25; const f = this.dir(), to = new THREE.Vector3(), cost = (g: Gate) => { to.subVectors(g.p, this.pos); const d = to.length(), a = to.dot(f) / (d || 1); return (to.dot(g.f) < -0.02 ? 3 : 0) + d * (1.7 - a) + 0.5 * (1 - f.dot(g.f)); }; let best = had, c = had >= 0 ? cost(w.gates[had]) * 0.82 : Infinity; w.gates.forEach((g, i) => { const q = cost(g); if (q < c) { c = q; best = i; } }); this.goal = best;
     }
@@ -367,7 +367,7 @@ export class Voyage {
       stand.copy(flying ? this.eyeAt : eye.lerp(this.eyeAt, k)); how.slerp(then, k); fov = lerp(fov, (tall ? 72 : 58) + 9 * this.push + 5 * this.kick * (this.calm ? 0 : 1), k);
     } else { this.eyeAt.copy(eye); this.lookAt.copy(at); }
     this.cam.position.copy(stand); this.cam.quaternion.copy(how); this.cam.fov = fov;
-    const lift = tall && !flying && this.stage !== 'picture' ? 0.10 * (this.trip?.first ? glide(this.trip.t / this.trip.T) : 1) * (1 - this.chase) : tall && this.rest > 0 ? 0.10 * ease(this.rest / 2.6) : 0; if (lift > 0.001) this.cam.setViewOffset(this.w, this.h, 0, this.h * lift, this.w, this.h); else this.cam.clearViewOffset();
+    const lift = tall && !flying && this.stage !== 'picture' ? 0.10 * (this.trip?.first ? glide(this.trip.t / this.trip.T) : 1) * (1 - this.chase) : (tall || this.h < 480) && this.rest > 0 ? 0.10 * ease(this.rest / 2.6) : 0; if (lift > 0.001) this.cam.setViewOffset(this.w, this.h, 0, this.h * lift, this.w, this.h); else this.cam.clearViewOffset();
     this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
   }
   private px(p: THREE.Vector3) { const v = p.clone().project(this.cam); return { x: (v.x + 1) * this.w / 2, y: (1 - v.y) * this.h / 2, on: v.z < 1 }; }

@@ -72,7 +72,7 @@ export interface News { what: 'start' | 'ring' | 'missed' | 'off' | 'done'; /** 
 
 /** One time round, as it is flown. */
 export class Lap {
-  on = false; done = false; missed = 0; n = 0; first = 0;
+  on = false; done = false; missed = 0; n = 0; first = 0; /** Of the time in the air, how much of it flat out. */ hard = 0;
   private t = 0; private k = 0; private away = 0; private since = 0; private trail: { t: number; p: THREE.Vector3 }[] = [];
   constructor(readonly way: Way, public rival: Rival | null = null) {}
   /** In the air so long, whatever the clock says. */
@@ -81,7 +81,7 @@ export class Lap {
   get time() { return this.t + MISSED * this.missed; }
   /** The ring to go for, once it is under way. */
   get next() { return (this.first + this.n + 1) % this.way.gates.length; }
-  reset() { this.on = this.done = false; this.t = this.n = this.missed = this.away = this.since = 0; this.trail = []; }
+  reset() { this.on = this.done = false; this.hard = this.t = this.n = this.missed = this.away = this.since = 0; this.trail = []; }
 
   /** The ship went from one place to another: what that meant, if anything. */
   step(dt: number, was: THREE.Vector3, now: THREE.Vector3): News | null {

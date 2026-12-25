@@ -74,13 +74,17 @@
   let split = $state.raw<{ id: number; text: string; good: boolean } | null>(null);
   let against = $state.raw<{ name: string; time: number } | null>(null);
   /** The lap that has just ended. */
-  let won = $state.raw<{ t: number; medal: Medal; pay: number; best: boolean; say: string; code: string } | null>(null);
+  let won = $state.raw<{ t: number; medal: Medal; pay: number; best: boolean; say: string; next: string; code: string } | null>(null);
+  /** Straight to the start of the next picture's lap, once it is there. */
+  let onto = false;
   const MEDAL: Record<Medal, string> = { gold: 'Gold', silver: 'Silver', bronze: 'Bronze' };
   let stick = $state<{ x: number; y: number; dx: number; dy: number } | null>(null);
 
   const open = $derived(stage === 'explore' || stage === 'fly');
   const following = $derived(place ? PLACES[(PLACES.indexOf(place) + 1) % PLACES.length] : null);
   const nextFind = $derived(place?.finds.find((f) => !here.includes(f.id)) ?? null);
+  /** All of it seen, and never flown: that is what comes next. */
+  const toFly = $derived(!nextFind && !!place?.lap && !best);
   const ever = $derived(place ? voyageStore.found[place.id] ?? [] : []);
   const best = $derived(place ? voyageStore.best[place.id] ?? null : null);
   /** What the next lap is for. */
@@ -105,7 +109,7 @@
 
   // ── Coming and going ──
   /** Another picture: nothing of the last one may still be on screen when it changes. */
-  function to(id: string | null) { stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; news = null; panel = null; stick = null; won = null; sent = null; uiStore.voyage = id; }
+  function to(id: string | null) { stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; news = null; panel = null; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
   function show(id: string) { if (id === mode) { panel = null; return; } history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); to(id); }
   function leave() { uiStore.closeVoyage(); }
   function onPop() {
@@ -141,31 +145,33 @@
     if (n.what !== 'done') { soundStore.ring(n.n, missed); buzz(missed ? 60 : 12); return; }
     const p = place!, L = p.lap!, code = v.lap!.code(L.v), r = voyageStore.lap(p.id, n.t, code), d = (a: number) => `${Math.abs(a).toFixed(1)} s`, first = r.was == null, better = first || n.t < r.was!;
     const say = sent && against ? (n.t < against.time ? `You beat them by ${d(against.time - n.t)}. Send it back.` : `They were ${d(n.t - against.time)} faster.`) : first ? 'Your first lap here.' : better ? `Your best yet, by ${d(r.was! - n.t)}.` : `${d(n.t - r.was!)} off your best.`;
-    won = { t: n.t, medal: r.medal, pay: r.pay, best: better, say, code }; lapping = false; news = null; soundStore.lap(better || !!r.pay); buzz(40);
+    // One thing to do better, if there is one that stands out; or else what the next lap is for.
+    const lost = v.lap!.missed, next = lost ? `${lost === 1 ? 'One ring' : `${lost} rings`} missed, ${MISSED} s each. Let go of Boost before a turn.` : n.t > silver(L.gold) && v.lap!.hard < 0.3 * n.t ? 'Hold Boost whenever the next ring is straight ahead.' : best && best.t <= L.gold ? 'Gold is yours. Now race your own best.' : aimFor;
+    won = { t: n.t, medal: r.medal, pay: r.pay, best: better, say, next, code }; lapping = false; news = null; soundStore.lap(better || !!r.pay); buzz(40);
   }
   const buzz = (ms: number) => { try { if (touch) navigator.vibrate?.(ms); } catch { /* not on this one */ } };
-  function again_() { const v = engine; if (!v) return; panel = null; held = false; aim = { x: 0, y: 0 }; aimed_for = 0; line(v); v.race(); }
+  function restart() { const v = engine; if (!v) return; panel = null; held = false; aim = { x: 0, y: 0 }; aimed_for = 0; line(v); v.race(); }
   async function dare() {
     if (!won || !place) return; const url = `${location.origin}/sky/${place.id}?lap=${won.code}`, text = `I flew through the ${place.name.replace(/^The /, '')} in ${clock(won.t)}. My Starship is waiting for you there.`;
     try { if (touch && navigator.share) await navigator.share({ title: `Race me through the ${place.name.replace(/^The /, '')}`, text, url }); else { await navigator.clipboard.writeText(`${text} ${url}`); copied = true; setTimeout(() => (copied = false), 2200); } } catch { /* they changed their mind */ }
   }
 
   // ── A picture to keep ──
-  let flash = $state(false), kept = $state('');
+  let flash = $state(false), kept = $state(''), /** Something of the browser's own is in front: the flight waits. */ away = false;
   async function snap() {
     if (!engine || !place || !open || flash) return; const tall = innerHeight > innerWidth, w = tall ? 1080 : 1920, h = tall ? 1350 : 1080, p = place, c = engine.photo(w, h), g = c.getContext('2d')!, m = w * (tall ? 0.045 : 0.03); flash = true; setTimeout(() => (flash = false), 260); soundStore.shutter();
     const dark = g.createLinearGradient(0, h, 0, h - m * 5.4); dark.addColorStop(0, 'rgba(0, 0, 0, 0.72)'); dark.addColorStop(1, 'rgba(0, 0, 0, 0)'); g.fillStyle = dark; g.fillRect(0, h - m * 5.4, w, m * 5.4);
     g.textBaseline = 'alphabetic'; g.fillStyle = '#f2f1ec'; g.font = `400 ${m * 1.5}px 'Instrument Serif', Georgia, serif`; g.fillText(p.name, m, h - m * 1.75); g.font = `400 ${m * 0.42}px 'Overpass Mono', ui-monospace, monospace`; g.fillStyle = 'rgba(242, 241, 236, 0.82)';
     g.fillText('Flown on Orbital Works · orbital-works.vercel.app/sky', m, h - m); const credit = `Made from a picture by ${p.credit}`; if (tall) g.fillText(credit, m, h - m * 0.45); else { g.textAlign = 'right'; g.fillText(credit, w - m, h - m); }
     const blob = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/jpeg', 0.92)); if (!blob) return; const file = new File([blob], `${p.id}-orbital-works.jpg`, { type: 'image/jpeg' });
-    try { if (touch && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: p.name }); else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); kept = 'Picture saved'; setTimeout(() => (kept = ''), 2400); } } catch { /* they changed their mind */ }
+    try { if (touch && navigator.canShare?.({ files: [file] })) { away = true; await navigator.share({ files: [file], title: p.name }); } else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); kept = 'Picture saved'; setTimeout(() => (kept = ''), 2400); } } catch { /* they changed their mind */ } finally { away = false; }
   }
 
   // ── The place ──
   $effect(() => {
     const p = place, c = canvas; void again; if (!p || !c) return;
     let dead = false, raf = 0, last = 0, v: Voyage | null = null;
-    stage = 'loading'; progress = 0; failed = false; chosen = null; here = []; pay = 0; news = null; stick = null; won = null; lapping = false; split = null; down_.clear(); fingers.clear(); saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
+    stage = 'loading'; progress = 0; failed = false; chosen = null; here = []; pay = 0; news = null; stick = null; won = null; lapping = false; split = null; keys.clear(); fingers.clear(); saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
     const fit = () => { wide = innerWidth >= 960 && innerHeight >= 560; v?.size(innerWidth, innerHeight, devicePixelRatio); };
     // A phone takes the graphics away from a page that was left for a while: start again at the same view (the address has it), and only say so if it keeps happening.
     const lost = (e: Event) => {
@@ -174,7 +180,7 @@
       if (document.hidden) document.addEventListener('visibilitychange', go, { once: true }); else setTimeout(go, 250);
     };
     const loop = (now: number) => {
-      raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v) return;
+      raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v || away || (panel && stage === 'fly')) return;
       hands(v, dt); v.frame(dt); paint(v.readout, v.stage); remember(v, now); soundStore.voyage(v.thrust);
     };
     c.addEventListener('webglcontextlost', lost); addEventListener('resize', fit); fit();
@@ -182,7 +188,7 @@
       const { Voyage: V } = await import('../voyage/engine'); if (dead) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; v.show.ring = ring; v.show.frame = frame; fit();
       v.onStage = (s) => { stage = s; if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
-      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent); if (dead) return; held = !!sent; counts = v.counts; voyageStore.enter(p.id); raf = requestAnimationFrame(loop);
+      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent || onto); if (dead) return; held = !!sent; counts = v.counts; voyageStore.enter(p.id); raf = requestAnimationFrame(loop); if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
     })().catch((e) => { console.warn('voyage', e); if (!dead) failed = true; });
     return () => { dead = true; cancelAnimationFrame(raf); removeEventListener('resize', fit); c.removeEventListener('webglcontextlost', lost); soundStore.voyage(null); v?.dispose(); engine = null; };
   });
@@ -192,7 +198,9 @@
     if (engine?.stage === 'fly' && !won) { news = { find, pay }; clearTimeout(reading); reading = setTimeout(() => (news = null), placeById(pid)!.lap ? 4500 : 11000); }
   }
   function go(id: string) { const t = engine?.byId(id); if (t) { panel = null; engine!.travel(t); } }
-  function onward() { if (won || held) { again_(); return; } if (stage === 'fly') engine?.stop(); if (nextFind) go(nextFind.id); else if (following) show(following.id); }
+  /** The next picture; from the end of a lap or to begin one, straight to its first ring. */
+  function forth(lap: boolean) { if (!following) return; const id = following.id; show(id); onto = lap; }
+  function onward() { if (won?.medal === 'gold' && !sent) { forth(true); return; } if (won || held) { restart(); return; } if (stage === 'fly') engine?.stop(); if (nextFind) go(nextFind.id); else if (toFly) fly(); else if (following) show(following.id); }
   function home() { panel = null; engine?.home(); }
   function fly() { const v = engine; if (!v) return; panel = null; news = null; aim = { x: 0, y: 0 }; aimed_for = 0; if (stage === 'fly') v.stop(); else { line(v); v.fly(); } }
   function toggle(k: 'ring' | 'frame') { if (k === 'ring') ring = !ring; else frame = !frame; if (engine) { engine.show.ring = ring; engine.show.frame = frame; } }
@@ -232,22 +240,28 @@
   }
 
   // ── Hands ──
-  const down_ = new Set<string>(), fingers = new Map<number, { x: number; y: number }>();
+  const keys = new Set<string>(), fingers = new Map<number, { x: number; y: number }>();
   let from = { x: 0, y: 0, t: 0, far: 0, button: 0 }, lastMove = 0, lead: number | null = null, aim = { x: 0, y: 0 }, was = false, /** The mouse takes hold gently: it is usually still on the button that was pressed. */ aimed_for = 0;
   const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
   const MOVES: Record<string, [number, number, number]> = { KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
+  /** A game controller, where there is one: the left stick, A or the trigger to boost, Start to begin again, B to look around. */
+  let pressed = 0;
+  function pad(): { x: number; y: number; boost: boolean } | null {
+    const g = [...(navigator.getGamepads?.() ?? [])].find((p) => p?.connected && p.axes.length > 1); if (!g) return null; const d = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86), on = (i: number) => !!g.buttons[i]?.pressed, now = (on(9) ? 1 : 0) | (on(1) ? 2 : 0) | (on(0) ? 4 : 0), fresh = now & ~pressed; pressed = now;
+    if (fresh & 1 || (won && fresh & 4)) restart(); else if (fresh & 2) fly(); return { x: d(g.axes[0]), y: -d(g.axes[1]), boost: !won && (on(0) || (g.buttons[7]?.value ?? 0) > 0.3) };
+  }
   /** Keys held down, and the ship's stick, once a frame. */
   function hands(v: Voyage, dt: number) {
-    let x = 0, y = 0; for (const k of down_) { const a = ARROWS[k]; if (a) { x += a[0]; y += a[1]; } }
+    let x = 0, y = 0; for (const k of keys) { const a = ARROWS[k]; if (a) { x += a[0]; y += a[1]; } }
     if (v.stage === 'explore') {
-      const fast = down_.has('ShiftLeft') || down_.has('ShiftRight') ? 2.6 : 1; if (x || y) { v.drag(-x * dt * 230 * fast, y * dt * 190 * fast, dt); was = true; } else if (was) { was = false; v.release(false); }
-      const m = [0, 0, 0]; for (const k of down_) { const a = MOVES[k]; if (a) for (let i = 0; i < 3; i++) m[i] += a[i] * fast; } v.slide(m[0], m[1], m[2]);
-      if (down_.has('Equal') || down_.has('NumpadAdd')) v.zoom(Math.exp(-dt * 1.5 * fast)); if (down_.has('Minus') || down_.has('NumpadSubtract')) v.zoom(Math.exp(dt * 1.5 * fast)); return;
+      const fast = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.6 : 1; if (x || y) { v.drag(-x * dt * 230 * fast, y * dt * 190 * fast, dt); was = true; } else if (was) { was = false; v.release(false); }
+      const m = [0, 0, 0]; for (const k of keys) { const a = MOVES[k]; if (a) for (let i = 0; i < 3; i++) m[i] += a[i] * fast; } v.slide(m[0], m[1], m[2]);
+      if (keys.has('Equal') || keys.has('NumpadAdd')) v.zoom(Math.exp(-dt * 1.5 * fast)); if (keys.has('Minus') || keys.has('NumpadSubtract')) v.zoom(Math.exp(dt * 1.5 * fast)); return;
     }
-    if (v.stage !== 'fly') return;
-    for (const k of down_) { const a = MOVES[k]; if (a) { x += a[0]; y += a[2]; } }
-    if (stick) { const r = Math.min(innerWidth, innerHeight) * 0.16; x += stick.dx / r; y -= stick.dy / r; } else if (!x && !y) { const k = Math.min(1, (aimed_for += dt) / 2.4); x = aim.x * k; y = aim.y * k; }
-    const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } const boost = down_.has('Space') || down_.has('button') || fingers.size > 1 || (!touch && fingers.size > 0); if (boost !== boosting) boosting = boost;
+    if (v.stage !== 'fly') return; const g = pad(); if (engine?.stage !== 'fly') return;
+    for (const k of keys) { const a = MOVES[k]; if (a) { x += a[0]; y += a[2]; } } if (g) { x += g.x; y += g.y; }
+    if (stick) { const r = Math.min(innerWidth, innerHeight) * 0.16; x += stick.dx / r; y -= stick.dy / r; } else if (!x && !y && !g) { const k = Math.min(1, (aimed_for += dt) / 2.4); x = aim.x * k; y = aim.y * k; }
+    const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } const boost = !!g?.boost || keys.has('Space') || keys.has('button') || fingers.size > 1 || (!touch && fingers.size > 0); if (boost !== boosting) boosting = boost;
     v.steer = { x, y, boost, active: l > 0.02 || boost };
   }
   function down(e: PointerEvent) {
@@ -274,14 +288,14 @@
   function onKey(e: KeyboardEvent) {
     if (!mode) return;
     // The globe's own shortcuts are under this screen, not on it.
-    e.stopImmediatePropagation(); if (e.type === 'keyup') { down_.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return;
+    e.stopImmediatePropagation(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') { e.preventDefault(); if (panel) panel = null; else if (bare) bare = false; else if (stage === 'fly') engine?.stop(); else if (place) show('pick'); else leave(); return; }
     if (!place) return; const onButton = e.target instanceof HTMLButtonElement; if (!open && !onButton && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); engine?.hurry(); return; }
-    if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || (e.code === 'Space' && !onButton)) { if (!e.code.startsWith('Shift')) e.preventDefault(); down_.add(e.code); return; }
+    if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || (e.code === 'Space' && !onButton)) { if (!e.code.startsWith('Shift')) e.preventDefault(); keys.add(e.code); return; }
     if (e.repeat) return; const k = e.key.toLowerCase();
-    if (k === 'r' && stage === 'fly') again_(); else if (k === 'n' || (k === 'enter' && !onButton)) onward(); else if (k === 'h') home(); else if (k === 'g') toggle('frame'); else if (k === 'r') toggle('ring'); else if (k === 'f') fly(); else if (k === 'u') bare = !bare; else if (k === 'p') void snap(); else if (k === '?' || k === '/') panel = panel === 'help' ? null : 'help';
+    if (k === 'r' && stage === 'fly') restart(); else if (k === 'n' || (k === 'enter' && !onButton)) onward(); else if (k === 'h') home(); else if (k === 'g') toggle('frame'); else if (k === 'r') toggle('ring'); else if (k === 'f') fly(); else if (k === 'u') bare = !bare; else if (k === 'p') void snap(); else if (k === '?' || k === '/') panel = panel === 'help' ? null : 'help';
   }
-  function let_go() { down_.clear(); fingers.clear(); lead = null; stick = null; aim = { x: 0, y: 0 }; }
+  function let_go() { keys.clear(); fingers.clear(); lead = null; stick = null; aim = { x: 0, y: 0 }; }
 
   // Nothing under a full screen can be reached by the keyboard or a screen reader.
   $effect(() => {
@@ -297,7 +311,7 @@
 
 {#snippet marks(p: typeof PLACES[number])}<span class="marks" role="img" aria-label="{voyageStore.count(p.id)} of {p.finds.length} found">{#each p.finds as f (f.id)}<i class:on={voyageStore.found[p.id]?.includes(f.id)}></i>{/each}</span>{/snippet}
 {#snippet icon(label: string, html: string, press: () => void, on: boolean | null = null, key = '')}<button class="icon" class:on={!!on} aria-label={label} aria-pressed={on ?? undefined} data-tip="{label}{key && !touch ? ` · ${key}` : ''}" onclick={press}>{@html html}</button>{/snippet}
-{#snippet forward()}{#if nextFind}<button class="cta" onclick={onward}><span><small>Next</small>{nextFind.title}</span>{@html I.next}</button>{:else if following}<button class="cta" onclick={onward}><span><small>Next picture</small>{following.name}</span>{@html I.next}</button>{/if}{/snippet}
+{#snippet forward()}{#if nextFind}<button class="cta" onclick={onward}><span><small>Next</small>{nextFind.title}</span>{@html I.next}</button>{:else if toFly}<button class="cta" onclick={onward}><span><small>Gold under {mark(place!.lap!.gold)}</small>Now fly it</span>{@html ICON_STARSHIP}</button>{:else if following}<button class="cta" onclick={onward}><span><small>Next picture</small>{following.name}</span>{@html I.next}</button>{/if}{/snippet}
 
 {#if mode}
   <div class="deep" class:bare class:wide bind:this={root} style:--hue={hue} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Fly into Roman’s pictures'} transition:fade={{ duration: still ? 0 : 350 }}>
@@ -337,7 +351,7 @@
         <div class="card-title" out:fade={{ duration: still ? 0 : 500 }}>
           <h1>{place.name}</h1>
           <p>Somebody flew it in {clock(timeOf(sent!) ?? 0)}. Their Starship is waiting for you at the first ring.</p>
-          {#if held}<div class="go"><button class="cta" onclick={again_}><span>Race them</span>{@html I.next}</button><button class="plain" onclick={() => { held = false; sent = null; engine?.goOn(); }}>Look around first</button></div>
+          {#if held}<div class="go"><button class="cta" onclick={restart}><span>Race them</span>{@html I.next}</button><button class="plain" onclick={() => { held = false; sent = null; engine?.goOn(); }}>Look around first</button></div>
           {:else}<div class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)}><i style="transform: scaleX({0.06 + progress * 0.94})"></i></div>{/if}
         </div>
       {:else if stage === 'loading' || stage === 'picture'}
@@ -404,15 +418,15 @@
           {#if won}
             <div class="won" role="status" in:fade={{ duration: still ? 0 : 500, delay: still ? 0 : 700 }}>
               <h2><b>{clock(won.t)}</b><span class="medal {won.medal}">{MEDAL[won.medal]}</span>{#if won.pay}<span class="pay">+${won.pay}M</span>{/if}</h2>
-              <p>{won.say}</p><p class="next">{best && place.lap && best.t <= place.lap.gold ? 'Gold is yours. Now race your own best.' : aimFor}</p>
+              <p>{won.say}</p><p class="next">{won.next}</p>
             </div>
           {/if}
           <div class="main" class:three={!!won}>
-            {#if won}<button class="cta" onclick={again_}><span>Again</span>{@html I.next}</button><button class="plain" onclick={dare}>{copied ? 'Link copied' : sent ? 'Send it back' : 'Race a friend'}</button><button class="plain" onclick={fly}>Look around</button>
-            {:else if stage === 'explore'}{@render forward()}<button class="plain" onclick={fly} data-tip={touch ? undefined : 'Take the controls · F'}>{@html ICON_STARSHIP}<span>{#if place.lap}<small>{best ? `Best lap ${clock(best.t)}` : `Gold under ${mark(place.lap.gold)}`}</small>{/if}Fly Starship</span></button>
+            {#if won}{#if won.medal === 'gold' && !sent && following}<button class="cta far" onclick={onward}><span><small>Next lap</small>{following.name}</span>{@html I.next}</button><button class="plain" onclick={restart}>Again</button>{:else}<button class="cta" onclick={restart}><span>Again</span>{@html I.next}</button>{/if}<button class="plain" onclick={dare}>{copied ? 'Link copied' : sent ? 'Send it back' : 'Race a friend'}</button><button class="plain" onclick={fly}>Look around</button>
+            {:else if stage === 'explore'}{@render forward()}{#if toFly}{#if following}<button class="plain" onclick={() => forth(false)}><span><small>Next picture</small>{following.name}</span></button>{/if}{:else}<button class="plain" onclick={fly} data-tip={touch ? undefined : 'Take the controls · F'}>{@html ICON_STARSHIP}<span>{#if place.lap}<small>{best ? `Best lap ${clock(best.t)}` : `Gold under ${mark(place.lap.gold)}`}</small>{/if}Fly Starship</span></button>{/if}
             {:else}
               <button class="plain stop" onclick={fly}>Look around</button>
-              {#if touch}<button class="boost" class:on={boosting} onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); down_.add('button'); }} onpointerup={() => down_.delete('button')} onpointercancel={() => down_.delete('button')} oncontextmenu={(e) => e.preventDefault()}>Boost</button>{/if}
+              {#if touch}<button class="boost" class:on={boosting} onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}>Boost</button>{/if}
             {/if}
           </div>
           <div class="icons">
@@ -449,7 +463,7 @@
                 {#if touch}
                   <dt>Drag</dt><dd>Go round what is in the ring</dd><dt>Pinch</dt><dd>Closer or further</dd><dt>Two fingers</dt><dd>Move somewhere else</dd><dt>Tap a star or a name</dt><dd>Go there</dd><dt>Fly Starship</dt><dd>Take the controls</dd>{#if place.lap}<dt>Rings of light</dt><dd>One lap through all of them. The clock starts at the first</dd>{/if}
                 {:else}
-                  <dt>Drag <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Go round what is in the ring</dd><dt>Scroll <kbd>+</kbd><kbd>−</kbd></dt><dd>Closer or further</dd><dt>Click a star or a name</dt><dd>Go there</dd><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Q</kbd><kbd>E</kbd></dt><dd>Move somewhere else. Shift is faster</dd><dt><kbd>N</kbd></dt><dd>The next thing to see</dd><dt><kbd>F</kbd></dt><dd>Fly Starship, or stop</dd>{#if place.lap}<dt>Rings of light</dt><dd>One lap through all of them. The clock starts at the first; <kbd>R</kbd> begins again</dd>{/if}<dt><kbd>H</kbd></dt><dd>The whole picture</dd><dt><kbd>P</kbd></dt><dd>Take a picture to keep</dd><dt><kbd>R</kbd><kbd>G</kbd><kbd>U</kbd></dt><dd>The ring, the light-years, hide all this</dd><dt><kbd>Esc</kbd></dt><dd>Back</dd>
+                  <dt>Drag <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Go round what is in the ring</dd><dt>Scroll <kbd>+</kbd><kbd>−</kbd></dt><dd>Closer or further</dd><dt>Click a star or a name</dt><dd>Go there</dd><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Q</kbd><kbd>E</kbd></dt><dd>Move somewhere else. Shift is faster</dd><dt><kbd>N</kbd></dt><dd>The next thing to see</dd><dt><kbd>F</kbd></dt><dd>Fly Starship, or stop</dd>{#if place.lap}<dt>Rings of light</dt><dd>One lap through all of them. The clock starts at the first; <kbd>R</kbd> begins again. A game controller works too</dd>{/if}<dt><kbd>H</kbd></dt><dd>The whole picture</dd><dt><kbd>P</kbd></dt><dd>Take a picture to keep</dd><dt><kbd>R</kbd><kbd>G</kbd><kbd>U</kbd></dt><dd>The ring, the light-years, hide all this</dd><dt><kbd>Esc</kbd></dt><dd>Back</dd>
                 {/if}
               </dl>
             {/if}
@@ -666,6 +680,8 @@
   .stick i { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: rgba(242, 241, 236, 0.35); }
   .boost { width: 78px; height: 78px; border-radius: 50%; border: 1px solid rgba(242, 241, 236, 0.55); background: var(--scrim); font-size: 14px; touch-action: none; }
   .boost.on { background: var(--ink); color: #000; }
+  /* A tablet: where the right thumb is. */
+  .deep.wide .main .boost { position: absolute; right: 0; bottom: 46px; width: 108px; height: 108px; pointer-events: auto; }
 
   .flash { position: absolute; inset: 0; background: #fff; opacity: 0.85; pointer-events: none; }
   .kept { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 18px; background: rgba(4, 6, 11, 0.82); font-size: 14px; pointer-events: none; }
@@ -703,6 +719,7 @@
   .deep:not(.wide) .won { grid-row: auto; width: 100%; padding: 14px 16px 15px; }
   .deep:not(.wide) .main.three > :global(.plain) { padding: 0 12px; font-size: 13px; }
   .deep:not(.wide) .main.three > :global(.cta) { flex: 1 1 26%; }
+  .deep:not(.wide) .main.three { flex-wrap: wrap; } .deep:not(.wide) .main.three > :global(.far) { flex: 1 0 100%; }
   @media (max-width: 767px) {
     .pick { padding-left: 16px; padding-right: 16px; }
     .pick header p { font-size: 16px; }
@@ -722,6 +739,8 @@
     .deep:not(.wide) .main { order: 2; }
     .deep:not(.wide) .main .cta { flex: none; }
     .deep:not(.wide) .clock { top: calc(var(--edge) + env(safe-area-inset-top)); }
+    .deep:not(.wide) .news { top: calc(62px + env(safe-area-inset-top)); }
+    .deep:not(.wide) .main.three { flex-wrap: nowrap; } .deep:not(.wide) .main.three > :global(.far) { flex: 1 1 auto; }
     .deep:not(.wide) .won { flex: 1 0 100%; width: auto; padding: 8px 14px; display: flex; align-items: baseline; gap: 14px; } .deep:not(.wide) .won h2 b { font-size: 26px; } .deep:not(.wide) .won p { margin: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .co::before, .co::after, .co > div { animation-duration: 0.01s; animation-delay: 0s; } .pick img, canvas, .behind, .name i { transition: none; } }

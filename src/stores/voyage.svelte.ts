@@ -52,6 +52,7 @@ class VoyageStore {
 
   /** What the best lap through a picture has won. */
   medal(place: string): Medal | null { const g = PLACES.find((p) => p.id === place)?.lap?.gold, b = this.best[place]; return g && b ? medalFor(b.t, g) : null; }
+  get golds() { return PLACES.filter((p) => this.medal(p.id) === 'gold').length; }
   /** A lap flown. What it won and earned, in millions, and the best there was before it. */
   lap(place: string, t: number, code: string): { medal: Medal; pay: number; was: number | null } {
     const L = PLACES.find((p) => p.id === place)!.lap!, had = this.medal(place), was = this.best[place]?.t ?? null, medal = medalFor(t, L.gold), won = RANK.slice(had ? RANK.indexOf(had) + 1 : 0, RANK.indexOf(medal) + 1), pay = won.reduce((n, m) => n + LAP_PAY[m], 0);
