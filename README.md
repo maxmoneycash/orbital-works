@@ -60,6 +60,22 @@ published figures, or estimated. It is built headlessly in Blender from
 with a QC pass that measures the built meshes against NASA's published
 dimensions and its flight-configuration renders.
 
+**Deep sky: Roman's first pictures, from the inside.** The seven pictures NASA
+released on 7 December 2026, as places you can go into with Starship, at
+[/sky](https://orbital-works.vercel.app/sky). Each opens exactly as released,
+then opens up. Drag to go round, scroll to go closer, click any star inside the
+ring to travel there, or take the controls. Every view has its own address.
+
+![Starship on its way into the Orion Nebula; the Red Beehive in the Carina Nebula; NGC 1317 beside Fornax A; a galaxy's light bent into an arc by another](docs/screenshots/deep-sky.webp)
+
+Colours and places in the sky are Roman's, star by star, checked against NASA's
+files; how deep each thing sits is modelled, and every one says so. The gas is a
+volume marched through on the GPU, with up to 86,000 stars and 1,600 galaxies on
+the lines they were photographed along. Close to something, Roman's full-size
+picture is painted on it and its smaller stars appear. `scripts/voyage/` makes
+all of it from STScI's zoomable copies; `npx tsx scripts/voyage/check.ts` says
+if a piece is missing.
+
 **Live telemetry.** Frames that volunteer [SatNOGS](https://network.satnogs.org)
 ground stations decoded from satellites in the last half hour, streamed in the
 order they were heard: the satellite, the station, mode and frequency, the
@@ -195,6 +211,9 @@ pointing on Andromeda, NASA, STScI and B. F. Williams (University of
 Washington); the simulated bulge field, Matthew Penny (LSU); the simulated
 deep field, Nicole Drakos et al. (UC Santa Cruz), via NASA's Scientific
 Visualization Studio.
+
+Roman's first pictures in Deep sky: NASA, STScI, Caltech/IPAC, with thanks to the
+people who made them (named in `NOTICE`). Neither NASA nor STScI endorses this.
 
 Type: Overpass Mono, Instrument Serif and Geist (SIL OFL 1.1).
 

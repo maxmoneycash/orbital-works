@@ -505,7 +505,7 @@
   .map b { position: absolute; width: 17px; height: 17px; margin: -8.5px; border-radius: 50%; border: 1px solid var(--ink); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.6); }
   .map small { display: block; margin-top: 6px; font-size: 11px; color: var(--ink-2); text-shadow: 0 0 6px #000, 0 1px 2px #000; }
 
-  .low { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; row-gap: 14px; pointer-events: none; }
+  .low { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 14px 16px; pointer-events: none; }
   .low button { pointer-events: auto; }
   .scale { grid-column: 1 / -1; grid-row: 1; align-self: end; font-size: 12px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
   .scale i { display: block; height: 7px; border: 1px solid var(--ink-2); border-top: 0; margin-bottom: 6px; }
@@ -590,6 +590,15 @@
     .card-title p { font-size: 17px; }
     .card-title .mono { font-size: 12.5px; }
   }
-  @media (max-height: 480px) { .deep:not(.wide) .card, .deep:not(.wide) .scale { display: none; } }
+  /* A phone on its side: one slim row, so the place keeps the height. */
+  @media (max-height: 480px) {
+    .deep:not(.wide) .card, .deep:not(.wide) .scale { display: none; }
+    .deep:not(.wide) .low { flex-flow: row wrap; align-items: center; justify-content: space-between; }
+    .deep:not(.wide) .tell { flex: 1 0 100%; }
+    .deep:not(.wide) .icons { order: 1; gap: 4px; }
+    .deep:not(.wide) .icons .icon { flex: none; width: 44px; }
+    .deep:not(.wide) .main { order: 2; }
+    .deep:not(.wide) .main .cta { flex: none; }
+  }
   @media (prefers-reduced-motion: reduce) { .co::before, .co::after, .co > div { animation-duration: 0.01s; animation-delay: 0s; } .pick img, canvas, .behind, .name i { transition: none; } }
 </style>
