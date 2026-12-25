@@ -145,7 +145,7 @@ export default defineConfig({
           (html: string) => html.replace('</title>', `</title>${first.map((f) => `\n  <link rel="preload" href="${f}" as="image">`).join('')}`),
         ].reduce((html, step) => step(html), index));
         sky('sky.html', '/sky', 'Fly into Roman’s pictures', 'NASA’s new space telescope sent home its first seven pictures in December 2026. Each one is a place now. Fly Starship through it, against the clock. Free, in your browser.', `/voyage/og.jpg?v=${EDITION}`, []);
-        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} One of the Roman space telescope’s first pictures, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/gas.webp?v=${EDITION}`]);
+        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} One of the Roman space telescope’s first pictures, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
 
         // Precache separate copies so ordinary URLs never become cache-first.
         fs.mkdirSync(path.join(dir, 'offline'), { recursive: true });
@@ -244,12 +244,12 @@ export default defineConfig({
             }
           },
           {
-            // A picture flown once can be flown again with no connection.
-            urlPattern: /\/voyage\/[a-z]+\/|\/models\/starship\.glb$/,
+            // A picture flown once can be flown again with no connection: at half its sharpness, the full squares are too many to keep.
+            urlPattern: /\/voyage\/[a-z]+\/(?!hd\/)|\/models\/starship\.glb$/,
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'voyage-cache',
-              expiration: { maxEntries: 220, purgeOnQuotaError: true }
+              expiration: { maxEntries: 480, purgeOnQuotaError: true }
             }
           },
           {

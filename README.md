@@ -63,27 +63,24 @@ dimensions and its flight-configuration renders.
 **Deep sky: Roman's first pictures, from the inside.** The seven pictures NASA
 released on 7 December 2026, as places you can go into with Starship, at
 [/sky](https://orbital-works.vercel.app/sky). Each opens exactly as released,
-then opens up. Drag to go round, scroll to go closer, click any star inside the
-ring to travel there. Every view has its own address.
-
-Take the controls and the picture becomes the ground: Starship skims over
-Orion's clouds, between the galaxies of Abell 3128, through the towers of light
-Roman's coronagraph left of a star. Each picture has one lap through rings of
-light, with a clock, medals that pay into Command and a ship to chase. A lap
-packs into a link, so a friend races your flight itself. No account and no server.
+then opens up. Drag to look round, scroll to go closer, click anything to go
+there, or take the controls: the picture becomes the ground, and its rim rises
+round you. Each has one lap through rings of light, with a clock, medals that
+pay into Command and a ship to chase. A lap packs into a link, so a friend races
+your flight itself. No account and no server.
 
 ![Starship flying through rings of light: over the Carina Nebula, through the leftover light of Beta Carinae, over the Orion Nebula, and among the galaxies of Abell 3128](docs/screenshots/deep-sky.webp)
 
-Colours, clouds and the bright stars are Roman's, each star in its place, checked
-against NASA's files; how deep each thing sits is modelled, and every one says so.
-The gas is a volume marched through on the GPU, with up to 86,000 stars and 1,600
-galaxies on the lines they were photographed along. Close to something, Roman's
-full-size picture is painted on it and its smaller stars appear. The faintest are
-filled in where Roman's light says they are (the picture of the Milky Way's core
-holds three hundred million), and the places that do that say so too.
-`scripts/voyage/` makes all of it from STScI's zoomable copies, and the laps
-(`way.py`); `npx tsx scripts/voyage/check.ts` says if a piece is missing, and
-flies every lap by the rules.
+What you fly over is NASA's picture itself, at up to 11,000 pixels across, laid
+over a shape: every point sits on the line it was photographed along, so from
+where Roman was it is the released picture, and from anywhere else a landscape
+made of it. Only how deep each thing sits is modelled. The brightest stars and
+the galaxies nearest to us are cut out to stand in front, and what they hid is
+carried on from right beside it. The picture comes in squares at three
+sharpnesses, the sharp ones only for what you are close to.
+`scripts/voyage/ground.py` makes all of it from STScI's zoomable copies, and
+`way.py` lays the laps over it; `npx tsx scripts/voyage/check.ts` says if a piece
+is missing, and flies every lap by the rules.
 
 **Live telemetry.** Frames that volunteer [SatNOGS](https://network.satnogs.org)
 ground stations decoded from satellites in the last half hour, streamed in the

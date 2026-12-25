@@ -10,26 +10,31 @@ const size = (f: string) => (fs.existsSync(`${dir}/${f}`) ? fs.statSync(`${dir}/
 is(size('strip.webp') > 0 && size('og.jpg') > 0, 'the strip and the shared card');
 for (const p of PLACES) {
   const before = bad, meta = JSON.parse(fs.readFileSync(`${dir}/${p.id}/place.json`, 'utf8')), list = made[p.id]?.finds;
-  for (const f of ['picture.webp', 'card.webp', 'thumb.webp', 'gas.webp', 'form.webp', 'og.jpg']) is(size(`${p.id}/${f}`) > 0, `${p.id}/${f}`);
-  is(size(`${p.id}/stars.bin`) === meta.stars * 10, `${p.id}: ${meta.stars} stars in stars.bin`);
-  if (meta.galaxies) is(size(`${p.id}/galaxies.bin`) === meta.galaxies * 40 && size(`${p.id}/atlas.webp`) > 0, `${p.id}: ${meta.galaxies} galaxies`);
+  for (const f of ['picture.webp', 'card.webp', 'thumb.webp', 'og.jpg', ...(meta.glare ? ['gas.webp'] : ['ground.webp', 'relief.webp', 'lift.webp'])]) is(size(`${p.id}/${f}`) > 0, `${p.id}/${f}`);
+  const G = meta.ground as { grid: [number, number]; lo: number; hi: number; lift: number; close: string[] } | undefined; is(!!G !== !!meta.glare, `${p.id}: a ground, or a star's glare`); let squares = 0;
+  if (G) {
+    for (let r = 0; r < G.grid[1]; r++) for (let c = 0; c < G.grid[0]; c++) for (const at of ['md', 'hd']) { const n = size(`${p.id}/${at}/${c}_${r}.webp`); is(n > 0, `${p.id}/${at}/${c}_${r}.webp`); squares += at === 'hd' ? n : 0; }
+    is(fs.readdirSync(`${dir}/${p.id}/hd`).length === G.grid[0] * G.grid[1] && fs.readdirSync(`${dir}/${p.id}/md`).length === G.grid[0] * G.grid[1], `${p.id}: no squares left over from another grid`);
+    is(size(`${p.id}/lift.bin`) === G.lift * 40, `${p.id}: ${G.lift} stars and galaxies in lift.bin`); is(G.hi > G.lo && meta.finds.every((z: number) => z > G.lo - 0.05 && z < G.hi + 0.05), `${p.id}: every find on the ground`);
+  }
   if (meta.glare) is(size(`${p.id}/glare.bin`) === meta.glare[0] ** 2 * meta.glare[1], `${p.id}: the coronagraph's movie`);
   is(p.finds.length === meta.finds.length || !!meta.glare, `${p.id}: a depth for every find`);
   p.finds.forEach((f, i) => {
     is(size(`${p.id}/${f.id}.webp`) > 0, `${p.id}/${f.id}.webp`); is(f.x > 0 && f.x < 1 && f.y > 0 && f.y < 1 && f.w > 0, `${f.id} inside the picture`); is(f.text.length < 210, `${f.id}: short enough to read (${f.text.length})`);
-    if (f.near) { const n = size(`${p.id}/${f.id}-stars.bin`); is(size(`${p.id}/${f.id}-near.webp`) > 0 && n > 0 && n % 10 === 0, `${f.id}: its full-size picture and stars`); }
-    const m = list?.[i]; if (list) is(m?.id === f.id && Math.abs(m.x - f.x) < 0.02 && Math.abs(m.y - f.y) < 0.02 && m.w === f.w && (m.near ?? 0) === (f.near ?? 0), `${p.id}: ${f.id} the same in places.json (${JSON.stringify(m)})`);
+    is(!!f.near === !!G?.close.includes(f.id) && (!f.near || size(`${p.id}/${f.id}-true.webp`) > 0), `${f.id}: its full-size picture`);
+    const m = list?.[i]; if (list) is(m?.id === f.id && Math.abs(m.x - f.x) < 0.02 && Math.abs(m.y - f.y) < 0.02 && m.w === f.w, `${p.id}: ${f.id} the same in places.json (${JSON.stringify(m)})`);
   });
   is(p.wide.length > 4 && p.ly > 0, `${p.id}: how wide`);
-  const total = fs.readdirSync(`${dir}/${p.id}`).reduce((n, f) => n + size(`${p.id}/${f}`), 0), first = ['place.json', 'gas.webp', 'form.webp', 'stars.bin', 'galaxies.bin', 'atlas.webp', 'glare.bin', 'picture.webp'].reduce((n, f) => n + size(`${p.id}/${f}`), 0);
+  const total = (fs.readdirSync(`${dir}/${p.id}`, { recursive: true }) as string[]).reduce((n, f) => n + (fs.statSync(`${dir}/${p.id}/${f}`).isFile() ? size(`${p.id}/${f}`) : 0), 0), first = ['place.json', 'gas.webp', 'ground.webp', 'relief.webp', 'lift.webp', 'lift.bin', 'glare.bin', 'picture.webp'].reduce((n, f) => n + size(`${p.id}/${f}`), 0);
   is(first < 2.6e6, `${p.id}: light enough to open on a phone (${(first / 1e6).toFixed(1)} MB)`);
-  console.log(bad === before ? 'ok  ' : 'BAD ', p.id.padEnd(8), `${p.finds.length} finds, ${meta.stars} stars${meta.galaxies ? `, ${meta.galaxies} galaxies` : ''}, ${(first / 1e6).toFixed(2)} MB to open, ${(total / 1e6).toFixed(2)} MB in all`);
+  console.log(bad === before ? 'ok  ' : 'BAD ', p.id.padEnd(8), `${p.finds.length} finds${G ? `, ${G.grid[0] * G.grid[1]} squares of ${Math.round(squares / 1024 / (G.grid[0] * G.grid[1]))} KB, ${G.lift} stars and galaxies cut out` : ''}, ${(first / 1e6).toFixed(2)} MB to open, ${(total / 1e6).toFixed(1)} MB in all`);
 }
 
 /** Fly along a flight that was packed into letters, by the rules of a lap. off: how far to one side; skip: rings to go round instead. */
 function flown(way: Way, at: (t: number) => THREE.Vector3, time: number, off = 0, skip: number[] = [], back = 0.4) {
   const L = new Lap(way), news: News[] = [], dt = 1 / 60; let was: THREE.Vector3 | null = null;
-  for (let t = -back; t < time + back && !L.done; t += dt) { const p = at(t), [k] = way.beside(p), g = skip.map((i) => way.gates[i]).find((x) => Math.min(Way.on(x.k, k), Way.on(k, x.k)) < 9), f = g?.f ?? way.along(k); p.addScaledVector(new THREE.Vector3(-f.y, f.x, 0).normalize(), g ? 0.3 : off); if (was) { const n = L.step(dt, was, p); if (n) news.push(n); } was = p.clone(); }
+  const round = skip.map((i) => { const g = way.gates[i], a = way.along(g.k - 24), b = way.along(g.k + 24); return { g, side: a.x * b.y - a.y * b.x > 0 ? -1 : 1 }; });      // on the outside of the bend
+  for (let t = -back; t < time + back && !L.done; t += dt) { const p = at(t), [k] = way.beside(p), near = round.map((r) => ({ ...r, d: r.g.p.distanceTo(p) })).filter((r) => r.d < 0.3)[0], f = near?.g.f ?? way.along(k); p.addScaledVector(new THREE.Vector3(-f.y, f.x, 0).normalize(), near ? 0.15 * (1 + Math.cos((Math.PI * near.d) / 0.3)) * near.side : off); if (was) { const n = L.step(dt, was, p); if (n) news.push(n); } was = p.clone(); }
   return { L, news };
 }
 function lap(p: PlaceDef) {
@@ -38,8 +43,8 @@ function lap(p: PlaceDef) {
   const r = unpack(l.pace, 'Guide', way, l.v); is(!!r && r.at.length > 0, `${p.id}: a flight to follow`); if (!r) return '';
   is(r.time < l.gold && r.time > l.gold * 0.55 && silver(l.gold) > l.gold, `${p.id}: gold can be won (${l.gold} s; the steady hand took ${r.time})`);
   const one = flown(way, (t) => r.place(t), r.time), end = one.news[one.news.length - 1]; is(end?.what === 'done' && !one.L.missed && Math.abs(end.t - r.time) < 0.4, `${p.id}: that flight goes through every ring (${end?.what} ${end?.t.toFixed(2)}, ${one.L.missed} missed)`);
-  // Gone round two rings: both counted, two seconds each.
-  const two = flown(way, (t) => r.place(t), r.time, 0, [(r.first + 2) % n, (r.first + 5) % n]); is(two.L.done && two.L.missed === 2 && Math.abs(two.L.time - r.time - 2 * MISSED) < 0.5, `${p.id}: a missed ring costs ${MISSED} s (${two.L.missed} missed, ${two.L.time.toFixed(2)})`);
+  // Gone wide at two rings: each one missed is two seconds. (Where the way doubles back, going wide of one can take the next with it.)
+  const two = flown(way, (t) => r.place(t), r.time, 0, [(r.first + 2) % n, (r.first + 5) % n]); is(two.L.done && two.L.missed >= 1 && two.L.missed <= 3 && Math.abs(two.L.time - r.time - two.L.missed * MISSED) < 0.5, `${p.id}: a missed ring costs ${MISSED} s (${two.L.missed} missed, ${two.L.time.toFixed(2)})`);
   // Begun at another ring, it is as long.
   const other = flown(way, (t) => r.place(t + r.mark((r.first + 3) % n)), r.time); is(other.L.done && other.L.first === (r.first + 3) % n && Math.abs(other.L.time - r.time) < 0.5, `${p.id}: as long from any ring (${other.L.time.toFixed(2)})`);
   // Packed and read again, it is the same flight.

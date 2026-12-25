@@ -1,0 +1,80 @@
+/**
+ * Roman's picture itself, as a place: every pixel of it, on the shape its
+ * clouds were given. Each point stands on the line it was photographed along,
+ * so from where Roman was it is the picture exactly, and from anywhere else it
+ * is a landscape made of the picture's own light. Nothing is lit or painted.
+ *
+ * It comes in squares (scripts/voyage/ground.py), each on its own piece of the
+ * shape: first out of the whole picture, small; then its own at half size; then
+ * sharp, for the ones the camera is close to.
+ */
+import * as THREE from 'three';
+import { bitmap, file, letGo, type PlaceData } from './load';
+
+const VERT = /* glsl */ `precision highp float; in vec4 position; uniform mat4 viewMatrix, projectionMatrix; uniform float uEye, uAspect, uOpen, uLift; uniform vec4 uAt; out vec2 vAll, vOwn; out float vEdge;
+  void main() {
+    float z = position.z * uOpen - uLift, s = (z + uEye) / uEye; vAll = position.xy; vOwn = (position.xy - uAt.xy) / uAt.zw; vEdge = position.w;
+    gl_Position = projectionMatrix * viewMatrix * vec4((position.x * 2. - 1.) * uAspect * s, (1. - position.y * 2.) * s, -z, 1.);
+  }`;
+const FRAG = /* glsl */ `precision highp float; in vec2 vAll, vOwn; in float vEdge; out vec4 o; uniform sampler2D tAll, tHalf, tFull; uniform float uHalf, uFull, uFade, uOpen, uSoft;
+  void main() {
+    // Eight pixels of a square's 1024 are its neighbour's, so that nothing shows where they meet.
+    vec2 q = vOwn * .984375 + .0078125; vec3 c = texture(tAll, vAll).rgb; if (uHalf > 0.) c = mix(c, texture(tHalf, q).rgb, uHalf); if (uFull > 0.) c = mix(c, texture(tFull, q).rgb, uFull);
+    float a = 1.; if (uSoft > 0.) { vec2 e = abs(vOwn * 2. - 1.); a = smoothstep(1., .72, max(length(e) * .92, max(e.x, e.y))) * uFull; if (a < .004) discard; }
+    o = vec4(c * uFade * mix(1., vEdge, uOpen), 1.) * a;
+  }`;
+
+/** How far back every point is, and how much is left of it near the picture's edge. */
+export interface Relief { nx: number; ny: number; deep: Float32Array; edge: Float32Array }
+export function deepAt(r: Relief, u: number, v: number): number {
+  const x = Math.min(r.nx - 1e-3, Math.max(0, u * r.nx)), y = Math.min(r.ny - 1e-3, Math.max(0, v * r.ny)), i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, k = j * (r.nx + 1) + i, d = r.deep; return (d[k] * (1 - a) + d[k + 1] * a) * (1 - b) + (d[k + r.nx + 1] * (1 - a) + d[k + r.nx + 2] * a) * b;
+}
+
+interface Square { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>; mid: THREE.Vector3; r: number; url: (sharp: boolean) => string; half: THREE.Texture | null; full: THREE.Texture | null; asked: 0 | 1 | 2; /** Last wanted sharp. */ at: number }
+const EYE = 2.4;
+
+export class Ground {
+  private scene = new THREE.Scene(); private finds = new THREE.Scene(); private squares: Square[] = []; private near = new Map<string, Square>(); private none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); private loading = 0; private gone = false; private t = 0; private look = 0; private box = new THREE.Frustum(); private m = new THREE.Matrix4(); private all: THREE.Texture; private ready: { q: Square; t: THREE.Texture; sharp: boolean }[] = [];
+  constructor(private d: PlaceData, private u: Record<string, THREE.IUniform>, private lite: boolean) {
+    this.none.needsUpdate = true; this.all = d.picture; const [cols, rows] = d.grid, step = lite ? 2 : 1, w = d.relief.nx / cols, h = d.relief.ny / rows;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const q = this.piece([c / cols, r / rows, 1 / cols, 1 / rows], w / step, h / step, (s) => file(`${d.id}/${s ? 'hd' : 'md'}/${c}_${r}.webp`)); this.squares.push(q); this.scene.add(q.mesh); }
+  }
+  /** A piece of the picture (left, top, width, height: fractions of it) on its piece of the shape. */
+  private piece(at: [number, number, number, number], nx: number, ny: number, url: Square['url'], soft = false): Square {
+    const { relief, aspect: A } = this.d, p = new Float32Array((nx + 1) * (ny + 1) * 4), ix = new Uint16Array(nx * ny * 6), min = new THREE.Vector3(Infinity, Infinity, Infinity), max = min.clone().negate(), e = new THREE.Vector3(); let i = 0;
+    for (let y = 0; y <= ny; y++) for (let x = 0; x <= nx; x++) { const u = at[0] + (x / nx) * at[2], v = at[1] + (y / ny) * at[3], z = deepAt(relief, u, v), s = (EYE + z) / EYE, k = Math.min(relief.ny, Math.max(0, Math.round(v * relief.ny))) * (relief.nx + 1) + Math.min(relief.nx, Math.max(0, Math.round(u * relief.nx))); p[i++] = u; p[i++] = v; p[i++] = z; p[i++] = relief.edge[k]; e.set((u * 2 - 1) * A * s, (1 - v * 2) * s, -z); min.min(e); max.max(e); }
+    i = 0; for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const a = y * (nx + 1) + x, b = a + nx + 1; ix[i++] = a; ix[i++] = b; ix[i++] = a + 1; ix[i++] = a + 1; ix[i++] = b; ix[i++] = b + 1; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 4)); g.setIndex(new THREE.BufferAttribute(ix, 1));
+    const m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, transparent: soft, depthWrite: !soft, polygonOffset: soft, polygonOffsetFactor: -2, polygonOffsetUnits: -4, blending: soft ? THREE.CustomBlending : THREE.NoBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { uEye: this.u.uEye, uOpen: this.u.uOpen, uFade: this.u.uFade, uAspect: { value: A }, uAt: { value: new THREE.Vector4(...at) }, tAll: { value: this.all }, tHalf: { value: this.none }, tFull: { value: this.none }, uHalf: { value: 0 }, uFull: { value: 0 }, uSoft: { value: soft ? 1 : 0 }, /** A patch lies a hair nearer than the ground it is laid over. */ uLift: { value: soft ? 0.005 : 0 } } });
+    const mesh = new THREE.Mesh(g, m), mid = min.clone().add(max).multiplyScalar(0.5); mesh.frustumCulled = false; return { mesh, mid, r: mid.distanceTo(max), url, half: null, full: null, asked: 0, at: -1 };
+  }
+  /** Roman's full size round a find, laid over the squares: once it is wanted. */
+  bring(id: string, x: number, y: number, w: number) {
+    if (this.near.has(id)) return; const h = w * this.d.aspect, q = this.piece([x - w / 2, y - h / 2, w, h], 48, 48, () => file(`${this.d.id}/${id}-true.webp`), true); this.near.set(id, q); this.finds.add(q.mesh); this.fetch(q, true);
+  }
+  private fetch(q: Square, sharp: boolean) {
+    q.asked = sharp ? 2 : Math.max(q.asked, 1) as 1 | 2; this.loading++; bitmap(q.url(sharp)).then((b) => {
+      if (this.gone) { b.close(); return; } const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = this.lite ? 4 : 8; t.needsUpdate = true; letGo(t); this.ready.push({ q, t, sharp });
+    }).catch(() => { q.asked = q.half ? 1 : 0; }).finally(() => { this.loading--; });
+  }
+  /** px: pixels of the screen in one half height, one half height off. Sees to it that what is close is sharp, a little at a time. */
+  update(dt: number, r: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, px: number, /** Where the camera will be in a moment. */ soon: THREE.Vector3 | null = null) {
+    this.t += dt; const got = this.ready.shift(); if (got) { const { q, t, sharp } = got, u = q.mesh.material.uniforms; r.initTexture(t); if (sharp) { q.full?.dispose(); q.full = t; u.tFull.value = t; u.uFull.value = 0; } else { q.half = t; u.tHalf.value = t; u.uHalf.value = 0; } }
+    for (const q of [...this.squares, ...this.near.values()]) { const u = q.mesh.material.uniforms; if (q.half && u.uHalf.value < 1) u.uHalf.value = Math.min(1, u.uHalf.value + dt * 3); if (q.full && u.uFull.value < 1) u.uFull.value = Math.min(1, u.uFull.value + dt * 2.5); }
+    if (--this.look > 0) return; this.look = 6; this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); const ball = new THREE.Sphere(), most = this.lite ? 12 : 40, have = (this.d.grid[1] * 504) / 2, list = this.squares.map((q) => { ball.set(q.mid, q.r); const d = Math.max(0.05, Math.min(cam.position.distanceTo(q.mid), soon ? soon.distanceTo(q.mid) : Infinity) - q.r * 0.8), seen = this.box.intersectsSphere(ball) || (!!soon && soon.distanceTo(q.mid) < 0.6); return { q, seen, need: px / d / have, d }; }).sort((a, b) => (a.seen === b.seen ? a.d - b.d : a.seen ? -1 : 1));
+    let sharp = 0; for (const { q, seen, need } of list) {
+      if (seen && need > 0.9 && sharp < most) { q.at = this.t; sharp++; if (q.asked < 2 && this.loading < 6 && (q.half || need > 2)) this.fetch(q, true); } if (q.asked < 1 && this.loading < 6 && (!this.lite || (seen && need > 0.3))) { q.at = Math.max(q.at, this.t); this.fetch(q, false); }
+    }
+    // Those longest out of use make room.
+    const held = this.squares.filter((q) => q.full); if (held.length > most * 1.3) { const old = held.sort((a, b) => a.at - b.at)[0]; if (old.at < this.t - 1.5) { old.full!.dispose(); old.full = null; old.asked = old.half ? 1 : 0; const u = old.mesh.material.uniforms; u.uFull.value = 0; u.tFull.value = this.none; } }
+  }
+  /** Everything that has come in shown at once, not faded in. */
+  finish() { for (const q of [...this.squares, ...this.near.values()]) { const u = q.mesh.material.uniforms; if (q.half) u.uHalf.value = 1; if (q.full) u.uFull.value = 1; } }
+  /** Whether everything in view is as sharp as it is going to be. */
+  get settled() { return !this.loading && !this.ready.length; }
+  draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) {
+    const ball = new THREE.Sphere(); this.box.setFromProjectionMatrix(this.m.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); for (const q of this.squares) q.mesh.visible = this.box.intersectsSphere(ball.set(q.mid, q.r * 1.1)); r.render(this.scene, c); if (this.near.size) r.render(this.finds, c);
+  }
+  dispose() { this.gone = true; for (const q of [...this.squares, ...this.near.values()]) { q.mesh.geometry.dispose(); q.mesh.material.dispose(); q.half?.dispose(); q.full?.dispose(); } for (const x of this.ready) x.t.dispose(); this.none.dispose(); }
+}

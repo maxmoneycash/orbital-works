@@ -123,9 +123,8 @@
         // Back out of a launch: the mission set up behind it was never flown.
         if (flying && gameStore.phase === 'build') gameStore.close();
         clearTimeout(late);
-        const launched = gameStore.phase === 'ops' ? 'Return to your mission' : careerStore.done.includes('launch') || Object.keys(gameStore.wins).length ? 'Launch' : null;
         const label = document.getElementById('door-label');
-        if (label && launched) label.textContent = launched;
+        if (label) label.textContent = gameStore.phase === 'ops' ? 'Continue' : 'Launch';
         uiStore.doorWay = null;
         uiStore.starship = 'pad';
         openDoor();

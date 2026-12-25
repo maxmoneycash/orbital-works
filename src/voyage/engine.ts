@@ -8,16 +8,14 @@
  * against the clock and whoever flew it before.
  */
 import * as THREE from 'three';
-import { Gas } from './gas';
-import { Crowd } from './crowd';
-import { Sky, settle } from './stars';
-import { Galaxies, Closeups } from './galaxies';
+import { Ground, deepAt } from './ground';
+import { Standing, Rush } from './cuts';
 import { Glare } from './glare';
 import { Ring } from './ring';
 import { Ship, Ghost, LENGTH } from './ship';
 import { Way, Lap, Rival, type Gate, type News } from './lap';
 import { Rings } from './rings';
-import { loadPlace, loadNear, letGo, bitmap, file, type PlaceData } from './load';
+import { loadPlace, type PlaceData } from './load';
 import type { PlaceDef } from './places';
 
 export type Stage = 'loading' | 'picture' | 'arriving' | 'explore' | 'fly';
@@ -33,13 +31,6 @@ const EYE = 2.4, LENS = 44, NEAR = 0.02, FAR = 7.5, ARRIVE = 6.4, /** Room befor
 const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
 const ease = (t: number) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, glide = (t: number) => { t = clamp(t, 0, 1); return t * t * t * (t * (6 * t - 15) + 10); };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-
-const SHOW_F = /* glsl */ `precision highp float; in vec2 v; out vec4 o; uniform sampler2D t; uniform float uFade, uSeed, uOpen, uPunch;
-  float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
-  void main() { vec3 c = texture(t, v).rgb; c = sqrt(c / (1. + max(vec3(0.), c - mix(.72, .50, uOpen)) * .9));   // very bright gas rolls off instead of clipping, sooner from inside it
-    // Inside there is gas in front of gas, which greys it all a little: a gentle curve gives the darks back.
-    c = mix(c, c * c * (3. - 2. * c), uPunch * uOpen);
-    o = vec4(c * uFade + (grain(gl_FragCoord.xy + uSeed) - .5) / 200., 1.); }`;
 
 interface Trip { from: { a: THREE.Vector3; d: number; az: number; el: number; fov: number }; to: { a: THREE.Vector3; d: number; az: number; el: number }; hop: number; t: number; T: number; first: boolean; ship: THREE.Vector3 }
 
@@ -62,74 +53,56 @@ export class Voyage {
   /** Something about the lap: a ring, one missed, the end of it. */
   onLap: (n: News) => void = () => {};
 
-  private gas: Gas; private sky: Sky | null = null; private crowd: Crowd | null = null; private galaxies: Galaxies | null = null; private closeups: Closeups | null = null; private fine: { want: string | null; on: string | null; k: number; ready: Map<string, { map: THREE.Texture; sky: Sky; gain: number } | null> } = { want: null, on: null, k: 0, ready: new Map() }; private glare: Glare | null = null; private data: PlaceData | null = null; private ship = new Ship(); private ring = new Ring();
-  private scene = new THREE.Scene(); private back = new THREE.Scene(); private screen: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
+  /** Shared by everything that is drawn of a place: Roman's distance from it, how far it has opened up, and how much of it is lit. */
+  private u: Record<string, THREE.IUniform> = { uEye: { value: EYE }, uOpen: { value: 0 }, uFade: { value: 0 } };
+  /** The picture as a landscape, and what stands in front of it. */
+  private ground: Ground | null = null; private standing: Standing | null = null; private rush: Rush; private glare: Glare | null = null; private data: PlaceData | null = null; private ship = new Ship(); private ring = new Ring();
+  private scene = new THREE.Scene();
   private finds: Thing[] = []; private starAt = new Float32Array(0); private sun = new THREE.Vector3(); private env: THREE.Texture | null = null; private tint = new THREE.Color(0.2, 0.2, 0.25);
   // Circling
   private anchor = new THREE.Vector3(); private now = { az: 0, el: 0, d: EYE }; private want = { az: 0, el: 0, d: EYE }; private spin = { az: 0, el: 0 }; private holding = false; private idle = 0; private trip: Trip | null = null; /** How fast the arrival runs: quicker for someone who has seen it. */ private haste = 1; private pan = new THREE.Vector3(); private pointer: { x: number; y: number } | null = null; private hoverAt: Thing | null = null; private hoverWait = 0;
+  /** Where the camera sits behind the ship and what it looks at, in ship's lengths: high enough that the picture fills the screen. */
+  pose = { back: 4.3, up: 3.6, ahead: 3.9, down: 2.6 };
   // Laps
   /** The way round this place, if it has one; and the lap being flown. */
-  way: Way | null = null; lap: Lap | null = null; private rings: Rings | null = null; private ghost: Ghost | null = null; private goal = -1; private goalWait = 0; private ringsK = 0; private ghostK = 0; /** Just been through a ring: the ship leaps. */ private kick = 0; private eyes = 1; /** Seconds since the lap ended; she flies herself then. */ private rest = 0; private beside = 0;
+  way: Way | null = null; lap: Lap | null = null; private rings: Rings | null = null; private ghost: Ghost | null = null; private goal = -1; private goalWait = 0; private ringsK = 0; private ghostK = 0; /** Just been through a ring: the ship leaps. */ private kick = 0; /** Seconds since the lap ended; she flies herself then. */ private rest = 0; private beside = 0;
   // Flying
   /** Which way is up in flight. Exploring, the picture hangs upright as Roman took it; flying, it is the ground: over its clouds, down into its hollows. Turns the one into the other. */
   private lie = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
   private pos = new THREE.Vector3(); private yaw = 0; private pitch = 0; private rate = { yaw: 0, pitch: 0 }; private speed = 0; private push = 0; private bank = 0; private chase = 0; private eyeAt = new THREE.Vector3(); private lookAt = new THREE.Vector3(); private turn = 1;
   private t = 0; private clock = 0; private open = 0; private fade = 0; private ringK = 0; private frameK = 0; private hue = new THREE.Color(1, 0.75, 0.5); private last = new THREE.Vector3(); private move = new THREE.Vector3();
-  private w = 1; private h = 1; private k: number; private slow = 0; private quick = 0; private brisk = 0; /** The screen's own time for a frame. */ private beat = 1 / 60; /** Times it has had to draw coarser: slower each time to try finer again. */ private wary = 0; private dpr = 1; /** Share of the full sharpness, on a machine that cannot keep up with it. */ private res = 1;
+  private w = 1; private h = 1; private slow = 0; private quick = 0; private brisk = 0; /** The screen's own time for a frame. */ private beat = 1 / 60; /** Times it has had to draw coarser: slower each time to try finer again. */ private wary = 0; private dpr = 1; /** Share of the full sharpness, on a machine that cannot keep up with it. */ private res = 1;
 
   constructor(canvas: HTMLCanvasElement, private lite: boolean, private calm = false) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', alpha: false });
     this.renderer.autoClear = false; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
-    this.k = lite ? 0.42 : 0.62; this.gas = new Gas(lite ? 76 : 128); this.gas.mat.uniforms.uFine.value = lite ? 0.42 : 0.30;
-    this.screen = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms: { t: this.gas.light, uFade: { value: 0 }, uSeed: { value: 0 }, uOpen: { value: 0 }, uPunch: { value: 0 } }, vertexShader: 'in vec3 position; out vec2 v; void main(){ v=position.xy*.5+.5; gl_Position=vec4(position.xy,1.,1.); }', fragmentShader: SHOW_F }));
-    this.screen.frustumCulled = false; this.back.add(this.screen); this.scene.add(this.ship.group, this.ship.lights);
+    this.rush = new Rush(lite ? 420 : 900); this.scene.add(this.ship.group, this.ship.lights);
   }
 
   size(w: number, h: number, dpr: number) { this.w = w; this.h = h; this.dpr = dpr; this.cam.aspect = w / h; this.fit(); }
   /** As sharp as the screen, up to as many pixels as a good laptop draws in a few milliseconds; fewer where that is still too many. */
-  private fit() { const most = this.lite ? 1.7e6 : 3.3e6; this.renderer.setPixelRatio(Math.min(this.dpr, this.lite ? 2 : 1.75, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); this.rescale(); }
-  private rescale() { const r = this.renderer.getPixelRatio(); this.gas.size(this.w * r, this.h * r, this.k); this.sky?.size(this.w * r, this.h * r); this.crowd?.size(this.w * r, this.h * r); for (const n of this.fine.ready.values()) n?.sky.size(this.w * r, this.h * r); }
+  private fit() { const most = this.lite ? 2.2e6 : 4.2e6; this.renderer.setPixelRatio(Math.min(this.dpr, 2, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); }
 
   // ── Arriving ──
   async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
     const [d] = await Promise.all([loadPlace(place.id, this.renderer, onProgress), this.ship.ready ? null : this.ship.load().catch((e) => console.warn('starship', e))]);
-    if (this.place !== place) { for (const t of [d.gas, d.form, d.more, d.galaxies?.atlas]) t?.dispose(); return; }
-    this.clear(); this.data = d; this.gas.use(d); this.glare = d.glare ? new Glare(d.glare, this.gas.mat.uniforms) : null; if (this.glare) this.scene.add(this.glare.mesh);
-    const u = this.gas.mat.uniforms, A = d.aspect; u.uEye.value = EYE; this.sun.fromArray(place.look.sun); u.uSun.value.copy(this.sun); u.uFree.value = place.look.free ? 1 : 0; u.uRound.value = place.look.round ?? 1.34;
-    this.finds = place.finds.map((f, i) => { const deep = f.z ?? d.finds[i] - (f.before ?? 0.15); return { kind: 'find' as const, id: f.id, n: i, p: this.spot(f.x, f.y, deep), deep, u: f.x, v: f.y, color: this.colorAt(f.x, f.y), from: f.from ?? clamp(3.9 * f.w * A * (EYE + deep) / EYE, 0.055, place.look.near ?? 1.05) }; });
-    // Among galaxies every point already has a distance of its own, and in a glow that is stars none is hidden.
-    if (!d.galaxies) settle(d.stars, d, d.soft ? 0 : place.look.dense ?? 1.6, this.finds.map((f, i) => ({ u: f.u!, v: f.v!, deep: f.deep, r: Math.min(0.5, f.from!), ball: place.finds[i].ball ? place.finds[i].w * A * 0.6 : 0 })));
-    this.sky = new Sky(d, this.gas, this.lite ? 30000 : Infinity, place.look.grow); this.crowd = place.look.crowd ? new Crowd(d, this.gas, place.look.crowd, this.lite ? 18 : 28) : null;
-    if (place.lap) { this.way = new Way(place.lap.way.map(([x, y, z]) => this.spot(x, y, z))); this.lap = new Lap(this.way); this.rings = new Rings(this.way, this.gas); this.ghost = new Ghost(this.ship); this.scene.add(this.ghost.group, this.ghost.tail); }
-    const cuts = place.finds.map((f, i) => ({ f, t: this.finds[i] })).filter((x) => x.f.cut); this.galaxies = d.galaxies ? new Galaxies(d, this.gas.mat.uniforms, cuts.map(({ f }) => ({ u: f.x + f.cut!.oval[0] * f.w / 2, v: f.y - f.cut!.oval[1] * f.w / 2 * A, r: f.w * A * Math.min(f.cut!.oval[2], f.cut!.oval[3]) * 0.7 }))) : null;
-    if (cuts.length) Promise.all(cuts.map(async ({ f, t }) => ({ at: t.p, half: f.w * A * (EYE + t.deep) / EYE, image: await bitmap(file(`${place.id}/${f.id}.webp`)), oval: f.cut!.oval, slope: f.cut!.slope, gain: f.cut!.gain ?? 1.1 }))).then((list) => { if (this.data === d) this.closeups = new Closeups(list); else for (const c of list) c.image.close(); }).catch((e) => console.warn('close-ups', e));
-    const n = Math.min(d.stars.n, this.lite ? 30000 : Infinity); this.starAt = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const z = d.stars.at[i * 3 + 2], s = (z + EYE) / EYE; this.starAt[i * 3] = (d.stars.at[i * 3] * 2 - 1) * A * s; this.starAt[i * 3 + 1] = (1 - d.stars.at[i * 3 + 1] * 2) * s; this.starAt[i * 3 + 2] = -z; }
-    this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env; this.rescale();
+    if (this.place !== place) { d.picture.dispose(); d.cuts?.sheet.dispose(); return; }
+    this.clear(); this.data = d; if (d.glare) { this.glare = new Glare(d.glare, this.u); this.scene.add(this.glare.mesh); } else { this.ground = new Ground(d, this.u, this.lite); if (d.cuts) this.standing = new Standing(d, d.cuts, this.u); }
+    const A = d.aspect; this.sun.fromArray(place.look.sun);
+    this.finds = place.finds.map((f, i) => { const deep = f.z ?? d.finds[i] - (f.before ?? 0.02); return { kind: 'find' as const, id: f.id, n: i, p: this.spot(f.x, f.y, deep), deep, u: f.x, v: f.y, color: this.colorAt(f.x, f.y), from: f.from ?? clamp(3.9 * f.w * A * (EYE + deep) / EYE, 0.055, place.look.near ?? 1.05) }; });
+    if (place.lap) { this.way = new Way(place.lap.way.map(([x, y, z]) => this.spot(x, y, z))); this.lap = new Lap(this.way); this.rings = new Rings(this.way); this.ghost = new Ghost(this.ship); this.scene.add(this.ghost.group, this.ghost.tail); }
+    this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env;
     // Everything drawn once while the title is still up: the graphics chip gets its programs ready now, not in the first second of the flight.
-    this.ship.group.visible = true; u.uOpen.value = 1; this.look(0); if (this.way) { this.rings!.update(1, 0, 0, 99, 1, this.hue); this.ghost!.update(1, (t, o) => this.way!.point(20 + t * 20, o), 1, this.cam.position, this.cam.position); this.ringsK = 0.02; } this.draw(); this.ringsK = 0; this.ghost?.update(0, (_, o) => o, 0, this.pos, this.pos); this.gas.forget(); u.uOpen.value = 0;
+    const u = this.u; this.ship.group.visible = true; u.uOpen.value = 1; u.uFade.value = 1; this.look(0); if (this.way) { this.rings!.update(1, 0, 0, 99, 1, this.hue); this.ghost!.update(1, (t, o) => this.way!.point(20 + t * 20, o), 1, this.cam.position, this.cam.position); this.ringsK = 0.02; } this.draw(); this.ringsK = 0; this.ghost?.update(0, (_, o) => o, 0, this.pos, this.pos); u.uOpen.value = 0; u.uFade.value = 0;
     if (view) this.restore(view); else this.begin(); this.held = hold;
   }
   private held = false;
   /** On with the way in. */
   goOn() { this.held = false; }
-  /** Bring Roman's full-size picture of a find: its clouds to paint over the coarser ones, its smaller stars, both as the camera gets near. One at a time. */
-  private finer(id: string | null) {
-    if (this.fine.want === id) return; this.fine.want = id; const d = this.data, place = this.place, f = place?.finds.find((x) => x.id === id && x.near); if (!d || !place || !f) return;
-    const had = this.fine.ready.get(f.id); if (had) return; this.fine.ready.set(f.id, null);
-    loadNear(place.id, f.id).then(({ image, stars }) => {
-      if (this.data !== d) { image.close(); return; } const t = new THREE.Texture(image as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; letGo(t); this.renderer.initTexture(t); const sky = new Sky({ ...d, stars }, this.gas), r = this.renderer.getPixelRatio(), from = this.finds.find((x) => x.id === f.id)?.from ?? 1; sky.size(this.w * r, this.h * r);
-      // Bright enough that the middling ones can be seen from where the find is first seen from. (Those thinned out at the edge have no light left.)
-      let mid = Math.floor(stars.n * 0.4); while (mid < stars.n - 1 && !stars.flux[mid]) mid++;
-      this.fine.ready.set(f.id, { map: t, sky, gain: 0.12 * (f.lit ?? 1) / (stars.flux[mid] || 1) / Math.pow(EYE / from, 1.35) });
-    }).catch((e) => { this.fine.ready.delete(f.id); console.warn('full-size picture', e); });
-  }
-  private sharpen(dt: number) {
-    const u = this.gas.mat.uniforms, F = this.fine, t = F.want ? F.ready.get(F.want) : null, w = this.finds.find((x) => x.id === F.want), near = !!t && !!w && (this.stage === 'fly' ? this.pos.distanceTo(w.p) : this.now.d) < 1.9 * w.from!;
-    if (F.on !== F.want || !near) { F.k = Math.max(0, F.k - dt * 2.4); if (F.k === 0 && t && F.want) { const f = this.place!.finds.find((x) => x.id === F.want)!; F.on = F.want; u.tNear.value = t.map; u.uNear.value.set(f.x, f.y, f.near! / 2, f.near! / 2 * this.data!.aspect); } } else F.k = Math.min(1, F.k + dt * 0.9);
-    u.uNearK.value = ease(F.k) * this.open; const from = this.finds.find((x) => x.id === F.on)?.from ?? 1; u.uLoose.value = lerp(1, clamp(from * 1.1, 0.22, 1), ease(F.k));
-  }
-  private clear() { if (this.ghost) { this.scene.remove(this.ghost.group, this.ghost.tail); this.ghost.dispose(); this.ghost = null; } this.rings?.dispose(); this.rings = null; this.way = this.lap = null; this.rest = this.kick = this.ghostK = this.ringsK = 0; this.goal = -1; for (const t of this.fine.ready.values()) { t?.map.dispose(); t?.sky.dispose(); } this.fine = { want: null, on: null, k: 0, ready: new Map() }; this.gas.mat.uniforms.uNearK.value = 0; this.sky?.dispose(); this.sky = null; this.crowd?.dispose(); this.crowd = null; this.galaxies?.dispose(); this.galaxies = null; this.closeups?.dispose(); this.closeups = null; if (this.glare) { this.scene.remove(this.glare.mesh); this.glare.dispose(); this.glare = null; } if (this.data) { this.data.gas.dispose(); this.data.form.dispose(); this.data.more.dispose(); } this.data = null; }
+  /** Roman's full-size picture of a find, for when the camera is near it. */
+  private finer(id: string | null) { const f = this.place?.finds.find((x) => x.id === id && x.near); if (f && this.data!.close.includes(f.id)) this.ground?.bring(f.id, f.x, f.y, f.near!); }
+  private clear() { this.ground?.dispose(); this.ground = null; this.standing?.dispose(); this.standing = null; if (this.ghost) { this.scene.remove(this.ghost.group, this.ghost.tail); this.ghost.dispose(); this.ghost = null; } this.rings?.dispose(); this.rings = null; this.way = this.lap = null; this.rest = this.kick = this.ghostK = this.ringsK = 0; this.goal = -1; if (this.glare) { this.scene.remove(this.glare.mesh); this.glare.dispose(); this.glare = null; } this.data?.picture.dispose(); this.data = null; }
   private spot(x: number, y: number, deep: number) { const s = (EYE + deep) / EYE; return new THREE.Vector3((x * 2 - 1) * this.data!.aspect * s, (1 - y * 2) * s, -deep); }
   private colorAt(x: number, y: number): [number, number, number] { const { tint } = this.data!, i = (Math.min(tint.h - 1, Math.floor(y * tint.h)) * tint.w + Math.min(tint.w - 1, Math.floor(x * tint.w))) * 3, c = [tint.rgb[i], tint.rgb[i + 1], tint.rgb[i + 2]], m = Math.max(...c, 0.02); return [c[0] / m, c[1] / m, c[2] / m]; }
 
@@ -139,7 +112,7 @@ export class Voyage {
     this.pos.set(0.34, -0.30, EYE + 0.35); this.yaw = -0.05; this.pitch = 0.05; this.ship.group.visible = false; this.set('picture');
   }
   private restore(v: View) {
-    this.fade = 0; this.open = 1; this.trip = null; this.chase = 0; this.anchor.set(v.at[0], v.at[1], v.at[2]); this.gas.forget(); this.now = { az: v.az, el: v.el, d: clamp(v.d, NEAR, FAR) }; this.want = { ...this.now }; this.chosen = this.byId(v.on) ?? { kind: 'spot', id: 'spot', n: 0, p: this.anchor.clone(), deep: -this.anchor.z, u: 0.5, v: 0.5, color: [1, 0.8, 0.6] };
+    this.fade = 0; this.open = 1; this.trip = null; this.chase = 0; this.anchor.set(v.at[0], v.at[1], v.at[2]); this.now = { az: v.az, el: v.el, d: clamp(v.d, NEAR, FAR) }; this.want = { ...this.now }; this.chosen = this.byId(v.on) ?? { kind: 'spot', id: 'spot', n: 0, p: this.anchor.clone(), deep: -this.anchor.z, u: 0.5, v: 0.5, color: [1, 0.8, 0.6] };
     if (this.chosen.kind !== 'spot') this.anchor.copy(this.chosen.p); this.pos.copy(this.berth()); this.ship.group.visible = true; this.finer(this.chosen.kind === 'find' ? this.chosen.id : null); this.set('explore'); this.arrived();
   }
   get view(): View { const r = (x: number) => +x.toFixed(4); return { at: [r(this.anchor.x), r(this.anchor.y), r(this.anchor.z)], d: r(this.want.d), az: r(wrap(this.want.az)), el: r(this.want.el), on: this.chosen && this.chosen.kind !== 'spot' && this.chosen.kind !== 'home' ? this.chosen.id : null }; }
@@ -148,8 +121,7 @@ export class Voyage {
   // ── Choosing ──
   byId(id: string | null): Thing | null {
     if (!id || !this.data) return null; const f = this.finds.find((x) => x.id === id); if (f) return f; const m = id.match(/^([sg])(\d+)$/); if (!m) return null; const i = +m[2] - 1;
-    if (m[1] === 's' && i * 3 < this.starAt.length) { const c = this.data.stars.color; return { kind: 'star', id, n: i, p: new THREE.Vector3().fromArray(this.starAt, i * 3), deep: -this.starAt[i * 3 + 2], u: this.data.stars.at[i * 3], v: this.data.stars.at[i * 3 + 1], color: [c[i * 3] / 255, c[i * 3 + 1] / 255, c[i * 3 + 2] / 255] }; }
-    const g = this.data.galaxies; if (m[1] === 'g' && g && i < g.n) { const o = i * 10; return { kind: 'galaxy', id, n: i, p: this.spot(g.rows[o], g.rows[o + 1], g.rows[o + 2]), deep: g.rows[o + 2], u: g.rows[o], v: g.rows[o + 1], color: this.colorAt(g.rows[o], g.rows[o + 1]), disc: g.rows[o + 9] ? Math.atan(Math.hypot(g.rows[o + 4], g.rows[o + 5])) : 0 }; }
+    const c = this.data.cuts; if (c && i < c.n) { const o = i * 10, r = c.rows, star = r[o + 9] === 0; if (star === (m[1] === 's')) return { kind: star ? 'star' : 'galaxy', id, n: i, p: this.spot(r[o], r[o + 1], r[o + 2]), deep: r[o + 2], u: r[o], v: r[o + 1], color: this.colorAt(r[o], r[o + 1]) }; }
     return null;
   }
   /** What is under a point of the page, if it is inside the ring. */
@@ -158,9 +130,7 @@ export class Voyage {
     const m = new THREE.Matrix4().multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse).elements, W = this.w / 2, H = this.h / 2; let best: string | null = null, score = slop;
     const test = (px: number, py: number, pz: number, id: () => string, ease: number) => { const w = m[3] * px + m[7] * py + m[11] * pz + m[15]; if (w < 0.004) return; const sx = ((m[0] * px + m[4] * py + m[8] * pz + m[12]) / w + 1) * W, sy = (1 - (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w) * H, d = Math.hypot(sx - x, sy - y) - ease; if (d < score) { score = d; best = id(); } };
     for (const f of this.finds) test(f.p.x, f.p.y, f.p.z, () => f.id, 9);
-    const g = this.data.galaxies; if (g) for (let i = 0; i < g.n; i++) { const o = i * 10, s = (EYE + g.rows[o + 2]) / EYE; test((g.rows[o] * 2 - 1) * this.data.aspect * s, (1 - g.rows[o + 1] * 2) * s, -g.rows[o + 2], () => `g${i + 1}`, 6); }
-    // Brighter ones win when two are as near: the list is brightest first.
-    const a = this.starAt; for (let i = 0; i < a.length / 3; i++) test(a[i * 3], a[i * 3 + 1], a[i * 3 + 2], () => `s${i + 1}`, i < 400 ? 4 : i < 4000 ? 1.5 : 0);
+    const c = this.data.cuts; if (c) for (let i = 0; i < c.n; i++) { const o = i * 10, r = c.rows, s = (EYE + r[o + 2]) / EYE; test((r[o] * 2 - 1) * this.data.aspect * s, (1 - r[o + 1] * 2) * s, -r[o + 2], () => `${r[o + 9] === 0 ? 's' : 'g'}${i + 1}`, i < 60 ? 5 : 1.5); }
     return this.byId(best);
   }
   /** The side of a thing that Roman photographed: round, and above. */
@@ -177,11 +147,10 @@ export class Voyage {
   /** What a point of Roman's picture is, as somewhere to go: a find or a galaxy if one is there, or else whatever is that way. */
   at(u: number, v: number): Thing {
     const f = this.finds.map((x) => ({ x, d: Math.hypot((x.u - u) * this.data!.aspect, x.v - v) })).sort((a, b) => a.d - b.d)[0]; if (f && f.d < 0.05) return f.x;
-    const g = this.data!.galaxies; let best = -1, near = 0.025; if (g) for (let i = 0; i < g.n; i++) { const d = Math.hypot((g.rows[i * 10] - u) * this.data!.aspect, g.rows[i * 10 + 1] - v); if (d < near) { near = d; best = i; } } if (best >= 0) return this.byId(`g${best + 1}`)!;
-    const { floor } = this.data!, i = Math.min(floor.h - 1, Math.floor(v * floor.h)) * floor.w + Math.min(floor.w - 1, Math.floor(u * floor.w)), deep = this.glare ? -0.1 : (floor.much[i] > 0.04 ? floor.back[i] : 0.1) - 0.12;
+    const deep = this.glare ? -0.1 : deepAt(this.data!.relief, u, v) - 0.02;
     return { kind: 'spot', id: 'spot', n: 0, p: this.spot(u, v, deep), deep, u, v, color: this.colorAt(u, v) };
   }
-  get counts() { return { stars: this.starAt.length / 3, galaxies: this.data?.galaxies?.n ?? 0 }; }
+  
   private arrived() {
     const c = this.chosen; if (!c) return; if (c.kind === 'find' && !this.found.has(c.id)) { this.found.add(c.id); this.onFind(c.id); } this.onArrive(c);
   }
@@ -219,7 +188,7 @@ export class Voyage {
   }
   /** Again, from the ring the last lap began at; or, sent one to beat, from where that one began. */
   race(ring = this.lap?.rival?.at.length && !this.lap.done && !this.lap.on ? this.lap.rival.first : this.lap?.first ?? 0) {
-    if (!this.way) return; this.held = false; const cut = this.stage !== 'explore'; this.trip = null; this.fade = 0; this.open = 1; this.line(ring); this.chosen = null; if (cut) { this.chase = 1; const f = this.dir(); this.eyeAt.copy(this.pos).addScaledVector(f, -LENGTH * 6).add(new THREE.Vector3(0, LENGTH * 2.4, 0).applyQuaternion(this.lie)); this.turnTo(this.lie, 1); this.lookAt.copy(this.pos); this.gas.forget(); this.last.copy(this.eyeAt); }
+    if (!this.way) return; this.held = false; const cut = this.stage !== 'explore'; this.trip = null; this.fade = 0; this.open = 1; this.line(ring); this.chosen = null; if (cut) { this.chase = 1; const f = this.dir(); this.eyeAt.copy(this.pos).addScaledVector(f, -LENGTH * 6).add(new THREE.Vector3(0, LENGTH * 2.4, 0).applyQuaternion(this.lie)); this.turnTo(this.lie, 1); this.lookAt.copy(this.pos); this.last.copy(this.eyeAt); }
     else { this.eyeAt.copy(this.cam.position); this.lookAt.copy(this.anchor); } this.ship.group.visible = true; this.onArrive(null); this.set('fly');
   }
   /** Who flies beside you from now on. */
@@ -240,17 +209,13 @@ export class Voyage {
   // ── Every frame ──
   /** One frame. `show` false moves everything on without drawing (for tests). */
   frame(dt: number, show = true) {
-    if (!this.data || !this.sky || !this.place) { this.renderer.clear(); return; }
+    if (!this.data || !this.place) { this.renderer.clear(); return; }
     dt = Math.min(dt, 0.1); if (show) this.pace(dt); this.t += dt * (this.stage === 'picture' ? this.haste : 1); this.clock += dt; this.fade = Math.min(1, this.fade + dt / 0.9);
     if (this.stage === 'picture' && !this.held && this.t > (this.calm ? 1.6 : 2.8)) this.launch();
     if (this.stage === 'fly') this.pilot(dt); else this.circle(dt);
     this.look(dt);
-    const u = this.gas.mat.uniforms, L = this.place.look, o = this.open; u.uOpen.value = o; u.uBillow.value = o * (L.billow ?? 1); u.uShade.value = o * (L.shade ?? 0.9); u.uHaze.value = o * (L.haze ?? 0.12); { const far = clamp((this.now.d - 0.2) / 0.8, 0, 1) * (1 - 0.6 * this.chase); u.uGain.value = lerp(1, lerp(L.glow ?? 1, 1, far), o); u.uBroad.value = lerp(4.6, 3, far); } u.uDense.value = L.dense === 0 ? 0 : 1 + o * ((L.dense ?? 1.6) - 1);
-    // Flying, the ground is what there is to see: the eye gets used to how bright it is there, and the faint stars in between step back.
-    { const a = this.chase, m = a > 0 ? this.shine() : 0.14; this.eyes += (clamp(Math.pow(0.15 / (m + 0.012), 0.55), 0.7, L.eyes ?? 2.6) - this.eyes) * (1 - Math.exp(-dt * 1.6)); u.uGain.value *= lerp(1, this.eyes, a); if (this.crowd) this.crowd.mat.uniforms.uGain.value = L.crowd!.gain * lerp(1, L.air ?? 0.2, a); }
-    this.sharpen(dt); const s = this.screen.material.uniforms, f = ease(this.fade); s.uFade.value = f; s.uOpen.value = o; s.uPunch.value = L.punch ?? 0; s.uSeed.value = (this.clock * 977) % 64;
-    const q = this.sky.mat.uniforms; q.uGain.value = (L.stars ?? 0.1) * f * (1 + 1.2 * o) * lerp(1, L.dense === 0 ? 1 : 0.45, this.chase); q.uSpikes.value = 1 - 0.5 * o; q.uCam.value.copy(this.cam.position); this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); q.uMove.value.copy(this.move).multiplyScalar(this.calm ? 0 : 0.018 * clamp(this.push * 1.4, 0, 1)); this.crowd?.mat.uniforms.uMove.value.copy(q.uMove.value);
-    { const n = this.fine.on ? this.fine.ready.get(this.fine.on) : null; if (n) { const z = n.sky.mat.uniforms; z.uGain.value = n.gain * f * ease(this.fine.k) * o; z.uCam.value.copy(this.cam.position); z.uMove.value.copy(q.uMove.value); } }
+    const f = ease(this.fade); this.u.uOpen.value = this.open; this.u.uFade.value = f; if (show) this.ground?.update(dt, this.renderer, this.cam, this.h * this.renderer.getPixelRatio() / (2 * Math.tan(this.cam.fov * THREE.MathUtils.DEG2RAD / 2)), this.stage === 'fly' ? this.pos.clone().addScaledVector(this.dir(), 0.25 + this.speed * 1.6) : null);
+    this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); this.move.multiplyScalar(this.calm ? 0 : 0.035);
     this.glare?.update(dt, this.stage === 'fly' && this.way ? 0 : clamp((this.found.size - 1) / Math.max(1, this.finds.length - 1), 0, 1), f);      // the city is flown through at its full height
     this.marshal(dt); this.halo(dt, f); if (show) this.draw(); this.report();
   }
@@ -283,25 +248,22 @@ export class Voyage {
       this.open = Math.min(1, this.open + dt); this.push *= Math.exp(-dt * 2.4);
       if (!this.holding) { this.want.az += this.spin.az * dt; this.want.el = clamp(this.want.el + this.spin.el * dt, -1.45, 1.45); const k = Math.exp(-dt * 2.7); this.spin.az *= k; this.spin.el *= k; this.idle += dt; }
       // Left alone, it drifts round, slowly.
-      if (!this.holding && this.idle > 2.5 && !this.calm) { const r = wrap(this.want.az - this.side(this.anchor).az); if (r > 0.75 && r < 1.1) this.turn = -1; else if (r < -0.75 && r > -1.1) this.turn = 1; this.want.az += dt * 0.030 * ease((this.idle - 2.5) / 3) * this.turn; }
+      if (!this.holding && this.idle > 2.5 && !this.calm) { const r = wrap(this.want.az - this.side(this.anchor).az); if (r > 0.6) this.turn = -1; else if (r < -0.6) this.turn = 1; this.want.az += dt * 0.030 * ease((this.idle - 2.5) / 3) * this.turn; }
       if (this.pan.lengthSq() > 0) { const r = new THREE.Vector3().setFromMatrixColumn(this.cam.matrixWorld, 0), f = new THREE.Vector3().setFromMatrixColumn(this.cam.matrixWorld, 2).negate(), step = dt * this.now.d * 0.7; this.shift(r.multiplyScalar(this.pan.x * step).addScaledVector(f, this.pan.z * step).add(new THREE.Vector3(0, this.pan.y * step, 0))); }
+      // The picture has one side, the one that faces Earth: the view stays on it.
+      const s = this.side(this.anchor), a = wrap(this.want.az - s.az), b = this.want.el - s.el, A = clamp(a, -0.8, 0.8), B = clamp(b, -0.7, 0.7); if (A !== a) { this.want.az += A - a; this.spin.az = 0; } if (B !== b) { this.want.el += B - b; this.spin.el = 0; }
       const k = 1 - Math.exp(-dt * 13); this.now.az += (this.want.az - this.now.az) * k; this.now.el += (this.want.el - this.now.el) * k; this.now.d *= Math.exp(Math.log(this.want.d / this.now.d) * (1 - Math.exp(-dt * 8)));
     }
     this.attend(dt);
   }
-  /** Where Starship waits: circling what is chosen, a little below, small enough not to be in the way. */
-  private berth(ahead = 0) { const r = Math.min(this.now.d, 1.0) * (this.cam.aspect < 1 ? 0.17 : 0.25), a = this.clock * 0.16 + 0.9 + ahead; return new THREE.Vector3(Math.cos(a) * r, -0.30 * r, Math.sin(a) * r).add(this.trip ? this.trip.to.a : this.anchor); }
+  /** Where Starship waits: circling in front of what is chosen, small enough not to be in the way. */
+  private berth(ahead = 0) { const r = Math.min(this.now.d, 1.0) * (this.cam.aspect < 1 ? 0.17 : 0.25), a = this.clock * 0.16 + 3.4 + ahead, p = new THREE.Vector3(Math.cos(a) * r, (Math.sin(a) * 0.62 - 0.16) * r, (0.42 - 0.20 * Math.sin(a)) * r).add(this.trip ? this.trip.to.a : this.anchor); p.z = Math.max(p.z, this.face(p)); return p; }
   private attend(dt: number) {
     const T = this.trip, g = this.ship.group, to = this.berth(), was = this.pos.clone();
     if (T) { const e = T.first ? glide(clamp(T.t / T.T * 1.12, 0, 1)) : glide(clamp(T.t / T.T * 1.06, 0, 1)), mid = T.ship.clone().lerp(to, 0.5).add(new THREE.Vector3(0, 0.10, 0.16).multiplyScalar(clamp(T.hop, 0.2, 1.2))); this.pos.copy(T.ship).multiplyScalar((1 - e) * (1 - e)).addScaledVector(mid, 2 * e * (1 - e)).addScaledVector(to, e * e); }
     else this.pos.lerp(to, 1 - Math.exp(-dt * 3));
     const v = this.pos.clone().sub(was); if (v.length() / Math.max(dt, 1e-3) > 0.004) { const yaw = Math.atan2(v.x, -v.z), pitch = Math.atan2(v.y, Math.hypot(v.x, v.z)), k = 1 - Math.exp(-dt * 5), dy = wrap(yaw - this.yaw); this.yaw = wrap(this.yaw + dy * k); this.pitch += (pitch - this.pitch) * k; this.bank += (clamp(-dy * 2.2, -0.9, 0.9) - this.bank) * k; }
     g.position.copy(this.pos); this.turnTo(null, dt > 0 ? 1 - Math.exp(-dt * 9) : 1); g.scale.setScalar(clamp(this.now.d / 0.62, 0.10, 1)); this.light(dt);
-  }
-  /** How bright the picture is where the ship is heading. */
-  private shine() {
-    const { tint, aspect } = this.data!, p = this.pos.clone().addScaledVector(this.dir(), 0.16), s = (EYE - p.z) / EYE, x = Math.floor((p.x / (aspect * s) * 0.5 + 0.5) * tint.w), y = Math.floor((0.5 - p.y / s * 0.5) * tint.h); let m = 0, n = 0;
-    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const k = (clamp(y + j, 0, tint.h - 1) * tint.w + clamp(x + i, 0, tint.w - 1)) * 3; m += tint.rgb[k] * 0.3 + tint.rgb[k + 1] * 0.55 + tint.rgb[k + 2] * 0.15; n++; } return m / n;
   }
   private light(dt: number) {
     const { tint, aspect } = this.data!, s = (EYE - this.pos.z) / EYE, x = clamp(Math.floor((this.pos.x / (aspect * s) * 0.5 + 0.5) * tint.w), 0, tint.w - 1), y = clamp(Math.floor((0.5 - this.pos.y / s * 0.5) * tint.h), 0, tint.h - 1), j = (y * tint.w + x) * 3;
@@ -322,8 +284,8 @@ export class Voyage {
     this.bank += (-this.rate.yaw * 0.95 - this.bank) * (1 - Math.exp(-dt * 3)); this.push += ((boost ? 1 : 0) - this.push) * (1 - Math.exp(-dt * 2.6));
     const want = (this.place!.look.cruise ?? 0.12) * (1 + 2.1 * this.push * (1 - 0.8 * out)) * (1 + 0.28 * this.kick); this.speed += (want - this.speed) * (1 - Math.exp(-dt * (this.kick > 0.2 ? 4 : 1.8))); this.pos.addScaledVector(this.dir(), this.speed * dt); this.skim(dt);
     const s = this.ship.group; s.position.copy(this.pos); this.turnTo(this.lie, 1 - Math.exp(-dt * 14)); s.scale.setScalar(s.scale.x + (1 - s.scale.x) * (1 - Math.exp(-dt * 5))); this.light(dt); this.rally(dt, was);
-    if ((this.t % 0.5) < dt) { const n = [...this.finds].sort((a, b) => a.p.distanceToSquared(this.pos) - b.p.distanceToSquared(this.pos))[0]; if (n && n.p.distanceTo(this.pos) < 0.7) this.finer(n.id); }
-    for (const f of this.finds) if (!this.found.has(f.id) && f.p.distanceTo(this.pos) < 0.24) { this.found.add(f.id); this.onFind(f.id); }
+    if ((this.t % 0.5) < dt) { const n = [...this.finds].sort((a, b) => a.p.distanceToSquared(this.pos) - b.p.distanceToSquared(this.pos))[0]; if (n && n.p.distanceTo(this.pos) < 0.8) this.finer(n.id); }
+    for (const f of this.finds) if (!this.found.has(f.id) && f.p.distanceTo(this.pos) < 0.36) { this.found.add(f.id); this.onFind(f.id); }
   }
   /** The ring to go for: the next one of a lap, or before one is on the ring most nearly ahead. */
   private get gate(): Gate | null { return this.way && this.rest === 0 && this.goal >= 0 ? this.way.gates[this.goal] : null; }
@@ -338,11 +300,8 @@ export class Voyage {
       this.goalWait = 0.25; const f = this.dir(), to = new THREE.Vector3(), cost = (g: Gate) => { to.subVectors(g.p, this.pos); const d = to.length(), a = to.dot(f) / (d || 1); return (to.dot(g.f) < -0.02 ? 3 : 0) + d * (1.7 - a) + 0.5 * (1 - f.dot(g.f)); }; let best = had, c = had >= 0 ? cost(w.gates[had]) * 0.82 : Infinity; w.gates.forEach((g, i) => { const q = cost(g); if (q < c) { c = q; best = i; } }); this.goal = best;
     }
   }
-  /** How far toward Earth the clouds come at a point, and a little room: from there on they would be flown into. Nothing there, and it is far behind. */
-  private face(p: THREE.Vector3): number {
-    const { floor, aspect } = this.data!, s = (EYE - p.z) / EYE, u = (p.x / (aspect * s) * 0.5 + 0.5) * floor.w - 0.5, v = (0.5 - p.y / s * 0.5) * floor.h - 0.5; if (this.glare) return this.glare.heightAt(p.x / s, p.y / s) + 0.07; if (u < 0 || v < 0 || u > floor.w - 1.01 || v > floor.h - 1.01) return -Infinity;
-    const x = Math.floor(u), y = Math.floor(v), a = u - x, b = v - y, at = (m: Float32Array) => (m[y * floor.w + x] * (1 - a) + m[y * floor.w + x + 1] * a) * (1 - b) + (m[(y + 1) * floor.w + x] * (1 - a) + m[(y + 1) * floor.w + x + 1] * a) * b; return at(floor.much) < 0.04 ? -Infinity : -at(floor.back) * s + 0.085;
-  }
+  /** How far toward Earth the ground comes at a point, and a little room: from there on it would be flown into. */
+  private face(p: THREE.Vector3): number { const s = (EYE - p.z) / EYE; return this.glare ? this.glare.heightAt(p.x / s, p.y / s) + 0.07 : 0.06 - deepAt(this.data!.relief, p.x / (this.data!.aspect * s) * 0.5 + 0.5, 0.5 - p.y / s * 0.5); }
   /** Near the clouds, the ship is carried along them instead of through. */
   private skim(dt: number) {
     const deep = this.face(this.pos) - this.pos.z; if (deep <= 0) return;
@@ -358,14 +317,17 @@ export class Voyage {
     let fov = this.stage === 'picture' ? this.wide : this.trip?.first ? lerp(this.wide, this.lens, glide(this.trip.t / this.trip.T)) : this.lens;
     const upright = new THREE.Vector3(0, 1, 0), turned = new THREE.Matrix4(), how = new THREE.Quaternion().setFromRotationMatrix(turned.lookAt(eye, at, upright)), stand = eye.clone();
     if (this.chase > 0) {
-      const f = this.dir(), up = upright.clone().applyQuaternion(this.lie), back = LENGTH * (tall ? 2.7 : 2.2) * (1 - 0.10 * this.push), behind = this.pos.clone().addScaledVector(f, -back).addScaledVector(up, LENGTH * 1.0), ahead = this.pos.clone().addScaledVector(f, LENGTH * 5).addScaledVector(up, -LENGTH * 0.8);
+      const f = this.dir(), up = upright.clone().applyQuaternion(this.lie), P = this.pose, back = LENGTH * P.back * (tall ? 1.15 : 1) * (1 - 0.10 * this.push), behind = this.pos.clone().addScaledVector(f, -back).addScaledVector(up, LENGTH * P.up), ahead = this.pos.clone().addScaledVector(f, LENGTH * P.ahead).addScaledVector(up, -LENGTH * P.down);
+      // It glances toward the ring that is next, so that there is always one to be seen.
+      const g = flying ? this.gate : null; if (g) { const to = g.p.clone().sub(behind), a = ahead.clone().sub(behind), far = a.length(), D = to.length(); to.normalize(); a.normalize().lerp(to, 0.34 * clamp((D - 0.25) / 0.3, 0, 1) * clamp((1.9 - D) / 0.7, 0, 1) * clamp(to.dot(f) * 2.5, 0, 1)); ahead.copy(behind).addScaledVector(a.normalize(), far); }
       // The lap over, the camera comes round to where she can be seen, with the place behind her.
-      if (this.rest > 0) { const k = ease(this.rest / 2.6), a = this.yaw + k * (2.25 + 0.05 * this.rest), e = this.pitch * (1 - k); behind.copy(this.dir(a, e)).multiplyScalar(-back * (1 + (tall ? 0.1 : 0.4) * k)).add(this.pos).addScaledVector(up, LENGTH * lerp(1.0, 1.35, k)); ahead.lerp(this.pos, k); }
+      if (this.rest > 0) { const k = ease(this.rest / 2.6), a = this.yaw + k * (2.25 + 0.05 * this.rest), e = this.pitch * (1 - k); behind.copy(this.dir(a, e)).multiplyScalar(-back * lerp(1, tall ? 0.72 : 0.80, k)).add(this.pos).addScaledVector(up, LENGTH * lerp(P.up, 1.5, k)); ahead.lerp(this.pos, k); }
       if (flying) { this.eyeAt.lerp(behind, 1 - Math.exp(-dt * (3 + 6 * this.chase + 6 * this.push))); this.lookAt.lerp(ahead, 1 - Math.exp(-dt * 5.5)); }
       // Over from one way of looking to the other: the place, and the turn, which for the ground coming up under the ship is a quarter round.
       const roll = this.bank * 0.22, side = new THREE.Vector3().crossVectors(f, up).normalize(); up.multiplyScalar(Math.cos(roll)).addScaledVector(side, -Math.sin(roll)); const then = new THREE.Quaternion().setFromRotationMatrix(turned.lookAt(this.eyeAt, this.lookAt, up)), k = flying ? Math.max(this.chase, 0) : this.chase;
-      stand.copy(flying ? this.eyeAt : eye.lerp(this.eyeAt, k)); how.slerp(then, k); fov = lerp(fov, (tall ? 72 : 58) + 9 * this.push + 5 * this.kick * (this.calm ? 0 : 1), k);
+      stand.copy(flying ? this.eyeAt : eye.lerp(this.eyeAt, k)); how.slerp(then, k); fov = lerp(fov, (tall ? 72 : 64) + 9 * this.push + 5 * this.kick * (this.calm ? 0 : 1), k);
     } else { this.eyeAt.copy(eye); this.lookAt.copy(at); }
+    { const low = this.face(stand) - stand.z; if (low > 0) stand.z += low; }
     this.cam.position.copy(stand); this.cam.quaternion.copy(how); this.cam.fov = fov;
     const lift = tall && !flying && this.stage !== 'picture' ? 0.10 * (this.trip?.first ? glide(this.trip.t / this.trip.T) : 1) * (1 - this.chase) : (tall || this.h < 480) && this.rest > 0 ? 0.10 * ease(this.rest / 2.6) : 0; if (lift > 0.001) this.cam.setViewOffset(this.w, this.h, 0, this.h * lift, this.w, this.h); else this.cam.clearViewOffset();
     this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
@@ -390,29 +352,27 @@ export class Voyage {
     // What the pointer is over, looked for a few times a second: there are tens of thousands of stars.
     if (--this.hoverWait <= 0) { this.hoverWait = 5; this.hoverAt = this.pointer && !this.holding ? this.pick(this.pointer.x, this.pointer.y, 14) : null; if (this.hoverAt && this.hoverAt.id === this.chosen?.id) this.hoverAt = null; } const h = this.hoverAt ? this.px(this.hoverAt.p) : null; o.hover = h ? { x: h.x, y: h.y } : null;
   }
-  private draw() { const r = this.renderer; this.gas.draw(r, this.cam); r.clear(); r.render(this.back, this.cam); this.galaxies?.draw(r, this.cam, ease(this.fade)); this.closeups?.draw(r, this.cam, ease(this.fade) * this.open); this.sky!.draw(r, this.cam); this.crowd?.draw(r, this.cam); if (this.fine.on && this.fine.k > 0) this.fine.ready.get(this.fine.on)?.sky.draw(r, this.cam); r.clearDepth(); if (this.ship.group.visible || this.glare) r.render(this.scene, this.cam); if (this.ringsK > 0) this.rings!.draw(r, this.cam); this.ring.draw(r, this.cam); }
+  private draw() {
+    const r = this.renderer; r.clear(); this.ground?.draw(r, this.cam); this.standing?.draw(r, this.cam, this.h * r.getPixelRatio()); if (this.ship.group.visible || this.glare) r.render(this.scene, this.cam);
+    this.rush.draw(r, this.cam, this.move, this.chase * clamp(this.push * 1.3 - 0.2, 0, 1) * 0.34 + this.chase * this.kick * 0.18, this.hue); if (this.ringsK > 0) this.rings!.draw(r, this.cam); this.ring.draw(r, this.cam);
+  }
 
-  /** Keep it smooth: draw the gas finer or coarser as the machine allows. A fast screen keeps its pace first, down to a detail that still looks the same. */
+  /** Keep it smooth: fewer pixels on a machine that cannot keep up, all of them again when it can. */
   private pace(dt: number) {
     this.brisk = dt < 0.0105 ? Math.min(90, this.brisk + 1) : Math.max(0, this.brisk - 0.2); if (this.brisk >= 90) this.beat = 1 / 120;
-    const lo = this.lite ? 0.26 : 0.34, hi = this.lite ? 0.55 : 0.85, fine = this.lite ? 0.42 : 0.55;
-    if (dt > 0.024 || (dt > this.beat * 1.45 && this.k > fine)) { this.slow++; this.quick = 0; } else { this.slow = Math.max(0, this.slow - 1); if (dt < this.beat * 1.12) this.quick++; else this.quick = 0; }
-    if (this.slow > 24) {
-      this.slow = 0; this.wary = Math.min(6, this.wary + 1);
-      if (this.k > lo) { this.k = Math.max(lo, this.k * 0.85); this.rescale(); } else if (dt > 0.024 && this.res > 0.55) { this.res *= 0.86; this.fit(); }
-    } else if (this.quick > 240 * (1 + this.wary)) {
-      this.quick = 0; if (this.res < 1) { this.res = Math.min(1, this.res * 1.12); this.fit(); } else if (this.k < hi) { this.k = Math.min(hi, this.k * 1.12); this.rescale(); }
-    }
+    if (dt > 0.024) { this.slow++; this.quick = 0; } else { this.slow = Math.max(0, this.slow - 1); if (dt < this.beat * 1.12) this.quick++; else this.quick = 0; }
+    if (this.slow > 24) { this.slow = 0; this.wary = Math.min(6, this.wary + 1); if (this.res > 0.55) { this.res *= 0.86; this.fit(); } }
+    else if (this.quick > 240 * (1 + this.wary)) { this.quick = 0; if (this.res < 1) { this.res = Math.min(1, this.res * 1.12); this.fit(); } }
   }
   /** The view as it is now, drawn once more as a picture of its own, without the ring round what is chosen. All in one go, so that nothing of it shows on the screen. */
   photo(w: number, h: number): HTMLCanvasElement {
-    const was = { w: this.w, h: this.h, k: this.k, ring: this.ringK, grid: this.frameK }, out = document.createElement('canvas'); out.width = w; out.height = h;
-    this.w = w; this.h = h; this.k = this.lite ? 0.6 : 0.9; this.ringK = this.frameK = 0; this.cam.aspect = w / h; this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); this.rescale(); this.gas.forget(); this.look(0); this.halo(0, 1);
-    for (let i = this.lite ? 8 : 14; i > 0; i--) this.draw(); out.getContext('2d')!.drawImage(this.renderer.domElement, 0, 0);
-    this.w = was.w; this.h = was.h; this.k = was.k; this.ringK = was.ring; this.frameK = was.grid; this.cam.aspect = this.w / this.h; this.fit(); this.gas.forget(); this.look(0); this.halo(0, 1); for (let i = 0; i < 3; i++) this.draw(); return out;
+    const was = { w: this.w, h: this.h, ring: this.ringK, grid: this.frameK }, out = document.createElement('canvas'); out.width = w; out.height = h;
+    this.w = w; this.h = h; this.ringK = this.frameK = 0; this.cam.aspect = w / h; this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); this.look(0); this.halo(0, 1); this.draw(); out.getContext('2d')!.drawImage(this.renderer.domElement, 0, 0);
+    this.w = was.w; this.h = was.h; this.ringK = was.ring; this.frameK = was.grid; this.cam.aspect = this.w / this.h; this.fit(); this.look(0); this.halo(0, 1); this.draw(); return out;
   }
-  get detail() { return this.k * this.res; }
+  /** The picture's width against its height. */
+  get aspect() { return this.data?.aspect ?? 1.6; }
   /** How hard the engines push, 0 to 1. */
   get thrust() { return this.push; }
-  dispose() { this.place = null; this.clear(); this.gas.dispose(); this.ship.dispose(); this.ring.dispose(); this.env?.dispose(); this.screen.geometry.dispose(); this.screen.material.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
+  dispose() { this.place = null; this.clear(); this.ship.dispose(); this.ring.dispose(); this.rush.dispose(); this.env?.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
 }

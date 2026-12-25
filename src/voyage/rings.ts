@@ -4,18 +4,15 @@
  * are lines, fainter the later they come; one flown through opens and goes out.
  */
 import * as THREE from 'three';
-import type { Gas } from './gas';
 import { WIDE, type Way } from './lap';
 
 const VERT = /* glsl */ `precision highp float; in vec3 position, at, way; in vec4 how;      // how: light, how far it has burst, 1 for the one to go for, 1 for one that was missed
-  uniform mat4 viewMatrix, projectionMatrix; uniform vec3 uCam; uniform float uWide; uniform sampler2D tLight, tWhere; out vec2 p; out vec4 h; out float vK;
+  uniform mat4 viewMatrix, projectionMatrix; uniform vec3 uCam; uniform float uWide, uDim; out vec2 p; out vec4 h; out float vK;
   void main() {
     if (how.x < .004) { gl_Position = vec4(2., 2., 2., 1.); return; }
     vec3 r = normalize(cross(vec3(0., 1., 0.), way) + vec3(1e-4, 0., 0.)), u = cross(way, r); p = position.xy * 2.3; h = how;
     gl_Position = projectionMatrix * viewMatrix * vec4(at + (r * p.x + u * p.y) * uWide * (1. + .8 * how.y), 1.);
-    // Behind a cloud it is dimmer, never gone: it is where to fly.
-    vec4 c = projectionMatrix * viewMatrix * vec4(at, 1.); vec2 q = clamp(c.xy / max(c.w, .001) * .5 + .5, 0., 1.); float d = distance(at, uCam), far = texture(tWhere, q).r;
-    vK = mix(1., max(mix(.35, .70, how.z), texture(tLight, q).a), smoothstep(far - .05, far + .05, d)) * smoothstep(.02, .07, d);
+    vK = smoothstep(.02, .07, distance(at, uCam)) * uDim;
   }`;
 const FRAG = /* glsl */ `precision highp float; in vec2 p; in vec4 h; in float vK; out vec4 o; uniform float uT; uniform vec3 uHue;
   float h1(float n) { n = fract(n * .1031); n *= n + 33.33; n *= n + n; return fract(n); }
@@ -35,13 +32,13 @@ const FRAG = /* glsl */ `precision highp float; in vec2 p; in vec4 h; in float v
 
 export class Rings {
   private scene = new THREE.Scene(); private geo = new THREE.InstancedBufferGeometry(); readonly mat: THREE.RawShaderMaterial; private how: THREE.InstancedBufferAttribute; private burst: Float32Array; private lost: Uint8Array; private light: Float32Array; private lit: Float32Array;
-  constructor(way: Way, gas: Gas) {
+  constructor(way: Way) {
     const n = way.gates.length, at = new Float32Array(n * 3), to = new Float32Array(n * 3); way.gates.forEach((g, i) => { g.p.toArray(at, i * 3); g.f.toArray(to, i * 3); });
     this.how = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); this.how.setUsage(THREE.DynamicDrawUsage); this.burst = new Float32Array(n).fill(-1); this.lost = new Uint8Array(n); this.light = new Float32Array(n); this.lit = new Float32Array(n);
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); this.geo.setIndex([0, 1, 2, 0, 2, 3]);
     this.geo.setAttribute('at', new THREE.InstancedBufferAttribute(at, 3)); this.geo.setAttribute('way', new THREE.InstancedBufferAttribute(to, 3)); this.geo.setAttribute('how', this.how); this.geo.instanceCount = n;
     this.mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { uCam: { value: new THREE.Vector3() }, uWide: { value: WIDE }, uT: { value: 0 }, uHue: { value: new THREE.Color(1, 0.8, 0.6) }, tLight: gas.light, tWhere: { value: gas.target.textures[1] } } });
+      uniforms: { uCam: { value: new THREE.Vector3() }, uWide: { value: WIDE }, uT: { value: 0 }, uHue: { value: new THREE.Color(1, 0.8, 0.6) }, uDim: { value: 1 } } });
     const m = new THREE.Mesh(this.geo, this.mat); m.frustumCulled = false; this.scene.add(m);
   }
   /** One was flown through, or past. */
@@ -57,6 +54,7 @@ export class Rings {
     }
     this.how.needsUpdate = true;
   }
-  draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) { this.mat.uniforms.uCam.value.setFromMatrixPosition(c.matrixWorld); r.render(this.scene, c); }
+  /** Behind a hill it is dimmer, never gone: it is where to fly. */
+  draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) { const u = this.mat.uniforms; u.uCam.value.setFromMatrixPosition(c.matrixWorld); this.mat.depthFunc = THREE.GreaterDepth; u.uDim.value = 0.22; r.render(this.scene, c); this.mat.depthFunc = THREE.LessEqualDepth; u.uDim.value = 1; r.render(this.scene, c); }
   dispose() { this.geo.dispose(); this.mat.dispose(); }
 }

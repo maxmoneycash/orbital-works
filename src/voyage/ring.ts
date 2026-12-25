@@ -12,7 +12,7 @@ const FRAG = /* glsl */ `precision highp float; in vec2 v; out vec4 o; uniform v
   float n1(float x) { float i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(h1(i), h1(i + 1.), f); }
   vec3 bow(float x) { return exp(-vec3(x - .55, x, x + .55) * vec3(x - .55, x, x + .55) * 5.5); }     // red outside, blue inside
   void main() {
-    vec2 p = v * uView - uAt; float r = length(p), k = r / uR; if (uA < .004) discard; if (k > 2.1) { o = vec4(0., 0., 0., .32 * uA); return; }
+    vec2 p = v * uView - uAt; float r = length(p), k = r / uR; if (uA < .004) discard; if (k > 2.1) { o = vec4(0.); return; }
     float a = atan(p.y, p.x), w = max(2.2 * uPx, uR * .016), d = (r - uR) / w;
     vec3 c = bow(d * .62) * 1.25 + vec3(1.) * exp(-d * d * 1.6) * .55;
     // Arcs further out, each a piece of a rainbow, each turning at its own pace.
@@ -24,8 +24,8 @@ const FRAG = /* glsl */ `precision highp float; in vec2 v; out vec4 o; uniform v
     // Twelve spikes, unevenly spaced as the struts are, slowly swinging.
     float s = 0.; for (int i = 0; i < 6; i++) { float q = float(i) * .5236 + (mod(float(i), 2.) < .5 ? .07 : -.07) + uT * .006; float off = abs(p.x * sin(q) - p.y * cos(q)); s += exp(-off * off / (uPx * uPx * .9)); }
     soft += uHue * s * exp(-abs(k - 1.) * 5.5) * .20;
-    // A lens: clear inside, the rest of the place a little darker. It keeps the light of the edge from washing out, and the words round it readable.
-    float dark = .32 * smoothstep(.985, 1.30, k) + .34 * exp(-d * d * .05);
+    // A little darker along its edge, so that the edge's own light does not wash out. The rest of the picture is left alone.
+    float dark = .12 * smoothstep(.985, 1.10, k) * smoothstep(2.05, 1.2, k) + .22 * exp(-d * d * .05);
     o = vec4((c * mix(vec3(1.), uHue, .45) * .58 + soft) * uA, clamp(dark, 0., .85) * uA);
   }`;
 
