@@ -35,8 +35,8 @@ export class Glare {
     this.mesh = new THREE.Mesh(geo, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, uniforms: { tCells: { value: this.tex }, uN: { value: g.n }, uT: { value: g.t }, uAt: { value: 0 }, uFade: { value: 0 }, uOpen: uniforms.uOpen, uEye: uniforms.uEye } }));
     this.mesh.frustumCulled = false;
   }
-  /** done: how much of the movie has been earned, 0 to 1. It runs on to there. */
-  update(dt: number, done: number, fade: number) { const u = this.mesh.material.uniforms, end = this.g.t - 1.001; this.want = done * end; u.uAt.value += Math.min(Math.max(0, this.want - u.uAt.value), dt * 1.1); u.uFade.value = fade; }
+  /** done: how much of the movie has been earned, 0 to 1. It runs on to there, or back. */
+  update(dt: number, done: number, fade: number) { const u = this.mesh.material.uniforms, end = this.g.t - 1.001; this.want = done * end; u.uAt.value += Math.max(-dt * 5, Math.min(this.want - u.uAt.value, dt * 1.1)); u.uFade.value = fade; }
   /** How high the light stands at a point of the picture, now. */
   heightAt(x: number, y: number) { const { n, t, cells } = this.g, i = Math.floor((x + 1) / 2 * n), j = Math.floor((1 - y) / 2 * n); if (i < 0 || j < 0 || i >= n || j >= n) return 0; const at = this.mesh.material.uniforms.uAt.value, a = Math.floor(at), f = at - a, v = (k: number) => cells[Math.min(t - 1, k) * n * n + j * n + i] / 255; return 0.92 * Math.pow(v(a) * (1 - f) + v(a + 1) * f, 1.5); }
   dispose() { this.mesh.geometry.dispose(); this.mesh.material.dispose(); this.tex.dispose(); }

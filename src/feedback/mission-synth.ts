@@ -147,6 +147,13 @@ export class MissionSynth {
     }
   }
 
+  /** The rings of a lap: up a five-note scale, so that a clean lap is a tune that climbs. */
+  ring(n: number, missed: boolean, at = this.ctx.currentTime + 0.005) {
+    if (missed) { this.note(at, 185, 0.34, 0.2, 'triangle', 139); this.hiss(at, 0.12, 0.25, 'lowpass', 500, 160, 0.8, 0.002); return; }
+    const f = 293.66 * 2 ** (Math.floor(n / 5) % 3 + [0, 2, 4, 7, 9][n % 5] / 12); this.note(at, f, 0.75, 0.15); this.note(at, f * 2, 0.4, 0.05); this.note(at + 0.055, f * 1.5, 0.6, 0.06);
+    this.hiss(at, 0.42, 0.10, 'bandpass', 700, 3200, 0.9, 0.09);
+  }
+
   /** The held sounds, always running and silent until asked for. */
   private layers(): Record<keyof Held, GainNode> {
     const c = this.ctx;

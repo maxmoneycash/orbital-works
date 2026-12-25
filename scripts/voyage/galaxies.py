@@ -49,6 +49,12 @@ def rays(x, y, near=16, out=58):
         if px.min() < 0 or py.min() < 0 or px.max() >= W - 1 or py.max() >= H - 1: return 0
         v = Ls[(py + .5).astype(int), (px + .5).astype(int)]; m.append((v + 0.004) / (ndi.median_filter(v, 41, mode='wrap') + 0.004))
     p = ndi.gaussian_filter1d(np.median(m, 0), 1.2, mode='wrap'); return int(((p > 1.22) & (p == ndi.maximum_filter1d(p, 19, mode='wrap'))).sum())
+def flow(p, known):
+    """Fill what is not known from what is round it, the near before the far."""
+    h, w = known.shape
+    if min(h, w) <= 3: return p * known[..., None] + (p * known[..., None]).sum((0, 1)) / max(known.sum(), 1e-6) * (1 - known[..., None])
+    half = ((w + 1) // 2, (h + 1) // 2); k = cv2.resize(known, half, interpolation=cv2.INTER_AREA); q = cv2.resize(p * known[..., None], half, interpolation=cv2.INTER_AREA) / np.maximum(k, 1e-6)[..., None]
+    up = cv2.resize(flow(q * (k > 0)[..., None], np.clip(k * 2, 0, 1)), (w, h), interpolation=cv2.INTER_LINEAR); return p * known[..., None] + cv2.GaussianBlur(up, (0, 0), 1.0) * (1 - known[..., None])
 gal, pts = [], []
 for x, y, s, v in K:
     xi, yi = int(x), int(y); peak = L[max(0, yi - 2):yi + 3, max(0, xi - 2):xi + 3].max()
@@ -69,11 +75,16 @@ print('stars of ours', sum(p[3] for p in pts), 'galaxies with a shape', len(gal)
 # Shapes, then cut-outs, largest first, packed on shelves.
 gal.sort(key=lambda g: -g[2] * (0.5 + g[4])); A = a.atlas; atlas = np.zeros((A, A, 3), np.float32); rec = []; sx = sy = 0; shelf = 0; cuts = []
 # Smallest first, each taken out of the picture as it is cut: a galaxy seen on top of a larger one is not cut again with it.
+taken = np.zeros((H, W), np.float32)      # where something was cut out already
 for x, y, s, _, peak in sorted(gal[: a.most], key=lambda g: g[2]):
     R = int(np.ceil(s * 3.0)); x0, y0 = int(x) - R, int(y) - R; n = 2 * R + 1
     if x0 < 0 or y0 < 0 or x0 + n >= W or y0 + n >= H: continue
     p = img[y0:y0 + n, x0:x0 + n]; l = L[y0:y0 + n, x0:x0 + n]; yy, xx = np.mgrid[-R:R + 1, -R:R + 1].astype(np.float32); rr = np.hypot(xx, yy)
     w = np.clip(l, 0, 0.6) * np.exp(-(rr / (2.2 * s)) ** 2); m = w.sum() + 1e-6; ux, uy = (w * xx).sum() / m, (w * yy).sum() / m
+    # Where a neighbour in front of a large one was cut out there is a flat hole: the light round it flows in.
+    gone = taken[y0:y0 + n, x0:x0 + n]
+    if s > 8 and (gone * (rr < 2.8 * s)).max() > 0.15:
+        p = flow(p, (cv2.dilate(gone, np.ones((3, 3), np.uint8)) < 0.03).astype(np.float32)); l = p @ np.float32([0.35, 0.40, 0.25]); w = np.clip(l, 0, 0.6) * np.exp(-(rr / (2.2 * s)) ** 2); m = w.sum() + 1e-6; ux, uy = (w * xx).sum() / m, (w * yy).sum() / m
     cxx, cyy, cxy = (w * (xx - ux) ** 2).sum() / m, (w * (yy - uy) ** 2).sum() / m, (w * (xx - ux) * (yy - uy)).sum() / m
     ev, vec = np.linalg.eigh([[cxx, cxy], [cxy, cyy]]); ratio = float(np.sqrt(max(ev[0], 1e-3) / max(ev[1], 1e-3))); ang = float(np.arctan2(vec[1, 1], vec[0, 1]))
     # Its own light and nothing of its neighbours': an oval window that follows its shape.
@@ -82,7 +93,8 @@ for x, y, s, _, peak in sorted(gal[: a.most], key=lambda g: g[2]):
     if s > 14:  # a large smooth one: small bright things toward its edge are not part of it
         soft = cv2.medianBlur((np.clip(l, 0, 1) * 255).astype(np.uint8), int(s // 3) * 2 + 1).astype(np.float32) / 255; far = np.clip((q - 0.42) * 6, 0, 1); hold = np.clip(soft * 1.25 / np.maximum(l, 1e-4), 0, 1); p = p * (1 - far + far * hold)[..., None]
     edge = (q > 0.86) & (q < 1.12); under = np.median(p[edge], 0) if edge.sum() > 8 else 0; cut = np.clip(p - under, 0, None) * win[..., None]
-    img[y0:y0 + n, x0:x0 + n] -= cut; L[y0:y0 + n, x0:x0 + n] = img[y0:y0 + n, x0:x0 + n] @ np.float32([0.35, 0.40, 0.25])
+    img[y0:y0 + n, x0:x0 + n] = np.clip(img[y0:y0 + n, x0:x0 + n] - cut, 0, None); L[y0:y0 + n, x0:x0 + n] = img[y0:y0 + n, x0:x0 + n] @ np.float32([0.35, 0.40, 0.25])
+    if s > 3.5: taken[y0:y0 + n, x0:x0 + n] = np.maximum(taken[y0:y0 + n, x0:x0 + n], win)
     col = (cut * l[..., None]).sum((0, 1)); col = col / max(col.max(), 1e-6)
     cuts.append((cut, x + ux, y + uy, s, ratio, ang, col, float(cut.sum())))
 size = lambda c: max(12, min(int(np.ceil(c[0].shape[0] * 0.86)), 236))

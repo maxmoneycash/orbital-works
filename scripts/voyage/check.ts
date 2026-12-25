@@ -1,6 +1,8 @@
-/** Is every one of Roman's pictures whole? Files, sizes, and the same things in the same order in the app and in the scripts.   npx tsx scripts/voyage/check.ts */
+/** Is every one of Roman's pictures whole? Files, sizes, the same things in the same order in the app and in the scripts; and is there a lap in it that can be flown, timed and sent?   npx tsx scripts/voyage/check.ts */
 import fs from 'node:fs';
-import { PLACES } from '../../src/voyage/places';
+import * as THREE from 'three';
+import { PLACES, type PlaceDef } from '../../src/voyage/places';
+import { Lap, MISSED, WIDE, Way, clock, mark, medalFor, silver, timeOf, unpack, type News } from '../../src/voyage/lap';
 
 const dir = 'public/voyage', made = JSON.parse(fs.readFileSync('scripts/voyage/places.json', 'utf8')) as Record<string, { finds?: { id: string; x: number; y: number; w: number; near?: number; z?: number }[] }>;
 let bad = 0; const is = (ok: boolean, what: string) => { if (!ok) { bad++; console.log('  NOT', what); } };
@@ -23,4 +25,28 @@ for (const p of PLACES) {
   is(first < 2.6e6, `${p.id}: light enough to open on a phone (${(first / 1e6).toFixed(1)} MB)`);
   console.log(bad === before ? 'ok  ' : 'BAD ', p.id.padEnd(8), `${p.finds.length} finds, ${meta.stars} stars${meta.galaxies ? `, ${meta.galaxies} galaxies` : ''}, ${(first / 1e6).toFixed(2)} MB to open, ${(total / 1e6).toFixed(2)} MB in all`);
 }
+
+/** Fly along a flight that was packed into letters, by the rules of a lap. off: how far to one side; skip: rings to go round instead. */
+function flown(way: Way, at: (t: number) => THREE.Vector3, time: number, off = 0, skip: number[] = [], back = 0.4) {
+  const L = new Lap(way), news: News[] = [], dt = 1 / 60; let was: THREE.Vector3 | null = null;
+  for (let t = -back; t < time + back && !L.done; t += dt) { const p = at(t), [k] = way.beside(p), g = skip.map((i) => way.gates[i]).find((x) => Math.min(Way.on(x.k, k), Way.on(k, x.k)) < 9), f = g?.f ?? way.along(k); p.addScaledVector(new THREE.Vector3(-f.y, f.x, 0).normalize(), g ? 0.3 : off); if (was) { const n = L.step(dt, was, p); if (n) news.push(n); } was = p.clone(); }
+  return { L, news };
+}
+function lap(p: PlaceDef) {
+  const l = p.lap; is(!!l, `${p.id}: a lap`); if (!l) return ''; const A = JSON.parse(fs.readFileSync(`${dir}/${p.id}/place.json`, 'utf8')).aspect, spot = ([x, y, z]: number[]) => { const s = (2.4 + z) / 2.4; return new THREE.Vector3((x * 2 - 1) * A * s, (1 - y * 2) * s, -z); }, way = new Way(l.way.map(spot)), n = way.gates.length;
+  is(n >= 6 && n <= 20, `${p.id}: a fair number of rings (${n})`); is(way.at.every((q, i) => q.distanceTo(way.at[(i + 1) % way.at.length]) < 0.05), `${p.id}: a way without a break`);
+  const r = unpack(l.pace, 'Guide', way, l.v); is(!!r && r.at.length > 0, `${p.id}: a flight to follow`); if (!r) return '';
+  is(r.time < l.gold && r.time > l.gold * 0.55 && silver(l.gold) > l.gold, `${p.id}: gold can be won (${l.gold} s; the steady hand took ${r.time})`);
+  const one = flown(way, (t) => r.place(t), r.time), end = one.news[one.news.length - 1]; is(end?.what === 'done' && !one.L.missed && Math.abs(end.t - r.time) < 0.4, `${p.id}: that flight goes through every ring (${end?.what} ${end?.t.toFixed(2)}, ${one.L.missed} missed)`);
+  // Gone round two rings: both counted, two seconds each.
+  const two = flown(way, (t) => r.place(t), r.time, 0, [(r.first + 2) % n, (r.first + 5) % n]); is(two.L.done && two.L.missed === 2 && Math.abs(two.L.time - r.time - 2 * MISSED) < 0.5, `${p.id}: a missed ring costs ${MISSED} s (${two.L.missed} missed, ${two.L.time.toFixed(2)})`);
+  // Begun at another ring, it is as long.
+  const other = flown(way, (t) => r.place(t + r.mark((r.first + 3) % n)), r.time); is(other.L.done && other.L.first === (r.first + 3) % n && Math.abs(other.L.time - r.time) < 0.5, `${p.id}: as long from any ring (${other.L.time.toFixed(2)})`);
+  // Packed and read again, it is the same flight.
+  const code = one.L.code(l.v), again = unpack(code, 'x', way, l.v)!; let far = 0; for (let t = 0; t < r.time; t += 0.1) far = Math.max(far, again.place(t).distanceTo(r.place(t))); is(far < WIDE / 3 && Math.abs(again.time - one.L.time) < 0.002 && Math.abs((timeOf(code) ?? 0) - again.time) < 0.002, `${p.id}: the same flight out of a link (${far.toFixed(3)} off)`); is(code.length < 420, `${p.id}: short enough for a link (${code.length})`);
+  is(unpack(code, 'x', way, l.v + 1)?.at.length === 0 && unpack(code.slice(0, -3), 'x', way, l.v) === null && unpack('hello', 'x', way, l.v) === null && timeOf('hello') === null, `${p.id}: links that do not fit are turned away`);
+  return `${n} rings, gold under ${mark(l.gold)}`;
+}
+is(clock(31.44) === '0:31.4' && clock(59.96) === '1:00.0' && clock(75) === '1:15.0' && mark(29) === '0:29' && medalFor(29, 29) === 'gold' && medalFor(34.9, 29) === 'silver' && medalFor(35.1, 29) === 'bronze', 'the clock and the medals');
+for (const p of PLACES) { const before = bad, say = lap(p); console.log(bad === before ? 'ok  ' : 'BAD ', p.id.padEnd(8), say); }
 console.log(bad ? `${bad} wrong` : 'all good'); process.exit(bad ? 1 : 0);

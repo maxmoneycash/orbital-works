@@ -210,6 +210,9 @@
   });
 
   /** After a win: the next mission that is open and not won yet. */
+  /** The end of a mission comes up by itself, under a finger that is pressing Next event: what would leave it waits a moment. */
+  let settled = $state(true);
+  $effect(() => { if (g.phase !== 'over') return; settled = false; const t = setTimeout(() => (settled = true), 1600); return () => { clearTimeout(t); settled = true; }; });
   const upNext = $derived(g.phase === 'over' && (g.isFlagship ? romanStore.snap?.outcome : s?.outcome) === 'won' ? MISSIONS.find((m) => g.wins[m.id] == null && !g.locked(m, c.level)) ?? null : null);
   const verdict = $derived.by(() => {
     if (!s?.outcome) return null;
@@ -336,11 +339,11 @@
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={share}>{shared || 'Share'}</Button>
       <span class="pair">
-        <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
+        <Button size="xs" variant="ghost" disabled={!settled} onclick={() => g.close()}>Missions</Button>
         {#if upNext}
-          <Button size="xs" variant="ghost" onclick={() => g.restart()}>Fly again</Button>
-          <Button size="sm" active title={upNext.brief} onclick={() => { const id = upNext.id; g.close(); g.open(id); }}>Next: {upNext.name}</Button>
-        {:else}<Button size="sm" active onclick={() => g.restart()}>Fly again</Button>{/if}
+          <Button size="xs" variant="ghost" disabled={!settled} onclick={() => g.restart()}>Fly again</Button>
+          <Button size="sm" active={settled} disabled={!settled} title={upNext.brief} onclick={() => { const id = upNext.id; g.close(); g.open(id); }}>Next: {upNext.name}</Button>
+        {:else}<Button size="sm" active={settled} disabled={!settled} onclick={() => g.restart()}>Fly again</Button>{/if}
       </span>
     </div>
   {/if}
@@ -453,7 +456,7 @@
       {@render career()}
     {:else if g.phase === 'off'}
       <button class="mission sky" onclick={() => { uiStore.openVoyage(); }}>
-        <img src="{import.meta.env.BASE_URL}voyage/strip.webp" alt="" width="330" height="90" />
+        <img src="{import.meta.env.BASE_URL}voyage/strip.webp?v=2" alt="" width="330" height="90" />
         <span class="row"><span class="name">Fly into Roman’s pictures</span><span class="pill" class:won={voyageStore.all === voyageStore.outOf}>{voyageStore.all} of {voyageStore.outOf} found</span></span>
         <span class="how">Take Starship inside the telescope’s first pictures. Each thing you find there pays.</span>
       </button>

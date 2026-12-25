@@ -219,6 +219,8 @@ export const STEPS: Step[] = [
     point: () => dock('Deep sky') },
   { id: 'voyage-place', chapter: 3, xp: 200, title: 'See all there is in one', hint: 'Find everything marked in one of Roman’s pictures.',
     show: () => { uiStore.openVoyage(); } },
+  { id: 'voyage-lap', chapter: 3, xp: 200, title: 'Fly a lap', hint: 'Through every ring of light in one of Roman’s pictures, against the clock.',
+    show: () => { uiStore.openVoyage(); } },
   { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the Solar System explorer, the planet at the bottom left.',
     show: () => uiStore.onPlanetButtonClick?.(),
     check: () => uiStore.orreryMode,
@@ -244,6 +246,8 @@ export const STEPS: Step[] = [
     show: () => gameStore.open(),
     check: () => MISSIONS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
     point: () => launchButton() },
+  { id: 'voyage-gold', chapter: 4, xp: 250, title: 'Win gold in a Roman picture', hint: 'Fly a lap fast enough for gold. The Fly button says what gold takes.',
+    show: () => { uiStore.openVoyage(); } },
   { id: 'voyage-all', chapter: 4, xp: 300, title: 'Fly into every Roman picture', hint: 'All of the first pictures NASA released, one after another.',
     show: () => { uiStore.openVoyage(); } },
   // The end of the program.

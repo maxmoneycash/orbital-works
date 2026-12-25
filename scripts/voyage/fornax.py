@@ -14,6 +14,12 @@ src, work, out = sys.argv[1:4]; here = os.path.dirname(os.path.abspath(__file__)
 R = json.load(open(f'{here}/places.json'))['fornax']; img = cv2.imread(src).astype(np.float32) / 255; H, W = img.shape[:2]; A = W / H
 gas = cv2.imread(f'{work}/gas-all.png' if os.path.exists(f'{work}/gas-all.png') else f'{work}/gas.png', cv2.IMREAD_UNCHANGED); cv2.imwrite(f'{work}/gas-all.png', gas); gas = gas.astype(np.float32) / 65535; gh, gw = gas.shape[:2]
 
+# Stars and small galaxies left in the glow would be columns, seen from the side: out of the glow they go, and into the things around it.
+m = 640; low = cv2.resize(gas, (m, int(m / A)), interpolation=cv2.INTER_AREA); eight = (np.clip(low, 0, 1) * 255).astype(np.uint8); round_ = cv2.GaussianBlur(cv2.medianBlur(eight, 41).astype(np.float32) / 255, (0, 0), 5); fine = cv2.GaussianBlur(cv2.medianBlur(eight, 13).astype(np.float32) / 255, (0, 0), 2)
+vv, uu = np.mgrid[0:low.shape[0], 0:m]; uu = (uu + .5) / m; vv = (vv + .5) / low.shape[0]; inside = [np.hypot((uu - b['x']) * 2 * A / b['rx'] / k, (vv - b['y']) * 2 / b['ry'] / k) for b, k in zip(R['balls'], (1, 2.1))]
+out_ = np.clip((np.minimum(inside[0] / 0.86, inside[1] / 0.9) - 1) * 8, 0, 1)[..., None]; smooth = fine * (1 - out_) + np.minimum(round_, fine) * out_; lump = (low - smooth).max(2) > 0.014 + 0.05 * (1 - out_[..., 0]) + 0.10 * (inside[0] < 0.30); lump &= inside[0] > 0.20
+lump = cv2.GaussianBlur(cv2.dilate(lump.astype(np.float32), np.ones((9, 9), np.uint8)), (0, 0), 2.0); K = cv2.resize(lump, (gw, gh), interpolation=cv2.INTER_CUBIC).clip(0, 1)[..., None]; gas = gas * (1 - K) + np.minimum(gas, cv2.resize(smooth, (gw, gh), interpolation=cv2.INTER_CUBIC)) * K
+
 # The spiral next door comes out, and the glow behind it is filled in from around it.
 n = R['neighbour']; cx, cy, r = n['x'] * gw, n['y'] * gh, n['r'] * gw; yy, xx = np.mgrid[0:gh, 0:gw]; q = np.hypot(xx - cx, yy - cy) / r
 ring = np.array([np.median(gas[(q > 1) & (q < 1.25) & (np.abs(np.arctan2(yy - cy, xx - cx) - t) < 0.35)], 0) for t in np.linspace(-2.7, 2.7, 10)]); th = np.arctan2(yy, xx)

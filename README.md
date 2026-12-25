@@ -64,9 +64,15 @@ dimensions and its flight-configuration renders.
 released on 7 December 2026, as places you can go into with Starship, at
 [/sky](https://orbital-works.vercel.app/sky). Each opens exactly as released,
 then opens up. Drag to go round, scroll to go closer, click any star inside the
-ring to travel there, or take the controls. Every view has its own address.
+ring to travel there. Every view has its own address.
 
-![Starship boosting into the Carina Nebula, and through the middle of the Milky Way; Gum 31; the star cluster NGC 1916 in the Large Magellanic Cloud](docs/screenshots/deep-sky.webp)
+Take the controls and the picture becomes the ground: Starship skims over
+Orion's clouds, between the galaxies of Abell 3128, through the towers of light
+Roman's coronagraph left of a star. Each picture has one lap through rings of
+light, with a clock, medals that pay into Command and a ship to chase. A lap
+packs into a link, so a friend races your flight itself. No account and no server.
+
+![Starship flying through rings of light: over the Carina Nebula, through the leftover light of Beta Carinae, over the Orion Nebula, and among the galaxies of Abell 3128](docs/screenshots/deep-sky.webp)
 
 Colours, clouds and the bright stars are Roman's, each star in its place, checked
 against NASA's files; how deep each thing sits is modelled, and every one says so.
@@ -75,8 +81,9 @@ galaxies on the lines they were photographed along. Close to something, Roman's
 full-size picture is painted on it and its smaller stars appear. The faintest are
 filled in where Roman's light says they are (the picture of the Milky Way's core
 holds three hundred million), and the places that do that say so too.
-`scripts/voyage/` makes all of it from STScI's zoomable copies; `npx tsx
-scripts/voyage/check.ts` says if a piece is missing.
+`scripts/voyage/` makes all of it from STScI's zoomable copies, and the laps
+(`way.py`); `npx tsx scripts/voyage/check.ts` says if a piece is missing, and
+flies every lap by the rules.
 
 **Live telemetry.** Frames that volunteer [SatNOGS](https://network.satnogs.org)
 ground stations decoded from satellites in the last half hour, streamed in the

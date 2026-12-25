@@ -81,6 +81,13 @@ class SoundStore {
   /** Something found. */
   chime() { if (this.on && this.ctx?.state === 'running') this.play('good'); }
 
+  /** A ring of light: each a step up the scale from the last; one that was missed, a step down. */
+  ring(n: number, missed = false) { if (this.on && this.ctx?.state === 'running') this.synth?.ring(n, missed); }
+  /** A picture taken. */
+  shutter() { if (this.on && this.ctx?.state === 'running') this.play('shutter'); }
+  /** A lap over: whether there is something to cheer. */
+  lap(cheer: boolean) { if (this.on && this.ctx?.state === 'running') this.play(cheer ? 'win' : 'clear'); }
+
   private play(c: SoundCue) { this.synth?.play(c); }
 
   /** Fade to silence, then let the audio hardware rest; or come back. */
