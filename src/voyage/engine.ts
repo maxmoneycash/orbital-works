@@ -8,7 +8,8 @@
  */
 import * as THREE from 'three';
 import { Gas } from './gas';
-import { Sky } from './stars';
+import { Crowd } from './crowd';
+import { Sky, settle } from './stars';
 import { Galaxies, Closeups } from './galaxies';
 import { Glare } from './glare';
 import { Ring } from './ring';
@@ -56,7 +57,7 @@ export class Voyage {
   onArrive: (t: Thing | null) => void = () => {};
   onFind: (id: string) => void = () => {};
 
-  private gas: Gas; private sky: Sky | null = null; private galaxies: Galaxies | null = null; private closeups: Closeups | null = null; private fine: { want: string | null; on: string | null; k: number; ready: Map<string, { map: THREE.Texture; sky: Sky; gain: number } | null> } = { want: null, on: null, k: 0, ready: new Map() }; private glare: Glare | null = null; private data: PlaceData | null = null; private ship = new Ship(); private ring = new Ring();
+  private gas: Gas; private sky: Sky | null = null; private crowd: Crowd | null = null; private galaxies: Galaxies | null = null; private closeups: Closeups | null = null; private fine: { want: string | null; on: string | null; k: number; ready: Map<string, { map: THREE.Texture; sky: Sky; gain: number } | null> } = { want: null, on: null, k: 0, ready: new Map() }; private glare: Glare | null = null; private data: PlaceData | null = null; private ship = new Ship(); private ring = new Ring();
   private scene = new THREE.Scene(); private back = new THREE.Scene(); private screen: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private finds: Thing[] = []; private starAt = new Float32Array(0); private sun = new THREE.Vector3(); private env: THREE.Texture | null = null; private tint = new THREE.Color(0.2, 0.2, 0.25);
   // Circling
@@ -77,16 +78,18 @@ export class Voyage {
   size(w: number, h: number, dpr: number) { this.w = w; this.h = h; this.dpr = dpr; this.cam.aspect = w / h; this.fit(); }
   /** As sharp as the screen, up to as many pixels as a good laptop draws in a few milliseconds; fewer where that is still too many. */
   private fit() { const most = this.lite ? 1.7e6 : 3.3e6; this.renderer.setPixelRatio(Math.min(this.dpr, this.lite ? 2 : 1.75, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); this.rescale(); }
-  private rescale() { const r = this.renderer.getPixelRatio(); this.gas.size(this.w * r, this.h * r, this.k); this.sky?.size(this.w * r, this.h * r); for (const n of this.fine.ready.values()) n?.sky.size(this.w * r, this.h * r); }
+  private rescale() { const r = this.renderer.getPixelRatio(); this.gas.size(this.w * r, this.h * r, this.k); this.sky?.size(this.w * r, this.h * r); this.crowd?.size(this.w * r, this.h * r); for (const n of this.fine.ready.values()) n?.sky.size(this.w * r, this.h * r); }
 
   // ── Arriving ──
   async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
     const [d] = await Promise.all([loadPlace(place.id, this.renderer, onProgress), this.ship.ready ? null : this.ship.load().catch((e) => console.warn('starship', e))]);
     if (this.place !== place) { for (const t of [d.gas, d.form, d.more, d.galaxies?.atlas]) t?.dispose(); return; }
-    this.clear(); this.data = d; this.gas.use(d); this.sky = new Sky(d, this.gas, this.lite ? 30000 : Infinity);  this.glare = d.glare ? new Glare(d.glare, this.gas.mat.uniforms) : null; if (this.glare) this.scene.add(this.glare.mesh);
+    this.clear(); this.data = d; this.gas.use(d); this.glare = d.glare ? new Glare(d.glare, this.gas.mat.uniforms) : null; if (this.glare) this.scene.add(this.glare.mesh);
     const u = this.gas.mat.uniforms, A = d.aspect; u.uEye.value = EYE; this.sun.fromArray(place.look.sun); u.uSun.value.copy(this.sun); u.uFree.value = place.look.free ? 1 : 0;
     this.finds = place.finds.map((f, i) => { const deep = f.z ?? d.finds[i] - (f.before ?? 0.15); return { kind: 'find' as const, id: f.id, n: i, p: this.spot(f.x, f.y, deep), deep, u: f.x, v: f.y, color: this.colorAt(f.x, f.y), from: f.from ?? clamp(3.9 * f.w * A * (EYE + deep) / EYE, 0.055, place.look.near ?? 1.05) }; });
+    settle(d.stars, d, place.look.free ? 0 : place.look.dense ?? 1.6, this.finds.map((f, i) => ({ u: f.u!, v: f.v!, deep: f.deep, r: Math.min(0.5, f.from!), ball: place.finds[i].ball ? place.finds[i].w * A * 0.6 : 0 })));
+    this.sky = new Sky(d, this.gas, this.lite ? 30000 : Infinity, place.look.grow); this.crowd = place.look.crowd ? new Crowd(d, this.gas, place.look.crowd, this.lite ? 18 : 28) : null;
     const cuts = place.finds.map((f, i) => ({ f, t: this.finds[i] })).filter((x) => x.f.cut); this.galaxies = d.galaxies ? new Galaxies(d, this.gas.mat.uniforms, cuts.map(({ f }) => ({ u: f.x + f.cut!.oval[0] * f.w / 2, v: f.y - f.cut!.oval[1] * f.w / 2 * A, r: f.w * A * Math.min(f.cut!.oval[2], f.cut!.oval[3]) * 0.7 }))) : null;
     if (cuts.length) Promise.all(cuts.map(async ({ f, t }) => ({ at: t.p, half: f.w * A * (EYE + t.deep) / EYE, image: await bitmap(file(`${place.id}/${f.id}.webp`)), oval: f.cut!.oval, slope: f.cut!.slope, gain: f.cut!.gain ?? 1.1 }))).then((list) => { if (this.data === d) this.closeups = new Closeups(list); else for (const c of list) c.image.close(); }).catch((e) => console.warn('close-ups', e));
     const n = Math.min(d.stars.n, this.lite ? 30000 : Infinity); this.starAt = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const z = d.stars.at[i * 3 + 2], s = (z + EYE) / EYE; this.starAt[i * 3] = (d.stars.at[i * 3] * 2 - 1) * A * s; this.starAt[i * 3 + 1] = (1 - d.stars.at[i * 3 + 1] * 2) * s; this.starAt[i * 3 + 2] = -z; }
@@ -102,7 +105,7 @@ export class Voyage {
     loadNear(place.id, f.id).then(({ image, stars }) => {
       if (this.data !== d) { image.close(); return; } const t = new THREE.Texture(image as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; letGo(t); this.renderer.initTexture(t); const sky = new Sky({ ...d, stars }, this.gas), r = this.renderer.getPixelRatio(), from = this.finds.find((x) => x.id === f.id)?.from ?? 1; sky.size(this.w * r, this.h * r);
       // Bright enough that the middling ones can be seen from where the find is first seen from.
-      this.fine.ready.set(f.id, { map: t, sky, gain: 0.24 / (stars.flux[Math.floor(stars.n * 0.4)] || 1) / Math.pow(EYE / from, 1.35) });
+      this.fine.ready.set(f.id, { map: t, sky, gain: (f.ball ? 0.34 : place.look.glow ? 0.05 : 0.12) / (stars.flux[Math.floor(stars.n * 0.4)] || 1) / Math.pow(EYE / from, 1.35) });
     }).catch((e) => { this.fine.ready.delete(f.id); console.warn('full-size picture', e); });
   }
   private sharpen(dt: number) {
@@ -110,7 +113,7 @@ export class Voyage {
     if (F.on !== F.want || !near) { F.k = Math.max(0, F.k - dt * 2.4); if (F.k === 0 && t && F.want) { const f = this.place!.finds.find((x) => x.id === F.want)!; F.on = F.want; u.tNear.value = t.map; u.uNear.value.set(f.x, f.y, f.near! / 2, f.near! / 2 * this.data!.aspect); } } else F.k = Math.min(1, F.k + dt * 0.9);
     u.uNearK.value = ease(F.k) * this.open; const from = this.finds.find((x) => x.id === F.on)?.from ?? 1; u.uLoose.value = lerp(1, clamp(from * 1.1, 0.22, 1), ease(F.k));
   }
-  private clear() { for (const t of this.fine.ready.values()) { t?.map.dispose(); t?.sky.dispose(); } this.fine = { want: null, on: null, k: 0, ready: new Map() }; this.gas.mat.uniforms.uNearK.value = 0; this.sky?.dispose(); this.sky = null; this.galaxies?.dispose(); this.galaxies = null; this.closeups?.dispose(); this.closeups = null; if (this.glare) { this.scene.remove(this.glare.mesh); this.glare.dispose(); this.glare = null; } if (this.data) { this.data.gas.dispose(); this.data.form.dispose(); this.data.more.dispose(); } this.data = null; }
+  private clear() { for (const t of this.fine.ready.values()) { t?.map.dispose(); t?.sky.dispose(); } this.fine = { want: null, on: null, k: 0, ready: new Map() }; this.gas.mat.uniforms.uNearK.value = 0; this.sky?.dispose(); this.sky = null; this.crowd?.dispose(); this.crowd = null; this.galaxies?.dispose(); this.galaxies = null; this.closeups?.dispose(); this.closeups = null; if (this.glare) { this.scene.remove(this.glare.mesh); this.glare.dispose(); this.glare = null; } if (this.data) { this.data.gas.dispose(); this.data.form.dispose(); this.data.more.dispose(); } this.data = null; }
   private spot(x: number, y: number, deep: number) { const s = (EYE + deep) / EYE; return new THREE.Vector3((x * 2 - 1) * this.data!.aspect * s, (1 - y * 2) * s, -deep); }
   private colorAt(x: number, y: number): [number, number, number] { const { tint } = this.data!, i = (Math.min(tint.h - 1, Math.floor(y * tint.h)) * tint.w + Math.min(tint.w - 1, Math.floor(x * tint.w))) * 3, c = [tint.rgb[i], tint.rgb[i + 1], tint.rgb[i + 2]], m = Math.max(...c, 0.02); return [c[0] / m, c[1] / m, c[2] / m]; }
 
@@ -209,9 +212,9 @@ export class Voyage {
     if (this.stage === 'picture' && this.t > (this.calm ? 1.6 : 2.8)) this.launch();
     if (this.stage === 'fly') this.pilot(dt); else this.circle(dt);
     this.look(dt);
-    const u = this.gas.mat.uniforms, L = this.place.look, o = this.open; u.uOpen.value = o; u.uBillow.value = o * (L.billow ?? 1); u.uShade.value = o * (L.shade ?? 0.9); u.uHaze.value = o * (L.haze ?? 0.12); u.uDense.value = L.dense === 0 ? 0 : 1 + o * ((L.dense ?? 1.6) - 1);
+    const u = this.gas.mat.uniforms, L = this.place.look, o = this.open; u.uOpen.value = o; u.uBillow.value = o * (L.billow ?? 1); u.uShade.value = o * (L.shade ?? 0.9); u.uHaze.value = o * (L.haze ?? 0.12); { const far = clamp((this.now.d - 0.2) / 0.8, 0, 1) * (this.stage === 'fly' ? 0.4 : 1); u.uGain.value = lerp(1, lerp(L.glow ?? 1, 1, far), o); u.uBroad.value = lerp(4.6, 3, far); } u.uDense.value = L.dense === 0 ? 0 : 1 + o * ((L.dense ?? 1.6) - 1);
     this.sharpen(dt); const s = this.screen.material.uniforms, f = ease(this.fade); s.uFade.value = f; s.uOpen.value = o; s.uPunch.value = L.punch ?? 0; s.uSeed.value = (this.clock * 977) % 64;
-    const q = this.sky.mat.uniforms; q.uGain.value = (L.stars ?? 0.1) * f * (1 + 1.2 * o); q.uSpikes.value = 1 - o; q.uCam.value.copy(this.cam.position); this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); q.uMove.value.copy(this.move).multiplyScalar(this.calm ? 0 : 0.022 * clamp(this.push * 1.4, 0, 1));
+    const q = this.sky.mat.uniforms; q.uGain.value = (L.stars ?? 0.1) * f * (1 + 1.2 * o); q.uSpikes.value = 1 - 0.5 * o; q.uCam.value.copy(this.cam.position); this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); q.uMove.value.copy(this.move).multiplyScalar(this.calm ? 0 : 0.022 * clamp(this.push * 1.4, 0, 1)); this.crowd?.mat.uniforms.uMove.value.copy(q.uMove.value);
     { const n = this.fine.on ? this.fine.ready.get(this.fine.on) : null; if (n) { const z = n.sky.mat.uniforms; z.uGain.value = n.gain * f * ease(this.fine.k) * o; z.uCam.value.copy(this.cam.position); z.uMove.value.copy(q.uMove.value); } }
     this.glare?.update(dt, clamp((this.found.size - 1) / Math.max(1, this.finds.length - 1), 0, 1), f);
     this.halo(dt, f); if (show) this.draw(); this.report();
@@ -319,7 +322,7 @@ export class Voyage {
     // What the pointer is over, looked for a few times a second: there are tens of thousands of stars.
     if (--this.hoverWait <= 0) { this.hoverWait = 5; this.hoverAt = this.pointer && !this.holding ? this.pick(this.pointer.x, this.pointer.y, 14) : null; if (this.hoverAt && this.hoverAt.id === this.chosen?.id) this.hoverAt = null; } const h = this.hoverAt ? this.px(this.hoverAt.p) : null; o.hover = h ? { x: h.x, y: h.y } : null;
   }
-  private draw() { const r = this.renderer; this.gas.draw(r, this.cam); r.clear(); r.render(this.back, this.cam); this.galaxies?.draw(r, this.cam, ease(this.fade)); this.closeups?.draw(r, this.cam, ease(this.fade) * this.open); this.sky!.draw(r, this.cam); if (this.fine.on && this.fine.k > 0) this.fine.ready.get(this.fine.on)?.sky.draw(r, this.cam); r.clearDepth(); if (this.ship.group.visible || this.glare) r.render(this.scene, this.cam); this.ring.draw(r, this.cam); }
+  private draw() { const r = this.renderer; this.gas.draw(r, this.cam); r.clear(); r.render(this.back, this.cam); this.galaxies?.draw(r, this.cam, ease(this.fade)); this.closeups?.draw(r, this.cam, ease(this.fade) * this.open); this.sky!.draw(r, this.cam); this.crowd?.draw(r, this.cam); if (this.fine.on && this.fine.k > 0) this.fine.ready.get(this.fine.on)?.sky.draw(r, this.cam); r.clearDepth(); if (this.ship.group.visible || this.glare) r.render(this.scene, this.cam); this.ring.draw(r, this.cam); }
 
   /** Keep it smooth: draw the gas finer or coarser as the machine allows. A fast screen keeps its pace first, down to a detail that still looks the same. */
   private pace(dt: number) {

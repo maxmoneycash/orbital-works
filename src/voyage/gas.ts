@@ -33,7 +33,7 @@ const FRAG = /* glsl */ `
   in vec2 vNdc; uniform vec2 uJit;
   uniform sampler2D tGas, tForm, tMore; uniform sampler3D tNoise;
   uniform mat4 uInvProj, uWorld; uniform vec3 uCam, uSun;
-  uniform float uEye, uAspect, uOpen, uBillow, uHaze, uSeed, uFine, uGain, uShade, uDense, uThick, uSoft, uSharp, uNearK, uLoose, uFree; uniform vec2 uRange; uniform sampler2D tNear; uniform vec4 uNear;
+  uniform float uEye, uAspect, uOpen, uBillow, uHaze, uSeed, uFine, uGain, uShade, uDense, uThick, uSoft, uSharp, uNearK, uLoose, uFree, uBroad; uniform vec2 uRange; uniform sampler2D tNear; uniform vec4 uNear;
 
   // Where a point of space is in the picture: xy in the picture (y down), z the widening of the view there. Depth grows away from Earth, -z.
   vec3 toPicture(vec3 p) { float s = max((uEye - p.z) / uEye, .02); return vec3(p.x / (uAspect * s) * .5 + .5, .5 - p.y / s * .5, s); }
@@ -56,7 +56,7 @@ const FRAG = /* glsl */ `
     if (abs(rd.z) > 1e-4) { float a = (z0 - ro.z) / rd.z, b = (z1 - ro.z) / rd.z; t0 = max(t0, min(a, b)); t1 = min(t1, max(a, b)); }
     else if (ro.z > z0 || ro.z < z1) t1 = -1.;
     if (uDense <= 0.) t1 = -1.;                      // a place without gas
-    vec3 light = vec3(0.); float through = 1., where = 0., weight = 0.;
+    vec3 light = vec3(0.); float through = 1., clear = 1., where = 0., weight = 0.;   // clear: what a star behind it is seen through. A glow that is itself stars hides none.
     float grit = grain(gl_FragCoord.xy + uSeed), t = t0 + .002 + .012 * grit;
     for (int i = 0; i < STEPS; i++) {
       if (t >= t1 || through < .012) break;
@@ -91,7 +91,7 @@ const FRAG = /* glsl */ `
       if (amount2 > .1 && abs(g2) < 3.) {
         float a = 1. - exp(-amount2 * exp(-g2 * g2) * .5642 / thick2 * len * clamp(1.5 - 2.2 * fold3, .1, 2.));
         vec3 c = square(paint(q.xy + uBillow * a3.yz * .006 * L)) * mix(1., .55 + 1.5 * clamp(a3.y + a2.z + .3, 0., 1.), uShade * side);
-        light += through * a * c; where += through * a * t; weight += through * a; through *= 1. - a;
+        light += through * a * c; where += through * a * t; weight += through * a; through *= 1. - a; clear *= 1. - a;
       }
       if (g > -2.6 && g < 5.) {
         // A face toward us, a body behind it that thins out.
@@ -101,7 +101,7 @@ const FRAG = /* glsl */ `
         // Down a steep wall the picture has only a line of pixels. The wall is read outward instead, further the deeper it goes, so it carries a stretch of the picture and not threads.
         vec2 grad = (m.rg * 2. - 1.); float steep = 1. - slope;
         vec2 uv = q.xy - vec2(grad.x / uAspect, -grad.y) * steep * (deep - back + .12) * .55 * uOpen * side * L + uBillow * L * (a3.yz * (.002 + .006 * side) + a2.yz * .018 * steep * side);
-        vec3 c = square(paint(uv));
+        vec3 c = square(paint(uv)); if (uFree > 0.) c = mix(c, square(textureLod(tGas, uv, uBroad).rgb), uFree * uOpen);      // stars too many to tell apart: a glow, without the picture's threads
         if (m.a > .05) c = mix(c, square(textureLod(tGas, q.xy, 6.).rgb), min(1., m.a * 1.6) * uOpen);
         if (uShade > 0.) {
           // The way the surface faces: the hollow's own slope, and the billows'.
@@ -112,18 +112,18 @@ const FRAG = /* glsl */ `
           c *= mix(1., shade, uShade * (.30 + .70 * side) * mix(.45, 1., L)) * (1. + .35 * side * uShade);
         }
         c *= uGain / (1. - exp(-amount) + .02);
-        light += through * a * c; where += through * a * t; weight += through * a; through *= 1. - a;
+        light += through * a * c; where += through * a * t * (1. - uFree); weight += through * a * (1. - uFree); through *= 1. - a; clear *= 1. - a * (1. - uFree);
       }
       // The hollow in front of a wall holds thin glowing gas: the wall's own colour, blurred.
       if (uHaze > 0. && off < 0. && off > -.8) {
         float ha = 1. - exp(-uHaze * L * .5 * smoothstep(-.8, -.1, off) * len * f.b * 6.);
-        light += through * ha * square(textureLod(tGas, q.xy, 6.5).rgb) * 1.3; through *= 1. - ha * .5;
+        light += through * ha * square(textureLod(tGas, q.xy, 6.5).rgb) * 1.3; through *= 1. - ha * .5; clear *= 1. - ha * .5 * (1. - uFree);
       }
       // Uneven steps, different in every pixel: a little grain in place of rings.
       grit = fract(grit + .618034); t += len * (.80 + .40 * grit);
     }
-    float grey = dot(light, vec3(.3, .55, .15)); light = max(vec3(0.), mix(vec3(grey), light, 1. + mix(.04, .34, uLoose) * uShade)); light *= mix(1., smoothstep(-.02, .30, grey) * .55 + .62, uShade);
-    oLight = vec4(light, through); oWhere = vec4(weight > .002 ? where / weight : 90., weight, 0., 1.);
+    float grey = dot(light, vec3(.3, .55, .15)); light = max(vec3(0.), mix(vec3(grey), light, 1. + mix(.04, .34, uLoose) * uShade)); light *= mix(1., smoothstep(-.02, .30, grey) * .37 + .80, uShade);
+    oLight = vec4(light, clear); oWhere = vec4(weight > .002 ? where / weight : 90., weight, 0., 1.);
   }`;
 
 /**
@@ -188,7 +188,7 @@ export class Gas {
     this.target = new THREE.WebGLRenderTarget(4, 4, { count: 2, type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: 'in vec3 position;' + VERT, fragmentShader: FRAG, defines: { STEPS: steps }, depthTest: false, depthWrite: false,
-      uniforms: { tGas: { value: null }, tForm: { value: null }, tMore: { value: null }, tNoise: { value: this.noise }, uInvProj: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uEye: { value: 2.4 }, uAspect: { value: 1 }, uOpen: { value: 1 }, uBillow: { value: 0 }, uHaze: { value: 0 }, uSeed: { value: 0 }, uFine: { value: 0.4 }, uGain: { value: 1 }, uShade: { value: 0 }, uDense: { value: 1 }, uSun: { value: new THREE.Vector3(0, 0, 0.1) }, uJit: { value: new THREE.Vector2() }, uSharp: { value: 0 }, tNear: { value: null }, uNear: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0.1) }, uNearK: { value: 0 }, uLoose: { value: 1 }, uFree: { value: 0 }, uThick: { value: 0.2 }, uSoft: { value: 0 }, uRange: { value: new THREE.Vector2(-0.5, 0.8) } },
+      uniforms: { tGas: { value: null }, tForm: { value: null }, tMore: { value: null }, tNoise: { value: this.noise }, uInvProj: { value: new THREE.Matrix4() }, uWorld: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uEye: { value: 2.4 }, uAspect: { value: 1 }, uOpen: { value: 1 }, uBillow: { value: 0 }, uHaze: { value: 0 }, uSeed: { value: 0 }, uFine: { value: 0.4 }, uGain: { value: 1 }, uShade: { value: 0 }, uDense: { value: 1 }, uSun: { value: new THREE.Vector3(0, 0, 0.1) }, uJit: { value: new THREE.Vector2() }, uSharp: { value: 0 }, tNear: { value: null }, uNear: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0.1) }, uNearK: { value: 0 }, uLoose: { value: 1 }, uFree: { value: 0 }, uBroad: { value: 4.6 }, uThick: { value: 0.2 }, uSoft: { value: 0 }, uRange: { value: new THREE.Vector2(-0.5, 0.8) } },
     });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const m = new THREE.Mesh(g, this.mat); m.frustumCulled = false; this.scene.add(m);

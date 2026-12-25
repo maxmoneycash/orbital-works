@@ -65,6 +65,13 @@ d += R.get('glow', 0.05) * np.clip(low, -2, 2.5) * (1 - 0.6 * inside)
 for s1, s2, k in ((2.2, 9, 0.5), (7, 28, 1.0), (22, 80, 1.5)):
     d -= R.get('relief', 0.11) * k * np.clip((blur(L, s1) - blur(L, s2)) / np.maximum(blur(L, s2), 0.04), -0.8, 0.8) * (1 - 0.35 * inside)
 d = blur(d, 1.2)
+if R.get('steepest', 1.2):
+    # No wall steeper than this (1: 45 degrees). A picture has one line of pixels for a cliff, so a steep one is all streaks from close by; the same hollow made wider keeps its shape and shows the picture.
+    S = R.get('steepest', 1.2); w = 1536 if A > 1 else 1280; a = cv2.resize(d, (w, round(H * w / W)), interpolation=cv2.INTER_AREA); step = S * 2 / a.shape[0]; cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3)); full = np.ones((3, 3), np.uint8)
+    def under(e):
+        for _ in range(int((e.max() - e.min()) / step) + 2): e = np.minimum(e, np.minimum(cv2.erode(e, cross) + step, cv2.erode(e, full) + step * 1.414))
+        return e
+    d = blur(cv2.resize((under(a) - under(-a)) / 2, (W, H), interpolation=cv2.INTER_CUBIC), 1.2)
 
 thick = R.get('thick', 0.014) * (1 + 1.4 * np.clip(1 - blur(np.abs(detail), 14) * 6, 0, 1)) * (1 - 0.4 * dust)
 N = 0.7 + 4.2 * np.clip(blur(L, 3), 0, 1) ** 0.7

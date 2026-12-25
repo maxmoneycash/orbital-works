@@ -48,7 +48,11 @@ export function starList(buf: ArrayBuffer, n = Math.floor(buf.byteLength / 10)):
 }
 /** What there is of a find close by: Roman's full-size picture of its clouds, and the stars the whole picture was too coarse for. */
 export async function loadNear(place: string, id: string): Promise<{ image: ImageBitmap; stars: StarList }> {
-  const [image, buf] = await Promise.all([bitmap(file(`${place}/${id}-near.webp`)), get(file(`${place}/${id}-stars.bin`)).then((r) => r.arrayBuffer())]); return { image, stars: starList(buf) };
+  const [image, buf] = await Promise.all([bitmap(file(`${place}/${id}-near.webp`)), get(file(`${place}/${id}-stars.bin`)).then((r) => r.arrayBuffer())]), stars = starList(buf);
+  // It is a square of the sky; seen from the side a square of stars is a box. They thin out toward its edge instead, one by one.
+  let [l, r, t, b] = [1, 0, 1, 0]; for (let i = 0; i < stars.n; i++) { const x = stars.at[i * 3], y = stars.at[i * 3 + 1]; l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  for (let i = 0; i < stars.n; i++) { const q = Math.hypot((stars.at[i * 3] - (l + r) / 2) / (r - l || 1), (stars.at[i * 3 + 1] - (t + b) / 2) / (b - t || 1)) * 2, toss = Math.abs(Math.sin(i * 91.7) * 4375.85) % 1; if (q > 0.45 + 0.6 * toss) stars.flux[i] = 0; }
+  return { image, stars };
 }
 
 export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}): Promise<PlaceData> {

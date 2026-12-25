@@ -157,13 +157,19 @@
   }
   /** Where words and buttons are: a name in the space that would run under one of them steps back. */
   let taken: DOMRect[] = [], look = 0;
+  /** Whether a line of words from one x to another would be clear of the buttons and cards, and of the ring's line. */
+  function free(a: number, b: number, y: number, r: Readout['ring'] | null): boolean {
+    if (taken.some((t) => b > t.left && a < t.right && y + 10 > t.top && y - 10 < t.bottom)) return false; if (!r || r.alpha < 0.05) return true;
+    const dy = Math.abs(y - r.y), near = Math.hypot(Math.max(a - r.x, r.x - b, 0), Math.max(dy - 9, 0)), far = Math.hypot(Math.max(Math.abs(a - r.x), Math.abs(b - r.x)), dy + 9); return near > r.r + 5 || far < r.r - 5;
+  }
   function paint(o: Readout, now: Stage) {
-    if (--look < 0) { look = 12; taken = root ? [...root.querySelectorAll('.co, .map, .top .icon, .where, .main > *, .icon, .card, .news')].map((e) => e.getBoundingClientRect()) : []; }
+    if (--look < 0) { look = 12; taken = root ? [...root.querySelectorAll('.co, .map, .top .icon, .where, .scale, .main > *, .icon, .card, .news')].map((e) => e.getBoundingClientRect()) : []; }
     if (round) { round.style.transform = `translate(${o.ring.x.toFixed(1)}px, ${o.ring.y.toFixed(1)}px)`; round.style.setProperty('--r', `${o.ring.r.toFixed(1)}px`); }
     if (hue !== o.hue) hue = o.hue; const c = o.d < 2.1; if (c !== close) close = c;
     for (let i = 0; i < o.labels.length; i++) {
-      const l = o.labels[i], e = names[i]; if (!e) continue; const mine = now === 'explore' && chosen?.id === l.id && !o.travelling, wide = e.lastElementChild!.clientWidth, on = l.on && !mine && !taken.some((r) => l.x + wide > r.left && l.x < r.right && l.y + 10 > r.top && l.y - 10 < r.bottom); e.style.visibility = on ? 'visible' : 'hidden';
-      if (on) { put(e, l.x, l.y); e.style.opacity = String(Math.max(0.45, Math.min(1, 1.5 - l.near * 0.22))); e.classList.toggle('left', l.x > innerWidth - 190); }
+      const l = o.labels[i], e = names[i]; if (!e) continue; const mine = now === 'explore' && chosen?.id === l.id && !o.travelling, words = e.lastElementChild as HTMLElement, wide = words.clientWidth, on = l.on && !mine && free(l.x - 6, l.x + 6, l.y, null); e.style.visibility = on ? 'visible' : 'hidden';
+      // Its words go on the side where nothing is in the way, the ring's own line included; with neither side free only the dot stays.
+      if (on) { put(e, l.x, l.y); e.style.opacity = String(Math.max(0.45, Math.min(1, 1.5 - l.near * 0.22))); const right = l.x + wide < innerWidth - 8 && free(l.x + 8, l.x + wide, l.y, o.ring), left = l.x - wide > 8 && free(l.x - wide, l.x - 8, l.y, o.ring), was = e.classList.contains('left'); if (was ? !left && right : !right && left) e.classList.toggle('left'); words.style.opacity = right || left ? '1' : '0'; }
     }
     if (bar && o.span > 0) { const unit = o.span < 0.02 ? 1 / AU : 1, want = (o.span * 0.8) / unit, p = 10 ** Math.floor(Math.log10(want)), n = want / p, nice = (n >= 5 ? 5 : n >= 2 ? 2 : 1) * p; bar.style.width = `${((nice * unit) / o.span * 200).toFixed(1)}px`; const s = length(nice * unit); if (barText && barText.textContent !== s) barText.textContent = s; }
     if (pin) { pin.style.left = `${(Math.min(1, Math.max(0, o.u)) * 100).toFixed(1)}%`; pin.style.top = `${(Math.min(1, Math.max(0, o.v)) * 100).toFixed(1)}%`; }
@@ -434,7 +440,7 @@
   .name::before { content: ''; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; }
   .name.got i { background: var(--live, #44ff44); border-color: var(--live, #44ff44); transform: scale(0.55); }
   .name.want i { box-shadow: 0 0 0 5px rgba(242, 241, 236, 0.16); }
-  .name span { position: absolute; left: 6px; top: -22px; height: 44px; padding: 0 12px 0 10px; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 12px; letter-spacing: 0.04em; text-shadow: 0 0 6px #000, 0 1px 3px #000; }
+  .name span { transition: opacity 0.2s; position: absolute; left: 6px; top: -22px; height: 44px; padding: 0 12px 0 10px; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 12px; letter-spacing: 0.04em; text-shadow: 0 0 6px #000, 0 1px 3px #000; }
   .name.left span { left: auto; right: 6px; padding: 0 10px 0 12px; }
   .name small { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   @media (hover: hover) { .name:hover i { transform: scale(1.35); } }

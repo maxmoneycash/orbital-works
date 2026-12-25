@@ -30,7 +30,12 @@ for p in args[2:] or P:
         cv2.imwrite(name, (np.clip(gas, 0, 1) * 255 + .5).astype(np.uint8), [cv2.IMWRITE_WEBP_QUALITY, 82])
 
         # The stars: those the whole picture already has are left to it, and say how the two compare in brightness.
-        S = np.load(f'{d}/stars.npy'); x, y = f['x'] + (S[:, 0] - .5) * f['near'], f['y'] + (S[:, 1] - .5) * f['near'] * A; rng = np.random.default_rng(k + 3)
+        S = np.load(f'{d}/stars.npy')
+        if f.get('ball'):   # the middle of a cluster is one white spot in the picture: too many to tell apart. As many as it is bright there, in its own colour.
+            r0 = np.random.default_rng(21); im = cv2.imread(src).astype(np.float32)[:, :, ::-1] / 255; h0, w0 = im.shape[:2]; yy, xx = np.mgrid[0:h0, 0:w0]; q0 = np.hypot(xx - w0 / 2, yy - h0 / 2) / w0; L = cv2.GaussianBlur(im.mean(2), (0, 0), w0 / 90)
+            P0 = np.clip(L - np.median(L[q0 > .3]), 0, None) ** 1.6 * (q0 < .28); i = r0.choice(P0.size, f.get('fill', 3500), p=(P0 / P0.sum()).ravel()); iy, ix = np.unravel_index(i, P0.shape); c0 = im[iy, ix]; few = np.percentile(S[:, 5], 30); own = np.hypot(S[:, 0] - .5, S[:, 1] - .5) > .03
+            S = np.vstack([S[own][:, :6], np.c_[(ix + r0.random(len(i))) / w0, (iy + r0.random(len(i))) / h0, c0 / np.maximum(c0.max(1, keepdims=True), .01), few * (r0.random(len(i)) + .02) ** -.7]])
+        x, y = f['x'] + (S[:, 0] - .5) * f['near'], f['y'] + (S[:, 1] - .5) * f['near'] * A; rng = np.random.default_rng(k + 3)
         near = (np.abs(wx - f['x']) < f['near'] * .55) & (np.abs(wy - f['y']) < f['near'] * A * .55); X, Y, F = wx[near], wy[near], wf[near]; mine = np.zeros(len(S), bool); ratio = []
         for i in range(len(X)):
             r = np.hypot((x - X[i]) * A, y - Y[i]); j = np.argmin(r)

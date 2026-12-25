@@ -68,13 +68,15 @@ ring to travel there, or take the controls. Every view has its own address.
 
 ![Starship on its way into the Orion Nebula; the Red Beehive in the Carina Nebula; NGC 1317 beside Fornax A; a galaxy's light bent into an arc by another](docs/screenshots/deep-sky.webp)
 
-Colours and places in the sky are Roman's, star by star, checked against NASA's
-files; how deep each thing sits is modelled, and every one says so. The gas is a
-volume marched through on the GPU, with up to 86,000 stars and 1,600 galaxies on
-the lines they were photographed along. Close to something, Roman's full-size
-picture is painted on it and its smaller stars appear. `scripts/voyage/` makes
-all of it from STScI's zoomable copies; `npx tsx scripts/voyage/check.ts` says
-if a piece is missing.
+Colours, clouds and the bright stars are Roman's, each star in its place, checked
+against NASA's files; how deep each thing sits is modelled, and every one says so.
+The gas is a volume marched through on the GPU, with up to 86,000 stars and 1,600
+galaxies on the lines they were photographed along. Close to something, Roman's
+full-size picture is painted on it and its smaller stars appear. The faintest are
+filled in where Roman's light says they are (the picture of the Milky Way's core
+holds three hundred million), and the places that do that say so too.
+`scripts/voyage/` makes all of it from STScI's zoomable copies; `npx tsx
+scripts/voyage/check.ts` says if a piece is missing.
 
 **Live telemetry.** Frames that volunteer [SatNOGS](https://network.satnogs.org)
 ground stations decoded from satellites in the last half hour, streamed in the

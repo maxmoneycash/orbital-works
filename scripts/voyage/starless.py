@@ -101,11 +101,14 @@ box = cv2.boxFilter(res, -1, (5, 5), normalize=False); wide = cv2.boxFilter(res,
 flux = box[ys, xs].max(1); order = np.argsort(-flux)[:a.max]; ys, xs, flux = ys[order], xs[order], flux[order]
 col = wide[ys, xs]; col = col / np.maximum(col.max(1, keepdims=True), 1e-6)
 rows = [np.c_[xs / W, ys / H, col, flux]]
+def hue(p, r):
+    """A burnt-out star's colour: its middle is white in the picture, so it is read off its glow, less whatever is behind it."""
+    h, w = p.shape[:2]; y, x = np.mgrid[0:h, 0:w]; q = np.hypot(x - w // 2, y - h // 2) / max(r, 1); back = np.median(p[(q > 2.4) & (q < 3)], 0) if ((q > 2.4) & (q < 3)).sum() > 8 else np.zeros(3)
+    e = np.clip(p - back, 0, None); m = (q < 2.2) & (e.max(2) > 0.10) & (p.max(2) < 0.985); c = e[m].mean(0) if m.sum() > 6 else np.ones(3); return c / max(c.max(), 1e-6)
 B = []
 for cx, cy, r in bright:
     y0, y1, x0, x1 = [int(v) for v in (max(0, cy - 3 * r - 3), min(H, cy + 3 * r + 4), max(0, cx - 3 * r - 3), min(W, cx + 3 * r + 4))]
-    p = img[y0:y1, x0:x1]; ring = (p.max(2) > 0.35) & (p.min(2) < 0.82)
-    c = p[ring].mean(0) if ring.sum() > 6 else np.ones(3); c = c / max(c.max(), 1e-6)
+    c = hue(img[y0:y1, x0:x1], r)
     B.append([cx / W, cy / H, *c, 25 + 3.2 * np.pi * r * r * 3])
 if B: rows.insert(0, np.array(B))
 S = np.vstack(rows).astype(np.float32); S = S[np.argsort(-S[:, 5])]
