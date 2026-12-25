@@ -86,6 +86,11 @@ Changes made in this version:
     mission that flies Roman to L2 on its real trajectory (JPL Horizons,
     carried on by simulation past the published path).
 
+  - Added a Moon base at /moon (moon/, public/moon): Moon Base Explorer by
+    PonyXCNB, taken in whole and credited below, with its addresses, title
+    and link preview changed, a way back to this app, the credit in its
+    menu, and an intro film that plays once per device.
+
 ------------------------------------------------------------------------------
 Third-party data and assets
 ------------------------------------------------------------------------------
@@ -131,3 +136,10 @@ Christmas Tree Cluster          X-ray: NASA/CXC/SAO; optical: T.A. Rector
                                 (scripts/voyage/tree.py), over a modelled depth
 Starship sky reflections        Poly Haven, CC0
 Starship typefaces              Archivo, Newsreader; SIL OFL 1.1
+Moon base                       Moon Base Explorer, Copyright (c) 2026 PonyXCNB,
+(moon/, public/moon)            MIT, the text in moon/LICENSE
+                                (https://github.com/PonyXCNB/moon-base-explorer,
+                                commit c039333), with its film and music. It
+                                uses three.js and simplex-noise (MIT), Inter
+                                and Space Grotesk (SIL OFL 1.1) and NASA's Blue
+                                Marble. Fan-made, not affiliated with NASA.

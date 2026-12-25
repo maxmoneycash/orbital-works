@@ -18,11 +18,3 @@ export function saveSetting(key: string, value: unknown): void {
     /* storage unavailable: settings simply do not persist */
   }
 }
-
-export function saveSession(key: string, value: string): void {
-  try {
-    window.sessionStorage.setItem(PREFIX + key, value);
-  } catch {
-    /* ignore */
-  }
-}

@@ -10,21 +10,21 @@
       content="Explore NASA's planned Moon Base at the Lunar South Pole in 3D: landers, habitats, power, rovers and comms, from 2026 through 2035+."
     />
     <!-- The picture and words shown where somebody posts the link. Social sites need full addresses. -->
-    <link rel="canonical" href="https://ponyxcnb.github.io/moon-base-explorer/" />
+    <link rel="canonical" href="__SITE_URL__/moon" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Moon Base Explorer" />
-    <meta property="og:url" content="https://ponyxcnb.github.io/moon-base-explorer/" />
-    <meta property="og:title" content="Moon Base Explorer: NASA's plan for the lunar south pole, in 3D" />
+    <meta property="og:site_name" content="Orbital Works" />
+    <meta property="og:url" content="__SITE_URL__/moon" />
+    <meta property="og:title" content="Moon base · Orbital Works" />
     <meta property="og:description" content="Fly over the base, watch it being built from 2026 on, and drive a rover. Free, in your browser. Fan-made, not affiliated with NASA." />
-    <meta property="og:image" content="https://ponyxcnb.github.io/moon-base-explorer/social-card.jpg" />
+    <meta property="og:image" content="__SITE_URL__/moon/social-card.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="A crewed lander, rovers, solar towers and a habitat on the Moon's south pole under a low Sun" />
     <meta name="twitter:card" content="summary_large_image" />
-    <title>Moon Base Explorer · Lunar South Pole</title>
+    <title>Moon base · Orbital Works</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='26' fill='%23c9ccd1'/%3E%3Ccircle cx='24' cy='26' r='6' fill='%23a5a9b0'/%3E%3Ccircle cx='40' cy='40' r='8' fill='%23a5a9b0'/%3E%3Ccircle cx='42' cy='22' r='3' fill='%23a5a9b0'/%3E%3C/svg%3E" />
-    <link rel="preload" href="/src/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/src/fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/moon/src/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/moon/src/fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <!-- Everything that is on screen before the app's own stylesheet and script have arrived. -->
     <style>
       html,
@@ -318,8 +318,8 @@
           playsinline
           preload="auto"
           disablepictureinpicture
-          data-src="moon-base-intro.mp4"
-          data-src-tall="moon-base-intro-tall.mp4"
+          data-src="/moon/moon-base-intro.mp4"
+          data-src-tall="/moon/moon-base-intro-tall.mp4"
           aria-label="Intro film: Earth rises over an empty ridge at the Moon's south pole. A cargo lander sets down, a crew follows, then rovers, solar towers, a reactor and a habitat. The camera rises until the whole base is in view."
         ></video>
         <div class="intro-words"><p data-intro-words><b></b><span></span></p></div>
@@ -401,7 +401,7 @@
     </script>
     <script>
       // Decide before the app bundle loads whether the intro plays, so the clip starts at once.
-      // ?intro=0 always skips; ?intro=1 always plays; otherwise it autoplays once per session,
+      // ?intro=0 always skips; ?intro=1 always plays; otherwise it autoplays once per device,
       // unless the visitor saves data or is on a slow connection (the menu can still replay it).
       (function () {
         var root = document.documentElement;
@@ -411,7 +411,7 @@
         var seen = false;
         try {
           asked = new URLSearchParams(location.search).get('intro');
-          seen = sessionStorage.getItem('mbe:introPlayed') === '1';
+          seen = localStorage.getItem('mbe:introPlayed') === '1';
         } catch (e) {}
         var net = navigator.connection || {};
         var slow = net.saveData || /2g|3g/.test(net.effectiveType || '');
@@ -424,6 +424,12 @@
         // Until there is a picture the loader stays in view.
         video.addEventListener(mode === 'hold' ? 'seeked' : 'playing', function () {
           root.setAttribute('data-intro-live', '');
+        });
+        // It has been shown, also to whoever skips it before the app runs.
+        video.addEventListener('playing', function () {
+          try {
+            localStorage.setItem('mbe:introPlayed', '1');
+          } catch (e) {}
         });
         if (mode === 'hold') video.removeAttribute('autoplay');
         wrap.hidden = false;
@@ -451,6 +457,6 @@
         });
       })();
     </script>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/moon/src/main.ts"></script>
   </body>
 </html>

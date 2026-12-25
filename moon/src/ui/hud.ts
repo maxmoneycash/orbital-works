@@ -872,7 +872,7 @@ export class Hud {
     const covered: HTMLElement[] = [$('.timeline', this.root)];
     if (s.explorerOpen) covered.push($('.explorer', this.root));
     if (sidePanel) covered.push(right);
-    for (const selector of ['.brand', '.search-pill', '.views', '.top-actions', '.minimap', '.zoom-stack', '[data-tour]', '[data-measure]', '.hint:not(.gone)', '.playbill.show']) {
+    for (const selector of ['.topbar > .icon-btn', '.brand', '.search-pill', '.views', '.top-actions', '.minimap', '.zoom-stack', '[data-tour]', '[data-measure]', '.hint:not(.gone)', '.playbill.show']) {
       const node = this.root.querySelector<HTMLElement>(selector);
       if (node) covered.push(node);
     }

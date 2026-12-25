@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
@@ -37,6 +37,49 @@ function buttplugWasmPlugin() {
     load(id: string) {
       if (id === VIRTUAL_ENV) return 'export function now() { return performance.now(); }';
       if (id === VIRTUAL_WS) return 'export const WebSocket = globalThis.WebSocket;';
+    },
+  };
+}
+
+// The Moon base (moon/, see its README) is another project taken in whole: the second page of
+// this build, at /moon. It needs a newer three.js than the app, which is installed as three-moon.
+const root = import.meta.dirname;
+const isMoon = (file: string) => file.startsWith(`${root}/moon/`) || /\/node_modules\/(three-moon|simplex-noise)\//.test(file);
+const moonDir = (files: string[]) => (files.some((f) => isMoon(path.resolve(root, f))) ? 'assets/moon' : 'assets');
+
+function moonPage(): Plugin {
+  // Without this, /moon with no slash after it would be answered with the app. On Vercel vercel.json sees to it.
+  const serve = ({ middlewares }: ViteDevServer | PreviewServer) => {
+    middlewares.use((req, _res, next) => {
+      req.url = req.url?.replace(/^\/moon(?=\?|$)/, '/moon/index.html');
+      next();
+    });
+  };
+  return {
+    name: 'moon-page',
+    enforce: 'pre',
+    resolveId(id, importer, options) {
+      if (!importer || !isMoon(importer)) return;
+      if (/^three(\/|$)/.test(id)) return this.resolve(id.replace('three', 'three-moon'), importer, { ...options, skipSelf: true });
+      // Vite's own helpers would go into a file that both pages load. With a copy here, the app's files stay as they were.
+      const helper = id.match(/^\0?vite\/(preload-helper|modulepreload-polyfill)/);
+      if (helper) return `\0moon/${helper[1]}.js`;
+    },
+    async load(id) {
+      if (id.startsWith('\0moon/')) return (await this.load({ id: id.replace('moon', 'vite') })).code;
+    },
+    configureServer: serve,
+    configurePreviewServer: serve,
+    // Everybody's licence goes along with what they made.
+    generateBundle() {
+      const licences = {
+        'moon-base-explorer': 'moon/LICENSE',
+        three: 'node_modules/three-moon/LICENSE',
+        'simplex-noise': 'node_modules/simplex-noise/LICENSE',
+        Inter: 'moon/src/fonts/Inter-LICENSE.txt',
+        SpaceGrotesk: 'moon/src/fonts/SpaceGrotesk-LICENSE.txt',
+      };
+      for (const [name, file] of Object.entries(licences)) this.emitFile({ type: 'asset', fileName: `moon/licenses/${name}.txt`, source: fs.readFileSync(path.join(root, file)) });
     },
   };
 }
@@ -95,14 +138,26 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      input: { index: path.join(root, 'index.html'), moon: path.join(root, 'moon/index.html') },
       output: {
         manualChunks: {
           three: ['three'],
+          'three-moon': ['three-moon'],
         },
+        entryFileNames: ({ moduleIds }) => `${moonDir(moduleIds)}/[name]-[hash].js`,
+        chunkFileNames: ({ moduleIds }) => `${moonDir(moduleIds)}/[name]-[hash].js`,
+        assetFileNames: ({ originalFileNames }) => `${moonDir(originalFileNames)}/[name]-[hash][extname]`,
       },
     },
   },
+  // The dev server files what it finds under the name in the import, so the `three` of the Moon base would
+  // take the place of the app's: that page is left out of the search, and its two packages come as they are.
+  optimizeDeps: {
+    entries: ['**/*.html', '!moon/**'],
+    exclude: ['three-moon', 'simplex-noise'],
+  },
   plugins: [
+    moonPage(),
     {
       name: 'html-texture-quality',
       transformIndexHtml(html) {
@@ -212,6 +267,9 @@ export default defineConfig({
           '**/starship-evolution/**',
           // Roman's pictures, each only when it is flown
           '**/voyage/**',
+          // The Moon base, only for those who go there
+          'moon/**',
+          'assets/moon/**',
           // In lite mode, don't precache full-size country grid
           ...(process.env.VITE_TEXTURE_QUALITY === 'lite' ? ['**/countries-110m.json'] : ['**/countries-110m.lite.json']),
           // Never precache elevation.bin (18MB, loaded lazily and skipped in lite)
@@ -223,6 +281,12 @@ export default defineConfig({
         navigationPreload: true,
         navigateFallback: null,
         runtimeCaching: [
+          {
+            // The Moon base is not this app and has no copy here. Before it existed its address gave this
+            // app, so pages-cache may hold that under it: always the network, and no answer without one.
+            urlPattern: ({ request, url }) => request.mode === 'navigate' && /^\/moon(\/|$)/.test(url.pathname),
+            handler: 'NetworkOnly',
+          },
           {
             // Navigation requests: always try network first so deploys are picked up immediately.
             // Falls back to cache when offline or after the timeout.

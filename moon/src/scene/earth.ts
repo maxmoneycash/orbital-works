@@ -437,7 +437,7 @@ void main() {
 
 /** NASA's cloud-free Blue Marble, decoded off the main thread; a procedural map if it is unavailable. */
 async function loadDayMap(): Promise<{ map: THREE.Texture; source: EarthSource }> {
-  const url = `${import.meta.env.BASE_URL}textures/earth-blue-marble.jpg`;
+  const url = `${import.meta.env.BASE_URL}moon/textures/earth-blue-marble.jpg`;
   try {
     const loader = new THREE.ImageBitmapLoader();
     loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none' });

@@ -33,10 +33,16 @@ function viewButton({ id, label, short = label }: CameraView, index: number): st
     ${VIEW_ICONS[id] ?? ''}<span class="long">${esc(label)}</span><span class="short">${esc(short)}</span></button>`;
 }
 
+/** The way back to the site that this page belongs to: in front of the brand, and by itself on phones, which do not show that. */
+const wayBack = (look = '') =>
+  `<a class="icon-btn ${look}" href="/" aria-label="Back to Orbital Works" title="Back to Orbital Works">${icon.prev}</a>`;
+
 function topbar(): string {
   return `
     <header class="topbar">
+      ${wayBack()}
       <div class="brand panel">
+        ${wayBack('plain')}
         <i class="brand-logo" aria-hidden="true"></i>
         <div class="brand-text">
           <h1>${esc(data.meta.title)}</h1>
@@ -93,7 +99,7 @@ function menu(): string {
         ${action('share', icon.link, 'Copy link to this view')}
         ${action('help', icon.help, 'Controls', '?')}
         <a class="menu-row" href="${esc(data.meta.sourceCode)}" target="_blank" rel="noopener noreferrer">${icon.external}<span>Source code on GitHub</span></a>
-        <p class="fine-print menu-note">Fan-made. Not affiliated with or endorsed by NASA.</p>
+        <p class="fine-print menu-note"><a href="${esc(data.meta.sourceCode)}" target="_blank" rel="noopener noreferrer">Moon Base Explorer by PonyXCNB, MIT</a><br />Fan-made. Not affiliated with or endorsed by NASA.</p>
       </div>
     </div>`;
 }

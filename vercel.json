@@ -18,6 +18,8 @@
     { "source": "/sky", "destination": "/sky.html" },
     { "source": "/sky/", "destination": "/sky.html" },
     { "source": "/sky/:place(pillars|tree|carina|orion|abell|fornax|lmc|core|betacar)", "destination": "/sky-:place.html" },
+    { "source": "/moon", "destination": "/moon/index.html" },
+    { "source": "/moon/", "destination": "/moon/index.html" },
     { "source": "/((?!api/|assets/|s$).*)", "destination": "/index.html" }
   ],
   "headers": [
@@ -41,6 +43,12 @@
     },
     {
       "source": "/voyage/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800" }
+      ]
+    },
+    {
+      "source": "/moon/(.+\\.(?:mp4|jpg|txt))",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=604800" }
       ]

@@ -81,6 +81,7 @@
     --control: 44px;
   }
 
+  .topbar > .icon-btn,
   .top-actions .icon-btn {
     min-width: 44px;
     height: 44px;
@@ -378,6 +379,11 @@
     height: 18px;
   }
 
+  .topbar > .icon-btn {
+    display: inline-flex;
+  }
+
+  .topbar > .icon-btn,
   .top-actions .icon-btn {
     min-width: var(--bar);
     height: var(--bar);
@@ -593,6 +599,10 @@
     display: none;
   }
 
+  .topbar > .icon-btn {
+    display: inline-flex;
+  }
+
   .search-pill {
     display: flex;
     flex: none;
@@ -738,6 +748,25 @@
 @media (max-height: 500px) and (min-width: 700px) {
   .tl-transport .plain {
     display: inline-flex;
+  }
+}
+
+/* The way back takes room that the bar needs. On the narrowest phones the pill makes do with its words, */
+@media (max-width: 359px) and (min-height: 501px) {
+  .search-pill {
+    padding: 0 10px;
+  }
+
+  .search-pill > svg {
+    display: none;
+  }
+}
+
+/* and on phones on their side with its sign, like the buttons beside it, unless there are filters to tell of. */
+@media (max-height: 500px) and (max-width: 900px) {
+  .search-pill:has([hidden]) {
+    width: var(--bar);
+    padding: 0 12.5px;
   }
 }
 

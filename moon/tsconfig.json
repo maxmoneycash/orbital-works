@@ -15,7 +15,12 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true
+    "noUncheckedSideEffectImports": true,
+    // The Moon base's own three.js: package.json has it beside the app's, under another name.
+    "paths": {
+      "three": ["../node_modules/three-moon-types/index.d.ts"],
+      "three/addons/*": ["../node_modules/three-moon-types/examples/jsm/*"]
+    }
   },
-  "include": ["src", "film"]
+  "include": ["src"]
 }

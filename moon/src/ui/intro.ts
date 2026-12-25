@@ -1,9 +1,9 @@
-import { saveSession } from '../storage';
+import { saveSetting } from '../storage';
 import type { RunningFilm } from './arrival';
 import { prefersReducedMotion } from './viewport';
 
 export type IntroState =
-  /** Not shown this load (already seen this session, a slow connection, or `?intro=0`). */
+  /** Not shown this load (already seen on this device, a slow connection, or `?intro=0`). */
   | 'skipped'
   | 'playing'
   /** The browser refused to autoplay; a "Play intro" button is offered. */
@@ -46,10 +46,10 @@ const STALL_SECONDS = 5;
 const MAX_STUTTERS = 2;
 /** The picture to show while the film waits for a decision (s): Earth over the ridge, not the black start. */
 const STILL_AT = 4.3;
-const SESSION_KEY = 'introPlayed';
+const SEEN_KEY = 'introPlayed';
 
-/** The intro is shown once per session; this counts as having seen it. index.html reads the same entry. */
-export const markIntroSeen = () => saveSession(SESSION_KEY, '1');
+/** The intro is shown once per device; this counts as having seen it. index.html reads and writes the same entry. */
+export const markIntroSeen = () => saveSetting(SEEN_KEY, 1);
 
 const frames = async (n: number) => {
   for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame);

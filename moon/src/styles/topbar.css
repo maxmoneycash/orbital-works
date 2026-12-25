@@ -25,7 +25,17 @@
   gap: 11px;
   width: var(--left-w);
   height: 100%;
-  padding: 0 7px 0 13px;
+  padding: 0 7px;
+}
+
+/* The way back to Orbital Works, close to the logo. By itself it only shows where there is no brand (responsive.css). */
+.brand > a {
+  margin-right: -7px;
+}
+
+.topbar > .icon-btn {
+  display: none;
+  flex: none;
 }
 
 .brand-logo {
@@ -193,6 +203,7 @@
   margin-left: auto;
 }
 
+.topbar > .icon-btn,
 .top-actions .icon-btn {
   min-width: 42px;
   height: 42px;
