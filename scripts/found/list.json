@@ -1,0 +1,150 @@
+{
+  "by": {
+    "roman-lmc-short-period-variable-candidates": "@pmcao, Anna Cao and Alex Cao",
+    "roman-lmc-15min-ir-variable": "Valentin Horner, with AI",
+    "roman-j052226-692032-hour-long-brightening": "@pmcao",
+    "roman-j052051-691151-pulsating-white-dwarf-candidate": "@pmcao, Anna Cao and Alex Cao",
+    "roman-lmc-j052043-691331": "@SinatrasC",
+    "roman-lmc-j052034-692621": "@SinatrasC",
+    "lmc-bar-four-massive-star-episodic-events": "@SinatrasC",
+    "roman-commissioning-stellar-flare-candidates": "@pmcao, Anna Cao and Alex Cao",
+    "roman-lmc-wfi01-shallow-dips": "David Rubin",
+    "roman-lmc-rr-lyrae-eight-filter-pl": "Vishnu Balabhaskaran",
+    "peyton-survey-1-roman-galaxies": "Jason Peyton, with Claude",
+    "roman-wfi-three-strong-lenses": "@SinatrasC",
+    "roman-wfi-four-strong-lenses": "Joshua Wolk",
+    "roman-wfi-lsdr10-pgc74656-shell-galaxy": "Wilson Ching Wai Fung",
+    "roman-j033138-522330-lsb-galaxy-candidate": "@pmcao, Anna Cao and Alex Cao",
+    "roman-xray-optically-dark-and-dual-agn": "@pmcao, Anna Cao and Alex Cao",
+    "roman-j033112-22-523809-1": "Nikhil Vinay Sharma",
+    "roman-1060-lrds": "Wilson Ching Wai Fung",
+    "roman-orion-j05345802-deep-dimming": "@pmcao, Anna Cao and Alex Cao",
+    "roman-1083-orion-capricornus-tracklets": "Henry Paradiz",
+    "roman-past-grb-host-candidates": "@pmcao, Anna Cao and Alex Cao",
+    "gum-31-comet-shaped-dark-drop": "Josh Ludan, with Claude",
+    "roman-1059-carina": "Wilson Ching Wai Fung",
+    "carina-red-clump-background-group-candidate": "@pmcao, with GLM-5",
+    "roman-j175132-fourteenfold-brightening": "Josh Ludan, with Claude",
+    "vvv-galactic-centre-star-faded-roman": "Josh Ludan, with Claude",
+    "roman-j174700-285411-microlensing-candidate": "@pmcao",
+    "webb-roman-j174700-lens-candidate": "Josh Ludan, with Claude",
+    "webb-roman-j174541-lens-candidate": "Josh Ludan, with Claude",
+    "quintuplet-emission-line-star-faded": "Josh Ludan, with Claude",
+    "two-galactic-centre-stars-dimmed-and-returning": "Josh Ludan, with Claude",
+    "vvv-roman-faded-giants-galactic-centre": "Josh Ludan, with Claude",
+    "webb-roman-25-changed-stars-galactic-centre": "Josh Ludan, with Claude",
+    "roman-j175114-290014-bulge-brightening-candidates": "@pmcao, Anna Cao and Alex Cao",
+    "gc-eruptive-16yr-baseline-candidate": "@pmcao, with GLM-5",
+    "roman-1054-bulge-ir-variables": "Ruturaj Bhosale",
+    "roman-1054-bulge-ir-variables-wfi02-05": "Ruturaj Bhosale",
+    "roman-1054-bulge-ir-variables-wfi06-18": "Ruturaj Bhosale"
+  },
+  "seen": {
+    "roman-lmc-short-period-variable-candidates": "Partly checked by Gilang Adam.",
+    "roman-j052226-692032-hour-long-brightening": "Checked by uniquehuman and Varun Mathur.",
+    "roman-j174700-285411-microlensing-candidate": "Checked by Varun Mathur.",
+    "roman-j175114-290014-bulge-brightening-candidates": "Checked by Varun Mathur.",
+    "roman-j033138-522330-lsb-galaxy-candidate": "Found again by Wilson Ching Wai Fung."
+  },
+  "places": {
+    "lmc": {
+      "line": "Seventeen thousand stars, caught changing in one night.",
+      "finds": [
+        { "id": "beat", "entry": "roman-lmc-short-period-variable-candidates", "title": "17,000 changing stars", "text": "All caught in one night. None was in a catalogue of changing stars. Choose any of them.", "spot": [0.56, 0.45], "from": 0.95 },
+        { "id": "quarter", "entry": "roman-lmc-15min-ir-variable", "title": "Every fifteen minutes", "text": "It brightens by a third and fades again, four times an hour. Nobody knows what it is.", "at": [80.382557, -69.180780], "across": 110, "curve": "quarter" },
+        { "id": "cover", "entry": "roman-lmc-j052043-691331", "title": "Something in front", "text": "Twice, this star lost half its light or more. Another star may be passing in front of it.", "at": [80.181375, -69.225500], "across": 110, "curve": "cover" },
+        { "id": "ember", "entry": "roman-j052051-691151-pulsating-white-dwarf-candidate", "title": "A dead star, trembling", "text": "Probably a white dwarf, 870 light-years away, in front of this whole galaxy. It flickers every seven minutes.", "at": [80.213917, -69.197694], "across": 110, "curve": "ember" },
+        { "id": "flare", "entry": "roman-commissioning-stellar-flare-candidates", "title": "A flare", "text": "This star jumped by a tenth, then took hours to settle.", "at": [80.489890, -69.393623], "across": 110, "curve": "flare" },
+        { "id": "hour", "entry": "roman-j052226-692032-hour-long-brightening", "title": "One bright hour", "text": "For one hour this dim red star shone a tenth brighter. It was never seen to do it again.", "at": [80.612167, -69.342444], "across": 110, "curve": "hour" },
+        { "id": "dip", "entry": "roman-lmc-wfi01-shallow-dips", "title": "A small shadow", "text": "One of 22 stars that dimmed by a hair for a few hours, as if something had crossed it.", "at": [80.358642, -69.523014], "across": 110, "curve": "dip" },
+        { "id": "giant", "entry": "lmc-bar-four-massive-star-episodic-events", "title": "Behind its own dust", "text": "In 2017 this red supergiant fell to a third of its light. It may have hidden itself in dust.", "row": "2MASS J05202362-6933268", "across": 130, "curve": "giant" },
+        { "id": "twice", "entry": "roman-lmc-j052034-692621", "title": "The same beat, twice", "text": "It pulses every 80 minutes. An earlier set of Roman pictures has the same beat.", "at": [80.143500, -69.439389], "across": 110, "curve": "twice" },
+        { "id": "ruler", "entry": "roman-lmc-rr-lyrae-eight-filter-pl", "title": "Stars that measure space", "text": "The slower these old stars pulse, the brighter they are. So the beat gives away the distance.", "lead": true, "across": 170 }
+      ]
+    },
+    "abell": {
+      "line": "The strangest galaxies among thousands, and light bent by gravity.",
+      "finds": [
+        { "id": "ring", "entry": "roman-wfi-three-strong-lenses", "title": "A ring of light", "text": "The blue ring may be one galaxy, far behind, bent all the way round by the gravity of this one.", "row": "Roman J033032.26-521457.0", "pic": { "file": "roman-wfi-three-strong-lenses/cutout_j033032.webp", "fov": 4.4, "lift": 1.5, "soft": 1.6 }, "across": 4.6 },
+        { "id": "dragon", "peyton": 52 },
+        { "id": "arc", "entry": "roman-wfi-four-strong-lenses", "title": "Pulled into an arc", "text": "The blue smears may be one galaxy, far behind, stretched by the gravity of this one.", "row": "Roman J033021.95-522050.3", "pic": { "file": "roman-wfi-four-strong-lenses/figure.webp", "box": [18, 316, 241, 538], "fov": 5.6, "hide": [[8, 186, 60, 214]] }, "across": 5.9 },
+        { "id": "pearl", "peyton": 60 },
+        { "id": "embrace", "peyton": 57 },
+        { "id": "shell", "entry": "roman-wfi-lsdr10-pgc74656-shell-galaxy", "title": "A ripple of stars", "text": "The faint shell round this galaxy may be all that is left of a smaller one that fell in.", "at": [52.820371, -52.550361], "across": 38, "whole": 44 },
+        { "id": "swan", "peyton": 62 },
+        { "id": "twins", "peyton": 54 },
+        { "id": "lasso", "peyton": 64 },
+        { "id": "hollow", "peyton": 59 },
+        { "id": "vee", "peyton": 63 },
+        { "id": "ghost", "entry": "roman-j033138-522330-lsb-galaxy-candidate", "title": "Hardly there", "text": "A galaxy so faint that no catalogue had it. It could be small and close, or huge and far.", "at": [52.907860, -52.391590], "across": 34 },
+        { "id": "tadpole", "peyton": 56 },
+        { "id": "manta", "peyton": 61 },
+        { "id": "arch", "peyton": 65 },
+        { "id": "thread", "peyton": 55 },
+        { "id": "pulled", "peyton": 58 },
+        { "id": "thin", "peyton": 53 },
+        { "id": "hidden", "entry": "roman-xray-optically-dark-and-dual-agn", "title": "A hidden black hole", "text": "X-rays pour out of here, but hardly any visible light. Dust may be hiding a black hole as it feeds.", "row": "5XMM J033020.5-523130", "across": 20 },
+        { "id": "ember", "peyton": 66 },
+        { "id": "passer", "entry": "roman-j033112-22-523809-1", "title": "Not a galaxy", "text": "Probably a burnt-out star in our own galaxy. It gave itself away by moving.", "at": [52.800917, -52.635861], "across": 22 },
+        { "id": "wheel", "peyton": 67 }
+      ]
+    },
+    "fornax": {
+      "line": "Galaxies that met, and what it did to them.",
+      "finds": [
+        { "id": "loop", "peyton": 42 },
+        { "id": "ess", "peyton": 46 },
+        { "id": "egg", "peyton": 38 },
+        { "id": "butterfly", "peyton": 39 },
+        { "id": "spindle", "peyton": 40 },
+        { "id": "heart", "peyton": 41 },
+        { "id": "bent", "entry": "roman-wfi-three-strong-lenses", "title": "Bent round", "text": "The blue may be a galaxy far behind, its light wrapped round this one by gravity.", "row": "Roman J032157.74-373208.7", "pic": { "file": "roman-wfi-three-strong-lenses/cutout_j032157.webp", "fov": 4.4, "soft": 1.6 }, "across": 4.6 },
+        { "id": "serpent", "peyton": 44 },
+        { "id": "wrestlers", "peyton": 49 },
+        { "id": "hook", "peyton": 45 },
+        { "id": "handshake", "peyton": 43 },
+        { "id": "bow", "peyton": 50 },
+        { "id": "fishhook", "peyton": 47 },
+        { "id": "tail", "peyton": 48 },
+        { "id": "plume", "peyton": 51 },
+        { "id": "hearts", "entry": "roman-xray-optically-dark-and-dual-agn", "title": "Two hearts", "text": "Two bright cores almost touch in this red smudge. Two galaxies may be merging round a hidden black hole.", "row": "5XMM J032212.4-370847", "nudge": [0.75, 1.2], "across": 15 },
+        { "id": "dot", "entry": "roman-1060-lrds", "title": "A little red dot", "text": "Small and very red. Perhaps a black hole growing inside a young galaxy, wrapped in dust.", "at": [51.045693, -36.974461], "across": 20 }
+      ]
+    },
+    "orion": {
+      "line": "Eleven things that moved, and a star that went dim.",
+      "finds": [
+        { "id": "mover", "entry": "roman-1083-orion-capricornus-tracklets", "title": "Something moving", "text": "This faint dot crept across the picture for nine hours. It may be a lump of ice, out past Neptune.", "row": "J053925.8-050939", "across": 34 },
+        { "id": "dimmed", "entry": "roman-orion-j05345802-deep-dimming", "title": "It used to be brighter", "text": "This young star has lost most of its light since 2014. Dust has probably drifted in front of it.", "at": [83.741750, -5.632972], "across": 70, "curve": "dimmed" },
+        { "id": "burst", "entry": "roman-past-grb-host-candidates", "title": "Where a star blew up", "text": "In 2006 a flash of gamma rays came from here. This smudge may be the galaxy it happened in.", "row": "GRB 060116", "pic": { "file": "roman-past-grb-host-candidates/060116_f158.webp", "fov": 12, "negative": true }, "across": 11 }
+      ]
+    },
+    "carina": {
+      "line": "What was hiding in the dust.",
+      "finds": [
+        { "id": "drop", "entry": "gum-31-comet-shaped-dark-drop", "title": "A drop of dust", "text": "Dark head, bright rim, pale tail. Hot stars nearby may be wearing it away.", "at": [159.424700, -58.755700], "pic": { "file": "gum-31-comet-shaped-dark-drop/figure.webp", "box": [0, 0, 850, 1060], "scale": 0.00995, "at": [425, 392], "hide": [[12, 8, 512, 66], [536, 52, 790, 222], [18, 962, 386, 1042]], "glow": true }, "across": 8.2 },
+        { "id": "droplet", "entry": "gum-31-comet-shaped-dark-drop", "title": "Its little brother", "text": "A second drop, half the size, bright on the side that faces the hot stars.", "at": [159.553900, -58.509800], "pic": { "file": "gum-31-comet-shaped-dark-drop/figure.webp", "box": [860, 535, 1240, 1060], "scale": 0.01515, "at": [184, 262], "hide": [[8, 4, 312, 56], [8, 448, 164, 516]], "glow": true, "soft": 2.2 }, "across": 5.4 },
+        { "id": "wings", "entry": "roman-1059-carina", "title": "Two wings", "text": "A star is being born in the dark gap between these red clouds. Its light gets out on both sides.", "at": [160.168750, -58.888600], "pic": { "file": "roman-1059-carina/figure1.webp", "box": [989, 153, 1261, 360], "scale": 0.098, "at": [139, 105], "hide": [[6, 0, 262, 22], [6, 186, 180, 207]], "line": [68, 88, 198, 119], "glow": true }, "across": 17 },
+        { "id": "nest", "entry": "roman-1059-carina", "title": "A hidden nest", "text": "A tight group of newborn stars, still wrapped in dust. No catalogue had it.", "at": [159.124230, -58.096040], "across": 44 },
+        { "id": "crowd", "entry": "carina-red-clump-background-group-candidate", "title": "Too many red dots", "text": "Twenty-eight of them in one spot. They may be galaxies, seen straight through the Milky Way.", "across": 95 }
+      ]
+    },
+    "core": {
+      "line": "Stars near the middle of our galaxy that did something.",
+      "finds": [
+        { "id": "burst", "entry": "roman-j175132-fourteenfold-brightening", "title": "Fourteen times brighter", "text": "In just twelve days. Something may have passed in front of this star and bent its light toward us.", "at": [267.883792, -28.072278], "across": 280, "curve": "burst" },
+        { "id": "gone", "entry": "vvv-galactic-centre-star-faded-roman", "title": "Ninety times fainter", "text": "It shone steadily for years. A cloud of dust has probably moved in front of it.", "at": [266.451020, -29.017090], "across": 280, "curve": "gone" },
+        { "id": "rise", "entry": "roman-j174700-285411-microlensing-candidate", "title": "Up, and down again", "text": "Five times brighter within weeks, then fading, the same in every colour. A lens in space would do that.", "at": [266.753125, -28.903167], "across": 280, "curve": "rise" },
+        { "id": "changed", "entry": "webb-roman-25-changed-stars-galactic-centre", "title": "25 that changed", "text": "Some dimmed and some brightened between two visits by the Webb telescope. Roman saw it too.", "row": "J174651.38-283154.4", "across": 280, "curve": "changed" },
+        { "id": "eighteen", "entry": "vvv-roman-faded-giants-galactic-centre", "title": "18 that went dim", "text": "All of them shone steadily for years. Now they are 4 to 40 times fainter, probably behind dust.", "row": "13538264002560", "across": 280, "curve": "eighteen" },
+        { "id": "back", "entry": "webb-roman-j174541-lens-candidate", "title": "Almost back to normal", "text": "More than twice as bright as usual in September. A month later it was nearly itself again.", "at": [266.421375, -28.826972], "across": 280, "curve": "back" },
+        { "id": "seven", "entry": "webb-roman-j174700-lens-candidate", "title": "Seven times brighter", "text": "Webb saw this star faint. Twenty-five days later, Roman saw it bright.", "at": [266.751292, -28.566889], "across": 280, "curve": "seven" },
+        { "id": "quint", "entry": "quintuplet-emission-line-star-faded", "title": "A hot star, fading", "text": "It glows in the light of hydrogen. In two years it lost more than two thirds of its brightness.", "across": 280, "curve": "quint" },
+        { "id": "pair", "entry": "two-galactic-centre-stars-dimmed-and-returning", "title": "Coming back", "text": "In September most of its light was missing. Within weeks some of it had returned.", "at": [266.572350, -28.830020], "across": 280, "curve": "pair" },
+        { "id": "thirteen", "entry": "roman-j175114-290014-bulge-brightening-candidates", "title": "On the way up", "text": "Quiet for nine years, then three times brighter within three weeks. Twelve more stars have brightened too.", "row": "Roman J175114.97-290014.5", "across": 280, "curve": "thirteen" },
+        { "id": "woke", "entry": "gc-eruptive-16yr-baseline-candidate", "title": "It woke up", "text": "Nothing happened in five years of watching. Now it is eight times brighter.", "across": 280, "curve": "woke" },
+        { "id": "restless", "entry": "roman-1054-bulge-ir-variables", "title": "190 restless stars", "text": "Every one of them changed within five hours.", "lead": true, "from": 0.5, "also": ["roman-1054-bulge-ir-variables-wfi02-05", "roman-1054-bulge-ir-variables-wfi06-18"] }
+      ]
+    }
+  }
+}
