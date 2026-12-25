@@ -387,7 +387,7 @@
   }
 
   .palette {
-    background: color-mix(in srgb, var(--modal-bg) max(72%, var(--glass, 64%)), transparent);
+    background: color-mix(in srgb, var(--modal-bg) var(--glass-more, 84%), transparent);
     -webkit-backdrop-filter: blur(30px) saturate(1.5);
     backdrop-filter: blur(30px) saturate(1.5);
     border-radius: 20px;

@@ -103,9 +103,9 @@
     width: 100%;
     max-height: calc(35vh + var(--under));
     z-index: 500;
-    background: color-mix(in srgb, var(--modal-bg) max(78%, var(--glass, 64%)), transparent);
-    -webkit-backdrop-filter: blur(28px) saturate(1.5);
-    backdrop-filter: blur(28px) saturate(1.5);
+    background: color-mix(in srgb, var(--modal-bg) var(--glass-more, 84%), transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+    backdrop-filter: blur(20px) saturate(1.4);
     border-radius: 22px 22px 0 0;
     display: flex;
     flex-direction: column;

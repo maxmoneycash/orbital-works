@@ -125,8 +125,8 @@ html, body {
 }
 html[data-theme-style] body { font-family: 'Overpass Mono', 'Courier New', monospace; }
 /* How solid the glass is. A light theme's goes muddy over black sky unless it is nearly solid. */
-html { --glass: 64%; }
-html[style*="color-scheme: light"] { --glass: 92%; }
+html { --glass: 64%; --glass-more: 84%; }
+html[style*="color-scheme: light"] { --glass: 92%; --glass-more: 94%; }
 
 /* Inside the windows and sheets a line is a breath, not a border. */
 html:not([data-theme-style]) :is(.draggable-window, .sheet) {
