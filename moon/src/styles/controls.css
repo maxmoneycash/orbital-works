@@ -1,0 +1,349 @@
+/* Buttons, chips, segments, search boxes and switches used across the interface. */
+
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: var(--control);
+  height: var(--control);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--text-2);
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+
+.icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.icon-btn:hover {
+  border-color: var(--line-2);
+  background: #1a212e;
+  color: var(--text);
+}
+
+.icon-btn:active {
+  background: #232c3c;
+}
+
+.icon-btn[aria-expanded='true'],
+.icon-btn.active {
+  border-color: rgba(79, 209, 255, 0.55);
+  color: var(--accent);
+}
+
+.icon-btn.plain {
+  border-color: transparent;
+  background: transparent;
+}
+
+.icon-btn.plain:hover {
+  background: var(--raise-2);
+}
+
+.icon-btn.accent,
+.btn.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.icon-btn.accent:hover,
+.btn.primary:hover {
+  background: #86e0ff;
+  color: var(--accent-ink);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-m);
+  background: var(--raise);
+  transition: background 0.15s;
+}
+
+.btn:hover {
+  background: var(--raise-2);
+}
+
+.btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.link-btn {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: rgba(79, 209, 255, 0.4);
+  text-underline-offset: 3px;
+}
+
+.link-btn:hover {
+  text-decoration-color: currentColor;
+}
+
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-s);
+  color: var(--text-2);
+}
+
+.text-btn:hover,
+.text-btn[aria-expanded='true'] {
+  background: var(--raise);
+  color: var(--text);
+}
+
+.text-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.text-btn b {
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c, var(--text-3));
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+
+.chip:hover {
+  border-color: var(--line-2);
+  background: var(--raise);
+  color: var(--text);
+}
+
+.chip.active {
+  border-color: var(--text);
+  background: var(--text);
+  color: #10151f;
+}
+
+.chip .n {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.chip.active .n {
+  color: #4a5568;
+}
+
+.chip.empty {
+  opacity: 0.55;
+}
+
+.chip svg {
+  width: 13px;
+  height: 13px;
+}
+
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-m);
+  background: var(--raise);
+}
+
+.seg button {
+  flex: 1;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.seg button:hover {
+  color: var(--text);
+}
+
+.seg button.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.seg.wide {
+  display: flex;
+}
+
+.search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: var(--raise);
+  cursor: text;
+}
+
+.search:hover {
+  background: var(--raise-2);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.search > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.search input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -4px;
+  border-radius: 50%;
+  color: var(--text-2);
+}
+
+.search-clear:hover {
+  background: var(--raise-2);
+  color: var(--text);
+}
+
+.search-clear svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The clear button takes the place of the shortcut hint. */
+.search input:not(:placeholder-shown) ~ kbd {
+  display: none;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 21px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  transition: background 0.18s;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s var(--ease);
+}
+
+.on > .switch {
+  background: #1f9fd0;
+}
+
+.on > .switch::after {
+  transform: translateX(14px);
+}
+
+/* The list of all controls: two columns of sections. */
+.shortcut-grid > div {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+
+.shortcut-grid section > p {
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 13px;
+}

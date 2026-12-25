@@ -1,0 +1,268 @@
+/* Things that come and go over the scene: hint, tour bar, toast, photo mode and the help dialog. */
+
+/* Stands where the disclaimer will be, which waits until the hint has gone. */
+.hint {
+  position: absolute;
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  left: calc(var(--edge) + var(--safe-l));
+  z-index: 1;
+  display: flex;
+  gap: 18px;
+  padding: 7px 15px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+  transition:
+    opacity 0.4s,
+    visibility 0s 0.4s;
+}
+
+#ui:has(.hint:not(.gone)) .disclaimer {
+  visibility: hidden;
+}
+
+.explorer.open ~ .hint {
+  transform: translateX(calc(var(--left-w) + var(--gap)));
+}
+
+#ui > .hint {
+  pointer-events: none;
+}
+
+.hint b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.hint.gone,
+.right-open .hint {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.only-touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .only-touch {
+    display: inline;
+  }
+
+  .hide-touch,
+  .menu-row kbd {
+    display: none;
+  }
+}
+
+/* A key on a button takes on the colour of its name. */
+.btn.primary kbd {
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+  color: inherit;
+}
+
+.tour-bar {
+  position: absolute;
+  top: calc(var(--edge) + var(--safe-t) + var(--bar) + var(--gap));
+  right: 0;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--edge) - var(--taken-l, 0px) - var(--taken-r, 0px));
+  margin-inline: auto;
+  padding: 5px 6px 5px 16px;
+  overflow: hidden;
+}
+
+/* Centred in the room the open panels leave. */
+.explorer.open ~ .tour-bar {
+  --taken-l: calc(var(--left-w) + var(--edge));
+
+  left: var(--taken-l);
+}
+
+.right-open .tour-bar {
+  --taken-r: calc(var(--right-w) + var(--edge) + var(--safe-r));
+
+  right: var(--taken-r);
+}
+
+.tour-bar button {
+  flex: none;
+}
+
+.tour-text {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.tour-bar:not(.measure-bar) .tour-text {
+  width: 140px;
+}
+
+.measure-bar .tour-text {
+  white-space: normal;
+}
+
+.tour-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tour-text small {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.tour-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+.toast {
+  position: absolute;
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  left: 50%;
+  z-index: 8;
+  width: max-content;
+  max-width: min(440px, calc(100% - 28px));
+  padding: 9px 16px;
+  border-radius: 12px;
+  visibility: hidden;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s var(--ease),
+    visibility 0s 0.2s;
+}
+
+#ui > .toast {
+  pointer-events: none;
+}
+
+.toast.show {
+  visibility: inherit;
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition-delay: 0s;
+}
+
+#ui:has(.toast.show) :is(.disclaimer, .hint) {
+  visibility: hidden;
+}
+
+/* ---------- Photo mode ---------- */
+
+.photo-mode #ui > :not(.photo-bar, .toast) {
+  display: none !important;
+}
+
+.photo-bar {
+  position: absolute;
+  bottom: calc(22px + var(--safe-b));
+  left: 50%;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--edge));
+  padding: 7px 18px 7px 7px;
+  border-radius: 999px;
+  background: rgba(12, 16, 24, 0.82);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
+  transform: translateX(-50%);
+  transition: opacity 0.4s;
+}
+
+.photo-bar .btn {
+  flex: none;
+  min-height: 40px;
+  border-radius: 999px;
+}
+
+@media (pointer: coarse) {
+  .photo-bar .btn {
+    min-height: 44px;
+  }
+}
+
+.photo-bar.idle:not(:hover, :focus-within) {
+  opacity: 0;
+}
+
+/* ---------- Dialog ---------- */
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: max(16px, var(--safe-t)) max(16px, var(--safe-r)) max(16px, var(--safe-b)) max(16px, var(--safe-l));
+  background: rgba(3, 5, 9, 0.66);
+}
+
+.modal {
+  width: min(820px, 100%);
+  max-height: 100%;
+  padding: 14px 12px 24px 24px;
+  overflow-y: auto;
+}
+
+.modal:focus {
+  outline: none;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px 36px;
+  margin-top: 10px;
+  padding-right: 12px;
+}
+
+.shortcut-grid h3 {
+  margin-bottom: 5px;
+}
+
+.shortcut-grid dl > div {
+  display: grid;
+  grid-template-columns: 138px 1fr;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.shortcut-grid dt {
+  display: flex;
+  gap: 4px;
+}
+
+.shortcut-grid dd {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.shortcut-grid .sep {
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}

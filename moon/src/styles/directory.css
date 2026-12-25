@@ -1,0 +1,238 @@
+.explorer {
+  position: absolute;
+  top: calc(var(--edge) + var(--safe-t) + var(--bar) + var(--gap));
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  left: calc(var(--edge) + var(--safe-l));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: var(--left-w);
+  overflow: hidden;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(-24px);
+  transition:
+    transform 0.32s var(--ease),
+    opacity 0.2s,
+    visibility 0s 0.32s;
+}
+
+.explorer.open {
+  visibility: inherit;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 11px 0;
+}
+
+.only-modal {
+  display: none;
+}
+
+.explorer > .chips,
+.facets {
+  padding: 10px 11px 0;
+}
+
+.facets {
+  display: grid;
+  gap: 8px;
+}
+
+.dir-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 11px 7px 15px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}
+
+.dir-head > [data-count] {
+  flex: 1;
+}
+
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+}
+
+.sort select {
+  height: 30px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sort select:hover {
+  background: var(--raise);
+}
+
+.sort option {
+  background: #121823;
+}
+
+.dir-list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 7px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  touch-action: pan-y pinch-zoom;
+}
+
+.dir-group {
+  padding: 5px 9px 3px;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}
+
+/* The second of two. */
+.dir-group:not([hidden]) ~ .dir-group {
+  padding-top: 13px;
+}
+
+.dir-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 10px;
+  padding: 8px 9px 8px 20px;
+  border-radius: var(--r-m);
+  cursor: pointer;
+}
+
+.dir-item:hover,
+.dir-item.hover {
+  background: var(--raise);
+}
+
+.dir-item.active {
+  background: var(--raise-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.dir-item.selected {
+  background: rgba(79, 209, 255, 0.14);
+}
+
+.dir-bar {
+  position: absolute;
+  top: 11px;
+  bottom: 11px;
+  left: 9px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--c);
+}
+
+/* A place belongs to the ground, not to a phase. */
+.dir-item.place .dir-bar {
+  background: var(--text-3);
+}
+
+/* Not on the surface yet: an outline instead of a solid bar, like its hologram in the scene. */
+.dir-item.future .dir-bar {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--c);
+}
+
+.dir-item.future .dir-name {
+  color: #c6cfdd;
+}
+
+.dir-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 550;
+  line-height: 1.35;
+}
+
+.dir-name > span,
+.dir-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-side {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+  line-height: 19px;
+}
+
+.dir-meta {
+  grid-column: 1 / -1;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}
+
+.dir-item.selected .dir-meta,
+.dir-item.active .dir-meta {
+  color: var(--text-2);
+}
+
+.dir-meta em {
+  color: var(--warm);
+  font-style: normal;
+}
+
+.dir-item mark {
+  border-radius: 2px;
+  background: rgba(79, 209, 255, 0.26);
+  color: #dff6ff;
+}
+
+.news-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warm);
+}
+
+.dir-empty {
+  padding: 26px 22px 30px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.dir-empty b {
+  color: var(--text);
+}
+
+.dir-empty p {
+  margin: 4px 0 16px;
+}
+
+.explorer > .dir-empty {
+  flex: 1;
+}
+
+.dir-list:has(+ .dir-empty:not([hidden])) {
+  display: none;
+}
+
+.dir-note {
+  padding: 9px 15px 11px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-s);
+}

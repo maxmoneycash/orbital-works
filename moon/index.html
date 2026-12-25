@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#05070c" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Explore NASA's planned Moon Base at the Lunar South Pole in 3D: landers, habitats, power, rovers and comms, from 2026 through 2035+."
+    />
+    <!-- The picture and words shown where somebody posts the link. Social sites need full addresses. -->
+    <link rel="canonical" href="__SITE_URL__/moon" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Orbital Works" />
+    <meta property="og:url" content="__SITE_URL__/moon" />
+    <meta property="og:title" content="Moon base · Orbital Works" />
+    <meta property="og:description" content="Fly over the base, watch it being built from 2026 on, and drive a rover. Free, in your browser. Fan-made, not affiliated with NASA." />
+    <meta property="og:image" content="__SITE_URL__/moon/social-card.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A crewed lander, rovers, solar towers and a habitat on the Moon's south pole under a low Sun" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <title>Moon base · Orbital Works</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='26' fill='%23c9ccd1'/%3E%3Ccircle cx='24' cy='26' r='6' fill='%23a5a9b0'/%3E%3Ccircle cx='40' cy='40' r='8' fill='%23a5a9b0'/%3E%3Ccircle cx='42' cy='22' r='3' fill='%23a5a9b0'/%3E%3C/svg%3E" />
+    <link rel="preload" href="/moon/src/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/moon/src/fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Everything that is on screen before the app's own stylesheet and script have arrived. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #05070c;
+        color: #e9eef6;
+        font: 14px/1.45 'Inter', 'Inter Fallback', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+      #loader,
+      .intro {
+        position: fixed;
+        inset: 0;
+        transition: opacity 0.7s ease;
+      }
+      #loader {
+        z-index: 30;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 50% 42%, #0d131f, #05070c 62%);
+      }
+      #loader.done {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition:
+          opacity 0.7s ease,
+          visibility 0s 0.7s;
+      }
+      .loader-inner {
+        width: min(280px, 76vw);
+        text-align: center;
+      }
+      .loader-moon {
+        display: block;
+        width: 104px;
+        margin: 0 auto 26px;
+      }
+      .loader-title {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .loader-sub {
+        min-height: 1.45em;
+        margin-top: 4px;
+        color: #aab6c8;
+      }
+      .loader-bar {
+        height: 2px;
+        margin: 20px 0 10px;
+        overflow: hidden;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .loader-bar span {
+        display: block;
+        height: 100%;
+        background: #e9eef6;
+        transform: scaleX(0);
+        transform-origin: left;
+      }
+      .loader-pct {
+        color: #aab6c8;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      .intro {
+        z-index: 40;
+        background: #000;
+        /* Nothing covers the loader until the clip has a picture to show. */
+        opacity: 0;
+        pointer-events: none;
+      }
+      .intro[hidden] {
+        display: none;
+      }
+      [data-intro-live] .intro {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      [data-intro-live] .intro.entering {
+        opacity: 0;
+        transition-duration: 0s;
+      }
+      [data-intro-live] .intro.leaving {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.9s cubic-bezier(0.45, 0, 0.55, 1);
+      }
+      .intro-video {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        /*
+         * Changes nothing in the picture, but keeps Chrome on Windows from giving the film a hardware layer of its own.
+         * Leaving that mode again would stop everything for up to half a second, just as the live scene appears.
+         */
+        filter: saturate(1);
+      }
+      /* Keeps the words readable over sunlit ground. */
+      .intro::after {
+        content: '';
+        position: absolute;
+        inset: 45% 0 0;
+        background:
+          radial-gradient(70% 80% at 0 100%, rgba(0, 0, 0, 0.55), transparent),
+          linear-gradient(to top, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.24) 45%, transparent);
+        pointer-events: none;
+      }
+      .intro-words {
+        position: absolute;
+        z-index: 1;
+        left: max(clamp(24px, 4.4vw, 84px), env(safe-area-inset-left));
+        right: 24px;
+        bottom: max(clamp(24px, 4.4vw, 72px), env(safe-area-inset-bottom));
+        color: #fff;
+        font-family: 'Space Grotesk', 'Inter Fallback', system-ui, sans-serif;
+        pointer-events: none;
+      }
+      .intro-words p {
+        max-width: 17em;
+        margin: 0;
+        font-size: clamp(27px, 3.5vw, 58px);
+        font-weight: 500;
+        line-height: 1.12;
+        letter-spacing: -0.015em;
+        text-wrap: balance;
+        opacity: 0;
+        transition: opacity 0.45s ease;
+      }
+      .intro-words p.on {
+        opacity: 1;
+      }
+      .intro-words b {
+        display: block;
+        margin-bottom: 0.06em;
+        font-size: 2.1em;
+        font-weight: 500;
+        line-height: 1;
+        letter-spacing: -0.04em;
+        font-variant-numeric: tabular-nums;
+      }
+      .intro-words b:empty {
+        display: none;
+      }
+      .intro-words p.title {
+        font-size: clamp(36px, 5vw, 84px);
+        letter-spacing: -0.03em;
+        line-height: 1;
+        max-width: 9em;
+      }
+      .intro.leaving .intro-words {
+        opacity: 0;
+        transition: opacity 0.35s ease;
+      }
+      .intro-controls {
+        z-index: 2;
+        position: absolute;
+        right: max(24px, env(safe-area-inset-right));
+        bottom: max(24px, env(safe-area-inset-bottom));
+        left: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 10px;
+        pointer-events: none;
+        transition: opacity 0.25s ease;
+      }
+      .intro.leaving .intro-controls {
+        opacity: 0;
+      }
+      .intro-pill {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 0 18px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        border-radius: 999px;
+        background: rgba(8, 11, 18, 0.78);
+        color: #fff;
+        font: inherit;
+        font-weight: 550;
+        white-space: nowrap;
+        cursor: pointer;
+        pointer-events: auto;
+      }
+      .intro-pill:hover {
+        border-color: rgba(255, 255, 255, 0.55);
+        background: rgba(24, 30, 42, 0.86);
+      }
+      .intro-pill:focus-visible {
+        outline: 2px solid #4fd1ff;
+        outline-offset: 3px;
+      }
+      .intro-pill[hidden] {
+        display: none;
+      }
+      .intro-pill svg {
+        width: 16px;
+        height: 16px;
+      }
+      .intro-pill kbd {
+        padding: 1px 6px;
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        border-radius: 5px;
+        color: #c9d2df;
+        font: inherit;
+        font-size: 12px;
+      }
+      .intro-progress {
+        position: absolute;
+        inset: auto 0 0;
+        height: 2px;
+      }
+      .intro-progress i {
+        display: block;
+        height: 100%;
+        background: #fff;
+        opacity: 0.7;
+        transform-origin: left;
+      }
+      .intro-sound[aria-pressed='true'] {
+        width: 44px;
+        padding: 0;
+        justify-content: center;
+      }
+      .intro-sound[aria-pressed='true'] .sound-off,
+      .intro-sound[aria-pressed='false'] .sound-on {
+        display: none;
+      }
+      @media (pointer: coarse) {
+        .intro-pill kbd {
+          display: none;
+        }
+      }
+      @media (max-width: 760px) {
+        .intro-words {
+          bottom: calc(max(24px, env(safe-area-inset-bottom)) + 68px);
+        }
+      }
+    </style>
+  </head>
+  <body class="booting">
+    <div id="app">
+      <div id="scene"></div>
+      <div id="ui"></div>
+      <!-- Screen readers hear short status messages here, not every repaint of the HUD. -->
+      <div id="live" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div id="loader" role="progressbar" aria-label="Loading the Lunar South Pole" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="loader-inner">
+          <svg class="loader-moon" viewBox="0 0 100 100" aria-hidden="true">
+            <defs>
+              <clipPath id="moon-lit"><path data-loader-phase d="M50 4A46 46 0 0 1 50 96A42.32 46 0 0 0 50 4" /></clipPath>
+              <g id="moon-seas">
+                <path d="M34 24c8-6 18-3 19 4s-6 9-9 15-12 5-15-2 0-13 5-17z" />
+                <path d="M60 30c6-3 12 0 12 6s-6 9-11 7-6-10-1-13z" />
+                <path d="M26 52c5-3 11 0 11 6s2 12-4 13-11-5-11-10 1-7 4-9z" />
+                <circle cx="70" cy="54" r="4.5" />
+                <circle cx="56" cy="74" r="5.5" />
+                <circle cx="47" cy="57" r="2.4" />
+                <circle cx="74" cy="70" r="2.2" />
+              </g>
+            </defs>
+            <circle cx="50" cy="50" r="46" fill="#141a26" />
+            <use href="#moon-seas" fill="#0f141e" />
+            <g clip-path="url(#moon-lit)">
+              <circle cx="50" cy="50" r="46" fill="#d5d8dd" />
+              <use href="#moon-seas" fill="#aeb3bb" />
+            </g>
+          </svg>
+          <div class="loader-title">Moon Base Explorer</div>
+          <div class="loader-sub" data-loader-label>Loading</div>
+          <div class="loader-bar"><span data-loader-bar></span></div>
+          <div class="loader-pct" data-loader-pct>0%</div>
+          <noscript>This explorer needs JavaScript.</noscript>
+        </div>
+      </div>
+      <div id="intro" class="intro" hidden>
+        <video
+          id="intro-video"
+          class="intro-video"
+          autoplay
+          muted
+          playsinline
+          preload="auto"
+          disablepictureinpicture
+          data-src="/moon/moon-base-intro.mp4"
+          data-src-tall="/moon/moon-base-intro-tall.mp4"
+          aria-label="Intro film: Earth rises over an empty ridge at the Moon's south pole. A cargo lander sets down, a crew follows, then rovers, solar towers, a reactor and a habitat. The camera rises until the whole base is in view."
+        ></video>
+        <div class="intro-words"><p data-intro-words><b></b><span></span></p></div>
+        <div class="intro-controls">
+          <button class="intro-pill intro-sound" type="button" data-intro-sound aria-pressed="false" aria-label="Sound" title="Sound (M)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor" />
+              <path class="sound-on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" />
+              <path class="sound-off" d="M16 9.5l5 5M21 9.5l-5 5" />
+            </svg>
+            <span class="sound-off">Turn on sound</span>
+          </button>
+          <button class="intro-pill" type="button" data-intro-play hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor" /></svg>
+            <span>Play intro</span>
+          </button>
+          <button class="intro-pill" type="button" data-intro-skip>
+            <span data-intro-skip-label>Skip intro</span>
+            <kbd>Esc</kbd>
+            <span class="intro-progress" aria-hidden="true"><i data-intro-progress></i></span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <script>
+      // The words over the film: from, to (seconds), year, text.
+      (function () {
+        var cues = [
+          [1, 4.05, '', 'The Moon\u2019s south pole'],
+          [4.55, 7.05, '', 'No one has walked here yet. This is the plan.'],
+          [7.8, 11.5, '2027', 'The first deliveries'],
+          [12.1, 14.95, '2028', 'The first crew'],
+          [15, 17.95, '2028', 'Rovers to explore with'],
+          [18, 19.45, '2029', 'Solar power'],
+          [19.5, 20.95, '2031', 'A nuclear reactor'],
+          [21, 24.2, '2033', 'A place to live'],
+          [25.4, 29.6, '', 'Moon Base Explorer'],
+        ];
+        var video = document.getElementById('intro-video');
+        var line = document.querySelector('[data-intro-words]');
+        var shown = null;
+        function follow() {
+          var t = video.currentTime;
+          var cue = cues.filter(function (c) {
+            return t >= c[0] && t < c[1];
+          })[0];
+          if (cue !== shown) {
+            shown = cue;
+            line.classList.toggle('on', !!cue);
+            if (cue) {
+              line.firstChild.textContent = cue[2];
+              line.lastChild.textContent = cue[3];
+              line.classList.toggle('title', cue === cues[cues.length - 1]);
+            }
+          }
+          if (!video.paused && !video.ended) requestAnimationFrame(follow);
+        }
+        video.addEventListener('playing', follow);
+        video.addEventListener('seeked', follow);
+
+        var root = document.documentElement;
+        var sound = document.querySelector('[data-intro-sound]');
+        sound.addEventListener('click', function () {
+          video.muted = !video.muted;
+          if (video.muted) return;
+          // The music comes up instead of bursting in.
+          var from = performance.now();
+          (function rise(now) {
+            var k = Math.min(1, Math.max(0, (now - from) / 700));
+            if (root.getAttribute('data-intro-state') === 'leaving') return;
+            video.volume = k * k;
+            if (k < 1) requestAnimationFrame(rise);
+          })(from);
+        });
+        video.addEventListener('volumechange', function () {
+          sound.setAttribute('aria-pressed', String(!video.muted));
+        });
+      })();
+    </script>
+    <script>
+      // Decide before the app bundle loads whether the intro plays, so the clip starts at once.
+      // ?intro=0 always skips; ?intro=1 always plays; otherwise it autoplays once per device,
+      // unless the visitor saves data or is on a slow connection (the menu can still replay it).
+      (function () {
+        var root = document.documentElement;
+        var wrap = document.getElementById('intro');
+        var video = document.getElementById('intro-video');
+        var asked = null;
+        var seen = false;
+        try {
+          asked = new URLSearchParams(location.search).get('intro');
+          seen = localStorage.getItem('mbe:introPlayed') === '1';
+        } catch (e) {}
+        var net = navigator.connection || {};
+        var slow = net.saveData || /2g|3g/.test(net.effectiveType || '');
+        var mode = 'play';
+        if (asked === '0' || (asked !== '1' && (seen || slow))) mode = 'skip';
+        else if (matchMedia('(prefers-reduced-motion: reduce)').matches) mode = 'hold';
+        root.setAttribute('data-intro', mode);
+        if (mode === 'skip') return;
+
+        // Until there is a picture the loader stays in view.
+        video.addEventListener(mode === 'hold' ? 'seeked' : 'playing', function () {
+          root.setAttribute('data-intro-live', '');
+        });
+        // It has been shown, also to whoever skips it before the app runs.
+        video.addEventListener('playing', function () {
+          try {
+            localStorage.setItem('mbe:introPlayed', '1');
+          } catch (e) {}
+        });
+        if (mode === 'hold') video.removeAttribute('autoplay');
+        wrap.hidden = false;
+        // Tall windows get a cut that is framed for them.
+        video.src = video.getAttribute(matchMedia('(max-aspect-ratio: 4/5)').matches ? 'data-src-tall' : 'data-src');
+
+        // The app takes over these controls once it runs and has set data-intro-state.
+        function skipEarly() {
+          if (root.hasAttribute('data-intro-state') || root.getAttribute('data-intro') !== mode) return;
+          root.setAttribute('data-intro', 'skipped-early');
+          video.pause();
+          wrap.hidden = true;
+        }
+        // A line that cannot keep up with the clip would also starve the app: stop the download.
+        setTimeout(function () {
+          var ranges = video.buffered;
+          if (root.hasAttribute('data-intro-state') || (ranges.length && ranges.end(ranges.length - 1) >= 1.5)) return;
+          skipEarly();
+          video.removeAttribute('src');
+          video.load();
+        }, 2500);
+        document.querySelector('[data-intro-skip]').addEventListener('click', skipEarly);
+        addEventListener('keydown', function (e) {
+          if (e.key === 'Escape') skipEarly();
+        });
+      })();
+    </script>
+    <script type="module" src="/moon/src/main.ts"></script>
+  </body>
+</html>

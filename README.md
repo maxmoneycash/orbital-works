@@ -96,6 +96,14 @@ sharpnesses, the sharp ones only for what you are close to.
 `way.py` lays the laps over it; `npx tsx scripts/voyage/check.ts` says if a piece
 is missing, and flies every lap by the rules.
 
+**Moon base.** NASA's planned base at the lunar south pole, at
+[/moon](https://orbital-works.vercel.app/moon). Fly over it like on a map, watch it
+being built from 2026 to 2035 and beyond, look at each lander, rover, reactor and
+habitat up close, and drive a rover between them. This is
+[Moon Base Explorer](https://github.com/PonyXCNB/moon-base-explorer) by PonyXCNB
+(MIT), taken in whole; [moon/README.md](moon/README.md) says what differs. Fan-made,
+not affiliated with NASA.
+
 **Live telemetry.** Frames that volunteer [SatNOGS](https://network.satnogs.org)
 ground stations decoded from satellites in the last half hour, streamed in the
 order they were heard: the satellite, the station, mode and frequency, the
