@@ -1,0 +1,770 @@
+/*
+ * Layout families. The same queries live in src/ui/viewport.ts, where the script decides how panels
+ * behave: change them together.
+ */
+
+.only-compact {
+  display: none;
+}
+
+/* Small laptops: every view tab but the active one shows just its icon. */
+@media (min-width: 901px) and (max-width: 1240px) {
+  .view-btn:not(.active) span {
+    display: none;
+  }
+
+  .view-btn {
+    min-width: 42px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1240px) {
+  :root {
+    --left-w: 312px;
+    --right-w: 356px;
+  }
+
+  .timeline {
+    gap: 14px;
+  }
+
+  /* The line of the hint reaches as far as the scale. */
+  #ui:has(.hint:not(.gone)) .scale-bar {
+    visibility: hidden;
+  }
+}
+
+/* The hint takes a second line rather than cover the small map, and gives way where the directory leaves too little. */
+@media (min-width: 641px) and (max-width: 1080px) and (min-height: 501px) {
+  .hint {
+    --right-tools: 268px;
+
+    flex-wrap: wrap;
+    gap: 0 14px;
+    max-width: calc(100% - 2 * var(--edge) - var(--right-tools));
+    border-radius: 17px;
+  }
+
+  .explorer.open ~ .hint {
+    max-width: calc(100% - 2 * var(--edge) - var(--right-tools) - var(--left-w) - var(--gap));
+  }
+}
+
+@media (min-width: 641px) and (max-width: 900px) and (min-height: 501px) {
+  .explorer.open ~ .hint {
+    visibility: hidden;
+  }
+}
+
+/* Between a tablet and a laptop there is room for one side panel next to the scene. */
+@media (max-width: 1100px) {
+  .top-actions .btn-label {
+    display: none;
+  }
+
+  .top-actions .icon-btn:has(.btn-label) {
+    padding: 0;
+  }
+}
+
+/* The note ends before the zoom buttons when both panels are open. */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .right-open .explorer.open ~ .disclaimer {
+    max-width: calc(100% - 2 * var(--edge) - var(--left-w) - var(--right-w) - 3 * var(--gap) - var(--control));
+  }
+}
+
+/* Fingers need bigger targets than a mouse pointer. */
+@media (pointer: coarse) {
+  :root {
+    --control: 44px;
+  }
+
+  .top-actions .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .chip {
+    min-height: 36px;
+    padding: 0 13px;
+  }
+
+  .menu-row,
+  .text-btn,
+  .sort select,
+  .btn {
+    min-height: 44px;
+  }
+
+  .seg button {
+    position: relative;
+    min-height: 38px;
+  }
+
+  /* These look smaller than a fingertip, so they answer to touches a little outside themselves. */
+  .seg button::before,
+  .disclaimer::before {
+    position: absolute;
+    inset: -3px 0;
+    content: '';
+  }
+
+  .disclaimer::before {
+    inset: -7px 0;
+  }
+
+  .tl-phase-tab {
+    inset-block: -9px;
+    padding-top: 12px;
+  }
+
+  /* Above the edge of the tabs, so that all of the Play button plays. */
+  .tl-transport {
+    position: relative;
+    z-index: 1;
+  }
+
+  .menu-inline .tl-chip {
+    height: 44px;
+  }
+
+  .notice .link-btn {
+    position: relative;
+  }
+
+  .notice .link-btn::before {
+    position: absolute;
+    inset: -12px -8px;
+    content: '';
+  }
+
+  .bill-follow::before {
+    position: absolute;
+    inset: -7px;
+    content: '';
+  }
+
+  .search input {
+    /* Below 16px, iOS zooms the page when the field gets focus. */
+    font-size: 16px;
+  }
+
+  .search-clear {
+    width: 36px;
+    height: 36px;
+  }
+
+  .dir-item {
+    padding-block: 11px;
+  }
+
+  .link-row > * {
+    padding: 8px 0;
+  }
+}
+
+/* ---------- Portrait tablets and phones: two-row top bar and timeline, bottom sheets ---------- */
+
+@media (max-width: 900px) and (min-height: 501px) {
+  :root {
+    --timeline-h: 144px;
+  }
+
+  .only-compact {
+    display: block;
+  }
+
+  .menu-row.only-compact {
+    display: flex;
+  }
+
+  .topbar {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    height: auto;
+    gap: 8px;
+  }
+
+  .brand {
+    height: var(--bar);
+  }
+
+  .views {
+    order: 3;
+    width: 100%;
+    height: 44px;
+    padding: 4px;
+  }
+
+  .view-btn {
+    flex: auto;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+
+  .timeline {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 4px 12px;
+    padding: 0 14px;
+  }
+
+  .tl-readout {
+    width: auto;
+  }
+
+  .tl-year b {
+    font-size: var(--fs-xl);
+  }
+
+  .tl-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding: 0 6px;
+  }
+
+  .tl-options {
+    display: none;
+  }
+
+  .explorer {
+    top: calc(var(--edge) + var(--safe-t) + var(--bar) + 44px + 18px);
+  }
+
+  .side-panel {
+    --sheet-h: min(680px, 86dvh);
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    width: auto;
+    height: var(--sheet-h);
+    border-width: 1px 0 0;
+    border-radius: 18px 18px 0 0;
+    background: var(--surface-solid);
+    opacity: 1;
+    transform: translateY(var(--sheet-y, 100%));
+  }
+
+  .side-panel.open {
+    transform: translateY(var(--sheet-y, 50%));
+  }
+
+  .side-panel.dragging {
+    transition: none;
+  }
+
+  /* A finger on the text moves the sheet until that is fully open (sheet.ts). The wheel and the keys still scroll. */
+  .side-panel.partial .panel-scroll {
+    touch-action: pinch-zoom;
+  }
+
+  .panel-head {
+    padding-top: 0;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .sheet-grip {
+    display: block;
+    width: 40px;
+    height: 4px;
+    margin: 0 auto;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.34);
+    /* A comfortable target around the thin line. */
+    border-block: 9px solid transparent;
+    background-clip: padding-box;
+    box-sizing: content-box;
+  }
+
+  .panel-scroll {
+    padding-bottom: calc(24px + var(--safe-b) + var(--sheet-hidden, 0px));
+  }
+
+  .right-open .map-tools {
+    transform: none;
+  }
+
+  .popover {
+    top: calc(var(--edge) + var(--safe-t) + var(--bar) + 4px);
+  }
+
+  .tour-bar,
+  .toast {
+    top: calc(var(--edge) + var(--safe-t) + var(--bar) + 44px + 18px);
+    bottom: auto;
+  }
+
+  .right-open .tour-bar {
+    --taken-r: 0px;
+  }
+
+  /*
+   * The box of a milestone stands above the whole timeline, so it covers neither the year nor the pause button.
+   * The track begins 80 px below the top edge of the panel.
+   */
+  .tl-tip {
+    bottom: calc(100% + 90px);
+  }
+
+  .tl-tip::after {
+    display: none;
+  }
+
+  #ui:has(.has-tip) :is(.disclaimer, .hint) {
+    visibility: hidden;
+  }
+
+  /* An open sheet covers this place. */
+  .right-open .playbill {
+    display: none;
+  }
+}
+
+/* On tablets there is no room for the scale beside the open directory, and the note wraps before the small map (194 px). */
+@media (min-width: 641px) and (max-width: 930px) and (min-height: 501px) {
+  .explorer.open ~ .map-tools .scale-bar {
+    display: none;
+  }
+
+  .explorer.open ~ .disclaimer {
+    max-width: max(130px, calc(100% - 2 * var(--edge) - 3 * var(--gap) - var(--left-w) - var(--control) - 194px));
+  }
+}
+
+/* ---------- Phones held upright ---------- */
+
+@media (max-width: 640px) and (min-height: 501px) {
+  :root {
+    --edge: 10px;
+    --bar: 46px;
+    --timeline-h: 146px;
+  }
+
+  .brand,
+  .top-actions .roomy,
+  .minimap,
+  .scale-bar,
+  .zoom-pair,
+  .tl-transport .plain,
+  .tl-phase-title,
+  .tl-mark span.fits,
+  .tl-phase-name,
+  .tl-ticks span:nth-child(even) {
+    display: none;
+  }
+
+  .search-pill {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    height: var(--bar);
+    padding: 0 16px;
+    border-radius: 999px;
+    color: var(--text-2);
+    font-size: 15px;
+  }
+
+  .search-pill svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .top-actions .icon-btn {
+    min-width: var(--bar);
+    height: var(--bar);
+    border-radius: 50%;
+  }
+
+  /* The view tabs scroll sideways to the edges of the screen. */
+  .views {
+    flex: none;
+    gap: 7px;
+    width: calc(100% + 2 * var(--edge));
+    height: 44px;
+    margin: 0 calc(-1 * var(--edge));
+    padding: 0 var(--edge);
+    overflow-x: auto;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    scrollbar-width: none;
+  }
+
+  .view-btn {
+    flex: none;
+    padding: 0 14px;
+    font-size: 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+  }
+
+  .view-btn.active {
+    border-color: transparent;
+    background: var(--text);
+    color: #10151f;
+  }
+
+  .view-btn.active svg {
+    color: inherit;
+  }
+
+  .fab {
+    display: inline-flex;
+    width: 52px;
+    height: 52px;
+    margin-top: 4px;
+    border-radius: 50%;
+  }
+
+  .fab svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .zoom-stack {
+    justify-items: end;
+  }
+
+  .explorer {
+    inset: 0;
+    z-index: 7;
+    width: auto;
+    padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+    border: 0;
+    border-radius: 0;
+    background: var(--surface-solid);
+    transform: translateY(24px);
+  }
+
+  .explorer > .chips,
+  .facets .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .only-modal {
+    display: inline-flex;
+  }
+
+  .explorer.open ~ .disclaimer,
+  .explorer.open ~ .hint {
+    transform: none;
+  }
+
+  /* The box of a milestone fills the row up to the Drive button. The track begins 21 px inside the panel. */
+  .tl-tip {
+    left: -21px !important;
+    width: calc(100vw - 2 * var(--edge) - 62px);
+    max-width: none;
+    transform: none;
+  }
+
+  .playbill {
+    left: var(--edge);
+    width: calc(100% - 2 * var(--edge) - 62px);
+    height: 92px;
+    padding: 0 13px;
+  }
+
+  .playbill:not(.steady) .bill-face b {
+    padding-right: 30px;
+  }
+
+  /* The longest title of a phase fits on one line. */
+  .bill-face small:not(:empty) + b {
+    font-size: 4.5vw;
+  }
+
+  /* Only the sign fits beside the text. */
+  .bill-follow {
+    padding: 0 7px;
+  }
+
+  .bill-follow span {
+    display: none;
+  }
+
+  .tl-year {
+    gap: 6px;
+  }
+
+  .tl-phase-tab {
+    padding-inline: 0;
+  }
+
+  .shortcut-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* It ends before the Drive button, on a second line if need be. */
+  .hint {
+    flex-wrap: wrap;
+    gap: 0 14px;
+    max-width: calc(100% - 2 * var(--edge) - 62px);
+    padding: 7px 13px;
+    border-radius: 17px;
+  }
+
+  .disclaimer {
+    max-width: calc(100% - 2 * var(--edge) - 64px);
+  }
+
+  /* A quarter that finds no room beside the year drops out of sight as a whole. */
+  .tl-year {
+    flex-wrap: wrap;
+    height: 27px;
+    overflow: hidden;
+  }
+}
+
+/* Room for the number of arrivals beside the name of every phase. */
+@media (max-width: 389px) and (min-height: 501px) {
+  .tl-phase-tab {
+    column-gap: 4px;
+  }
+
+  .tl-phase-count {
+    padding: 0 4px;
+  }
+}
+
+/* Very narrow, or narrow with larger letters. */
+@media (max-width: 340px) and (min-height: 501px) {
+  .timeline {
+    column-gap: 8px;
+    padding: 0 10px;
+  }
+
+  .tl-modes .seg button {
+    padding: 0 6px;
+  }
+}
+
+/* The narrowest phones, and desktop pages zoomed far in. */
+@media (max-width: 359px) and (min-height: 501px) {
+  .tl-year span,
+  .tl-phase-count {
+    display: none;
+  }
+}
+
+/* ---------- Phones on their side: one-row bars, panels as full-height drawers ---------- */
+
+@media (max-height: 500px) {
+  :root {
+    --edge: 8px;
+    --bar: 44px;
+    --gap: 8px;
+    --timeline-h: 58px;
+    --left-w: 300px;
+    --right-w: 330px;
+  }
+
+  .only-compact {
+    display: block;
+  }
+
+  .menu-row.only-compact {
+    display: flex;
+  }
+
+  .brand,
+  .minimap,
+  .scale-bar,
+  .zoom-pair,
+  .disclaimer,
+  .tl-phases,
+  .tl-options,
+  .tl-phase-name,
+  .tl-mark span.fits,
+  .tl-transport .plain {
+    display: none;
+  }
+
+  .search-pill {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 9px;
+    height: 100%;
+    padding: 0 16px 0 13px;
+    color: var(--text-2);
+  }
+
+  .search-pill svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .views {
+    padding: 4px;
+  }
+
+  .timeline {
+    gap: 14px;
+    padding: 0 10px 0 8px;
+  }
+
+  .tl-readout {
+    width: auto;
+  }
+
+  .tl-year b {
+    font-size: 21px;
+  }
+
+  .explorer > .dir-empty {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 22px 12px;
+  }
+
+  .tl-scrub {
+    height: 52px;
+    margin-top: -4px;
+  }
+
+  .play-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .explorer,
+  .side-panel {
+    top: 0;
+    bottom: 0;
+    z-index: 7;
+    border-width: 0 1px;
+    border-radius: 0;
+    background: var(--surface-solid);
+  }
+
+  .explorer {
+    left: 0;
+    /* Scrolling to a result must not move the drawer's content as a whole. */
+    overflow: clip;
+    width: calc(var(--left-w) + var(--safe-l));
+    padding-left: var(--safe-l);
+  }
+
+  .side-panel {
+    right: 0;
+    width: calc(var(--right-w) + var(--safe-r));
+    padding-right: var(--safe-r);
+  }
+
+  .only-modal {
+    display: inline-flex;
+  }
+
+  .right-open .map-tools {
+    transform: none;
+  }
+
+  .popover {
+    top: calc(var(--edge) + var(--safe-t));
+    z-index: 8;
+    max-height: calc(100% - 2 * var(--edge));
+  }
+
+  .tour-bar {
+    top: calc(var(--edge) + var(--safe-t) + var(--bar) + 6px);
+  }
+
+  .zoom-stack {
+    grid-auto-flow: column;
+  }
+
+  #ui:has(.has-tip) .hint {
+    visibility: hidden;
+  }
+
+  /* On the left, because an arrival in the middle reaches down to the timeline. */
+  .playbill {
+    left: calc(var(--edge) + var(--safe-l));
+    width: min(300px, 50vw - 60px);
+    height: 64px;
+    padding: 0 13px;
+  }
+
+  .explorer.open ~ .playbill {
+    left: var(--taken-l);
+  }
+
+  /* Only the sign fits beside the text. */
+  .bill-follow {
+    top: 4px;
+    right: 4px;
+    height: 24px;
+    padding: 0 6px;
+  }
+
+  .bill-follow::before {
+    inset: -10px;
+  }
+
+  .bill-follow span {
+    display: none;
+  }
+
+  .bill-face small,
+  .bill-face span {
+    font-size: 12px;
+  }
+
+  .bill-face b,
+  .bill-face small:not(:empty) + b {
+    font-size: 16px;
+  }
+
+  .shortcut-grid {
+    gap: 14px 24px;
+  }
+}
+
+/* A phone on its side has room for the buttons to the previous and next arrival. */
+@media (max-height: 500px) and (min-width: 700px) {
+  .tl-transport .plain {
+    display: inline-flex;
+  }
+}
+
+/* A desktop page zoomed to 200% is as short as a phone on its side, but narrower. */
+@media (max-height: 500px) and (max-width: 760px) {
+  .explorer.open ~ .hint {
+    visibility: hidden;
+  }
+}
+
+@media (max-height: 500px) and (pointer: coarse) {
+  /* The filters stay in one row each, or they would push the list out of the drawer. */
+  .explorer > .chips,
+  .facets .chips {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .view-btn {
+    position: relative;
+  }
+
+  .view-btn::before {
+    position: absolute;
+    inset: -4px 0;
+    content: '';
+  }
+}

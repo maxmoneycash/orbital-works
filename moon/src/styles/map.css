@@ -1,0 +1,429 @@
+/* Labels in the scene, and the map tools beside it. */
+
+.label-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+.label-layer.hidden,
+.photo-mode .label-layer {
+  display: none;
+}
+
+/* Each label is as large as its full name and stands with its lower edge just above the anchor. */
+.asset-label,
+.feature-label,
+.measure-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+/* The parts that come and go: a name grows out of the dot it replaces. */
+.asset-label .tag,
+.asset-label .pin,
+.feature-label,
+.measure-label {
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.18s,
+    scale 0.18s var(--ease),
+    border-color 0.18s,
+    visibility 0s 0.18s;
+}
+
+.asset-label.visible .tag,
+.asset-label.compact .pin,
+.feature-label.visible,
+.measure-label.visible {
+  visibility: inherit;
+  opacity: 1;
+  scale: 1;
+  transition-delay: 0s;
+}
+
+.asset-label .tag,
+.measure-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(10, 13, 20, 0.86);
+  font-size: var(--fs-s);
+  font-weight: 550;
+}
+
+.asset-label .tag {
+  scale: 0.7;
+  transform-origin: 50% calc(100% + 10px);
+}
+
+/* The leader line down to the asset. */
+.asset-label .tag::after,
+.measure-label::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 1px;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.45);
+}
+
+/* What is left of a name that has no room: a dot at the anchor itself. */
+.asset-label .pin {
+  --size: 13px;
+  --reach: 24px;
+  position: absolute;
+  top: calc(100% + 10px - var(--size) / 2);
+  left: calc(50% - var(--size) / 2);
+  width: var(--size);
+  height: var(--size);
+  border: 2px solid rgba(5, 8, 14, 0.9);
+  border-radius: 50%;
+  background: var(--c);
+  scale: 0.4;
+}
+
+.asset-label .pin::before {
+  content: '';
+  position: absolute;
+  inset: calc((var(--size) - var(--reach)) / 2 - 2px);
+  border-radius: 50%;
+}
+
+@media (pointer: coarse) {
+  .asset-label .pin {
+    --reach: 36px;
+  }
+}
+
+.asset-label .tag,
+.asset-label .pin,
+.feature-label {
+  cursor: pointer;
+}
+
+/*
+ * A name that shows only while its asset is pointed at must not take the pointer from what lies behind it,
+ * and while measuring every click is meant for the ground.
+ */
+body:not(.measuring) :is(.asset-label.visible:not(.guest) .tag, .asset-label.compact .pin, .feature-label.visible) {
+  pointer-events: auto;
+}
+
+.asset-label .yr {
+  color: var(--text-2);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-label .yr:empty {
+  display: none;
+}
+
+/* Still to come: drawn hollow. */
+.asset-label.future .tag {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--c) 60%, transparent);
+  color: #d3dbe7;
+}
+
+.asset-label.future .dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--c);
+}
+
+.asset-label.future .pin {
+  border-color: var(--c);
+  background: rgba(5, 8, 14, 0.8);
+}
+
+/* A name lies on top of a dot that sticks out from under its edge, so that every letter can be read. */
+.asset-label.visible {
+  z-index: 1;
+}
+
+.asset-label.hover {
+  z-index: 2;
+}
+
+.asset-label.hover .tag {
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.asset-label.selected {
+  z-index: 3;
+}
+
+.asset-label.selected .tag {
+  border: 1px solid #fff;
+  background: #fff;
+  color: #10151f;
+}
+
+.asset-label.selected .yr {
+  color: #4a5568;
+}
+
+.measure-label {
+  z-index: 4;
+  border-color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.feature-label {
+  color: #dfe6f0;
+  font-size: var(--fs-s);
+  text-shadow:
+    0 0 3px #000,
+    0 0 8px #000;
+  transition:
+    opacity 0.35s,
+    visibility 0s 0.35s;
+}
+
+/* The place that is open. */
+.feature-label.selected {
+  color: #fff;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .feature-label:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+/* Names are thin, so fingers get some room around them. */
+@media (pointer: coarse) {
+  .asset-label .tag::before,
+  .feature-label::before {
+    content: '';
+    position: absolute;
+    inset: -10px -4px;
+  }
+
+  .feature-label::before {
+    inset: -14px -4px;
+  }
+}
+
+/* ---------- Map tools ---------- */
+
+/* Wide enough for most results, so the bar keeps its place while its text changes. */
+.measure-bar .tour-text {
+  min-width: 206px;
+}
+
+.map-tools {
+  position: absolute;
+  right: calc(var(--edge) + var(--safe-r));
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--gap);
+  transition: transform 0.32s var(--ease);
+}
+
+#ui > .map-tools {
+  pointer-events: none;
+}
+
+.map-tools > * {
+  pointer-events: auto;
+}
+
+.right-open .map-tools {
+  transform: translateX(calc(-1 * (var(--right-w) + var(--gap))));
+}
+
+/* Beside an open inspector the map would cover the asset itself. */
+@media (max-width: 1500px) {
+  .right-open .minimap,
+  .right-open .scale-bar {
+    display: none;
+  }
+}
+
+.zoom-stack {
+  display: grid;
+  gap: 8px;
+}
+
+.zoom-stack .icon-btn {
+  box-shadow: var(--shadow);
+}
+
+.zoom-pair {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow);
+}
+
+.zoom-pair .icon-btn {
+  min-width: calc(var(--control) - 2px);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.zoom-pair .icon-btn + .icon-btn {
+  border-top: 1px solid var(--line);
+}
+
+.zoom-pair .icon-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.icon-btn .needle {
+  width: 22px;
+  height: 22px;
+}
+
+.fab {
+  display: none;
+}
+
+.scale-bar {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  padding-bottom: 2px;
+  color: var(--text);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+  text-shadow:
+    0 0 3px #000,
+    0 0 8px #000;
+  pointer-events: none;
+}
+
+.scale-bar i {
+  height: 6px;
+  border: 1.5px solid #fff;
+  border-top: 0;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9));
+}
+
+.minimap {
+  position: relative;
+  padding: 7px;
+}
+
+.minimap canvas {
+  display: block;
+  width: 180px;
+  height: 180px;
+  border-radius: 8px;
+  background: #14171d;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.minimap canvas.on-dot {
+  cursor: pointer;
+}
+
+.minimap.dragging canvas {
+  cursor: grabbing;
+}
+
+.minimap-north {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-shadow: 0 0 4px #000;
+  pointer-events: none;
+}
+
+.minimap-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 2px 0;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.minimap-tip {
+  position: absolute;
+  z-index: 1;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff;
+  color: #10151f;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(calc(-50% + 7px), calc(-100% - 3px));
+  pointer-events: none;
+}
+
+.minimap-tip.show {
+  opacity: 1;
+}
+
+.disclaimer {
+  position: absolute;
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  left: calc(var(--edge) + var(--safe-l));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 340px;
+  padding: 6px 11px 6px 9px;
+  border-radius: 12px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  text-align: left;
+  transition: transform 0.32s var(--ease);
+}
+
+.disclaimer:hover {
+  color: var(--text);
+}
+
+.disclaimer svg {
+  width: 15px;
+  height: 15px;
+}
+
+.disclaimer .full,
+.disclaimer.open .short {
+  display: none;
+}
+
+.disclaimer.open {
+  align-items: flex-start;
+}
+
+.disclaimer.open svg {
+  margin-top: 1px;
+}
+
+.disclaimer.open .full {
+  display: inline;
+}
+
+.explorer.open ~ .disclaimer {
+  transform: translateX(calc(var(--left-w) + var(--gap)));
+}

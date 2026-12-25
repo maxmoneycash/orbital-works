@@ -1,0 +1,600 @@
+{
+  "$schemaVersion": 1,
+  "lastUpdated": "2026-12-24",
+  "meta": {
+    "title": "Moon Base Explorer",
+    "subtitle": "Lunar South Pole",
+    "sourceCode": "https://github.com/PonyXCNB/moon-base-explorer",
+    "disclaimer": "A fan-made game, not affiliated with or endorsed by NASA. Terrain represents the Lunar South Pole candidate sites, inspired by NASA LRO topography and compressed for viewing. Asset placements are illustrative layouts of NASA's planned Moon Base, not surveyed locations.",
+    "primarySources": [
+      { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+      { "label": "NASA Moon Base FAQ", "url": "https://www.nasa.gov/moon-base-frequently-asked-questions/" },
+      { "label": "NASA partners accelerate lander development for 2028", "url": "https://www.nasa.gov/missions/artemis/nasa-partners-accelerate-lander-development-for-2028-moon-missions/" },
+      { "label": "Commercial Lunar Payload Services (CLPS)", "url": "https://www.nasa.gov/reference/commercial-lunar-payload-services/" }
+    ]
+  },
+  "timelineRange": { "start": 2026, "end": 2036 },
+  "phases": [
+    {
+      "id": 1,
+      "name": "Phase 1",
+      "title": "Experiment & Learn",
+      "startYear": 2026,
+      "endYear": 2029,
+      "color": "#4fd1ff",
+      "description": "Robotic CLPS deliveries, crewed landing demonstrations, surface mobility and communications pathfinders at the South Pole."
+    },
+    {
+      "id": 2,
+      "name": "Phase 2",
+      "title": "Build & Expand",
+      "startYear": 2029,
+      "endYear": 2032,
+      "color": "#ffb347",
+      "description": "Early power (improved solar and the Lunar Reactor-1 fission system), cargo delivery, communications and a pressurized rover from Japan pave the way for crewed stays of weeks at a time."
+    },
+    {
+      "id": 3,
+      "name": "Phase 3",
+      "title": "Live & Work on the Moon",
+      "startYear": 2032,
+      "endYear": 2036,
+      "color": "#b388ff",
+      "description": "Habitats, starting with the Italian-built module for stays of up to 30 days, join power, communications and transport systems, building toward a continuous crew presence."
+    }
+  ],
+  "categories": [
+    { "id": "landers", "label": "Landers & Pads" },
+    { "id": "habitats", "label": "Habitats" },
+    { "id": "power", "label": "Power" },
+    { "id": "mobility", "label": "Mobility" },
+    { "id": "comms", "label": "Comms & Scouting" }
+  ],
+  "statuses": [
+    { "id": "flown", "label": "Flown", "color": "#3ddc97" },
+    { "id": "hardware-in-test", "label": "Hardware in Test", "color": "#4fd1ff" },
+    { "id": "contracted", "label": "Contracted", "color": "#ffb347" },
+    { "id": "planned", "label": "Planned / Conceptual", "color": "#b388ff" }
+  ],
+  "environment": {
+    "sunAzimuthDeg": 112,
+    "sunElevationDeg": 4.5,
+    "earthAzimuthDeg": 196,
+    "earthElevationDeg": 5.5
+  },
+  "terrain": {
+    "size": 6000,
+    "seed": 1972,
+    "features": [
+      {
+        "id": "shackleton",
+        "name": "Shackleton Crater",
+        "type": "crater",
+        "x": -1150,
+        "z": -150,
+        "label": { "x": -1490, "z": -340 },
+        "radius": 820,
+        "depth": 320,
+        "rimHeight": 75,
+        "description": "21 km-wide crater whose rim sits almost exactly on the lunar south pole; its floor is in permanent shadow."
+      },
+      {
+        "id": "connecting-ridge",
+        "name": "Connecting Ridge",
+        "type": "ridge",
+        "x": -330,
+        "z": -150,
+        "x2": 1550,
+        "z2": 1150,
+        "width": 520,
+        "height": 95,
+        "description": "Elevated ridge linking Shackleton and de Gerlache craters, with some of the most persistent sunlight at the pole."
+      },
+      {
+        "id": "de-gerlache",
+        "name": "de Gerlache Crater",
+        "type": "crater",
+        "x": 1950,
+        "z": 1500,
+        "radius": 520,
+        "depth": 210,
+        "rimHeight": 45,
+        "description": "Crater at the far end of the Connecting Ridge, another Artemis candidate-region landmark."
+      },
+      {
+        "id": "nobile",
+        "name": "Nobile Crater",
+        "type": "crater",
+        "x": 1500,
+        "z": -1400,
+        "label": { "x": 1700, "z": -1520 },
+        "radius": 650,
+        "depth": 230,
+        "rimHeight": 50,
+        "description": "Large, worn crater with permanently shadowed regions. On the real Moon, Mons Mouton lies near its western rim, and NASA names both as the target of Griffin-1 and the FLIP rover."
+      },
+      {
+        "id": "mons-mouton",
+        "name": "Mons Mouton",
+        "type": "mesa",
+        "x": -900,
+        "z": 1750,
+        "label": { "x": -640, "z": 1520 },
+        "radius": 620,
+        "height": 270,
+        "description": "Flat-topped lunar mountain near the south pole, the planned landing area for IM-4 with the ESA drill and, in NASA's newest pages, for Griffin-1 with the FLIP rover."
+      }
+    ]
+  },
+  "views": [
+    { "id": "overview", "label": "Overview", "target": { "x": 80, "z": 150 }, "distance": 3300, "azimuthDeg": 18, "elevationDeg": 32,
+      "portrait": { "target": { "x": 150, "z": 82 }, "distance": 2700, "azimuthDeg": 60, "elevationDeg": 32 } },
+    { "id": "landing", "label": "Landing Pads", "short": "Landing", "target": { "x": 500, "z": 210 }, "distance": 430, "azimuthDeg": 32, "elevationDeg": 22,
+      "portrait": { "target": { "x": 500, "z": 185 }, "distance": 590, "azimuthDeg": 168, "elevationDeg": 16 } },
+    { "id": "habitation", "label": "Habitation Zone", "short": "Habitat", "target": { "x": 90, "z": -50 }, "distance": 210, "azimuthDeg": 28, "elevationDeg": 24,
+      "portrait": { "target": { "x": 118, "z": -100 }, "distance": 250, "azimuthDeg": 162, "elevationDeg": 20 } },
+    { "id": "power", "label": "Power & Comms", "short": "Power", "target": { "x": -130, "z": -90 }, "distance": 520, "azimuthDeg": 42, "elevationDeg": 26,
+      "portrait": { "target": { "x": -123, "z": -103 }, "distance": 900, "azimuthDeg": 18, "elevationDeg": 22 } },
+    { "id": "rovers", "label": "Rovers & Scouting", "short": "Rovers", "target": { "x": -40, "z": 120 }, "distance": 460, "azimuthDeg": 12, "elevationDeg": 24,
+      "portrait": { "target": { "x": 175, "z": 20 }, "distance": 420, "azimuthDeg": 14, "elevationDeg": 20 } }
+  ],
+  "assets": [
+    {
+      "id": "starship-hls",
+      "name": "Starship HLS & Landing Pad",
+      "shortName": "Starship HLS",
+      "model": "starship-hls",
+      "category": "landers",
+      "phases": [1, 2],
+      "status": "hardware-in-test",
+      "contractors": ["SpaceX"],
+      "targetTimeframe": "2027 LEO docking test (Artemis III) · 2028 crewed South Pole landing target",
+      "arrivalYear": 2028.2,
+      "site": "Lunar South Pole, landing site not yet chosen",
+      "position": { "x": 420, "z": 330 },
+      "rotationDeg": 20,
+      "labelHeight": 62,
+      "focusDistance": 150,
+      "description": "SpaceX's tall, stainless-steel Human Landing System. Refueled in low Earth orbit, Starship pushes Orion's crew to low lunar orbit and delivers two astronauts to the South Pole. NASA has not said which lander flies first, so the order here, like the landing pad, is an illustration.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "A docking unit for the Starship test lander passed a mechanical fit check at NASA Marshall ahead of the 2027 Artemis III docking test. SpaceX must still demonstrate in-space propellant transfer and an uncrewed lunar landing. NASA has not chosen which lander flies the first crewed landing, targeted for 2028."
+      },
+      "specs": [
+        { "label": "Height", "value": "~52 m (171 ft)" },
+        { "label": "Diameter", "value": "9 m" },
+        { "label": "Crew to surface", "value": "2 astronauts" },
+        { "label": "Refueling", "value": "Cryogenic propellant depot in LEO" },
+        { "label": "Lunar orbit", "value": "Low lunar orbit with Orion" }
+      ],
+      "sources": [
+        { "label": "NASA Human Landing Systems", "url": "https://www.nasa.gov/reference/human-landing-systems-2/" },
+        { "label": "NASA partners accelerate lander development for 2028", "url": "https://www.nasa.gov/missions/artemis/nasa-partners-accelerate-lander-development-for-2028-moon-missions/" },
+        { "label": "NASA advances Artemis III preparations", "url": "https://www.nasa.gov/blogs/missions/2026/12/23/nasa-advances-artemis-iii-rocket-test-preparations-spacecraft-build/" }
+      ]
+    },
+    {
+      "id": "blue-moon-mk2",
+      "name": "Blue Moon Mark 2 Alpha & Landing Pad",
+      "shortName": "Blue Moon Mk2",
+      "model": "blue-moon-mk2",
+      "category": "landers",
+      "phases": [1, 2],
+      "status": "hardware-in-test",
+      "contractors": ["Blue Origin"],
+      "targetTimeframe": "2027 LEO docking test (Artemis III) · 2028 crewed South Pole landing target",
+      "arrivalYear": 2028.7,
+      "site": "Lunar South Pole, landing site not yet chosen",
+      "position": { "x": 580, "z": 40 },
+      "rotationDeg": -30,
+      "labelHeight": 22,
+      "focusDistance": 70,
+      "description": "Blue Origin's crewed lander uses three transfer stages, docked in low Earth orbit, to reach an elliptical polar orbit around the Moon, then delivers two astronauts to the South Pole. NASA has not said which lander flies first, so the order here, like the landing pad, is an illustration.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "Blue Origin's Mark 2 docking system passed soft-capture tests at NASA Johnson, where a crew cabin prototype is now installed. A test firing of three BE-7 engines together is planned for early 2027. NASA targets 2028 for the first crewed landing and has not chosen the lander."
+      },
+      "specs": [
+        { "label": "Height", "value": "~16 m" },
+        { "label": "Crew to surface", "value": "2 astronauts" },
+        { "label": "Architecture", "value": "Three transfer stages" },
+        { "label": "Staging orbit", "value": "Elliptical polar lunar orbit" },
+        { "label": "Propellant", "value": "Cryogenic LOX / LH2" }
+      ],
+      "sources": [
+        { "label": "NASA Human Landing Systems", "url": "https://www.nasa.gov/reference/human-landing-systems-2/" },
+        { "label": "NASA partners accelerate lander development for 2028", "url": "https://www.nasa.gov/missions/artemis/nasa-partners-accelerate-lander-development-for-2028-moon-missions/" },
+        { "label": "NASA advances Artemis III preparations", "url": "https://www.nasa.gov/blogs/missions/2026/12/23/nasa-advances-artemis-iii-rocket-test-preparations-spacecraft-build/" }
+      ]
+    },
+    {
+      "id": "blue-moon-mk1",
+      "name": "Blue Moon MK1 “Endurance” (NASA Moon Base I)",
+      "shortName": "Blue Moon MK1",
+      "model": "blue-moon-mk1",
+      "category": "landers",
+      "phases": [1],
+      "status": "hardware-in-test",
+      "contractors": ["Blue Origin (NASA CLPS)"],
+      "targetTimeframe": "2027",
+      "arrivalYear": 2027.25,
+      "site": "Shackleton Connecting Ridge",
+      "position": { "x": 780, "z": 640 },
+      "rotationDeg": 45,
+      "labelHeight": 12,
+      "focusDistance": 40,
+      "description": "The mission NASA named Moon Base I. Blue Moon MK1 carries SCALPSS stereo cameras to image how the engine plume disturbs the surface and a laser retroreflector array, and will demonstrate a precision landing.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "Endurance has passed thermal vacuum testing at NASA Johnson. Its launch, once targeted for no earlier than fall 2026, slipped to 2027 after a New Glenn rocket exploded on its pad in May. Blue Origin plans to fly New Glenn again early in 2027."
+      },
+      "specs": [
+        { "label": "Mission", "value": "NASA Moon Base I" },
+        { "label": "Key payload", "value": "SCALPSS plume-surface cameras" },
+        { "label": "Also carries", "value": "Laser retroreflector array" },
+        { "label": "Demo", "value": "Precision landing" },
+        { "label": "Program", "value": "NASA CLPS" }
+      ],
+      "sources": [
+        { "label": "NASA update on Moon Base rovers, landers, missions", "url": "https://www.nasa.gov/news-release/nasa-provides-update-on-moon-base-rovers-landers-missions/" },
+        { "label": "Moon Base: Blue Origin Blue Moon Mark 1", "url": "https://www.nasa.gov/event/clps-flight-blue-origins-blue-moon-mark-1/" },
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "Commercial Lunar Payload Services (CLPS)", "url": "https://www.nasa.gov/reference/commercial-lunar-payload-services/" }
+      ]
+    },
+    {
+      "id": "griffin-1",
+      "name": "Griffin-1 Lander & FLIP Rover (NASA Moon Base II)",
+      "shortName": "Griffin-1 & FLIP",
+      "model": "griffin-flip",
+      "category": "landers",
+      "phases": [1],
+      "status": "hardware-in-test",
+      "contractors": ["Voyager Lunar Systems, formerly Astrobotic (NASA CLPS)", "Astrolab (FLIP rover)"],
+      "targetTimeframe": "Early 2027",
+      "arrivalYear": 2027.1,
+      "site": "Nobile Crater / Mons Mouton area",
+      "position": { "x": 1010, "z": -870 },
+      "rotationDeg": -15,
+      "labelHeight": 7,
+      "focusDistance": 35,
+      "description": "Voyager Technologies' Griffin-1, developed by the former Astrobotic, will deliver more than 500 kg (1,100 lb) of cargo to the Nobile Crater and Mons Mouton area, including Astrolab's FLIP rover and NASA instruments.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "Voyager announced in October 2026 that Griffin-1 had completed acceptance testing, after nearly three months of environmental tests at NASA JPL. The lander returned to Pittsburgh for final assembly, and NASA targets its launch for early 2027."
+      },
+      "specs": [
+        { "label": "Mission", "value": "NASA Moon Base II" },
+        { "label": "Cargo", "value": "500+ kg (1,100+ lb)" },
+        { "label": "Rover", "value": "Astrolab FLIP" },
+        { "label": "Milestone", "value": "Acceptance testing complete (Oct 2026)" },
+        { "label": "Program", "value": "NASA CLPS" }
+      ],
+      "sources": [
+        { "label": "NASA update on Moon Base rovers, landers, missions", "url": "https://www.nasa.gov/news-release/nasa-provides-update-on-moon-base-rovers-landers-missions/" },
+        { "label": "NASA JPL testing readies Voyager lander for Moon mission", "url": "https://www.nasa.gov/missions/moon-base/nasa-jpl-testing-readies-voyager-technologies-lander-for-moon-mission/" },
+        { "label": "Moon Base: Voyager Griffin-1", "url": "https://www.nasa.gov/event/clps-flight-astrobotics-griffin-mission-one/" },
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" }
+      ]
+    },
+    {
+      "id": "im-4",
+      "name": "IM-4 Lander & ESA Drill",
+      "shortName": "IM-4",
+      "model": "im4-drill",
+      "category": "landers",
+      "phases": [1],
+      "status": "contracted",
+      "contractors": ["Intuitive Machines (NASA CLPS)"],
+      "targetTimeframe": "2027 (late 2027 per company)",
+      "arrivalYear": 2027.9,
+      "site": "Mons Mouton",
+      "position": { "x": -900, "z": 1720 },
+      "rotationDeg": 10,
+      "labelHeight": 8,
+      "focusDistance": 30,
+      "description": "Intuitive Machines' fourth lunar mission carries six NASA science and technology payloads to Mons Mouton, including an ESA-led subsurface drill suite that will sample and analyze volatiles such as water ice.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "NASA lists IM-4 for 2027, and Intuitive Machines said in August it was on track for late 2027. It will take six NASA payloads to Mons Mouton, including ESA's Prospect drill and mini lab."
+      },
+      "specs": [
+        { "label": "Payloads", "value": "6 NASA science & tech" },
+        { "label": "Highlight", "value": "ESA-led subsurface ice drill suite" },
+        { "label": "Lander class", "value": "Nova-C" },
+        { "label": "Program", "value": "NASA CLPS" }
+      ],
+      "sources": [
+        { "label": "Commercial Lunar Payload Services (CLPS)", "url": "https://www.nasa.gov/reference/commercial-lunar-payload-services/" }
+      ]
+    },
+    {
+      "id": "ltv",
+      "name": "Lunar Terrain Vehicles (CLV-1 & Pegasus)",
+      "shortName": "LTVs",
+      "model": "ltv",
+      "category": "mobility",
+      "phases": [1, 2],
+      "status": "contracted",
+      "contractors": ["Astrolab (CLV-1)", "Lunar Outpost (Pegasus)", "Delivered via Blue Origin"],
+      "targetTimeframe": "By 2028",
+      "arrivalYear": 2028.1,
+      "site": "Connecting Ridge — surface operations zone",
+      "position": { "x": 200, "z": 170 },
+      "rotationDeg": 0,
+      "labelHeight": 6,
+      "focusDistance": 35,
+      "description": "Unpressurized rovers that astronauts can drive, and that can also operate autonomously between crewed missions for mobility and surface-improvement demonstrations.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "Astrolab and Lunar Outpost LTVs are contracted for delivery via Blue Origin by 2028, supporting crewed and autonomous surface operations."
+      },
+      "specs": [
+        { "label": "Type", "value": "Unpressurized crewed rover" },
+        { "label": "Modes", "value": "Crewed & autonomous" },
+        { "label": "Crew", "value": "2 suited astronauts" },
+        { "label": "Delivery", "value": "Blue Origin" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "NASA progress update on Moon Base rovers", "url": "https://www.nasa.gov/missions/artemis/nasa-provides-progress-update-on-moon-base-rovers/" }
+      ]
+    },
+    {
+      "id": "moonfall",
+      "name": "MoonFall Hopper Drones",
+      "shortName": "MoonFall Hoppers",
+      "model": "moonfall",
+      "category": "comms",
+      "phases": [1],
+      "status": "contracted",
+      "contractors": ["NASA JPL", "Firefly Aerospace (Elytra carrier)", "Blue Origin (New Glenn launch)"],
+      "targetTimeframe": "2028",
+      "arrivalYear": 2028.9,
+      "site": "Lunar South Pole region (landing sites not yet named)",
+      "position": { "x": -330, "z": 120 },
+      "rotationDeg": 0,
+      "labelHeight": 8,
+      "focusDistance": 30,
+      "description": "Autonomous, rocket-powered drones that make short hops near the South Pole during one lunar day, surveying possible landing sites and hard-to-reach terrain, looking for signs of buried ice and sending images back to Earth.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "NASA's JPL is about to start building flight hardware. Three MoonFall drones are due to fly to the Moon by the end of 2028, launching on Blue Origin's New Glenn and riding on Firefly's Elytra spacecraft."
+      },
+      "specs": [
+        { "label": "Type", "value": "Autonomous hopper drone" },
+        { "label": "Role", "value": "Landing-site mapping & ice scouting" },
+        { "label": "Mobility", "value": "Propulsive ballistic hops" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "NASA's MoonFall drones taking shape at JPL", "url": "https://www.nasa.gov/missions/moonfall/nasas-moonfall-lunar-drones-taking-shape-at-jpl/" }
+      ]
+    },
+    {
+      "id": "comms-array",
+      "name": "Surface Comms & Navigation Array",
+      "shortName": "Comms & Nav Array",
+      "model": "comms",
+      "category": "comms",
+      "phases": [1, 2],
+      "status": "contracted",
+      "contractors": ["NASA", "Intuitive Machines (Altus-1)", "ESA / SSTL (Lunar Pathfinder)", "Modulate Space (surface 5G)"],
+      "targetTimeframe": "First relays planned 2027 · surface 5G demo planned 2028",
+      "arrivalYear": 2028.8,
+      "site": "Connecting Ridge high point",
+      "position": { "x": -60, "z": 210 },
+      "rotationDeg": 0,
+      "labelHeight": 21,
+      "focusDistance": 55,
+      "description": "Planned surface communications stations could link base systems with Earth, directly or through relay satellites such as Intuitive Machines' Altus-1 and ESA's Lunar Pathfinder. Relays extend coverage to parts of the South Pole region that cannot see Earth directly.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "Intuitive Machines plans to launch Altus-1, its first lunar relay satellite, with IM-3 in March or April 2027. ESA's Lunar Pathfinder is due to fly with Firefly's Blue Ghost Mission 2, no earlier than 2027. NASA has published no landing date for a surface station; the date here is an estimate."
+      },
+      "specs": [
+        { "label": "Surface", "value": "5G / Wi-Fi 6 demo + miniCAST tower, both planned (model illustrative)" },
+        { "label": "Orbital relays", "value": "IM Altus-1 · ESA Lunar Pathfinder" },
+        { "label": "Goal", "value": "Coverage where Earth is out of view" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "NASA Moon Base: Systems", "url": "https://www.nasa.gov/moonbase-systems/" },
+        { "label": "NASA navigation system for commercial lunar relay", "url": "https://www.nasa.gov/technology/space-comms/nasa-delivers-navigation-system-for-commercial-lunar-relay/" },
+        { "label": "NASA contract for 5G communications on the Moon", "url": "https://www.nasa.gov/news-release/nasa-awards-contract-to-develop-5g-communications-for-moon/" }
+      ]
+    },
+    {
+      "id": "solar-rtg",
+      "name": "Vertical Solar Power Towers & RTG Stations",
+      "shortName": "Solar Towers & RTGs",
+      "model": "solar-rtg",
+      "category": "power",
+      "phases": [2],
+      "status": "planned",
+      "contractors": ["NASA / Industry Partners"],
+      "targetTimeframe": "2029–2032",
+      "arrivalYear": 2029.5,
+      "site": "Shackleton Crater rim (sunlit high ground)",
+      "position": { "x": -250, "z": -120 },
+      "rotationDeg": 0,
+      "labelHeight": 36,
+      "focusDistance": 100,
+      "description": "Tall vertical solar arrays placed on sunlit crater-rim high ground catch the near-horizontal polar sunlight, while radioisotope power stations keep critical systems alive through the lunar night.",
+      "latestUpdate": {
+        "date": "2026-11",
+        "text": "In November 2026 NASA chose Redwire, Honeybee Robotics and Yank Technologies to supply power components for miniCAST, a first combined solar and communications tower. NASA's March 2026 plan has improved solar stations, and possibly RTGs, following in Phase 2 (2029–2032)."
+      },
+      "specs": [
+        { "label": "Solar", "value": "Sun-tracking vertical arrays" },
+        { "label": "Placement", "value": "High-elevation crater rim" },
+        { "label": "Night power", "value": "Radioisotope power systems" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Systems", "url": "https://www.nasa.gov/moonbase-systems/" },
+        { "label": "NASA Moon Base plan, March 2026 (PDF)", "url": "https://www.nasa.gov/wp-content/uploads/2026/03/building-the-moon-base-1.pdf" },
+        { "label": "NASA awards Moon Base transportation, technology, science projects", "url": "https://www.nasa.gov/news-release/nasa-awards-moon-base-transportation-technology-science-projects/" }
+      ]
+    },
+    {
+      "id": "lr-1",
+      "name": "Lunar Reactor-1 (LR-1) Fission Surface Power",
+      "shortName": "LR-1 Reactor",
+      "model": "reactor",
+      "category": "power",
+      "phases": [2, 3],
+      "status": "planned",
+      "contractors": ["NASA", "U.S. Department of Energy", "Industry partners to be selected"],
+      "targetTimeframe": "Ready for launch by 2030",
+      "arrivalYear": 2031.0,
+      "site": "Connecting Ridge — power exclusion zone",
+      "position": { "x": -60, "z": -400 },
+      "rotationDeg": 0,
+      "labelHeight": 17,
+      "focusDistance": 70,
+      "description": "A 20 kW nuclear fission reactor that generates continuous power independent of sunlight for 5+ years on the surface, sited at a safe standoff distance from habitation.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "NASA issued its Lunar Reactor-1 request for proposals in November 2026, with replies due December 21. Working with DOE, NASA aims to have the reactor ready for launch by 2030. No landing date is published."
+      },
+      "specs": [
+        { "label": "Power", "value": "20 kW electric" },
+        { "label": "Surface life", "value": "5+ years" },
+        { "label": "Operation", "value": "Continuous, sunlight-independent" },
+        { "label": "Partners", "value": "NASA & U.S. DOE" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "NASA seeks partners for first Moon reactor", "url": "https://www.nasa.gov/technology/nasa-seeks-partners-to-design-first-nuclear-reactor-for-the-moon/" }
+      ]
+    },
+    {
+      "id": "mph",
+      "name": "Multi-Purpose Habitation (MPH) Module",
+      "shortName": "MPH Habitat",
+      "model": "habitat",
+      "category": "habitats",
+      "phases": [3],
+      "status": "contracted",
+      "contractors": ["Italian Space Agency (ASI)", "NASA"],
+      "targetTimeframe": "2033 or later (ASI)",
+      "arrivalYear": 2033.0,
+      "site": "Connecting Ridge — Habitation Zone",
+      "position": { "x": 70, "z": -40 },
+      "rotationDeg": 25,
+      "labelHeight": 13,
+      "focusDistance": 34,
+      "description": "A pressurized lunar surface habitat for U.S. and international astronauts on stays of up to 30 days. ASI leads design and build; NASA handles launch and delivery.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "NASA and the Italian Space Agency signed the Multi-Purpose Habitation agreement in December 2026. ASI will design and build the module; NASA will launch and deliver it."
+      },
+      "specs": [
+        { "label": "Crew stays", "value": "Up to 30 days" },
+        { "label": "Crew", "value": "U.S. & international astronauts" },
+        { "label": "Design & build", "value": "ASI" },
+        { "label": "Launch & delivery", "value": "NASA" },
+        { "label": "Agreement", "value": "Signed Dec 2026" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "NASA, Italian Space Agency habitat agreement", "url": "https://www.nasa.gov/news-release/nasa-italian-space-agency-partner-to-build-launch-moon-base-habitat/" },
+        { "label": "ASI: agreement on the first home on the Moon (Italian)", "url": "https://www.asi.it/2026/12/spazio-italia-e-usa-firmano-accordo-di-sviluppo-e-utilizzo-della-prima-casa-delluomo-sulla-luna/" }
+      ]
+    },
+    {
+      "id": "lunar-cruiser",
+      "name": "Pressurized Lunar Rover (Lunar Cruiser)",
+      "shortName": "Lunar Cruiser",
+      "model": "cruiser",
+      "category": "mobility",
+      "phases": [2, 3],
+      "status": "contracted",
+      "contractors": ["JAXA", "Toyota", "NASA"],
+      "targetTimeframe": "Phase 2 (2029–2032) · Japan targets a 2031 launch",
+      "arrivalYear": 2031.9,
+      "site": "Habitation Zone traverse routes",
+      "position": { "x": 150, "z": -130 },
+      "rotationDeg": 0,
+      "labelHeight": 7,
+      "focusDistance": 35,
+      "description": "An enclosed, pressurized rover where crews can live and work without spacesuits, enabling long-distance, multi-day exploration across the South Pole region.",
+      "latestUpdate": {
+        "date": "2026-12",
+        "text": "JAXA and Toyota are still developing the Lunar Cruiser. Japan moved it into basic design in November 2025 and aims for a 2031 launch. NASA expects to deploy it during Phase 2 (2029–2032)."
+      },
+      "specs": [
+        { "label": "Type", "value": "Pressurized crew rover" },
+        { "label": "Missions", "value": "Multi-day, long-distance traverses" },
+        { "label": "Developers", "value": "JAXA & Toyota" }
+      ],
+      "sources": [
+        { "label": "NASA Moon Base: Phases", "url": "https://www.nasa.gov/moonbase-phases/" },
+        { "label": "Toyota: Lunar Cruiser", "url": "https://global.toyota/en/mobility/technology/lunarcruiser/" }
+      ]
+    }
+  ],
+  "timeline": [
+    { "year": 2026.78, "label": "Griffin-1 acceptance", "detail": "Griffin-1 completes acceptance testing (Oct 2026)." },
+    { "year": 2026.85, "label": "CLPS 2", "detail": "NASA picks eight companies to compete for Moon deliveries worth up to $10B in total (Nov 2026)." },
+    { "year": 2026.9, "label": "LR-1 solicitation", "detail": "NASA asks industry for Lunar Reactor-1 proposals, in partnership with DOE (Nov 2026)." },
+    { "year": 2026.95, "label": "ASI MPH agreement", "detail": "NASA–ASI Multi-Purpose Habitation agreement signed (Dec 2026)." },
+    { "year": 2027.1, "label": "Moon Base II", "detail": "Target: Griffin-1 delivers Astrolab's FLIP rover to the Nobile Crater and Mons Mouton area.", "assetId": "griffin-1" },
+    { "year": 2027.25, "label": "Moon Base I", "detail": "Target: Blue Moon MK1 “Endurance” lands on the Shackleton Connecting Ridge.", "assetId": "blue-moon-mk1" },
+    { "year": 2027.5, "label": "Artemis III", "detail": "Four astronauts in Orion dock with test versions of Blue Moon Mk2 and Starship in low Earth orbit." },
+    { "year": 2027.9, "label": "IM-4", "detail": "Target: IM-4 lands on Mons Mouton with ESA's drill.", "assetId": "im-4" },
+    { "year": 2028.1, "label": "LTVs", "detail": "Target: two Lunar Terrain Vehicles, CLV-1 and Pegasus, arrive on Blue Origin landers.", "assetId": "ltv" },
+    { "year": 2028.2, "label": "Artemis IV", "detail": "Target for the first crewed South Pole landing. NASA has not yet chosen Starship or Blue Moon; Starship is shown.", "assetId": "starship-hls" },
+    { "year": 2028.9, "label": "MoonFall", "detail": "Target: three MoonFall drones survey the South Pole region by the end of 2028.", "assetId": "moonfall" },
+    { "year": 2031.0, "label": "LR-1 reactor", "detail": "NASA aims to have Lunar Reactor-1 ready for launch by 2030. No landing date is published.", "assetId": "lr-1" },
+    { "year": 2031.9, "label": "Lunar Cruiser", "detail": "JAXA's pressurized rover enables multi-day traverses. Japan targets a 2031 launch.", "assetId": "lunar-cruiser" },
+    { "year": 2033.0, "label": "MPH habitat", "detail": "Earliest launch year given by ASI for the Multi-Purpose Habitation module, built for stays of up to 30 days.", "assetId": "mph" }
+  ],
+  "updates": [
+    {
+      "id": "2026-12-asi-mph",
+      "date": "2026-12",
+      "title": "NASA and ASI sign Multi-Purpose Habitation agreement",
+      "summary": "The Italian Space Agency will lead design and build of the Multi-Purpose Habitation module, a pressurized surface habitat for U.S. and international crews on stays of up to 30 days. NASA will handle launch and delivery.",
+      "category": "habitats",
+      "assetIds": ["mph"],
+      "source": { "label": "NASA, Italian Space Agency habitat agreement", "url": "https://www.nasa.gov/news-release/nasa-italian-space-agency-partner-to-build-launch-moon-base-habitat/" }
+    },
+    {
+      "id": "2026-11-lr1",
+      "date": "2026-11",
+      "title": "NASA asks industry to design Lunar Reactor-1",
+      "summary": "NASA, working with the U.S. Department of Energy, issued a request for proposals for Lunar Reactor-1, a 20 kW fission surface power system meant to be ready for launch by 2030.",
+      "category": "power",
+      "assetIds": ["lr-1"],
+      "source": { "label": "NASA seeks partners for first Moon reactor", "url": "https://www.nasa.gov/technology/nasa-seeks-partners-to-design-first-nuclear-reactor-for-the-moon/" }
+    },
+    {
+      "id": "2026-11-clps2",
+      "date": "2026-11",
+      "title": "CLPS 2: up to $10B in commercial lunar deliveries",
+      "summary": "NASA chose eight companies that can compete for future robotic Moon deliveries under a 10-year contract with a combined maximum value of $10 billion.",
+      "category": "landers",
+      "assetIds": [],
+      "source": { "label": "NASA awards Moon Base transportation, technology, science projects", "url": "https://www.nasa.gov/news-release/nasa-awards-moon-base-transportation-technology-science-projects/" }
+    },
+    {
+      "id": "2026-10-griffin",
+      "date": "2026-10",
+      "title": "Griffin-1 completes acceptance testing",
+      "summary": "Voyager Technologies' Griffin-1 lander, developed by Astrobotic (which Voyager acquired in July), completed acceptance testing after a test campaign at NASA JPL. It will carry Astrolab's FLIP rover and NASA instruments, more than 1,100 lb of cargo in all, on the mission NASA has called Moon Base II, now targeted for early 2027.",
+      "category": "landers",
+      "assetIds": ["griffin-1"],
+      "source": { "label": "NASA JPL testing readies Voyager lander for Moon mission", "url": "https://www.nasa.gov/missions/moon-base/nasa-jpl-testing-readies-voyager-technologies-lander-for-moon-mission/" }
+    },
+    {
+      "id": "2026-10-landers",
+      "date": "2026-10",
+      "title": "Crewed landers streamlined for a 2028 landing",
+      "summary": "NASA, SpaceX and Blue Origin have streamlined both crewed landers and changed their flight plans to aim for a first crewed South Pole landing in 2028. NASA will choose which lander goes first based on readiness. Artemis III remains a 2027 docking test in low Earth orbit.",
+      "category": "landers",
+      "assetIds": ["starship-hls", "blue-moon-mk2"],
+      "source": { "label": "NASA partners accelerate lander development for 2028", "url": "https://www.nasa.gov/missions/artemis/nasa-partners-accelerate-lander-development-for-2028-moon-missions/" }
+    }
+  ]
+}

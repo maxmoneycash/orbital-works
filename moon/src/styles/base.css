@@ -1,0 +1,257 @@
+/*
+ * Both typefaces ship with the app (SIL Open Font License, see src/fonts) and hold every weight in one
+ * file. index.html preloads them, so the interface is normally drawn in them from the first frame.
+ */
+@font-face {
+  font-family: 'Inter';
+  src: url('../fonts/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('../fonts/space-grotesk-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+/* Until then: the system font at Inter's width and height, so nothing moves when Inter takes over. */
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Segoe UI'), local('Segoe UI Regular');
+  font-weight: 100 599;
+  size-adjust: 104%;
+  ascent-override: 93%;
+  descent-override: 23%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Segoe UI Semibold'), local('Segoe UI Bold');
+  font-weight: 600 900;
+  size-adjust: 104%;
+  ascent-override: 93%;
+  descent-override: 23%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --bg: #05070c;
+  --surface: rgba(12, 16, 24, 0.94);
+  /* For panels that cover other parts of the interface: nothing may shine through. */
+  --surface-solid: #0c1018;
+  --raise: rgba(255, 255, 255, 0.055);
+  --raise-2: rgba(255, 255, 255, 0.1);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-2: rgba(255, 255, 255, 0.2);
+  /* Contrast on --surface: 15.6, 8.9 and 6.2 to 1. */
+  --text: #e9eef6;
+  --text-2: #aeb9ca;
+  --text-3: #8f9cb0;
+  --accent: #4fd1ff;
+  --accent-ink: #04202b;
+  --warm: #ffb347;
+
+  --font: 'Inter', 'Inter Fallback', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --display: 'Space Grotesk', var(--font);
+  --fs-xs: 11.5px;
+  --fs-s: 12.5px;
+  --fs-m: 14px;
+  --fs-l: 17px;
+  --fs-xl: 24px;
+
+  --r-s: 8px;
+  --r-m: 10px;
+  --r-l: 14px;
+  /* Outer margin of the interface, gap between its parts, and the height of a control. */
+  --edge: 14px;
+  --gap: 10px;
+  --control: 38px;
+  --bar: 52px;
+  --left-w: 332px;
+  --right-w: 384px;
+  --timeline-h: 112px;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+  --ease: cubic-bezier(0.22, 0.8, 0.3, 1);
+
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--fs-m);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5 {
+  font-size: inherit;
+  font-weight: 600;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+svg {
+  display: block;
+  flex: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scene-canvas {
+  display: block;
+  outline: none;
+  /* The camera handles every gesture that starts here; the page itself never pans or zooms. */
+  touch-action: none;
+}
+
+/* Text on a panel may be magnified. As long as the page is larger than the screen, the scene lets fingers move and shrink it. */
+.magnified #scene,
+.magnified #scene * {
+  touch-action: auto !important;
+}
+
+.measuring .scene-canvas {
+  cursor: crosshair !important;
+}
+
+#ui {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+#ui > * {
+  pointer-events: auto;
+}
+
+/* The interface steps aside for driving. */
+.driving #ui,
+.driving .label-layer {
+  opacity: 0;
+}
+
+/*
+ * It also waits for the camera to settle after the intro. Not at 0: the browser would put off drawing it
+ * until it shows, and that first drawing stops the picture for a third of a second.
+ */
+.booting #ui,
+.booting .label-layer {
+  opacity: 0.001;
+}
+
+.booting #ui *,
+.driving #ui * {
+  pointer-events: none;
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* Blurring the live canvas costs frame time: small floating panels only, and never on the fast tier. */
+body:not([data-tier='performance']) .panel.float {
+  background: rgba(12, 16, 24, 0.76);
+  backdrop-filter: blur(14px) saturate(130%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

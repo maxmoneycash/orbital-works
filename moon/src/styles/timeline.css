@@ -1,0 +1,569 @@
+.timeline {
+  position: absolute;
+  right: calc(var(--edge) + var(--safe-r));
+  bottom: calc(var(--edge) + var(--safe-b));
+  left: calc(var(--edge) + var(--safe-l));
+  /* Above the side panels, which its milestone tooltip may reach. */
+  z-index: 4;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  height: var(--timeline-h);
+  padding: 0 16px 0 14px;
+}
+
+.tl-transport {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.play-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--text);
+  color: #10151f;
+  transition: background 0.15s;
+}
+
+.play-btn:hover {
+  background: #fff;
+}
+
+.play-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.tl-readout {
+  width: 112px;
+}
+
+.tl-year {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-year b {
+  font-family: var(--display);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.tl-year span {
+  color: var(--text-2);
+}
+
+.tl-phase-name {
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  line-height: 1.4;
+}
+
+.tl-track {
+  min-width: 0;
+  container: timeline / inline-size;
+}
+
+.tl-phases {
+  position: relative;
+  height: 26px;
+}
+
+.tl-phase-tab {
+  position: absolute;
+  inset-block: 0;
+  /* A title that does not fit wraps out of sight as a whole instead of being cut short. */
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 26px 7px;
+  padding: 3px 8px 0 0;
+  overflow: hidden;
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+}
+
+.tl-phase-tab b {
+  font-weight: 600;
+}
+
+.tl-phase-tab:hover,
+.tl-phase-tab.active {
+  color: var(--text);
+}
+
+.tl-phase-tab.active b {
+  color: var(--c);
+}
+
+.tl-phase-count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--raise);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One hit area for the whole track: names, rail and year numbers. */
+.tl-scrub {
+  position: relative;
+  height: 60px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.tl-rail {
+  position: absolute;
+  top: 26px;
+  right: 0;
+  left: 0;
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.tl-rail i {
+  background: color-mix(in srgb, var(--c) 26%, #10151f);
+}
+
+.tl-fill i {
+  background: var(--c);
+}
+
+.tl-mark {
+  position: absolute;
+  top: 24px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border: 2px solid #10151f;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c) 45%, #10151f);
+  transition: transform 0.15s;
+}
+
+.tl-mark.passed {
+  background: #fff;
+}
+
+.tl-mark.hover {
+  transform: scale(1.4);
+}
+
+.tl-mark span {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  visibility: hidden;
+  padding-bottom: 4px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-style: normal;
+  line-height: 14px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.tl-mark span.fits {
+  visibility: inherit;
+}
+
+.tl-mark.passed span {
+  color: var(--text-2);
+}
+
+.tl-mark.hover span {
+  transform: translateX(-50%) scale(0.714);
+  transform-origin: bottom;
+}
+
+.tl-ticks span {
+  position: absolute;
+  top: 41px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  transform: translateX(-50%);
+}
+
+.tl-ticks span:first-child {
+  transform: none;
+}
+
+/* No room for every year. */
+@container timeline (max-width: 520px) {
+  .tl-ticks span:nth-child(even) {
+    display: none;
+  }
+}
+
+.tl-now {
+  position: absolute;
+  top: 18px;
+  width: 1px;
+  height: 20px;
+  background: var(--warm);
+}
+
+.tl-now span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  padding: 0 2px;
+  color: var(--warm);
+  font-size: var(--fs-xs);
+  font-style: normal;
+  line-height: 14px;
+  transform: translateX(-50%);
+}
+
+/* The native slider carries focus and semantics; what is seen is drawn around it. */
+.tl-range {
+  position: absolute;
+  top: 18px;
+  left: 0;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tl-thumb {
+  position: absolute;
+  top: 29px;
+  left: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+
+.tl-thumb::before {
+  content: '';
+  position: absolute;
+  top: -10px;
+  left: -10px;
+  width: 20px;
+  height: 20px;
+  border: 5px solid #fff;
+  border-radius: 50%;
+  background: #10151f;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  cursor: grab;
+  transition: border-width 0.12s;
+}
+
+.scrubbing .tl-scrub,
+.scrubbing .tl-thumb::before {
+  cursor: grabbing;
+}
+
+.scrubbing .tl-thumb::before {
+  border-width: 7px;
+}
+
+.tl-range:focus-visible ~ .tl-thumb::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.tl-bubble {
+  position: absolute;
+  bottom: 13px;
+  left: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fff;
+  color: #10151f;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+
+.scrubbing .tl-bubble,
+.tl-range:focus-visible ~ .tl-thumb .tl-bubble {
+  opacity: 1;
+}
+
+.tl-tip {
+  position: absolute;
+  bottom: calc(100% + 34px);
+  left: 0;
+  z-index: 2;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 9px 13px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: #151b27;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 0.12s;
+  pointer-events: none;
+}
+
+.tl-tip.show {
+  visibility: inherit;
+  opacity: 1;
+}
+
+.tl-tip::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: calc(50% + var(--arrow, 0px));
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border: solid var(--line-2);
+  border-width: 0 1px 1px 0;
+  background: #151b27;
+  transform: rotate(45deg);
+}
+
+.tl-tip span {
+  color: var(--text-2);
+}
+
+.tl-modes {
+  display: grid;
+  gap: 8px;
+}
+
+.tl-options {
+  display: flex;
+  gap: 6px;
+}
+
+.tl-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 38px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-chip.wide {
+  flex: 1;
+}
+
+.tl-chip svg {
+  width: 15px;
+  height: 15px;
+}
+
+.tl-chip:hover {
+  background: var(--raise);
+  color: var(--text);
+}
+
+.tl-chip.active {
+  border-color: rgba(79, 209, 255, 0.55);
+  color: var(--accent);
+}
+
+.tl-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The full base does not depend on the year, so the playhead steps back. */
+.full-base .tl-scrub,
+.full-base .tl-readout {
+  opacity: 0.55;
+}
+
+.full-base .tl-scrub:hover {
+  opacity: 1;
+}
+
+/* ---------- Playbill: what is arriving, or which phase begins ---------- */
+
+/*
+ * Centred in the room that the open panels leave, or as far left of that as the map needs. It always has the same
+ * size, so a new text never moves its surroundings.
+ */
+.playbill {
+  --taken-l: 0px;
+  --taken-r: 0px;
+  /* From the right edge to the far side of the map, with a gap. */
+  --map: calc(var(--edge) + var(--safe-r) + 250px + var(--gap));
+  --width: min(400px, 100% - var(--taken-l) - var(--taken-r) - var(--map) - var(--edge));
+
+  position: absolute;
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  left: min((100% + var(--taken-l) - var(--taken-r) - var(--width)) / 2, 100% - var(--taken-r) - var(--map) - var(--width));
+  z-index: 2;
+  display: grid;
+  align-items: center;
+  width: var(--width);
+  height: 88px;
+  padding: 0 16px;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.25s,
+    transform 0.25s var(--ease),
+    visibility 0s 0.25s;
+}
+
+.playbill.show {
+  visibility: inherit;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+
+#ui > .playbill:not(.show) {
+  pointer-events: none;
+}
+
+.explorer.open ~ .playbill {
+  --taken-l: calc(var(--left-w) + var(--edge));
+}
+
+.right-open .playbill {
+  --taken-r: calc(var(--right-w) + var(--edge) + var(--safe-r));
+}
+
+/* Here an open inspector hides the map, and only the buttons beside it stay. */
+@media (max-width: 1500px) {
+  .right-open .playbill {
+    --map: calc(var(--control) + 2 * var(--gap));
+  }
+}
+
+/* What else stands or lies along the lower edge steps back. */
+#ui:has(.playbill.show) :is(.hint, .disclaimer, .scale-bar) {
+  visibility: hidden;
+}
+
+/* Messages stand above it, where they are not at the top of the screen anyway. */
+@media (min-width: 901px), (max-height: 500px) {
+  #ui:has(.playbill.show) .toast {
+    bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + 88px + 2 * var(--gap));
+  }
+}
+
+.bill-face {
+  display: grid;
+  grid-area: 1 / 1;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+/* The old text goes first: two at once cannot be read. */
+.bill-face.on {
+  opacity: 1;
+  transition: opacity 0.2s 0.12s;
+}
+
+.bill-face small {
+  color: var(--c);
+  font-size: var(--fs-s);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.bill-face small:empty {
+  display: none;
+}
+
+.bill-face b {
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.bill-face small:not(:empty) + b {
+  font-size: 22px;
+}
+
+.bill-face span {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-line;
+}
+
+.bill-follow {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  white-space: nowrap;
+}
+
+.bill-follow svg {
+  width: 15px;
+  height: 15px;
+}
+
+.bill-follow:hover {
+  background: var(--raise-2);
+  color: var(--text);
+}
+
+.bill-follow[aria-checked='true'] {
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.playbill.steady .bill-follow {
+  display: none;
+}
+
+/* ---------- 'Watch it land' among the badges of an asset ---------- */
+
+/* It counts as high as a badge, however large its target is, and begins where the badges begin. */
+.badges .text-btn {
+  margin: -3px 0 -3px -8px;
+}
+
+@media (pointer: coarse) {
+  .badges .text-btn {
+    margin-block: -10px;
+  }
+}

@@ -1,0 +1,295 @@
+/* Right-hand panels: the asset inspector and the updates feed. Bottom sheets on small screens. */
+
+.side-panel {
+  position: absolute;
+  top: calc(var(--edge) + var(--safe-t) + var(--bar) + var(--gap));
+  right: calc(var(--edge) + var(--safe-r));
+  bottom: calc(var(--edge) + var(--safe-b) + var(--timeline-h) + var(--gap));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: var(--right-w);
+  overflow: hidden;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(24px);
+  transition:
+    transform 0.32s var(--ease),
+    opacity 0.2s,
+    visibility 0s 0.32s;
+}
+
+.side-panel.open {
+  visibility: inherit;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.panel-head {
+  flex: none;
+  padding: 8px 8px 13px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sheet-grip {
+  display: none;
+}
+
+.panel-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.panel-bar .icon-btn:first-child {
+  margin-left: -11px;
+}
+
+.panel-bar .panel-title {
+  flex: 1;
+}
+
+.panel-count {
+  flex: 1;
+  padding-left: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-title {
+  font-family: var(--display);
+  font-size: 20px;
+  line-height: 1.22;
+  text-wrap: balance;
+}
+
+.panel-title:focus {
+  outline: none;
+}
+
+.panel-sub {
+  margin-top: 3px;
+  padding-right: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.panel-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 15px 18px 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  touch-action: pan-y pinch-zoom;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 25px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--c) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--c) 11%, transparent);
+  font-size: var(--fs-s);
+}
+
+.notice {
+  margin-top: 13px;
+  padding: 9px 12px;
+  border-radius: var(--r-m);
+  background: var(--raise);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.lede {
+  margin-top: 14px;
+  line-height: 1.55;
+}
+
+.facts {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.facts dt {
+  color: var(--text-2);
+}
+
+.block {
+  margin-top: 22px;
+}
+
+.block h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.block time,
+.feed-meta {
+  color: var(--text-3);
+  font-size: var(--fs-s);
+  font-weight: 400;
+}
+
+.block p,
+.feed-item p {
+  color: var(--text-2);
+}
+
+.sources a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -10px;
+  padding: 7px 10px;
+  border-radius: var(--r-s);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sources a:hover {
+  background: var(--raise);
+}
+
+.sources small {
+  display: block;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}
+
+.sources svg {
+  width: 15px;
+  height: 15px;
+  color: var(--text-3);
+}
+
+.history li + li {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.history b {
+  display: block;
+  margin: 2px 0;
+  font-weight: 600;
+}
+
+.link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.new-pill {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--warm);
+  color: #221500;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+/* ---------- Places ---------- */
+
+/* A crater has no neighbours to step to. */
+.inspector.place [data-nav] {
+  display: none;
+}
+
+.inspector.place .lede {
+  margin-top: 0;
+}
+
+.fine-print {
+  margin-top: 12px;
+  color: var(--text-3);
+  font-size: var(--fs-s);
+}
+
+/* There is little to say about a place, so beside the scene its panel is only as tall as that. */
+@media (min-width: 901px) and (min-height: 501px) {
+  .inspector.place {
+    bottom: auto;
+  }
+}
+
+/* ---------- Updates feed ---------- */
+
+.feed-tools {
+  display: grid;
+  gap: 10px;
+}
+
+.feed-divider {
+  margin-top: 22px;
+  color: var(--warm);
+}
+
+.feed-month {
+  margin-top: 22px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.feed-item {
+  padding: 14px 0;
+}
+
+.feed-item + .feed-item {
+  border-top: 1px solid var(--line);
+}
+
+.feed-meta {
+  display: flex;
+  justify-content: space-between;
+}
+
+.feed-item h5 {
+  margin: 3px 0 5px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.feed-changes {
+  margin: 8px 0 0 16px;
+  color: var(--text-2);
+  list-style: disc;
+}
+
+.feed-item .chips {
+  margin-top: 10px;
+}
+
+.chip.link svg {
+  color: var(--accent);
+}
