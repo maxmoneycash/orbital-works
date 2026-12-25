@@ -88,6 +88,7 @@ const PHONE: Record<string, () => Element | null> = {
   'The Roman Space Telescope story': () => more('Roman telescope'),
   'Data sources': () => more('Data sources'),
   'Solar System': () => more('Solar System'),
+  'Deep sky': () => more('Deep sky'),
 };
 /** A dock button, by the start of its name; on a phone, the same tool in the bottom bar or More. */
 const dock = (name: string) => (uiStore.isMobile ? PHONE[name]?.() ?? null : document.querySelector(`.dock button[aria-label^="${name}"]`));
@@ -213,6 +214,11 @@ export const STEPS: Step[] = [
   { id: 'starship', chapter: 3, xp: 100, title: 'Ride Starship to orbit', hint: 'Launch a mission and watch Starship carry LOOKOUT-1 up, from the pad to deploy.',
     show: () => gameStore.open(),
     point: () => launchButton() },
+  { id: 'voyage', chapter: 3, xp: 150, title: 'Fly into a Roman picture', hint: 'Take Starship inside one of the telescope’s first pictures.',
+    show: () => { uiStore.openVoyage(); },
+    point: () => dock('Deep sky') },
+  { id: 'voyage-place', chapter: 3, xp: 200, title: 'See all there is in one', hint: 'Find everything marked in one of Roman’s pictures.',
+    show: () => { uiStore.openVoyage(); } },
   { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the Solar System explorer, the planet at the bottom left.',
     show: () => uiStore.onPlanetButtonClick?.(),
     check: () => uiStore.orreryMode,
@@ -238,6 +244,8 @@ export const STEPS: Step[] = [
     show: () => gameStore.open(),
     check: () => MISSIONS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
     point: () => launchButton() },
+  { id: 'voyage-all', chapter: 4, xp: 300, title: 'Fly into every Roman picture', hint: 'All of the first pictures NASA released, one after another.',
+    show: () => { uiStore.openVoyage(); } },
   // The end of the program.
   { ...mission('roman-l2', 4, 800, 'The flagship the program was built for: from the rocket to L2, and its first picture.'), title: 'Bring Roman to first light',
     point: () => (gameStore.phase === 'build' && gameStore.isFlagship ? button('Command', 'Take over') : null) },

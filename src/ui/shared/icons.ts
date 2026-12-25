@@ -44,6 +44,8 @@ export const ICON_THEME = '<svg viewBox="0 0 16 16" fill="none" stroke="currentC
 export const ICON_SOUND_ON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2 6.2h2.3L7.6 3.4v9.2L4.3 9.8H2z"/><path d="M10 6a2.8 2.8 0 0 1 0 4M12 4.2a5.4 5.4 0 0 1 0 7.6"/></svg>';
 export const ICON_SOUND_OFF = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M2 6.2h2.3L7.6 3.4v9.2L4.3 9.8H2z"/><path d="M10.4 6.2l3.6 3.6M14 6.2l-3.6 3.6"/></svg>';
 
+export const ICON_NEBULA = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13.4 5.2C12 2.6 8.6 1.6 5.9 3 2.8 4.6 2 8.400 4 11c1.700 2.200 4.900 2.500 6.900.8 1.600-1.400 1.600-3.900.1-5.200-1.300-1.100-3.300-.8-4.100.5-.6 1-.2 2.200.8 2.500"/><circle cx="13.300" cy="12.600" r=".6" fill="currentColor"/></svg>';
+
 export const ICON_CLOSE = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>';
 
 export const ICON_BACK = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2L3.5 6l4 4"/></svg>';

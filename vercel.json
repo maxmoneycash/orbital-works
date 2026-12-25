@@ -13,6 +13,9 @@
     { "source": "/s", "destination": "/api/s" },
     { "source": "/command", "destination": "/command.html" },
     { "source": "/command/", "destination": "/command.html" },
+    { "source": "/sky", "destination": "/sky.html" },
+    { "source": "/sky/", "destination": "/sky.html" },
+    { "source": "/sky/:place(carina|orion|abell|fornax|lmc|core|betacar)", "destination": "/sky-:place.html" },
     { "source": "/((?!api/|assets/|s$).*)", "destination": "/index.html" }
   ],
   "headers": [
@@ -30,6 +33,12 @@
     },
     {
       "source": "/starship-evolution/(tex|fonts)/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800" }
+      ]
+    },
+    {
+      "source": "/voyage/(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=604800" }
       ]

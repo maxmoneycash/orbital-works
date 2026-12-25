@@ -24,6 +24,7 @@
   import { UPGRADES, missionPay, nextPrice, nextStep, statsFor, type UpgradeId } from '../game/program';
   import { romanStore } from '../stores/roman.svelte';
   import RomanMission from './RomanMission.svelte';
+  import { voyageStore } from '../stores/voyage.svelte';
   import { careerStore, STEPS, CHAPTERS, dailyFor, DAILY_XP } from '../stores/career.svelte';
 
   const g = gameStore;
@@ -167,6 +168,15 @@
     const ship = next.name.replace('Control ship ', ''), now = next.at <= s.t, wait = clock(next.at - s.t);
     if (ins.retask) return `${now ? `Hearing from ${ship} now.` : `It cannot follow until it passes ${ship}, in ${wait}.`} ${fuel}`;
     return `${now ? `It is taking orders from ${ship} now.` : `Its next orders come over ${ship}, in ${wait}.`} ${fuel}`;
+  });
+
+  /** How far off the target was when the chase for it began, degrees: the widest gap seen since. */
+  let rvStart = $state(1), rvFor = '';
+  $effect(() => {
+    const rv = s?.rv;
+    if (!rv) { rvFor = ''; return; }
+    const key = `${g.scenario.id}|${rv.idx}|${Math.round((s?.t ?? 0) - (s?.elapsed ?? 0))}`, gap = Math.max(0.5, Math.abs(rv.gapDeg));
+    if (key !== rvFor) { rvFor = key; rvStart = gap; } else if (gap > rvStart) rvStart = gap;
   });
 
   /** A rendezvous with nothing to send: the plan holds or its burns are queued, so the next move is to run the clock. */
@@ -442,6 +452,11 @@
     {#if view === 'career'}
       {@render career()}
     {:else if g.phase === 'off'}
+      <button class="mission sky" onclick={() => { uiStore.openVoyage(); }}>
+        <img src="{import.meta.env.BASE_URL}voyage/strip.webp" alt="" width="330" height="90" />
+        <span class="row"><span class="name">Fly into Roman’s pictures</span><span class="pill" class:won={voyageStore.all === voyageStore.outOf}>{voyageStore.all} of {voyageStore.outOf} found</span></span>
+        <span class="how">Take Starship inside the telescope’s first pictures. Each thing you find there pays.</span>
+      </button>
       <button class="chapter now" aria-expanded={shopOpen} onclick={() => (shopOpen = !shopOpen)}>
         <span>Upgrades</span>
         <span class="count" class:live={pg.affordable.length > 0}>{money(pg.funds)} · {pg.bought}/{TOP}</span>
@@ -561,6 +576,12 @@
 
       {#if s.rv}
         {@const rv = s.rv}
+        <!-- The same place as the pictures' marks: how much of the way to it is behind you. -->
+        <div class="goal">
+          <span class="closing" aria-hidden="true"><i style="width: {(verdict && s.outcome === 'won' ? 1 : Math.max(0, 1 - Math.abs(rv.gapDeg) / rvStart)) * 100}%"></i></span>
+          <span class="name">{s.outcome === 'won' ? `Alongside ${rv.name}` : `${rv.name} is ${gapWords(rv.gapDeg)}`}</span>
+          {#if rv.total > 1 && !verdict}<span class="ghost">{rv.idx + 1} of {rv.total}</span>{/if}
+        </div>
         <div class="grid">
           <span class="dl">Target</span><span class="dv strong">{rv.name}{rv.total > 1 ? ` · ${rv.idx + 1} of ${rv.total}` : ''}</span>
           {#if !verdict}
@@ -600,7 +621,10 @@
       </div>
 
       {#if !s.rv && !verdict}
-        {#if cruising && !coursesOpen}
+        {#if timeStore.warping}
+          <!-- One steady line while the clock jumps: the courses change under it and are not worked out until it stops. -->
+          <div class="buildline cruise"><span class="dim">Flying ahead…</span></div>
+        {:else if cruising && !coursesOpen}
           <button class="buildline cruise" onclick={() => (coursesOpen = true)}>
             <span>{R.goal} home in {cruising.result}</span>
             <span class="change">Change height</span>
@@ -746,6 +770,8 @@
   .mw.ops > .shop { order: 2; }
   .mw.ops > .goal { order: 0; }
   .cruise { margin-bottom: 8px; }
+  .cruise .dim { color: var(--text-muted); }
+  div.cruise { cursor: default; }
   .mw.ops > .cruise { order: 3; margin-top: 2px; }
   .mw.ops > .courses { order: 3; margin-top: 0; }
   .mw.ops > .courses .sec { margin-top: 2px; }
@@ -882,6 +908,8 @@
   }
   /* What the mission is for, and how far along it is: a mark for each picture, half lit once it is on board. */
   .goal { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+  .closing { width: 65px; height: 6px; flex-shrink: 0; background: var(--ui-bg); border: 1px solid var(--border-hover); }
+  .closing i { display: block; height: 100%; background: var(--live); }
   .pips { display: flex; gap: 3px; }
   .pips i { width: 14px; height: 6px; background: var(--ui-bg); border: 1px solid var(--border-hover); }
   .pips i.aboard { background: var(--text-ghost); }
@@ -938,6 +966,8 @@
     padding: 6px 0 7px; background: none; border: none; border-bottom: 1px solid var(--border);
     font: inherit; text-align: left; color: inherit; cursor: pointer;
   }
+  .mission.sky { padding-top: 0; }
+  .mission.sky img { display: block; width: 100%; height: 72px; object-fit: cover; margin-bottom: 6px; }
   .mission:hover:not(:disabled) .name { color: var(--text-muted); }
   .mission:disabled { cursor: default; }
   /* The end of the program: set apart from the eight before it, in the station's own accent. */

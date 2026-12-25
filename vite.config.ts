@@ -4,6 +4,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PLACES } from './src/voyage/places';
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -138,6 +139,14 @@ export default defineConfig({
         const command = steps.reduce((html, step) => step(html), index);
         fs.writeFileSync(path.join(dir, 'command.html'), command);
 
+        // And one for each of Roman's pictures (/sky, /sky/orion), with what it shows first already on its way.
+        const sky = (file: string, url: string, title: string, desc: string, image: string, first: string[]) => fs.writeFileSync(path.join(dir, file), [
+          (html: string) => html.replace(/<title>[^<]*<\/title>/, `<title>${title} · Orbital Works</title>`), meta('name', 'description', desc), meta('property', 'og:title', title), meta('property', 'og:description', desc), meta('property', 'og:image', `${siteUrl}${image}`), meta('property', 'og:url', `${siteUrl}${url}`),
+          (html: string) => html.replace('</title>', `</title>${first.map((f) => `\n  <link rel="preload" href="${f}" as="image">`).join('')}`),
+        ].reduce((html, step) => step(html), index));
+        sky('sky.html', '/sky', 'Fly into Roman’s pictures', 'NASA’s new space telescope sent home its first seven pictures in December 2026. Each one is a place now. Go inside with Starship. Free, in your browser.', '/voyage/og.jpg', []);
+        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} One of the Roman space telescope’s first pictures, as a place to explore with Starship. Free, in your browser.`, `/voyage/${p.id}/og.jpg`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/gas.webp`]);
+
         // Precache separate copies so ordinary URLs never become cache-first.
         fs.mkdirSync(path.join(dir, 'offline'), { recursive: true });
         fs.writeFileSync(path.join(dir, 'offline/index.html'), index);
@@ -199,6 +208,8 @@ export default defineConfig({
           '**/buttplug_wasm*',
           // 27 MB, only for those who open it
           '**/starship-evolution/**',
+          // Roman's pictures, each only when it is flown
+          '**/voyage/**',
           // In lite mode, don't precache full-size country grid
           ...(process.env.VITE_TEXTURE_QUALITY === 'lite' ? ['**/countries-110m.json'] : ['**/countries-110m.lite.json']),
           // Never precache elevation.bin (18MB, loaded lazily and skipped in lite)
@@ -230,6 +241,15 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'data-cache',
+            }
+          },
+          {
+            // A picture flown once can be flown again with no connection.
+            urlPattern: /\/voyage\/[a-z]+\/|\/models\/starship\.glb$/,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'voyage-cache',
+              expiration: { maxEntries: 90, purgeOnQuotaError: true }
             }
           },
           {

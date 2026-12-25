@@ -24,6 +24,7 @@
   import CommandWindow from './CommandWindow.svelte';
   import GuideRing from './GuideRing.svelte';
   import StarshipFilm from './StarshipFilm.svelte';
+  import VoyageView from './VoyageView.svelte';
   import DesignerWindow from './DesignerWindow.svelte';
   import PhasedArrayWindow from './PhasedArrayWindow.svelte';
   import WaveformWindow from './WaveformWindow.svelte';
@@ -90,6 +91,7 @@
   <CensusPanel />
   <TelemetryPanel />
   <StarshipFilm />
+  <VoyageView />
 </div>
 
 <style>

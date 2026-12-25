@@ -71,6 +71,16 @@ class SoundStore {
     if (this.ctx.state === 'running') for (const c of cues) this.play(c);
   }
 
+  /** Flying through a picture: how hard the engines push, 0 to 1; null when it is over. */
+  voyage(push: number | null) {
+    this.lastFrame = performance.now();
+    if (!this.on || !this.synth || !this.ctx) return;
+    if ((push != null) !== this.audible) this.hush(push == null);
+    if (push != null) this.synth.hold({ ...SILENT, bed: 1, thrust: 0.10 + 0.5 * push });
+  }
+  /** Something found. */
+  chime() { if (this.on && this.ctx?.state === 'running') this.play('good'); }
+
   private play(c: SoundCue) { this.synth?.play(c); }
 
   /** Fade to silence, then let the audio hardware rest; or come back. */

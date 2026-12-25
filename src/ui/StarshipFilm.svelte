@@ -74,7 +74,7 @@
   function choose(way: DoorWay, at = Date.now()) {
     if (uiStore.starship !== 'pad' || pressed) return;
     // Back returns to the door from wherever it led. The tracker and the story have addresses of their own, to reload or keep.
-    history.pushState({ fromDoor: true }, '', way === 'tracker' ? '/?story=0' : way === 'roman' ? '/?story' : gameStore.phase === 'ops' ? '/command' : undefined);
+    history.pushState({ fromDoor: true }, '', way === 'tracker' ? '/?story=0' : way === 'voyage' ? '/sky' : way === 'roman' ? '/?story' : gameStore.phase === 'ops' ? '/command' : undefined);
     if (way !== 'launch') { shutDoor(way); return; }
     // A mission already under way: back to it, without a second launch. And someone who turned the launch off in the Command window gets none.
     if (failed || gameStore.phase === 'ops' || launchOff()) { shutDoor('launch'); return; }

@@ -267,7 +267,7 @@ export class App {
     this.loadingMsg = document.getElementById('loading-msg')!;
 
     // The front door has the screen, the network and the GPU first (StarshipFilm.svelte lets this go).
-    if (uiStore.starship === 'pad') await uiStore.trackerReleased;
+    if (uiStore.starship === 'pad' || uiStore.voyage) await uiStore.trackerReleased;
 
     this.setLoading(0.1, 'Creating renderer...');
 
@@ -489,7 +489,7 @@ export class App {
 
   /** The mission's camera and clock, for this frame. */
   private missionFrame(dt: number, epoch: number): MissionFrame {
-    const busy = uiStore.romanStoryActive || !!uiStore.starship || uiStore.censusActive || this.orreryCtrl.isOrreryMode || this.activeLock === TargetLock.PLANET;
+    const busy = uiStore.romanStoryActive || uiStore.covered || uiStore.censusActive || this.orreryCtrl.isOrreryMode || this.activeLock === TargetLock.PLANET;
     return {
       dt, t: epochToUnix(epoch), camera: this.camera3d, target: this.camera.target3d, crossing: romanStore.crossing, focus: romanStore.focus,
       allowed: this.viewMode === ViewMode.VIEW_3D && !busy, locked: this.activeLock === TargetLock.ROMAN,
@@ -585,7 +585,7 @@ export class App {
     for (const tex of results) {
       this.renderer.initTexture(tex);
       // Behind Starship, one at a time: together they would hold its picture still.
-      if (uiStore.starship) await new Promise((next) => setTimeout(next, 50));
+      if (uiStore.covered) await new Promise((next) => setTimeout(next, 50));
     }
 
     this.setLoading(0.5, 'Building scene...');
@@ -1163,7 +1163,7 @@ export class App {
     // A phone's first time in the tracker: open Command on the career, as a wide
     // screen opens its window, so the first step (and its ring) is in front of them.
     const welcomePhone = () => {
-      if (!uiStore.isMobile || uiStore.starship || uiStore.activeMobileSheet || careerStore.done.length > 0) return;
+      if (!uiStore.isMobile || uiStore.covered || uiStore.activeMobileSheet || careerStore.done.length > 0) return;
       let first = false;
       try { first = !localStorage.getItem('orbital_phone_welcomed'); localStorage.setItem('orbital_phone_welcomed', '1'); } catch { /* private window */ }
       if (first) uiStore.openMobileSheet('command');
@@ -1221,6 +1221,7 @@ export class App {
       if (way === 'launch') flyMission();
       else if (way === 'roman') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory?.(0); }
       else if (way === 'tracker') welcomePhone();
+      else if (way === 'voyage') { uiStore.voyageFrom = 'tracker'; uiStore.voyage = 'pick'; }
     };
     try {
       const q = new URLSearchParams(location.search);
@@ -1707,8 +1708,8 @@ export class App {
 
   private scheduleNextFrame() {
     if (this.held) return;
-    if (uiStore.starship) {
-      // Starship has the screen: leave it the GPU and look back now and then.
+    if (uiStore.covered) {
+      // Starship, or one of Roman's pictures, has the screen: leave it the GPU and look back now and then.
       setTimeout(() => this.animate(), 120);
     } else if (this.fpsLimit === 0) {
       this.mcChannel.port2.postMessage(null);
@@ -1769,7 +1770,7 @@ export class App {
 
     const dt = this.forcedDt ?? this.clock.getDelta();
     this.forcedDt = null;
-    if (uiStore.starship) { this.covered = true; return; }
+    if (uiStore.covered) { this.covered = true; return; }
     if (this.covered) { this.covered = false; this.catchUp(); }
 
     if (timeStore.warping) {
@@ -2091,7 +2092,7 @@ export class App {
     const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
     if (commandOn) gameStore.tick(epochToUnix(epoch));
     {
-      const flying = commandOn && !uiStore.starship && (gameStore.phase === 'ops' || gameStore.phase === 'over');
+      const flying = commandOn && !uiStore.covered && (gameStore.phase === 'ops' || gameStore.phase === 'over');
       soundStore.frame(flying ? gameStore.sim : null, flying && gameStore.isFlagship ? romanStore.sim : null, timeStore.warping);
     }
     if (gameStore.satsRev !== this.gameSatsRev) {
@@ -2119,7 +2120,7 @@ export class App {
       const globeUp = this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible;
       // Close shots: only over the open globe, never under a story, Starship or a flight elsewhere.
       this.encounter.observe(sim, gameStore.phase === 'off' ? null : gameStore.scenario,
-        globeUp && !uiStore.romanStoryActive && !uiStore.starship && !uiStore.censusActive && !this.romanFlight && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
+        globeUp && !uiStore.romanStoryActive && !uiStore.covered && !uiStore.censusActive && !this.romanFlight && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
       // A jump that rested on a picture waits for its close shot to end.
       gameStore.jumpHeld = this.encounter.active || !!this.encounter.director.pending;
       this.gameLinks.update(sim, commandOn && globeUp && !this.encounter.near,

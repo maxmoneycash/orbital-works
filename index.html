@@ -9,10 +9,10 @@
   <script>(function(){var k='ow-recovered';function recover(){try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');}catch(e){}var go=function(){location.reload();};if(window.caches)caches.keys().then(function(n){return Promise.all(n.filter(function(x){return x.indexOf('pages')===0;}).map(function(x){return caches.delete(x);}));}).then(go,go);else go();}addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SCRIPT'&&/\/assets\//.test(t.src||''))recover();},true);addEventListener('vite:preloadError',function(e){e.preventDefault();recover();});addEventListener('unhandledrejection',function(e){var m=String(e.reason&&e.reason.message||e.reason||'');if(/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(m))recover();});addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(e){}},15000);});})();</script>
   <!-- The front door: at the bare address the page opens on Starship standing on the pad. It is drawn from this file, so it is there
        (and its button works) before any code or 3D has loaded; StarshipFilm.svelte takes it over. A link to anything else skips it. -->
-  <script>(function(){var q=new URLSearchParams(location.search),skip=['m','command','d','story','record'].some(function(k){return q.has(k);})||/^\/(command|starship)(?![a-z0-9-])/i.test(location.pathname);if(skip)return;window.__door={pick:null,at:0,on:null};document.documentElement.dataset.door='open';document.documentElement.classList.add('has-door');var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
+  <script>(function(){var q=new URLSearchParams(location.search),skip=['m','command','d','story','record'].some(function(k){return q.has(k);})||/^\/(command|starship|sky)(?![a-z0-9-])/i.test(location.pathname);if(/^\/sky(?![a-z0-9-])/i.test(location.pathname))document.documentElement.dataset.sky='';if(skip)return;window.__door={pick:null,at:0,on:null};document.documentElement.dataset.door='open';document.documentElement.classList.add('has-door');var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();if(!window.__door){var pe=document.createElement('link');pe.rel='preload';pe.as='image';pe.crossOrigin='anonymous';pe.href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';document.head.appendChild(pe);}</script>
+  <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();if(!window.__door&&!/^\/sky(?![a-z0-9-])/i.test(location.pathname)){var pe=document.createElement('link');pe.rel='preload';pe.as='image';pe.crossOrigin='anonymous';pe.href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';document.head.appendChild(pe);}</script>
   <meta name="description" content="A satellite game played on a live 3D tracker. Launch on Starship, run your satellite from the ground and outwit a hostile one, among thousands of real satellites where they are now. Free, in your browser.">
   <meta property="og:title" content="Orbital Works: launch a satellite and fly it among the real ones">
   <meta property="og:description" content="A satellite game played on a live 3D tracker. Launch on Starship, run your satellite from the ground and outwit a hostile one, among thousands of real satellites where they are now. Free, in your browser.">
@@ -116,6 +116,8 @@
       0%, 100% { opacity: 1; }
       50% { opacity: 0.985; }
     }
+    /* Roman's pictures open on their own screen (VoyageView.svelte); the tracker's loading bar is under it. */
+    html[data-sky] #loading-screen { visibility: hidden; }
     /* ── The front door ── data-door on <html>: open, go (pressed, the 3D still on its way), flying, or gone; has-door for good. */
     #pad-still, #front-door, #door-wait { position: fixed; visibility: hidden; opacity: 0; transition: opacity 0.4s ease-out, visibility 0s 0.4s; }
     html[data-door="open"] #front-door,
@@ -238,11 +240,12 @@
     <p class="fd-line">Launch a satellite and fly it among the real ones in orbit right now.</p>
     <button type="button" class="fd-launch" data-go="launch"><span id="door-label">Launch your first satellite</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8H13M8.7 3.7 13 8l-4.3 4.3"/></svg></button>
     <nav class="fd-foot" aria-label="More">
+      <a href="/sky" data-go="voyage">Fly Roman’s pictures</a>
       <a href="/?story=0" data-go="tracker">Live tracker</a>
       <a href="/?story" data-go="roman">Roman telescope</a>
       <details>
         <summary>Credits</summary>
-        <p>Starship models by <a href="https://sketchfab.com/clarence365" target="_blank" rel="noopener">clarence365</a>: “SpaceX Starship Block 3” and “SpaceX Starship Ship S25 &amp; Booster 9”, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified, with decals removed. Sky reflections by Poly Haven, CC0. Satellite orbits from CelesTrak.</p>
+        <p>Starship models by <a href="https://sketchfab.com/clarence365" target="_blank" rel="noopener">clarence365</a>: “SpaceX Starship Block 3” and “SpaceX Starship Ship S25 &amp; Booster 9”, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified, with decals removed. Sky reflections by Poly Haven, CC0. Roman’s pictures: NASA, STScI, Caltech/IPAC. Satellite orbits from CelesTrak.</p>
       </details>
     </nav>
     <script>

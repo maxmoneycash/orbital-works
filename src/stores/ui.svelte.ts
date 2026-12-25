@@ -18,7 +18,9 @@ export interface RomanView {
 }
 
 /** Where the front door leads: into a mission by way of the launch, the tracker, or the Roman story. */
-export type DoorWay = 'launch' | 'tracker' | 'roman';
+/** /sky chooses one of Roman's pictures to fly through; /sky/orion is one. */
+const voyageAt = (path: string) => { const m = path.match(/^\/sky(?:\/([a-z0-9]+))?\/?$/); return m ? m[1] ?? 'pick' : null; };
+export type DoorWay = 'launch' | 'tracker' | 'roman' | 'voyage';
 declare global {
   interface Window {
     /** Set by index.html when the page opens on the front door: a choice made before the app was up, when, and who hears the next one. */
@@ -169,6 +171,20 @@ class UIStore {
    * the whole of Starship Evolution.
    */
   starship = $state<'pad' | 'launch' | 'free' | null>(typeof window !== 'undefined' && window.__door ? 'pad' : null);
+  /** Flying through one of Roman's pictures (VoyageView.svelte): its id, or 'pick' while one is chosen. */
+  voyage = $state<string | null>(typeof window !== 'undefined' ? voyageAt(location.pathname) : null);
+  /** How it was reached: straight from a link (nothing behind it has loaded yet), the choosing screen, or the tracker. */
+  voyageFrom: 'link' | 'pick' | 'tracker' = typeof window !== 'undefined' && voyageAt(location.pathname) ? 'link' : 'tracker';
+  private voyageBack = '/?story=0';
+  /** From the tracker (a dock button, a mission's window) into Roman's pictures. */
+  openVoyage(id = 'pick') { if (!this.voyage) this.voyageBack = location.pathname + location.search; this.voyageFrom = 'tracker'; this.voyage = id; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); }
+  /** And back to whatever was there: a mission goes on where it was. */
+  closeVoyage() {
+    const own = this.voyageFrom === 'link'; this.voyage = null; this.voyageFrom = 'tracker'; history.replaceState(history.state, '', own ? '/?story=0' : this.voyageBack);
+    this.releaseTracker(); if (own) { this.doorWay = 'tracker'; this.onDoor?.(); }
+  }
+  /** Something else has the whole screen: the globe rests. */
+  get covered() { return !!this.starship || !!this.voyage; }
   /** The way chosen at the front door, until the app has acted on it. */
   doorWay: DoorWay | null = null;
   /** Go where `doorWay` says (set by the app, once it is up). */
