@@ -101,6 +101,28 @@ sharpnesses, the sharp ones only for what you are close to.
 `way.py` lays the laps over it; `npx tsx scripts/voyage/check.ts` says if a piece
 is missing, and flies every lap by the rules.
 
+**Found: what people have found in Roman's first pictures**, at
+[/found](https://orbital-works.vercel.app/found). NASA put Roman's first data
+online in December 2026, and people went through it, many of them with AI, and
+posted what they saw on [Skydex](https://skydex.org). This puts it back where it
+is: seventeen thousand stars caught changing in one night, galaxies pulled out of
+shape or bent into rings, a drop of dust with a tail, a star that became fourteen
+times brighter. Choose any of them, or fly over with Starship.
+
+![17,000 changing stars, a star with something in front of it and the line of its brightness, a galaxy pulled into an arc, and a drop of dust in the Carina Nebula](docs/screenshots/found.webp)
+
+Everything is at its own place in the picture: catalogue stars were matched to the
+stars in each one, which puts any position on it to within an arcsecond. Each of
+the 17,000 stars goes up and down at the pace that was measured for it, an hour to
+a second. A star with a name also has its line: its own measurements, with a bead
+that runs along it as the star does the same. Up close you see the finder's own
+picture. Every one says who found it, whether anybody else has checked it, and
+links to the report. Most are candidates, and say so.
+
+`scripts/found/list.json` holds the words, and `scripts/found/build.py` makes the
+rest from a clone of Skydex; `npx tsx scripts/found/check.ts` says if something is
+missing or out of place.
+
 **Moon base.** NASA's planned base at the lunar south pole, at
 [/moon](https://orbital-works.vercel.app/moon). Fly over it like on a map, watch it
 being built from 2026 to 2035 and beyond, look at each lander, rover, reactor and
@@ -247,6 +269,10 @@ Visualization Studio.
 
 Roman's first pictures in Deep sky: NASA, STScI, Caltech/IPAC, with thanks to the
 people who made them (named in `NOTICE`). Neither NASA nor STScI endorses this.
+
+The discoveries in Found, their tables and close-ups: the contributors to
+[Skydex](https://github.com/macrogrants/skydex), CC BY 4.0, each named beside what
+they found.
 
 Type: Overpass Mono, Instrument Serif and Geist (SIL OFL 1.1).
 

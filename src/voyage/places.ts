@@ -21,7 +21,13 @@ export interface Find {
   from?: number;
   /** How far this one is, when it is not where the rest of the picture is. */
   far?: string;
+  /** Found by somebody, not by NASA (src/voyage/found.ts): who; whoever has looked at it since, as a sentence; the report on Skydex; and what was measured. */
+  by?: string; seen?: string; entry?: string; line?: Line; /** More reports it draws on. */ also?: string[];
+  /** It stands for a crowd of stars, all round it. */
+  crowd?: boolean;
 }
+/** A star's own measurements: brightness from the start to the end, 0 to 100; where the few there are lie on that, along and up; how much time it is, and how long it takes here, seconds. */
+export interface Line { y: number[]; dots?: [number, number][]; span: string; secs: number }
 export interface PlaceDef {
   id: string; name: string;
   /** Its middle, for a narrow piece of it: as CSS has it. */
@@ -42,6 +48,8 @@ export interface PlaceDef {
   credit: string;
   /** When it was released, and what it is one of, when it is not one of Roman's first. */
   when?: string; whose?: string;
+  /** What is to be seen here was found by people: how many things; whether there are crowds of stars (found/stars.bin); and those that moved, from where to where. */
+  people?: { count: number; stars: boolean; paths?: [number, number, number, number][] };
   /** The way round for a lap (src/voyage/lap.ts): points of it, across and down the picture and half heights behind it (scripts/voyage/way.py); the time that earns gold; how the ship that did it flew; and the edition of all that, to raise when the way changes. */
   lap?: { way: [number, number, number][]; gold: number; pace: string; v: number };
 }

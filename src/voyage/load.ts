@@ -9,6 +9,7 @@ export interface PlaceData {
   id: string; aspect: number; /** The whole picture, small. */ picture: THREE.Texture; /** Squares across and down. */ grid: [number, number]; relief: Relief; /** The nearest and the furthest the ground gets, half heights behind the picture's plane. */ lo: number; hi: number;
   cuts: Cuts | null; glare?: GlareCells; /** How far back the ground is at each find. */ finds: number[]; /** Finds there is a full-size picture for. */ close: string[];
   /** The picture's light, 48 pixels across: for lighting the ship by where it is. */ tint: { w: number; h: number; rgb: Float32Array };
+  /** Stars that people found changing (src/voyage/lights.ts). */ stars: Uint16Array | null;
 }
 
 import { EDITION } from './places';
@@ -44,9 +45,9 @@ export function texture(b: ImageBitmap, renderer: THREE.WebGLRenderer, sharp = 8
 }
 
 interface Meta { aspect: number; finds: number[]; glare?: [number, number]; ground?: { grid: [number, number]; lo: number; hi: number; lift: number; sheet: [number, number]; close?: string[] } }
-export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}): Promise<PlaceData> {
+export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}, crowds = false): Promise<PlaceData> {
   let done = 0; const step = <T>(p: Promise<T>) => p.then((v) => { onProgress(++done / 4); return v; }), at = (name: string) => file(`${id}/${name}`), meta = await step(get(at('place.json')).then((r) => r.json() as Promise<Meta>)), G = meta.ground;
-  const [all, shape, cuts, rows] = await Promise.all([step(bitmap(at(G ? 'ground.webp' : 'gas.webp'))), step(G ? bitmap(at('relief.webp')) : Promise.resolve(null)), G?.lift ? bitmap(at('lift.webp')) : null, step(G?.lift ? get(at('lift.bin')).then((r) => r.arrayBuffer()) : Promise.resolve(null))]);
+  const [all, shape, cuts, rows, stars] = await Promise.all([step(bitmap(at(G ? 'ground.webp' : 'gas.webp'))), step(G ? bitmap(at('relief.webp')) : Promise.resolve(null)), G?.lift ? bitmap(at('lift.webp')) : null, step(G?.lift ? get(at('lift.bin')).then((r) => r.arrayBuffer()) : Promise.resolve(null)), crowds ? get(at('found/stars.bin')).then((r) => r.arrayBuffer()) : null]);
   const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(all, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
   for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
 
@@ -58,5 +59,5 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
     relief = { nx: W - 1, ny: H - 1, deep, edge };
   }
   const glare = meta.glare ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(await (await get(at('glare.bin'))).arrayBuffer()) } : undefined;
-  return { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint };
+  return { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars) };
 }

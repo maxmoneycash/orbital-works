@@ -18,8 +18,9 @@ export interface RomanView {
 }
 
 /** Where the front door leads: into a mission by way of the launch, the tracker, or the Roman story. */
-/** /sky chooses one of Roman's pictures to fly through; /sky/orion is one. */
-const voyageAt = (path: string) => { const m = path.match(/^\/sky(?:\/([a-z0-9]+))?\/?$/); return m ? m[1] ?? 'pick' : null; };
+/** /sky chooses one of Roman's pictures to fly through; /sky/orion is one. /found is the same with what people have found in them. */
+export const voyageAt = (path: string) => { const m = path.match(/^\/(sky|found)(?:\/([a-z0-9]+))?\/?$/); return m ? { id: m[2] ?? 'pick', people: m[1] === 'found' } : null; };
+const opened = typeof window !== 'undefined' ? voyageAt(location.pathname) : null;
 export type DoorWay = 'launch' | 'tracker' | 'roman' | 'voyage' | 'catch';
 declare global {
   interface Window {
@@ -172,15 +173,17 @@ class UIStore {
    */
   starship = $state<'pad' | 'launch' | 'free' | null>(typeof window !== 'undefined' && window.__door ? 'pad' : null);
   /** Flying through one of Roman's pictures (VoyageView.svelte): its id, or 'pick' while one is chosen. */
-  voyage = $state<string | null>(typeof window !== 'undefined' ? voyageAt(location.pathname) : null);
+  voyage = $state<string | null>(opened?.id ?? null);
+  /** In them, what people have found (src/voyage/found.ts), and not what NASA pointed out. */
+  voyageFound = $state(opened?.people ?? false);
   /** How it was reached: straight from a link (nothing behind it has loaded yet), the choosing screen, or the tracker. */
-  voyageFrom: 'link' | 'pick' | 'tracker' = typeof window !== 'undefined' && voyageAt(location.pathname) ? 'link' : 'tracker';
+  voyageFrom: 'link' | 'pick' | 'tracker' = opened ? 'link' : 'tracker';
   private voyageBack = '/?story=0';
   /** From the tracker (a dock button, a mission's window) into Roman's pictures. */
-  openVoyage(id = 'pick') { if (!this.voyage) this.voyageBack = location.pathname + location.search; this.voyageFrom = 'tracker'; this.voyage = id; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); }
+  openVoyage(id = 'pick') { if (!this.voyage) this.voyageBack = location.pathname + location.search; this.voyageFrom = 'tracker'; this.voyageFound = false; this.voyage = id; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); }
   /** And back to whatever was there: a mission goes on where it was. */
   closeVoyage() {
-    const own = this.voyageFrom === 'link'; this.voyage = null; this.voyageFrom = 'tracker'; history.replaceState(history.state, '', own ? '/?story=0' : this.voyageBack);
+    const own = this.voyageFrom === 'link'; this.voyage = null; this.voyageFound = false; this.voyageFrom = 'tracker'; history.replaceState(history.state, '', own ? '/?story=0' : this.voyageBack);
     this.releaseTracker(); if (own) { this.doorWay = 'tracker'; this.onDoor?.(); }
   }
   /** Something else has the whole screen: the globe rests. */
