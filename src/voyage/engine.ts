@@ -95,7 +95,7 @@ export class Voyage {
     const n = Math.min(d.stars.n, this.lite ? 30000 : Infinity); this.starAt = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const z = d.stars.at[i * 3 + 2], s = (z + EYE) / EYE; this.starAt[i * 3] = (d.stars.at[i * 3] * 2 - 1) * A * s; this.starAt[i * 3 + 1] = (1 - d.stars.at[i * 3 + 1] * 2) * s; this.starAt[i * 3 + 2] = -z; }
     this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env; this.rescale();
     // Everything drawn once while the title is still up: the graphics chip gets its programs ready now, not in the first second of the flight.
-    this.ship.group.visible = true; this.look(0); this.draw(); this.gas.forget();
+    this.ship.group.visible = true; u.uOpen.value = 1; this.look(0); this.draw(); this.gas.forget(); u.uOpen.value = 0;
     if (view) this.restore(view); else this.begin();
   }
   /** Bring Roman's full-size picture of a find: its clouds to paint over the coarser ones, its smaller stars, both as the camera gets near. One at a time. */
@@ -104,8 +104,9 @@ export class Voyage {
     const had = this.fine.ready.get(f.id); if (had) return; this.fine.ready.set(f.id, null);
     loadNear(place.id, f.id).then(({ image, stars }) => {
       if (this.data !== d) { image.close(); return; } const t = new THREE.Texture(image as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; letGo(t); this.renderer.initTexture(t); const sky = new Sky({ ...d, stars }, this.gas), r = this.renderer.getPixelRatio(), from = this.finds.find((x) => x.id === f.id)?.from ?? 1; sky.size(this.w * r, this.h * r);
-      // Bright enough that the middling ones can be seen from where the find is first seen from.
-      this.fine.ready.set(f.id, { map: t, sky, gain: (f.ball ? 0.34 : place.look.glow ? 0.05 : 0.12) / (stars.flux[Math.floor(stars.n * 0.4)] || 1) / Math.pow(EYE / from, 1.35) });
+      // Bright enough that the middling ones can be seen from where the find is first seen from. (Those thinned out at the edge have no light left.)
+      let mid = Math.floor(stars.n * 0.4); while (mid < stars.n - 1 && !stars.flux[mid]) mid++;
+      this.fine.ready.set(f.id, { map: t, sky, gain: 0.12 * (f.lit ?? 1) / (stars.flux[mid] || 1) / Math.pow(EYE / from, 1.35) });
     }).catch((e) => { this.fine.ready.delete(f.id); console.warn('full-size picture', e); });
   }
   private sharpen(dt: number) {
@@ -212,7 +213,7 @@ export class Voyage {
     if (this.stage === 'picture' && this.t > (this.calm ? 1.6 : 2.8)) this.launch();
     if (this.stage === 'fly') this.pilot(dt); else this.circle(dt);
     this.look(dt);
-    const u = this.gas.mat.uniforms, L = this.place.look, o = this.open; u.uOpen.value = o; u.uBillow.value = o * (L.billow ?? 1); u.uShade.value = o * (L.shade ?? 0.9); u.uHaze.value = o * (L.haze ?? 0.12); { const far = clamp((this.now.d - 0.2) / 0.8, 0, 1) * (this.stage === 'fly' ? 0.4 : 1); u.uGain.value = lerp(1, lerp(L.glow ?? 1, 1, far), o); u.uBroad.value = lerp(4.6, 3, far); } u.uDense.value = L.dense === 0 ? 0 : 1 + o * ((L.dense ?? 1.6) - 1);
+    const u = this.gas.mat.uniforms, L = this.place.look, o = this.open; u.uOpen.value = o; u.uBillow.value = o * (L.billow ?? 1); u.uShade.value = o * (L.shade ?? 0.9); u.uHaze.value = o * (L.haze ?? 0.12); { const far = clamp((this.now.d - 0.2) / 0.8, 0, 1) * (1 - 0.6 * this.chase); u.uGain.value = lerp(1, lerp(L.glow ?? 1, 1, far), o); u.uBroad.value = lerp(4.6, 3, far); } u.uDense.value = L.dense === 0 ? 0 : 1 + o * ((L.dense ?? 1.6) - 1);
     this.sharpen(dt); const s = this.screen.material.uniforms, f = ease(this.fade); s.uFade.value = f; s.uOpen.value = o; s.uPunch.value = L.punch ?? 0; s.uSeed.value = (this.clock * 977) % 64;
     const q = this.sky.mat.uniforms; q.uGain.value = (L.stars ?? 0.1) * f * (1 + 1.2 * o); q.uSpikes.value = 1 - 0.5 * o; q.uCam.value.copy(this.cam.position); this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); q.uMove.value.copy(this.move).multiplyScalar(this.calm ? 0 : 0.018 * clamp(this.push * 1.4, 0, 1)); this.crowd?.mat.uniforms.uMove.value.copy(q.uMove.value);
     { const n = this.fine.on ? this.fine.ready.get(this.fine.on) : null; if (n) { const z = n.sky.mat.uniforms; z.uGain.value = n.gain * f * ease(this.fine.k) * o; z.uCam.value.copy(this.cam.position); z.uMove.value.copy(q.uMove.value); } }

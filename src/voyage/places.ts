@@ -19,6 +19,8 @@ export interface Find {
   near?: number;
   /** Its close-up stands in the space too, being too small for the picture to show well: the oval of it to show (fractions of half its side, y up: middle, half axes, turn), and for a flat thing its lean. */
   cut?: { oval: [number, number, number, number, number]; slope?: [number, number]; gain?: number };
+  /** How bright its close-up's own stars are drawn, where not as elsewhere (1). */
+  lit?: number;
   /** A cluster: one ball of stars, not a star with others round it. */
   ball?: boolean;
   /** From how far off it is first seen, half heights, when its close-up's width does not say. */
@@ -102,9 +104,9 @@ export const PLACES: PlaceDef[] = [
     line: 'Ten million stars, in a small galaxy that circles ours.',
     model: 'The brightest seventy thousand stars are where Roman saw them, with their own colours; the fainter ones between them are filled in. How deep each one is follows the slanted disc this galaxy is known to be. The violet clouds are glowing hydrogen.',
     finds: [
-      { id: 'n119', title: 'Nebula N119', text: 'An S of glowing hydrogen, and nobody is sure how it got its shape. One of the brightest stars known, S Doradus, is inside it.', x: 0.688, y: 0.700, before: -0.02, w: 0.13, near: 0.16 },
-      { id: 'arc', title: 'Dust, lit from inside', text: 'Heat from new stars makes this cloud glow in infrared, which our eyes cannot see. The colours show how thick and how hot the dust is.', x: 0.427, y: 0.705, before: -0.02, w: 0.075, near: 0.11 },
-      { id: 'globular', title: 'NGC 1916', text: 'A tight ball of stars, and an odd one: it mixes old stars with young.', x: 0.5814, y: 0.7355, z: -0.05, ball: true, w: 0.016, near: 0.026 },
+      { id: 'n119', title: 'Nebula N119', text: 'An S of glowing hydrogen, and nobody is sure how it got its shape. One of the brightest stars known, S Doradus, is inside it.', x: 0.688, y: 0.700, before: -0.02, w: 0.13, lit: 5, near: 0.16 },
+      { id: 'arc', title: 'Dust, lit from inside', text: 'Heat from new stars makes this cloud glow in infrared, which our eyes cannot see. The colours show how thick and how hot the dust is.', x: 0.427, y: 0.705, before: -0.02, w: 0.075, lit: 5, near: 0.11 },
+      { id: 'globular', title: 'NGC 1916', text: 'A tight ball of stars, and an odd one: it mixes old stars with young.', x: 0.5814, y: 0.7355, z: -0.05, ball: true, w: 0.016, lit: 0.9, near: 0.026 },
       { id: 'beyond', title: 'Something much further', text: 'Not part of this galaxy at all. ESO 56-104 is a whole other one, seen straight through the stars.', x: 0.289, y: 0.631, z: 1.5, far: 'Far beyond this galaxy', w: 0.01, cut: { oval: [-0.02, -0.06, 1.12, 0.52, -0.60], slope: [0.45, 0.55], gain: 0.9 } },
     ],
     look: { punch: 0.2, sun: [0.6, -0.4, 0.1], dense: 1.5, haze: 0.05, shade: 0.7, billow: 0.16, near: 0.8, stars: 0.032, cruise: 0.13, crowd: { gain: 0.06, much: 1, at: 0, deep: 0.36, tilt: [0.3, -0.22], cool: 0.8 } }, credit: IMG,
@@ -114,10 +116,10 @@ export const PLACES: PlaceDef[] = [
     line: 'Three hundred million stars in one picture. Fly through the dark clouds to the middle of them.',
     model: 'Colours, clouds and the brightest eighty thousand stars are Roman’s. The crowd between them is filled in where Roman’s light says it is: three hundred million would not fit down the line. The dark clouds really are in front of the stars; how far in front is modelled, and so is the depth of each star.',
     finds: [
-      { id: 'dark', title: 'Not a hole', text: 'It looks empty, but it is a cloud of dust, thick enough to hide the millions of stars behind it.', x: 0.485, y: 0.487, z: -0.25, w: 0.075, from: 0.75, near: 0.13 },
-      { id: 'nursery', title: 'New stars, in the dark', text: 'Newborn stars are heating these pink clouds from inside, deep in the dust.', x: 0.6006, y: 0.3763, z: -0.35, w: 0.03, near: 0.06 },
-      { id: 'crowd', title: 'Waiting for a flicker', text: 'Every speck is a sun. Roman will come back again and again to watch hundreds of millions of them. A brief flicker can give away a planet.', x: 0.720, y: 0.200, z: 0.05, w: 0.008, near: 0.016 },
-      { id: 'centre', title: 'The middle of everything', text: 'The whole galaxy turns round this spot. In the crush of stars sits a black hole as heavy as four million suns.', x: 0.398, y: 0.6235, z: 0.12, w: 0.03, near: 0.05 },
+      { id: 'dark', title: 'Not a hole', text: 'It looks empty, but it is a cloud of dust, thick enough to hide the millions of stars behind it.', x: 0.485, y: 0.487, z: -0.25, w: 0.075, from: 0.75, lit: 0.42, near: 0.13 },
+      { id: 'nursery', title: 'New stars, in the dark', text: 'Newborn stars are heating these pink clouds from inside, deep in the dust.', x: 0.6006, y: 0.3763, z: -0.35, w: 0.03, lit: 0.42, near: 0.06 },
+      { id: 'crowd', title: 'Waiting for a flicker', text: 'Every speck is a sun. Roman will come back again and again to watch hundreds of millions of them. A brief flicker can give away a planet.', x: 0.720, y: 0.200, z: 0.05, w: 0.008, lit: 0.42, near: 0.016 },
+      { id: 'centre', title: 'The middle of everything', text: 'The whole galaxy turns round this spot. In the crush of stars sits a black hole as heavy as four million suns.', x: 0.398, y: 0.6235, z: 0.12, w: 0.03, lit: 2.7, near: 0.05 },
     ],
     look: { free: true, round: 1.08, punch: 0.15, from: [0.09, 0.05], sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.12, billow: 0.5, stars: 0.014, cruise: 0.13, glow: 0.6, crowd: { gain: 0.10, much: 1, at: 0.2, deep: 0.8, light: 0.09 } }, credit: IMG,
   },
