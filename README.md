@@ -66,7 +66,7 @@ released on 7 December 2026, as places you can go into with Starship, at
 then opens up. Drag to go round, scroll to go closer, click any star inside the
 ring to travel there, or take the controls. Every view has its own address.
 
-![Starship on its way into the Orion Nebula; the Red Beehive in the Carina Nebula; NGC 1317 beside Fornax A; a galaxy's light bent into an arc by another](docs/screenshots/deep-sky.webp)
+![Starship boosting into the Carina Nebula, and through the middle of the Milky Way; Gum 31; the star cluster NGC 1916 in the Large Magellanic Cloud](docs/screenshots/deep-sky.webp)
 
 Colours, clouds and the bright stars are Roman's, each star in its place, checked
 against NASA's files; how deep each thing sits is modelled, and every one says so.

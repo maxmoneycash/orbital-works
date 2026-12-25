@@ -386,7 +386,7 @@
 {/if}
 
 <style>
-  .deep { --ink: #f2f1ec; --ink-2: rgba(242, 241, 236, 0.78); --ink-3: rgba(242, 241, 236, 0.56); --scrim: rgba(3, 5, 10, 0.58); --edge: 24px; position: fixed; inset: 0; z-index: 3000; background: #000; color: var(--ink); font: 400 13px/1.45 'Overpass Mono', ui-monospace, monospace; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  .deep { --ink: #f2f1ec; --ink-2: rgba(242, 241, 236, 0.78); --ink-3: rgba(242, 241, 236, 0.56); --scrim: rgba(4, 6, 11, 0.76); --edge: 24px; position: fixed; inset: 0; z-index: 3000; background: #000; color: var(--ink); font: 400 13px/1.45 'Overpass Mono', ui-monospace, monospace; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
   h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
   ul { list-style: none; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
