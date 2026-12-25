@@ -4,7 +4,7 @@
  * publishes a snapshot for the Command window, and keeps the clock to give
  * back. `game.svelte.ts` decides when it starts and ends.
  */
-import { loadDeepSpace, type DeepSpace } from '../roman/ephem';
+import { loadDeepSpace, wayOut, type DeepSpace } from '../roman/ephem';
 import { epochToUnix, getCurrentRealTimeEpoch, unixToEpoch } from '../astro/epoch';
 import { FIELDS, PARTS, ROMAN, ROMAN_START, RomanSim, type PartId, type RomanLog, type RomanOutcome, type RomanSky, type SafeId } from '../game/roman';
 import { extendRoman, romanSky } from '../game/roman-track';
@@ -159,7 +159,8 @@ class RomanStore {
   async load() {
     this.failed = false;
     try {
-      const published = this.published = await loadDeepSpace();
+      // The mission carries on by itself from the end of the way out, where its plan and its balance start; the real arrival is the tracker's.
+      const published = this.published = wayOut(await loadDeepSpace());
       this.flown ??= extendRoman(published);
       this.sky ??= romanSky(this.flown, published);
       this.ready = true;

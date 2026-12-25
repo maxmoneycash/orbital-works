@@ -300,9 +300,9 @@
         <p class="eyebrow">NASA <i></i> Launched 30 August 2026</p>
         <h1>{@render lines(['Nancy Grace Roman', '<em>Space Telescope</em>'])}</h1>
         {#if v?.distKm != null}
-          <p class="body">Day {day}. It is <b>{km(v.distKm)} km</b> from Earth, on its way to an orbit around L2.</p>
+          <p class="body">Day {day}. It is <b>{km(v.distKm)} km</b> from Earth, in orbit around L2.</p>
         {:else}
-          <p class="body">Day {day}, on its way to an orbit around L2.</p>
+          <p class="body">Day {day}, in orbit around L2.</p>
         {/if}
         <p class="cue"><i></i>Scroll to follow it</p>
       </section>
@@ -310,7 +310,7 @@
       <section class="ch" bind:this={sections.out} style={styleOf('out')}>
         <p class="eyebrow"><span>I</span> The way out</p>
         <h2>{@render lines([`${day} days <em>out</em>`])}</h2>
-        <p class="body">{#if moonDate}It passed the Moon’s distance on {moonDate}.{' '}{/if}In early December it settles into orbit around Sun–Earth L2, 1.5 million km from Earth, where JWST and Euclid already circle.</p>
+        <p class="body">{#if moonDate}It passed the Moon’s distance on {moonDate}.{' '}{/if}On 11 December it settled into orbit around Sun–Earth L2, about 1.5 million km from Earth, where JWST and Euclid already circle.</p>
       </section>
 
       <section class="ch" bind:this={sections.arrive} style={styleOf('arrive')}>
@@ -431,9 +431,10 @@
         {#if v?.distKm != null}
           <h2>{@render lines([`${km(v.distKm)} km`, '<em>from home</em>'])}</h2>
         {:else}
-          <h2>{@render lines(['On its', '<em>way out</em>'])}</h2>
+          <h2>{@render lines(['In orbit', '<em>around L2</em>'])}</h2>
         {/if}
-        <p class="body">In December it settles into orbit around L2, and its first science images are due in early 2027. Keep scrolling for the live tracker.</p>
+        <p class="body">On 7 December NASA released its first seven pictures. You can go inside them, or keep scrolling for the live tracker.</p>
+        <button type="button" class="into body" onclick={() => uiStore.openVoyage()}>Go inside the pictures<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.500 8H13M8.700 3.700 13 8l-4.300 4.300" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
         <p class="fine body">Drawn about 60,000 times life size. Positions from JPL Horizons.</p>
       </section>
     </div>
@@ -541,6 +542,9 @@
   }
   p.body { margin: 0 0 14px; max-width: 36ch; font-size: 17px; line-height: 1.6; font-weight: 400; color: var(--ink-2); text-wrap: pretty; }
   p.body b { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .into { display: inline-flex; align-items: center; gap: 14px; min-height: 48px; margin: 6px 0 4px; padding: 0 20px; border: 0; background: var(--live, #44ff44); color: #000; font: 600 16px/1.2 var(--sans); cursor: pointer; pointer-events: auto; }
+  .into svg { width: 17px; height: 17px; }
+  .into:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
   .fine.body { font: 400 11px/1.55 var(--mono); color: var(--ink-3); letter-spacing: 0.01em; max-width: 46ch; margin-top: 18px; }
   .cue { margin-top: 34px; display: flex; align-items: center; gap: 12px; font: 500 11px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.2em; color: var(--ink-3); }
   .cue i { width: 1px; height: 34px; background: linear-gradient(var(--live, #44ff44), transparent); animation: cue 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite; }

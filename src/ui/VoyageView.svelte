@@ -52,6 +52,14 @@
   let ring = $state(true);
   let frame = $state(false);
   let copied = $state(false);
+  /** Said once, to someone who has never been inside one: until they have tried it, or have had time to read it. */
+  let hint = $state(false);
+  const HINTED = 'orbital_sky_hinted';
+  let hinted = (() => { try { return !!localStorage.getItem(HINTED); } catch { return true; } })();
+  $effect(() => {
+    if (hinted || stage !== 'explore' || !chosen) return; hint = true; const t = setTimeout(tried, 16000); return () => clearTimeout(t);
+  });
+  function tried() { if (hinted) return; hinted = true; hint = false; try { localStorage.setItem(HINTED, '1'); } catch { /* private window */ } }
   /** Come upon while flying. */
   let news = $state.raw<{ find: Find; pay: number } | null>(null);
   let boosting = $state(false);
@@ -188,12 +196,12 @@
     if (fingers.size > 1) {
       const o = [...fingers].find(([id]) => id !== e.pointerId)![1], d0 = Math.hypot(f.x - o.x, f.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y); if (d0 > 8 && d1 > 8) engine.zoom(d0 / d1); engine.nudge(dx / 2, dy / 2);
     } else if (from.button === 2) engine.nudge(dx, dy);
-    else { from.far += Math.hypot(dx, dy); if (from.far > (touch ? 9 : 4)) engine.drag(dx, dy, (e.timeStamp - lastMove) / 1000); }
+    else { from.far += Math.hypot(dx, dy); if (from.far > 160) tried(); if (from.far > (touch ? 9 : 4)) engine.drag(dx, dy, (e.timeStamp - lastMove) / 1000); }
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); lastMove = e.timeStamp;
   }
   function up(e: PointerEvent) {
     const had = fingers.delete(e.pointerId); if (e.pointerId === lead) { lead = null; stick = null; } if (!engine || !had || stage !== 'explore') return; engine.release(e.timeStamp - lastMove > 90);
-    if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) engine.travel(t); }
+    if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); engine.travel(t); } }
   }
   function wheel(e: WheelEvent) { e.preventDefault(); const k = e.deltaMode === 1 ? 32 : 1; engine?.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009))); }
   function onKey(e: KeyboardEvent) {
@@ -305,6 +313,7 @@
 
         <div class="low" transition:fade={{ duration: still ? 0 : 500 }}>
           <div class="scale"><i bind:this={bar}></i><span bind:this={barText}></span></div>
+          {#if hint && stage === 'explore'}<p class="tell" transition:fade={{ duration: still ? 0 : 400 }}>{touch ? 'Drag to look around, pinch to go closer, tap a star to go there' : 'Drag to look around, scroll to go closer, click a star to go there'}</p>{/if}
           {#if !wide && stage === 'explore' && about}
             <div class="card">{#if about.img}<img src={about.img} alt="{about.title}, as Roman saw it" width="84" height="84" />{/if}<div><h2>{about.title}{#if pay}<b class="pay">+${pay}M</b>{/if}</h2><p>{about.text}</p></div></div>
           {/if}
@@ -496,8 +505,9 @@
 
   .low { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); bottom: calc(var(--edge) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; row-gap: 14px; pointer-events: none; }
   .low button { pointer-events: auto; }
-  .scale { grid-column: 1 / -1; font-size: 12px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+  .scale { grid-column: 1 / -1; grid-row: 1; align-self: end; font-size: 12px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
   .scale i { display: block; height: 7px; border: 1px solid var(--ink-2); border-top: 0; margin-bottom: 6px; }
+  .tell { grid-column: 1 / -1; grid-row: 1; align-self: end; justify-self: center; font: 400 15px/1.4 'Geist', ui-sans-serif, system-ui, sans-serif; text-align: center; text-wrap: balance; text-shadow: 0 0 8px #000, 0 1px 3px #000; }
   .icons { grid-column: 1; grid-row: 2; display: flex; gap: 4px; }
   .main { grid-column: 2; grid-row: 2; display: flex; align-items: center; gap: 8px; }
   .low .fine { grid-column: 3; grid-row: 2; text-align: right; text-shadow: 0 0 6px #000; }
@@ -552,6 +562,7 @@
   .deep:not(.wide) { --edge: 12px; }
   .deep:not(.wide) .low { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
   .deep:not(.wide) .scale { padding-left: 4px; }
+  .deep:not(.wide) .tell { font-size: 14px; padding: 0 20px 4px; }
   .deep:not(.wide) .low .fine { display: none; }
   .deep:not(.wide) .main > :global(*) { flex: 1 1 auto; justify-content: center; }
   .deep:not(.wide) .main .cta { flex: 1 1 60%; justify-content: space-between; min-width: 0; }

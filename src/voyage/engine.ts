@@ -30,9 +30,11 @@ const clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
 const ease = (t: number) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }, glide = (t: number) => { t = clamp(t, 0, 1); return t * t * t * (t * (6 * t - 15) + 10); };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
-const SHOW_F = /* glsl */ `precision highp float; in vec2 v; out vec4 o; uniform sampler2D t; uniform float uFade, uSeed, uOpen;
+const SHOW_F = /* glsl */ `precision highp float; in vec2 v; out vec4 o; uniform sampler2D t; uniform float uFade, uSeed, uOpen, uPunch;
   float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
   void main() { vec3 c = texture(t, v).rgb; c = sqrt(c / (1. + max(vec3(0.), c - mix(.72, .50, uOpen)) * .9));   // very bright gas rolls off instead of clipping, sooner from inside it
+    // Inside there is gas in front of gas, which greys it all a little: a gentle curve gives the darks back.
+    c = mix(c, c * c * (3. - 2. * c), uPunch * uOpen);
     o = vec4(c * uFade + (grain(gl_FragCoord.xy + uSeed) - .5) / 200., 1.); }`;
 
 interface Trip { from: { a: THREE.Vector3; d: number; az: number; el: number; fov: number }; to: { a: THREE.Vector3; d: number; az: number; el: number }; hop: number; t: number; T: number; first: boolean; ship: THREE.Vector3 }
@@ -68,7 +70,7 @@ export class Voyage {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', alpha: false });
     this.renderer.autoClear = false; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
     this.k = lite ? 0.42 : 0.62; this.gas = new Gas(lite ? 76 : 128); this.gas.mat.uniforms.uFine.value = lite ? 0.42 : 0.30;
-    this.screen = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms: { t: this.gas.light, uFade: { value: 0 }, uSeed: { value: 0 }, uOpen: { value: 0 } }, vertexShader: 'in vec3 position; out vec2 v; void main(){ v=position.xy*.5+.5; gl_Position=vec4(position.xy,1.,1.); }', fragmentShader: SHOW_F }));
+    this.screen = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, uniforms: { t: this.gas.light, uFade: { value: 0 }, uSeed: { value: 0 }, uOpen: { value: 0 }, uPunch: { value: 0 } }, vertexShader: 'in vec3 position; out vec2 v; void main(){ v=position.xy*.5+.5; gl_Position=vec4(position.xy,1.,1.); }', fragmentShader: SHOW_F }));
     this.screen.frustumCulled = false; this.back.add(this.screen); this.scene.add(this.ship.group, this.ship.lights);
   }
 
@@ -202,7 +204,7 @@ export class Voyage {
     if (this.stage === 'fly') this.pilot(dt); else this.circle(dt);
     this.look(dt);
     const u = this.gas.mat.uniforms, L = this.place.look, o = this.open; u.uOpen.value = o; u.uBillow.value = o * (L.billow ?? 1); u.uShade.value = o * (L.shade ?? 0.9); u.uHaze.value = o * (L.haze ?? 0.12); u.uDense.value = L.dense === 0 ? 0 : 1 + o * ((L.dense ?? 1.6) - 1);
-    this.sharpen(dt); const s = this.screen.material.uniforms, f = ease(this.fade); s.uFade.value = f; s.uOpen.value = o; s.uSeed.value = (this.clock * 977) % 64;
+    this.sharpen(dt); const s = this.screen.material.uniforms, f = ease(this.fade); s.uFade.value = f; s.uOpen.value = o; s.uPunch.value = L.punch ?? 0; s.uSeed.value = (this.clock * 977) % 64;
     const q = this.sky.mat.uniforms; q.uGain.value = (L.stars ?? 0.1) * f * (1 + 1.2 * o); q.uSpikes.value = 1 - o; q.uCam.value.copy(this.cam.position); this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); q.uMove.value.copy(this.move).multiplyScalar(this.calm ? 0 : 0.022 * clamp(this.push * 1.4, 0, 1));
     { const n = this.fine.on ? this.fine.ready.get(this.fine.on) : null; if (n) { const z = n.sky.mat.uniforms; z.uGain.value = n.gain * f * ease(this.fine.k) * o; z.uCam.value.copy(this.cam.position); z.uMove.value.copy(q.uMove.value); } }
     this.glare?.update(dt, clamp((this.found.size - 1) / Math.max(1, this.finds.length - 1), 0, 1), f);

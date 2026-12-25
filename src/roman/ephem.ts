@@ -3,15 +3,16 @@
  * scripts/roman/fetch_ephem.py: geocentric positions in the ICRF equatorial
  * frame, in km, sampled at a fixed step per body.
  *
- * Roman's published predict runs from just after launch to wherever Horizons'
- * current solution ends (19 Oct 2026 at the last fetch); outside that span
- * `positionAt` returns null rather than inventing a track.
+ * Roman's path comes in two parts: the way out in half-hour steps to 19 Oct
+ * 2026, then six-hour steps (`later`) through its arrival at L2 on 11 Dec 2026
+ * and its orbit there, to the end of 2027. Outside that `positionAt` returns
+ * null rather than inventing a track.
  */
 import * as THREE from 'three';
 
 export type BodyName = 'roman' | 'jwst' | 'euclid' | 'moon' | 'sun';
 
-interface Series { horizons: string; t0: number; step: number; n: number; xyz: number[] }
+interface Series { horizons: string; t0: number; step: number; n: number; xyz: number[]; /** What follows it, in longer steps. */ later?: Series }
 export interface DeepSpace {
   source: string;
   frame: string;
@@ -33,16 +34,22 @@ export function loadDeepSpace(): Promise<DeepSpace> {
 }
 
 export function span(ds: DeepSpace, body: BodyName): [number, number] {
-  const s = ds.bodies[body];
-  return [s.t0, s.t0 + (s.n - 1) * s.step * 1000];
+  const s = ds.bodies[body], e = s.later ?? s;
+  return [s.t0, e.t0 + (e.n - 1) * e.step * 1000];
 }
+
+/** The same with Roman's path only as far as its first part goes: what the mission in the game flies on from. */
+export function wayOut(ds: DeepSpace): DeepSpace { return { ...ds, bodies: { ...ds.bodies, roman: { ...ds.bodies.roman, later: undefined } } }; }
+/** When Roman settled into its orbit round L2: NASA's burn of 11 December 2026. */
+export const AT_L2 = Date.UTC(2026, 11, 11, 14);
 
 /**
  * Position at `t` (Unix ms), km, by Catmull-Rom through the samples; null
  * outside the published span.
  */
 export function positionAt(ds: DeepSpace, body: BodyName, t: number, out = new THREE.Vector3()): THREE.Vector3 | null {
-  const s = ds.bodies[body];
+  let s = ds.bodies[body];
+  if (s.later && t >= s.later.t0) s = s.later;
   const x = (t - s.t0) / (s.step * 1000);
   if (!(x >= 0 && x <= s.n - 1)) return null;
   const i = Math.min(s.n - 2, Math.floor(x)), u = x - i;
@@ -56,9 +63,8 @@ export function positionAt(ds: DeepSpace, body: BodyName, t: number, out = new T
 
 /** Every sample of a body between two times, km, for drawing its track. */
 export function track(ds: DeepSpace, body: BodyName, from = -Infinity, to = Infinity): THREE.Vector3[] {
-  const s = ds.bodies[body];
   const pts: THREE.Vector3[] = [];
-  for (let k = 0; k < s.n; k++) {
+  for (let s: Series | undefined = ds.bodies[body]; s; s = s.later) for (let k = 0; k < s.n; k++) {
     const t = s.t0 + k * s.step * 1000;
     if (t >= from && t <= to) pts.push(new THREE.Vector3(s.xyz[k * 3], s.xyz[k * 3 + 1], s.xyz[k * 3 + 2]));
   }

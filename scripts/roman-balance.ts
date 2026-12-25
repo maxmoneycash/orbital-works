@@ -11,10 +11,11 @@
 import { readFileSync } from 'node:fs';
 import { RomanSim, ROMAN_LAUNCH } from '../src/game/roman';
 import { extendRoman, romanSky } from '../src/game/roman-track';
+import { wayOut } from '../src/roman/ephem';
 import { fly, PILOTS, type Pilot } from '../src/game/roman-pilot';
 import { FLAGSHIP, medalFor } from '../src/game/sim';
 
-const published = JSON.parse(readFileSync(new URL('../public/data/deep-space.json', import.meta.url), 'utf8'));
+const published = wayOut(JSON.parse(readFileSync(new URL('../public/data/deep-space.json', import.meta.url), 'utf8')));
 const sky = romanSky(extendRoman(published), published);
 const N = Number(process.env.N) || 200;
 const random = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

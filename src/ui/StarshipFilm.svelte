@@ -157,6 +157,12 @@
       uiStore.onDoor?.();
     }
   }
+  /** From Starship Evolution on into Roman's pictures, with the same ship. */
+  function onward() {
+    uiStore.starship = null;
+    if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) history.replaceState(history.state, '', '/?story=0');
+    uiStore.openVoyage();
+  }
   function onMessage(e: MessageEvent) {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
     if (mode === 'pad') onDoorPhase(e.data.phase);
@@ -198,8 +204,10 @@
         src={address(shown)}></iframe>
     {/key}
     {#if shown === 'launch' || (shown === 'pad' && flying)}<p class="aboard">LOOKOUT-1 is aboard</p>{/if}
-    {#if shown !== 'pad' || pressed}
-      <button class="leave" bind:this={skip} onclick={() => leave()}>{shown === 'free' ? 'Back to tracker' : 'Skip to orbit'}</button>
+    {#if shown === 'free'}
+      <div class="ways"><button class="leave" onclick={onward}>Fly to deep sky</button><button class="leave" onclick={() => leave()}>Back to tracker</button></div>
+    {:else if shown !== 'pad' || pressed}
+      <button class="leave" bind:this={skip} onclick={() => leave()}>Skip to orbit</button>
     {/if}
   </div>
 {/if}
@@ -215,6 +223,10 @@
   .aboard, .leave { position: absolute; top: calc(16px + env(safe-area-inset-top)); margin: 0; font: inherit; font-size: 13px; line-height: 44px; color: #fff; }
   .aboard { left: 20px; pointer-events: none; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
   .leave { right: 16px; padding: 0 16px; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.35); cursor: pointer; }
+  .ways { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); display: flex; gap: 8px; }
+  .ways .leave { position: static; }
+  /* Starship's own readings run the width of a phone's top: under them, one above the other. */
+  @media (max-width: 767px) and (orientation: portrait) { .ways { top: calc(122px + env(safe-area-inset-top)); flex-direction: column; } }
   .leave:hover { border-color: #fff; }
   .leave:focus-visible { outline: 1px solid #fff; outline-offset: 0; }
   @keyframes in { from { opacity: 0; } }

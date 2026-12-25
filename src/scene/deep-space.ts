@@ -16,7 +16,7 @@ import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { DRAW_SCALE } from '../constants';
 import { geodeticToEci } from '../astro/geodetic';
-import { loadDeepSpace, positionAt, span, l2At, C_KM_S, type DeepSpace, type BodyName } from '../roman/ephem';
+import { loadDeepSpace, positionAt, span, wayOut, l2At, C_KM_S, type DeepSpace, type BodyName } from '../roman/ephem';
 import { STATIONS, MIN_ELEVATION, type Station } from '../roman/sim';
 import { RomanInOrbit, REST, type OrbitState } from './roman-orbit';
 import { uiStore } from '../stores/ui.svelte';
@@ -236,11 +236,10 @@ export class DeepSpaceLayer {
 
   /** Sample times of a body between two instants. */
   private times(body: BodyName, from: number, to: number) {
-    const s = this.ds!.bodies[body];
     const out: number[] = [];
-    for (let k = 0; k < s.n; k++) {
+    for (let s: DeepSpace['bodies'][BodyName] | undefined = this.ds!.bodies[body]; s; s = s.later) for (let k = 0; k < s.n; k++) {
       const t = s.t0 + k * s.step * 1000;
-      if (t >= from && t <= to) out.push(t);
+      if (t >= from && t <= to && !(t <= out[out.length - 1])) out.push(t);
     }
     return out;
   }
@@ -283,10 +282,10 @@ export class DeepSpaceLayer {
     for (const m of this.mats) if (m !== this.beamMat) m.dispose();
     this.mats = [this.beamMat];
 
-    // Roman: the whole published predict, faint and dashed, with the flown
-    // part drawn bright over it up to now.
+    // Roman: its path to half a year from now, faint and dashed (most of a
+    // loop round L2), with the flown part drawn bright over it up to now.
     const [r0, r1] = span(ds, 'roman');
-    this.romanTimes = this.times('roman', r0, r1);
+    this.romanTimes = this.times('roman', r0, this.flown ? r1 : Math.max(now, r0) + 185 * DAY);
     // The mission's path is four times as long, and is redrawn through a jump: every four hours is plenty past the first bend.
     if (this.flown) this.romanTimes = this.romanTimes.filter((_, i, all) => i < 144 || i % 8 === 0 || i === all.length - 1);
     const rp = this.synodic('roman', this.romanTimes, now);
@@ -484,7 +483,7 @@ export class DeepSpaceLayer {
     const hk = journey ? positionAt(ds, 'roman', tHead)!.length() : rk.length();
     (L.get('roman')!.el.lastElementChild as HTMLElement).textContent = journey
       ? ` · day ${Math.max(0, Math.floor((tHead - r0) / DAY))} · ${Math.round(hk).toLocaleString('en-US')} km`
-      : ` · ${Math.round(hk).toLocaleString('en-US')} km${now > r1 ? ' (predict ends)' : this.flown && now > span(this.published!, 'roman')[1] ? ' (simulated)' : ''}`;
+      : ` · ${Math.round(hk).toLocaleString('en-US')} km${now > r1 ? ' (predict ends)' : this.flown && now > span(wayOut(this.published!), 'roman')[1] ? ' (simulated)' : ''}`;
     if (jw) L.get('jwst')!.at.copy(toRender(jw));
     if (eu) L.get('euclid')!.at.copy(toRender(eu));
     if (l2) L.get('l2')!.at.copy(toRender(l2));

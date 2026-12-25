@@ -16,12 +16,16 @@ OUT = Path(__file__).resolve().parents[2] / "public" / "data" / "deep-space.json
 
 # name: (Horizons id, start, stop, step)
 BODIES = {
-    "roman":  ("-211", "2026-08-30 12:00", None, "30 m"),
+    # The way out, finely. The Roman mission in the game flies on from the end of this by itself
+    # (src/game/roman-track.ts) and is balanced on it, so its end stays where it is.
+    "roman":  ("-211", "2026-08-30 12:00", "2026-10-19 13:00", "30 m"),
     "jwst":   ("-170", "2026-08-01", "2027-12-31", "1 d"),
     "euclid": ("-680", "2026-08-01", "2027-12-31", "1 d"),
     "moon":   ("301",  "2026-08-01", "2027-12-31", "6 h"),
     "sun":    ("10",   "2026-08-01", "2027-12-31", "1 d"),
 }
+# And what came after, more coarsely: the arrival at L2 on 11 December 2026 and the orbit there. None: to the end of the published predict.
+LATER = {"roman": ("2026-10-19 13:00", "2027-12-31", "6 h")}
 
 
 def query(cmd: str, start: str, stop: str, step: str) -> str:
@@ -72,7 +76,7 @@ def main():
         "fetched": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "bodies": {},
     }
-    for name, (cmd, start, stop, step) in BODIES.items():
+    def series(name, cmd, start, stop, step):
         if stop is None:
             probe = query(cmd, start, "2030-01-01", step)
             stop = last_epoch(probe)
@@ -83,15 +87,19 @@ def main():
             sys.exit(f"{name}: no rows")
         jd0 = r[0][0]
         dt = (r[1][0] - jd0) * 86400.0
-        data["bodies"][name] = {
+        far = max(math.sqrt(x * x + y * y + z * z) for _, x, y, z in r)
+        print(f"{name:7s} {len(r):5d} rows  {start} -> {stop}  max {far:,.0f} km")
+        return {
             "horizons": cmd,
             "t0": round((jd0 - 2440587.5) * 86400000),  # Unix ms (TDB, ~69 s from UTC: ignored)
             "step": round(dt),
             "n": len(r),
             "xyz": [round(v) for row in r for v in row[1:]],
         }
-        far = max(math.sqrt(x * x + y * y + z * z) for _, x, y, z in r)
-        print(f"{name:7s} {len(r):5d} rows  {start} -> {stop}  max {far:,.0f} km")
+    for name, (cmd, *when) in BODIES.items():
+        data["bodies"][name] = series(name, cmd, *when)
+        if name in LATER:
+            data["bodies"][name]["later"] = series(name, cmd, *LATER[name])
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(data, separators=(",", ":")))
     print(f"wrote {OUT} ({OUT.stat().st_size / 1024:.0f} KB)")

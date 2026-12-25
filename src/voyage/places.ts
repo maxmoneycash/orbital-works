@@ -36,7 +36,7 @@ export interface PlaceDef {
   /** The same in three words, when it is not the depth. */
   real?: string;
   finds: Find[];
-  look: { sun: [number, number, number]; dense?: number; haze?: number; shade?: number; billow?: number; stars?: number; cruise?: number; /** How far off a find is first looked at, half heights. */ near?: number; /** Which side it is first seen from: round, and above, radians from Earth's. */ from?: [number, number]; /** Light-year rulings on the picture, half heights apart. */ rule?: number; /** The dust is whole clouds standing free, not threads on a wall. */ free?: boolean };
+  look: { sun: [number, number, number]; dense?: number; haze?: number; shade?: number; billow?: number; stars?: number; cruise?: number; /** How far off a find is first looked at, half heights. */ near?: number; /** Which side it is first seen from: round, and above, radians from Earth's. */ from?: [number, number]; /** Light-year rulings on the picture, half heights apart. */ rule?: number; /** The dust is whole clouds standing free, not threads on a wall. */ free?: boolean; /** Contrast given back once inside, where gas lies in front of gas: 0 to 1. */ punch?: number };
   credit: string;
 }
 
@@ -52,7 +52,7 @@ export const PLACES: PlaceDef[] = [
       { id: 'beehive', title: 'The Red Beehive', text: 'Probably a broken shell of dust, hollowed out by young stars. The top curves toward Earth. The bottom is open.', x: 0.683, y: 0.415, before: 0.03, w: 0.05, near: 0.085 },
       { id: 'planetary', title: 'A star’s last breath', text: 'A dying star has puffed off this shell of gas. Amateur astronomers found it, and no picture had shown its structure this well.', x: 0.2198, y: 0.7145, before: 0.02, w: 0.006, near: 0.022 },
     ],
-    look: { sun: [-0.10, -0.17, -0.22], dense: 1.6, haze: 0.12, shade: 0.9, stars: 0.042 }, credit: IMG,
+    look: { punch: 0.65, sun: [-0.10, -0.17, -0.22], dense: 1.6, haze: 0.05, shade: 0.9, stars: 0.042 }, credit: IMG,
   },
   {
     id: 'orion', name: 'Orion Nebula', kind: 'The nearest big star factory', far: '1,500 light-years away', wide: '44 light-years across', ly: 23,
@@ -64,7 +64,7 @@ export const PLACES: PlaceDef[] = [
       { id: 'filament', title: 'The next stars', text: 'Cold gas is falling together along this orange thread. Stars are switching on inside it now.', x: 0.600, y: 0.325, before: 0.02, w: 0.1, near: 0.15 },
       { id: 'runningman', title: 'The Running Man', text: 'Another hollow, further along the same cloud, lit violet by its own young stars.', x: 0.672, y: 0.190, before: 0.06, w: 0.19, near: 0.25 },
     ],
-    look: { sun: [0.045, 0.0, -0.30], dense: 1.7, haze: 0.22, shade: 0.8, stars: 0.012 }, credit: IMG,
+    look: { punch: 0.6, sun: [0.045, 0.0, -0.30], dense: 1.7, haze: 0.10, shade: 0.8, stars: 0.012 }, credit: IMG,
   },
   {
     id: 'abell', name: 'Abell 3128', kind: 'A city of galaxies', far: '800 million light-years away', wide: '13 million light-years across', ly: 4_500_000,
@@ -100,7 +100,7 @@ export const PLACES: PlaceDef[] = [
       { id: 'globular', title: 'NGC 1916', text: 'A tight ball of stars, and an odd one: it mixes old stars with young.', x: 0.5814, y: 0.7355, z: -0.05, w: 0.016, near: 0.026 },
       { id: 'beyond', title: 'Something much further', text: 'Not part of this galaxy at all. ESO 56-104 is a whole other one, seen straight through the stars.', x: 0.289, y: 0.631, z: 1.5, far: 'Far beyond this galaxy', w: 0.01, cut: { oval: [-0.02, -0.06, 1.12, 0.52, -0.60], slope: [0.45, 0.55], gain: 0.9 } },
     ],
-    look: { sun: [0.6, -0.4, 0.1], dense: 1.5, haze: 0.05, shade: 0.7, billow: 0.16, near: 0.8, stars: 0.032, cruise: 0.13 }, credit: IMG,
+    look: { punch: 0.2, sun: [0.6, -0.4, 0.1], dense: 1.5, haze: 0.05, shade: 0.7, billow: 0.16, near: 0.8, stars: 0.032, cruise: 0.13 }, credit: IMG,
   },
   {
     id: 'core', name: 'The Milky Way’s Core', kind: 'The middle of our galaxy', far: '26,000 light-years away', wide: 'about 1,350 light-years across', ly: 745,
@@ -112,7 +112,7 @@ export const PLACES: PlaceDef[] = [
       { id: 'crowd', title: 'Waiting for a flicker', text: 'Every speck is a sun. Roman will come back again and again to watch hundreds of millions of them. A brief flicker can give away a planet.', x: 0.720, y: 0.200, z: 0.05, w: 0.008, near: 0.016 },
       { id: 'centre', title: 'The middle of everything', text: 'The whole galaxy turns round this spot. In the crush of stars sits a black hole as heavy as four million suns.', x: 0.398, y: 0.6235, z: 0.12, w: 0.03, near: 0.05 },
     ],
-    look: { free: true, sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.45, billow: 0.5, stars: 0.014, cruise: 0.13 }, credit: IMG,
+    look: { free: true, punch: 0.4, sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.45, billow: 0.5, stars: 0.014, cruise: 0.13 }, credit: IMG,
   },
   {
     id: 'betacar', name: 'Beta Carinae', kind: 'A star, switched off', far: '113 light-years away', wide: 'a tiny patch of sky round one star', ly: 0.00008,
