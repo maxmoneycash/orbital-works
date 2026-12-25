@@ -41,7 +41,7 @@ export interface PlaceDef {
 }
 
 /** Raise it when anything in public/voyage is made again: browsers keep those files for a week, and they only fit each other. */
-export const EDITION = 2;
+export const EDITION = 4;
 
 const IMG = 'NASA, STScI, Caltech/IPAC';
 export const PLACES: PlaceDef[] = [
@@ -91,7 +91,7 @@ export const PLACES: PlaceDef[] = [
       { id: 'heart', title: 'Four explosions', text: 'Four white dwarf stars have blown up in this galaxy since 1980. In ours it happens about once in a hundred years. Nobody knows why.', x: 0.469, y: 0.456, before: 0.05, w: 0.12 },
       { id: 'shredded', title: 'A shredded dwarf', text: 'This faint blue smudge was the heart of a small galaxy. The big one pulled the rest of it into a long loop of stars.', x: 0.890, y: 0.630, z: 0.15, w: 0.1 },
     ],
-    look: { sun: [-0.12, 0.09, 0], dense: 1.15, haze: 0, shade: 0, billow: 0.12, stars: 0.030, cruise: 0.13 }, credit: IMG,
+    look: { sun: [-0.12, 0.09, 0], dense: 0.8, haze: 0, shade: 0, billow: 0.12, stars: 0.030, cruise: 0.13 }, credit: IMG,
   },
   {
     id: 'lmc', name: 'Large Magellanic Cloud', kind: 'The galaxy next door', far: '160,000 light-years away', wide: 'about 4,500 light-years across', ly: 1_370,

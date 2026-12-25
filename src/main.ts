@@ -32,6 +32,7 @@ if (import.meta.env.DEV) import('./stores/game.svelte').then((m) => { (window as
 // Not while recording video: a cached build would be recorded instead of this one.
 if ('serviceWorker' in navigator && !new URLSearchParams(location.search).has('record')) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    // The first visit keeps 5 MB for offline use: not while Starship or a picture is still on its way in.
+    setTimeout(() => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* no offline copy, then */ }), navigator.serviceWorker.controller ? 0 : 30_000);
   });
 }

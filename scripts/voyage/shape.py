@@ -74,9 +74,11 @@ if R.get('nebula'):
     neb = np.clip(blur(vio, 6) * R['nebula'].get('gain', 9), 0, 1); neb = np.maximum(neb, np.clip(blur(vio, 2.5) * 6, 0, 1) * np.clip(blur(neb, 20) * 3, 0, 1))
     N = R['nebula'].get('haze', 0.10) + 3.2 * neb; d += R['nebula'].get('lift', -0.10) * blur(neb, 10)
 if R.get('tilt'): d += X * R['tilt'][0] + Y * R['tilt'][1]
+held = np.zeros_like(d)
 for b in R.get('balls', []):   # a galaxy: as deep as it is wide
-    q = np.hypot((X - (b['x'] * 2 - 1) * A) / b['rx'], (Y - (1 - b['y'] * 2)) / b['ry']); T = np.sqrt(np.clip(1 - q ** 2, 0, 1)) * np.clip(b.get('core', 0.2) + q * 1.6, 0, 1); thick = np.maximum(thick * (q > 1), b['deep'] * T + 0.01); N = N * (1 - np.clip(1.4 - q, 0, 1)) + (b.get('much', 1.2) * np.clip(blur(L, 2) * 3.2, 0, 1) ** 0.7 + 0.02) * np.clip(1.4 - q, 0, 1)
-    d = d * (1 - np.clip((1.3 - q) * 3, 0, 1)) + b.get('z', 0) * np.clip((1.3 - q) * 3, 0, 1)
+    q = np.hypot((X - (b['x'] * 2 - 1) * A) / b['rx'], (Y - (1 - b['y'] * 2)) / b['ry']); far = b.get('reach', 1.4); T = np.sqrt(np.clip(1 - (q / far) ** 2, 0, 1)) * np.clip(b.get('core', 0.2) + q * 1.6, 0, 1); thick = np.maximum(thick * (q > far), b['deep'] * T + 0.01); N = N * (1 - np.clip(1.4 - q, 0, 1)) + (b.get('much', 1.2) * np.clip(blur(L, 2) * 3.2, 0, 1) ** 0.7 + 0.02) * np.clip(1.4 - q, 0, 1)
+    d = d * (1 - np.clip((1.3 - q) * 3, 0, 1)) + b.get('z', 0) * np.clip((1.3 - q) * 3, 0, 1); held = np.maximum(held, np.clip((1.42 - q) * 2.4, 0, 1))
+if R.get('alone'): N = N * held   # nothing but the galaxies glows: the faint sky between them is not a sheet of gas
 if R.get('only'): N = N * np.clip(blur(L, 5) * R['only'], 0, 1)
 edge = cv2.distanceTransform((mask > 0.5).astype(np.uint8), cv2.DIST_L2, 5) / W
 N *= np.clip(edge / R.get('feather', 0.045), 0, 1) ** 1.3

@@ -235,7 +235,7 @@
 {#snippet forward()}{#if nextFind}<button class="cta" onclick={onward}><span><small>Next</small>{nextFind.title}</span>{@html I.next}</button>{:else if following}<button class="cta" onclick={onward}><span><small>Next picture</small>{following.name}</span>{@html I.next}</button>{/if}{/snippet}
 
 {#if mode}
-  <div class="deep" class:bare class:wide bind:this={root} style:--hue={hue} role="dialog" aria-label={place ? `Inside the ${place.name}` : 'Fly into Roman’s pictures'} transition:fade={{ duration: still ? 0 : 350 }}>
+  <div class="deep" class:bare class:wide bind:this={root} style:--hue={hue} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Fly into Roman’s pictures'} transition:fade={{ duration: still ? 0 : 350 }}>
     {#if !place}
       <div class="pick">
         <header>
