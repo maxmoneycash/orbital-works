@@ -80,7 +80,7 @@
     <a class="feature" href="/catch" data-tip="Catch: bring the booster home" aria-label="Catch">{@html ICON_CATCH}<span>Catch</span></a>
     <a class="feature" href="/moon" data-tip="Moon base: NASA's plan for the south pole" aria-label="Moon base">{@html ICON_MOON}<span>Moon</span></a>
     <!-- Command: the career and the mission, in one window over this tracker. -->
-    <button class="feature" class:active={gameStore.windowOpen} data-tip="Command: career and missions · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
+    <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command: career and missions · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
       {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>
     </button>
     <span class="sep" aria-hidden="true"></span>
@@ -205,6 +205,8 @@
   a.feature { text-decoration: none; }
   .feature :global(svg) { width: 15px; height: 15px; }
   .feature span { margin-top: 2px; letter-spacing: 0.02em; }
+  /* The places to go say their names when they are pointed at; only the game says it all the time. */
+  .feature:not(.game) span { display: none; }
   .feature .live { width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 10px var(--live, #44ff44); }
   .feature:hover { background: color-mix(in srgb, var(--text) 11%, transparent); border-color: color-mix(in srgb, var(--live, #44ff44) 40%, transparent); }
   .feature.active { color: var(--accent); }
