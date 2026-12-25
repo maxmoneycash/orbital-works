@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
-  import { ICON_SEARCH, ICON_STARSHIP, ICON_NEBULA, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+  import { ICON_SEARCH, ICON_STARSHIP, ICON_NEBULA, ICON_CATCH, ICON_MOON, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { ViewMode } from '../types';
 
@@ -74,9 +74,11 @@
     <button class="feature" data-tip="Starship Evolution: forty rockets learn to fly" aria-label="Starship Evolution" onclick={() => (uiStore.starship = 'free')}>
       {@html ICON_STARSHIP}<span>Starship</span>
     </button>
-    <button class="feature" data-tip="Deep sky: fly Starship into Roman's first pictures" aria-label="Deep sky" onclick={() => { uiStore.openVoyage(); }}>
-      {@html ICON_NEBULA}<span>Deep sky</span>
+    <button class="feature" data-tip="Deep space: fly Starship into NASA's pictures" aria-label="Deep space" onclick={() => { uiStore.openVoyage(); }}>
+      {@html ICON_NEBULA}<span>Deep space</span>
     </button>
+    <a class="feature" href="/catch" data-tip="Catch: bring the booster home" aria-label="Catch">{@html ICON_CATCH}<span>Catch</span></a>
+    <a class="feature" href="/moon" data-tip="Moon base: NASA's plan for the south pole" aria-label="Moon base">{@html ICON_MOON}<span>Moon</span></a>
     <!-- Command: the career and the mission, in one window over this tracker. -->
     <button class="feature" class:active={gameStore.windowOpen} data-tip="Command: career and missions · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
       {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>
@@ -200,6 +202,7 @@
     background: color-mix(in srgb, var(--text) 6%, transparent);
     border-color: color-mix(in srgb, var(--text) 10%, transparent);
   }
+  a.feature { text-decoration: none; }
   .feature :global(svg) { width: 15px; height: 15px; }
   .feature span { margin-top: 2px; letter-spacing: 0.02em; }
   .feature .live { width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); box-shadow: 0 0 10px var(--live, #44ff44); }

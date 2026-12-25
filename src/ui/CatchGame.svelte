@@ -116,7 +116,7 @@
   function sound() { soundStore.toggle(); site()?.catchSound(soundStore.on); }
 
   // ── To keep, and to send ──
-  const line = $derived(!end ? '' : end.how === 'caught' ? `${end.off.toFixed(1)} m off, ${end.fast.toFixed(0)} m/s` : `${end.fast.toFixed(0)} m/s`);
+  const line = $derived(!end ? '' : end.how === 'caught' ? `${end.off < 0.15 ? 'Dead centre' : `${end.off.toFixed(1)} m off`}, ${end.fast.toFixed(0)} m/s` : `${end.fast.toFixed(0)} m/s`);
   /** The scene as it is now, on a canvas of its own. Taken in the frame it was drawn in: after that it is gone. */
   function still(): HTMLCanvasElement | null {
     const c = frame?.contentDocument?.getElementById('gl') as HTMLCanvasElement | null; if (!c || !c.width) return null; const tall = innerHeight > innerWidth, w = tall ? 1080 : 1920, h = tall ? 1350 : 1080, o = document.createElement('canvas'), k = Math.max(w / c.width, h / c.height); o.width = w; o.height = h; o.getContext('2d')!.drawImage(c, (w - c.width * k) / 2, (h - c.height * k) / 2, c.width * k, c.height * k); return o;

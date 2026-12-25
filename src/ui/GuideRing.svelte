@@ -16,7 +16,7 @@
     if (!r || Date.now() - r.at > 3000) return;
     const open = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
     // Inside one of Roman's pictures there are other things where the button would be; Command says it later.
-    if (open || uiStore.voyage) return;
+    if (open || uiStore.covered) return;
     const anchor = uiStore.isMobile
       ? [...document.querySelectorAll('.mobile-nav .nav-tab')].find((b) => b.textContent?.trim() === 'Command')
       : document.querySelector('.dock button[aria-label^="Command"]');

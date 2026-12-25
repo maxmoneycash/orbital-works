@@ -88,7 +88,7 @@ const PHONE: Record<string, () => Element | null> = {
   'The Roman Space Telescope story': () => more('Roman telescope'),
   'Data sources': () => more('Data sources'),
   'Solar System': () => more('Solar System'),
-  'Deep sky': () => more('Deep sky'),
+  'Deep space': () => more('Deep space'),
 };
 /** A dock button, by the start of its name; on a phone, the same tool in the bottom bar or More. */
 const dock = (name: string) => (uiStore.isMobile ? PHONE[name]?.() ?? null : document.querySelector(`.dock button[aria-label^="${name}"]`));
@@ -216,9 +216,12 @@ export const STEPS: Step[] = [
     point: () => launchButton() },
   { id: 'catch', chapter: 3, xp: 150, title: 'Catch a booster', hint: 'Bring Super Heavy back to the tower that launched it.',
     show: () => { location.assign('/catch'); } },
+  { id: 'moon', chapter: 3, xp: 100, title: 'Visit the Moon base', hint: 'NASA’s plan for the lunar south pole, year by year. Take a rover out while you are there.',
+    show: () => { location.assign('/moon'); },
+    check: () => { try { return localStorage.getItem('mbe:introPlayed') != null || Object.keys(localStorage).some((k) => k.startsWith('mbe:')); } catch { return false; } } },
   { id: 'voyage', chapter: 3, xp: 150, title: 'Fly into deep space', hint: 'Take Starship inside one of NASA’s pictures.',
     show: () => { uiStore.openVoyage(); },
-    point: () => dock('Deep sky') },
+    point: () => dock('Deep space') },
   { id: 'voyage-place', chapter: 3, xp: 200, title: 'See all there is in one', hint: 'Find everything marked in one picture.',
     show: () => { uiStore.openVoyage(); } },
   { id: 'voyage-lap', chapter: 3, xp: 200, title: 'Fly a lap', hint: 'Through every ring of light in one picture, against the clock.',
