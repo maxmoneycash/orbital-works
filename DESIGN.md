@@ -26,6 +26,12 @@ colors:
   solar-cell: "#0b0e1b"
   mirror-coat: "#f3f1ea"
 typography:
+  theme-mono:
+    fontFamily: "Overpass Mono, Courier New, monospace"
+    fontWeight: 400
+  story-display:
+    fontFamily: "Instrument Serif, Iowan Old Style, Georgia, serif"
+    fontWeight: 400
   display:
     fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
     fontSize: "clamp(28px, min(3.3vw, 5vh), 46px)"
