@@ -50,7 +50,7 @@ export const PLACES: PlaceDef[] = [
     line: 'Two million stars, and a hollow big enough to fly into.',
     model: 'Colours and positions are Roman’s. Depth is modelled: young stars have blown the hollows out, and the dark dust stands in front.',
     finds: [
-      { id: 'gum31', title: 'Gum 31', text: 'Young stars are hollowing out this cloud from the inside. Their light eats the dust away and makes the gas around them glow blue.', x: 0.470, y: 0.590, before: 0.26, w: 0.2, near: 0.26 },
+      { id: 'gum31', title: 'Gum 31', text: 'Young stars are hollowing out this cloud from the inside. Their light eats the dust away and makes the gas around them glow blue.', x: 0.470, y: 0.590, before: 0.26, w: 0.2, from: 1.6, near: 0.26 },
       { id: 'jet', title: 'A star being born', text: 'Somewhere inside this dust, a newborn star is firing out a jet and carving itself a cavity.', x: 0.2685, y: 0.612, before: 0.02, w: 0.026, near: 0.055 },
       { id: 'beehive', title: 'The Red Beehive', text: 'Probably a broken shell of dust, hollowed out by young stars. The top curves toward Earth. The bottom is open.', x: 0.683, y: 0.415, before: 0.03, w: 0.05, near: 0.085 },
       { id: 'planetary', title: 'A star’s last breath', text: 'A dying star has puffed off this shell of gas. Amateur astronomers found it, and no picture had shown its structure this well.', x: 0.2198, y: 0.7145, before: 0.02, w: 0.006, near: 0.022 },
@@ -110,12 +110,12 @@ export const PLACES: PlaceDef[] = [
     line: 'Three hundred million stars in one picture. Fly through the dark clouds to the middle of them.',
     model: 'Colours, stars and clouds are Roman’s. The dark clouds really are in front of the stars; how far in front is modelled, and so is the depth of each star.',
     finds: [
-      { id: 'dark', title: 'Not a hole', text: 'It looks empty, but it is a cloud of dust, thick enough to hide the millions of stars behind it.', x: 0.485, y: 0.487, z: -0.38, w: 0.075, near: 0.13 },
+      { id: 'dark', title: 'Not a hole', text: 'It looks empty, but it is a cloud of dust, thick enough to hide the millions of stars behind it.', x: 0.485, y: 0.487, z: -0.38, w: 0.075, from: 0.75, near: 0.13 },
       { id: 'nursery', title: 'New stars, in the dark', text: 'Newborn stars are heating these pink clouds from inside, deep in the dust.', x: 0.6006, y: 0.3763, z: -0.39, w: 0.03, near: 0.06 },
       { id: 'crowd', title: 'Waiting for a flicker', text: 'Every speck is a sun. Roman will come back again and again to watch hundreds of millions of them. A brief flicker can give away a planet.', x: 0.720, y: 0.200, z: 0.05, w: 0.008, near: 0.016 },
       { id: 'centre', title: 'The middle of everything', text: 'The whole galaxy turns round this spot. In the crush of stars sits a black hole as heavy as four million suns.', x: 0.398, y: 0.6235, z: 0.12, w: 0.03, near: 0.05 },
     ],
-    look: { free: true, punch: 0.4, sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.45, billow: 0.5, stars: 0.014, cruise: 0.13 }, credit: IMG,
+    look: { free: true, punch: 0.15, from: [0.09, 0.05], sun: [-0.19, -0.25, -0.1], dense: 1.4, haze: 0.05, shade: 0.12, billow: 0.5, stars: 0.014, cruise: 0.13 }, credit: IMG,
   },
   {
     id: 'betacar', name: 'Beta Carinae', kind: 'A star, switched off', far: '113 light-years away', wide: 'a tiny patch of sky round one star', ly: 0.00008,
