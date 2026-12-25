@@ -6639,7 +6639,7 @@ function makeV3D(T3) {
     for (const p of P) if (p.k === K_SKY) p.on = false;
     if (o.clouds) { const banks = []; for (let i = 0; i < 9; i++) { const a = i * 2.4 + rnd(), r = 150 + 620 * Math.sqrt((i + rnd()) / 9); banks.push([Math.cos(a) * r, (rnd() - 0.5) * 120, Math.sin(a) * r]); }
       // (in banks, each of several puffs run together; thin where she comes through)
-      for (let i = 0, n = Math.round((mobile ? 52 : 110) * o.clouds); i < n; i++) { const b = banks[i % banks.length], a = rnd() * 6.283, r = 190 * Math.sqrt(rnd()), z = 230 + rnd() * 270, x = b[0] + Math.cos(a) * r * 1.5, y = b[1] + (rnd() - 0.4) * 80, w = b[2] + Math.sin(a) * r * 1.5; puff(o.over[0] + x, o.over[1] + y, o.over[2] + w, 0, 0, 0, z, z, 1e9, (0.13 + rnd() * 0.20) * sstep(40, 300, Math.hypot(x, w)) + 0.03, K_SKY, 1.3 + rnd() * 0.8); } }
+      for (let i = 0, n = Math.round((mobile ? 52 : 110) * o.clouds); i < n; i++) { const b = banks[i % banks.length], a = rnd() * 6.283, r = 190 * Math.sqrt(rnd()), z = 230 + rnd() * 270, x = b[0] + Math.cos(a) * r * 1.5, y = b[1] + (rnd() - 0.4) * 80, w = b[2] + Math.sin(a) * r * 1.5; puff(o.over[0] + x, o.over[1] + y, o.over[2] + w, 0, 0, 0, z, z, 1e9, (0.13 + rnd() * 0.20) * (o.thick ? 1.35 : sstep(40, 300, Math.hypot(x, w))) + 0.03, K_SKY, 1.3 + rnd() * 0.8); } }
     repYaw.rotation.y = 0; engLight.distance = NIGHT.k ? 320 : 140; LZ.has = false;   // yaw 0: the catch fins lie over the arms
     return { bLen, sLen, radius: 4.33 };
   }
@@ -6649,6 +6649,8 @@ function makeV3D(T3) {
     const at = (y) => new THREE.Matrix4().makeTranslation(0, y, 0), T = [0, 1.5708, -1.5708].map((a, j) => at(FN.y).multiply(new THREE.Matrix4().makeRotationAxis(V(Math.cos(a), 0, Math.sin(a)), d[j])).multiply(at(-FN.y)));
     for (let i = 0; i < FN.m.count; i++) FN.m.setMatrixAt(i, tmpM.multiplyMatrices(T[FN.k[i]], FN.b[i])); FN.m.instanceMatrix.needsUpdate = true;
   }
+  // a glow with no edge to it: at night the ordinary one shows its rim against the dark ground
+  let sfT = null; const softTex = () => { if (sfT) return sfT; const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), d = g.createImageData(256, 256); for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const r = Math.min(1, Math.hypot(x - 127.5, y - 127.5) / 127.5), a = Math.pow(1 - r, 3.2) * 0.75 + Math.pow(1 - r, 14) * 0.25, i = (y * 256 + x) * 4; d.data[i] = 255; d.data[i + 1] = 214; d.data[i + 2] = 168; d.data[i + 3] = Math.round(a * 255 + (rnd() - 0.5) * 0.9); } g.putImageData(d, 0, 0); sfT = new THREE.CanvasTexture(c); return sfT; };
   function catchFrame(s, dt, W, H, dpr) {
     if (!CT.on) return null;
     resize(W, H, dpr); time += dt; renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
@@ -6667,8 +6669,10 @@ function makeV3D(T3) {
     pl.rotation.set(s.gimbal ? s.gimbal[0] : 0, 0, s.gimbal ? s.gimbal[1] : 0); setPlume(pl, f, L, lerp(lerp(1.9, 3.4, m), 4.7, a), 0, time, undefined, R);
     rapSet(ship ? LD.ship : repB, (i) => { const v = ship ? (engS[i].vac ? 0 : f) : f * R[i < 3 ? 0 : i < 13 ? 1 : 2]; RF[0] = v; RF[1] = 0; RF[2] = heatStep(ship ? RH.s : RH.r, i, v, dt, 2.5, 0.3); return RF; }, 70);
     engLight.color.copy(ENGC); engLight.position.copy(engW).addScaledVector(CAX, -10); engLight.intensity = 9000 * FGL.li * f * lerp(0.7, 1, m);
-    gl.visible = f > 0.01; gl.position.copy(engW).addScaledVector(CAX, -4); gl.scale.setScalar(16 + 16 * f); gl.material.color.setRGB(3.4, 2.7, 1.9); gl.material.opacity = lerp(0.1, 0.42, Math.max(NIGHT.k, FGL.dawn)) * f;
+    gl.visible = f > 0.01; gl.position.copy(engW).addScaledVector(CAX, -4); gl.scale.setScalar(24 + 34 * f); if (gl.material.map !== softTex()) { gl.userData.map = gl.material.map; gl.material.map = softTex(); } gl.material.color.setRGB(3.2, 2.2, 1.3); gl.material.opacity = lerp(0.05, 0.2, Math.max(NIGHT.k, FGL.dawn)) * f;
     volFire(engW, CAX, L * 0.6, f * FGL.k, lerp(4.5, 7, m), f > 0.01, s.gone ? 0 : len); PSEG.on = f > 0.01; PSEG.a.copy(engW); PSEG.b.copy(engW).addScaledVector(CAX, -L * 0.7);
+    // an engine gives up: a flash at the base, a spray of sparks, and dark smoke
+    if (s.pop) { flash(0.35, 1, 0.75, 0.5); for (let i = 0; i < 46; i++) { const w = rnd() * 6.283, v = 14 + rnd() * 46; spark(engW.x, engW.y, engW.z, Math.cos(w) * v - CAX.x * 30, (rnd() - 0.7) * 40 - CAX.y * 24, Math.sin(w) * v - CAX.z * 30, 0.7 + rnd() * 1.3, 0.12 + rnd() * 0.22, 1.1); } for (let i = 0; i < 6; i++) puff(engW.x, engW.y, engW.z, (rnd() - 0.5) * 16, -8 - rnd() * 10, (rnd() - 0.5) * 16, 3, 15 + rnd() * 9, 1.6 + rnd(), 0.5, K_DARK); }
     // dust where the exhaust meets the ground
     const hg = engW.y / Math.max(0.35, CAX.y), kG = f * sstep(170, 30, hg);
     for (let k = 60 * kG * dt * (st.q >= 2 ? 1 : 0.6); k > 0; k--) if (rnd() < k) {
@@ -6701,7 +6705,8 @@ function makeV3D(T3) {
     return { d: cam.position.distanceTo(engW), e: f * Math.sqrt((3 * R[0] + 10 * m + 20 * a) / 33), h: s.p[1] };
   }
   function catchEnd() {
-    if (!CT.on) return; CT.on = false; clearDyn(); catchRings([]); catchWrecks([]); for (const p of P) if (p.k === K_SKY) p.on = false;
+    if (!CT.on) return; CT.on = false; for (const g of [glowR, LD.glow]) if (g && g.userData.map) { g.material.map = g.userData.map; g.userData.map = null; }
+    clearDyn(); catchRings([]); catchWrecks([]); for (const p of P) if (p.k === K_SKY) p.on = false;
     for (const p of [plumeR, LD.plume]) { setPlume(p, 0); p.rotation.set(0, 0, 0); }
     for (const g of [repPitch, LD.pitch, glowR, LD.glow]) g.visible = false;
     engLight.intensity = 0; engLight.distance = NIGHT.k ? 320 : 75 + 120 * FGL.dawn; FU.uFrost.value = 1; SPU.value = 0; LZ.has = false;
@@ -16848,7 +16853,7 @@ const SYS = (() => {
       if (SND.on && SND.ctx && SND.ctx.state === 'running') auMix(SND, SND.ctx.currentTime, { on: true, e: r.e, d: Math.min(r.d, 700), hm: r.h, wp: 8, sp: 0, vent: 0 });
       return r;
     },
-    catchCue(k) { if (k === 'clank') auClank(0.05); else { auBoom(0.05, 1); auBoom(0.25, 0.8); } }, catchSound: auSet,
+    catchCue(k) { if (k === 'clank') auClank(0.05); else if (k === 'pop') auBoom(0.01, 0.3); else { auBoom(0.05, 1); auBoom(0.25, 0.8); } }, catchSound: auSet,
     catchEnd() { G3.v.catchEnd(); G3.v.begin({ size: G3.v.k0, yaw: -0.6, preset: G3.preset }); G3.v.k0 = 0; if (EMB) { EMB.still = false; EMB.warm = 0; } PAUSE = false; last = 0; },
   });
   const hot = window.claude && window.claude.hot;

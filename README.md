@@ -63,13 +63,14 @@ dimensions and its flight-configuration renders.
 **Catch.** Super Heavy comes home at 200 metres a second and you bring it to the
 tower that launched it, at [/catch](https://orbital-works.vercel.app/catch): one
 hand steers, the other burns, and the arms do the rest if you are on the mark and
-slow enough. The first flights hold your hand; later ones bring wind, night, weak
-engines, slow arms and no rings to follow. Three boosters to lose, and what is
-left of them stays standing by the pad. One flight a day is the same for everyone,
-with one try at it. It happens on the live pad of the front page.
-`src/catch/flight.ts` is all of the flying, with nothing drawn in it;
-`npx tsx scripts/catch-balance.ts` sends five kinds of pilot through every flight
-and fails if it stops being fair.
+slow enough. Then the ship it carried: Starship falls on her belly, and the same
+burn, held low down, swings her upright and into the arms. The first flights hold
+your hand; later ones bring wind, night, low cloud, weak engines, an engine that
+quits, slow arms and no rings to follow. Three to lose, and what is left of them
+stays standing by the pad. One flight a day is the same for everyone, with one try
+at it. It happens on the live pad of the front page. `src/catch/` is all of the
+flying, with nothing drawn in it; `npx tsx scripts/catch-balance.ts` sends five
+kinds of pilot through every flight and fails if it stops being fair.
 
 ![The booster falling through cloud toward rings of light, burning over the launch site, held in the arms, and lost](docs/screenshots/catch.webp)
 

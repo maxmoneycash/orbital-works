@@ -1,4 +1,4 @@
-/** Boosters brought home: the most in one run, today's one try, and what it pays. Kept in this browser. */
+/** Boosters and ships brought home: the most in one run, today's one try, and what it pays. Kept in this browser. */
 import type { End } from '../catch/flight';
 import { programStore } from './program.svelte';
 import { careerStore } from './career.svelte';
@@ -17,11 +17,11 @@ class CatchStore {
   private save() { try { localStorage.setItem(KEY, JSON.stringify({ best: this.best, all: this.all, paid: this.paid, day: this.day })); } catch { /* private window */ } }
   private pay(what: string, pay: number) { if (pay) programStore.earn(total([{ what, pay }])); return pay; }
   /** One caught: which flight, and how many that makes in this run. What it earned, in millions. */
-  caught(n: number, run: number): number {
-    this.all += 1; this.best = Math.max(this.best, run); const pay = n > this.paid ? CATCH_PAY : 0; this.paid = Math.max(this.paid, n); this.save(); careerStore.mark('catch'); if (run >= 5) careerStore.mark('catch-5'); return this.pay('Boosters caught', pay);
+  caught(n: number, run: number, ship: boolean): number {
+    this.all += 1; this.best = Math.max(this.best, run); const pay = n > this.paid ? CATCH_PAY : 0; this.paid = Math.max(this.paid, n); this.save(); careerStore.mark(ship ? 'catch-ship' : 'catch'); if (run >= 5) careerStore.mark('catch-5'); return this.pay('Caught', pay);
   }
   /** The day's one try is over. */
-  flew(d: Day): number { this.day = d; if (d.end === 'caught') this.all += 1; this.save(); if (d.end !== 'caught') return 0; careerStore.mark('catch'); return this.pay('Today’s booster', DAY_PAY); }
+  flew(d: Day): number { this.day = d; if (d.end === 'caught') this.all += 1; this.save(); if (d.end !== 'caught') return 0; careerStore.mark('catch'); return this.pay('Today’s catch', DAY_PAY); }
   get flownToday() { return this.day?.date === today() ? this.day : null; }
 }
 export const catchStore = new CatchStore();
