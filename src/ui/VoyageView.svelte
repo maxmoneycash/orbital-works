@@ -5,14 +5,16 @@
   Exploring, the camera circles whatever is chosen; flying, Starship crosses the
   picture through rings of light, against a clock (src/voyage/lap.ts). The globe
   rests while this is up (app.ts), as it does under Starship. The engine and its
-  pictures load only when wanted.
+  pictures load only when wanted. /found is the same screen with other things to
+  see: what people have found in the pictures (src/voyage/found.ts). No laps there,
+  and nothing to earn.
 -->
 <script lang="ts">
   import { fade } from 'svelte/transition';
-  import { uiStore } from '../stores/ui.svelte';
+  import { uiStore, voyageAt } from '../stores/ui.svelte';
   import { soundStore } from '../stores/sound.svelte';
   import { voyageStore } from '../stores/voyage.svelte';
-  import { SHOWN, placeById } from '../voyage/places';
+  import { SHOWN, placeById, type Find } from '../voyage/places';
   import type { Voyage, Thing, Stage, View, Readout } from '../voyage/engine';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
@@ -21,15 +23,22 @@
   const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const I = {
     back: svg('<path d="M10 3L5 8l5 5"/>'), next: svg('<path d="M3 8h10M9 4l4 4-4 4"/>'), close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'), again: svg('<path d="M12.900 8.900A5 5 0 1 1 12.200 5.200M12.600 2.600v3h-3"/>'), send: svg('<path d="M8 9.800V2.200M5.200 4.800L8 2l2.800 2.800M4.800 7H3.500v6.500h9V7h-1.300"/>'),
-    camera: svg('<path d="M2.200 5h2.500l1.100-1.700h4.400L11.300 5h2.500v7.700H2.200z"/><circle cx="8" cy="8.600" r="2.300"/>'), info: svg('<circle cx="8" cy="8" r="5.800"/><path d="M8 7.400v3.400M8 5.200v.1"/>'),
+    camera: svg('<path d="M2.200 5h2.500l1.100-1.700h4.400L11.300 5h2.500v7.700H2.200z"/><circle cx="8" cy="8.600" r="2.300"/>'), info: svg('<circle cx="8" cy="8" r="5.800"/><path d="M8 7.400v3.400M8 5.200v.1"/>'), out: svg('<path d="M5 11l6-6M6.200 5H11v4.800"/>'),
   };
+  /** The pictures that people have found something in. */
+  const ROMANS = ['lmc', 'abell', 'core', 'carina', 'fornax', 'orion'];
 
   const media = (q: string) => typeof matchMedia !== 'undefined' && matchMedia(q).matches;
   const still = media('(prefers-reduced-motion: reduce)'), touch = media('(pointer: coarse)');
   const base = `${import.meta.env.BASE_URL}voyage/`;
 
   const mode = $derived(uiStore.voyage);
-  const place = $derived(mode && mode !== 'pick' ? placeById(mode) ?? null : null);
+  /** What people have found, and not what NASA pointed out. Its list comes only when it is wanted. */
+  const people = $derived(uiStore.voyageFound);
+  let book = $state.raw<typeof import('../voyage/found') | null>(null);
+  $effect(() => { if (mode && people && !book) void import('../voyage/found').then((m) => (book = m)); });
+  const list = $derived(people ? book?.FOUND ?? [] : SHOWN), home = $derived(people ? '/found' : '/sky');
+  const place = $derived(mode && mode !== 'pick' ? list.find((p) => p.id === mode) ?? null : null);
 
   let root: HTMLDivElement | undefined = $state();
   let canvas: HTMLCanvasElement | undefined = $state();
@@ -71,10 +80,17 @@
   let onto = false;
 
   const open = $derived(stage === 'explore' || stage === 'fly');
-  const following = $derived(place ? SHOWN[(SHOWN.indexOf(place) + 1) % SHOWN.length] : null);
+  const following = $derived(place ? list[(list.indexOf(place) + 1) % list.length] : null);
   const nextFind = $derived(place?.finds.find((f) => !here.includes(f.id)) ?? null);
   const best = $derived(place ? voyageStore.best[place.id] ?? null : null);
-  const about = $derived(chosen?.kind === 'find' ? place?.finds.find((f) => f.id === chosen!.id) ?? null : null);
+  const about = $derived.by((): (Pick<Find, 'id' | 'title' | 'text' | 'by' | 'seen' | 'entry' | 'line'> & { name?: string | null }) | null => {
+    const c = chosen, p = place; if (!c || !p) return null; if (c.kind === 'find') return p.finds.find((f) => f.id === c.id) ?? null;
+    const s = c.kind === 'beat' ? engine?.star(c.id) : null; if (!s || !book) return null; const t = book.tell(s), f = p.finds.find((x) => x.id === t.of); return { id: c.id, title: t.title, text: t.text, seen: t.seen, by: f?.by, entry: f?.entry, name: s.name };
+  });
+  /** Which of them it is, where there are too many for a dot each. */
+  const which = $derived(place && place.finds.length > 7 ? place.finds.findIndex((f) => f.id === chosen?.id) + 1 : 0);
+  /** Flown past just now, where people found things: its name, for a moment. */
+  let passing = $state.raw<Find | null>(null), passed = 0;
   /** The time to beat now: the next medal's, or whoever's that is. */
   const goal = $derived.by((): { t: string; medal: Medal | '' } | null => { const g = place?.lap?.gold; if (!g) return null; if (sent && against) return { t: clock(against.time), medal: '' }; const s = silver(g); return !best || best.t > s ? { t: mark(s), medal: 'silver' } : best.t > g ? { t: mark(g), medal: 'gold' } : { t: clock(best.t), medal: 'gold' }; });
   /** The way round, as a line. */
@@ -84,23 +100,25 @@
   // ── Coming and going ──
   /** Another picture: nothing of the last one may still be on screen when it changes. */
   function to(id: string | null) { stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
-  function show(id: string) { if (id === mode) return; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); to(id); }
+  function show(id: string) { if (id === mode) return; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? home : `${home}/${id}`); to(id); }
+  /** The same picture with what people found in it, or back to NASA's. */
+  function swap() { const id = mode ?? 'pick'; uiStore.voyageFound = !people; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? home : `${home}/${id}`); to(id); }
   function leave() { uiStore.closeVoyage(); }
   function onPop() {
-    const m = location.pathname.match(/^\/sky(?:\/([a-z0-9]+))?\/?$/); if (!m) { if (uiStore.voyage) { uiStore.voyage = null; uiStore.releaseTracker(); } return; }
-    const id = m[1] && placeById(m[1]) ? m[1] : 'pick'; if (id !== mode) to(id);
+    const at = voyageAt(location.pathname); if (!at) { if (uiStore.voyage) { uiStore.voyage = null; uiStore.voyageFound = false; uiStore.releaseTracker(); } return; }
+    const id = placeById(at.id) ? at.id : 'pick'; if (id !== mode || at.people !== people) { uiStore.voyageFound = at.people; to(id); }
   }
   /** The address is the view: send it to someone and they are there. (`r`, not `d`: the array designer takes `d` for its own.) */
   function viewFrom(search: string): View | null {
     const q = new URLSearchParams(search), at = (q.get('at') ?? '').split(',').map(Number), n = (k: string, or: number, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or; };
     if (!q.has('at') || at.length !== 3 || !at.every((x) => Number.isFinite(x) && Math.abs(x) < 6)) return null;
-    return { at: [at[0], at[1], at[2]], d: n('r', 1, 0.02, 8), az: n('az', 0, -7, 7), el: n('el', 0, -1.45, 1.45), on: q.get('on') };
+    return { at: [at[0], at[1], at[2]], d: n('r', 1, 0.004, 8), az: n('az', 0, -7, 7), el: n('el', 0, -1.45, 1.45), on: q.get('on') };
   }
   let saved = '', savedAt = 0;
-  const address = (v: Voyage) => { const a = v.view; return `/sky/${place!.id}?at=${a.at.join(',')}&r=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
+  const address = (v: Voyage) => { const a = v.view; return `${home}/${place!.id}?at=${a.at.join(',')}&r=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
   function remember(v: Voyage, now: number) { if (now - savedAt < 1200 || v.stage !== 'explore' || v.readout.travelling || v.waiting > 3) return; const s = address(v); if (s !== saved) { saved = s; savedAt = now; history.replaceState(history.state, '', s); } }
   async function share() {
-    if (!engine || !place) return; const url = location.origin + (engine.stage === 'explore' ? address(engine) : `/sky/${place.id}`);
+    if (!engine || !place) return; const url = location.origin + (engine.stage === 'explore' ? address(engine) : `${home}/${place.id}`);
     try { if (touch && navigator.share) await navigator.share({ title: `${place.name}, from the inside`, url }); else { await navigator.clipboard.writeText(url); copied = true; setTimeout(() => (copied = false), 2200); } } catch { /* they changed their mind */ }
   }
 
@@ -133,7 +151,7 @@
     if (!engine || !place || !open || flash) return; stir(); const tall = innerHeight > innerWidth, w = tall ? 1080 : 1920, h = tall ? 1350 : 1080, p = place, c = engine.photo(w, h), g = c.getContext('2d')!, m = w * (tall ? 0.045 : 0.03); flash = true; setTimeout(() => (flash = false), 260); soundStore.shutter();
     const dark = g.createLinearGradient(0, h, 0, h - m * 5.4); dark.addColorStop(0, 'rgba(0, 0, 0, 0.72)'); dark.addColorStop(1, 'rgba(0, 0, 0, 0)'); g.fillStyle = dark; g.fillRect(0, h - m * 5.4, w, m * 5.4);
     g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.font = `400 ${m * 1.5}px 'Instrument Serif', Georgia, serif`; g.fillText(p.name, m, h - m * 1.75); g.font = `400 ${m * 0.40}px 'Geist', ui-sans-serif, system-ui, sans-serif`; g.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    g.fillText('orbital-works.vercel.app/sky', m, h - m); const credit = `Made from a picture by ${p.credit}`; if (tall) g.fillText(credit, m, h - m * 0.45); else { g.textAlign = 'right'; g.fillText(credit, w - m, h - m); }
+    g.fillText(`orbital-works.vercel.app${home}`, m, h - m); const credit = `Made from a picture by ${p.credit}${about?.by ? `. ${about.title}, found by ${about.by}` : ''}`; if (tall) g.fillText(credit, m, h - m * 0.45); else { g.textAlign = 'right'; g.fillText(credit, w - m, h - m); }
     const blob = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/jpeg', 0.92)); if (!blob) return; const file = new File([blob], `${p.id}-orbital-works.jpg`, { type: 'image/jpeg' });
     try { if (touch && navigator.canShare?.({ files: [file] })) { away = true; await navigator.share({ files: [file], title: p.name }); } else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); kept = true; setTimeout(() => (kept = false), 1800); } } catch { /* they changed their mind */ } finally { away = false; }
   }
@@ -159,24 +177,31 @@
       const { Voyage: V } = await import('../voyage/engine'); if (dead) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
       v.onStage = (s) => { stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
-      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent || onto); if (dead) return; held = !!sent; shape = v.aspect; voyageStore.enter(p.id); raf = requestAnimationFrame(loop); if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
+      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent || onto); if (dead) return; held = !!sent; shape = v.aspect; if (!p.people) voyageStore.enter(p.id); raf = requestAnimationFrame(loop); if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
     })().catch((e) => { console.warn('voyage', e); if (!dead) failed = true; });
     return () => { dead = true; cancelAnimationFrame(raf); removeEventListener('resize', fit); c.removeEventListener('webglcontextlost', lost); soundStore.voyage(null); v?.dispose(); engine = null; };
   });
-  function reached(pid: string, id: string) { here = [...here, id]; pay = voyageStore.find(pid, id); soundStore.chime(); }
+  function reached(pid: string, id: string) {
+    here = [...here, id]; soundStore.chime(); if (!people) { pay = voyageStore.find(pid, id); return; }
+    if (stage === 'fly') { passing = place?.finds.find((f) => f.id === id) ?? null; clearTimeout(passed); passed = window.setTimeout(() => (passing = null), 4200); }
+  }
   function go(id: string) { const t = engine?.byId(id); if (t) { stir(); engine!.travel(t); } }
   /** The next picture; from the end of a lap or to begin one, straight to its first ring. */
   function forth(lap: boolean) { if (!following) return; const id = following.id; show(id); onto = lap; }
   function onward() { if (won?.medal === 'gold' && !sent) { forth(true); return; } if (won || held) { restart(); return; } if (stage === 'fly') engine?.stop(); if (nextFind) go(nextFind.id); else if (following) show(following.id); }
   function fly() { const v = engine; if (!v) return; sheet = false; stir(); aim = { x: 0, y: 0 }; aimed_for = 0; if (stage === 'fly') v.stop(); else { line(v); v.fly(); } }
+  /** A star's measurements as a line this wide and this tall, pixels. */
+  const WIDE = 176, TALL = 36, rise = (v: number) => TALL - 4 - (v / 100) * (TALL - 8);
   // ── What is drawn over it, every frame: moved by hand, since it moves with the camera ──
   let names = $state<HTMLButtonElement[]>([]);
-  let dot: HTMLElement | undefined = $state(), edge: HTMLElement | undefined = $state(), time: HTMLElement | undefined = $state(), pin: SVGCircleElement | undefined = $state(), cross: HTMLElement | undefined = $state();
+  let dot: HTMLElement | undefined = $state(), edge: HTMLElement | undefined = $state(), time: HTMLElement | undefined = $state(), pin: SVGCircleElement | undefined = $state(), cross: HTMLElement | undefined = $state(), bead: SVGCircleElement | undefined = $state();
   let hot = $state(false), aimed = $state(false);
   const put = (e: HTMLElement | undefined, x: number, y: number) => { if (e) e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; };
   function paint(o: Readout, now: Stage) {
     const c = o.d < 2.1; if (c !== close) close = c;
-    for (let i = 0; i < o.labels.length; i++) { const l = o.labels[i], e = names[i]; if (!e) continue; const on = now === 'explore' && l.on && (o.travelling || chosen?.id !== l.id); e.style.visibility = on ? 'visible' : 'hidden'; if (on) put(e, l.x, l.y); }
+    for (let i = 0; i < o.labels.length; i++) { const l = o.labels[i], e = names[i]; if (!e) continue; const on = (now === 'explore' || (people && now === 'fly')) && l.on && (o.travelling || chosen?.id !== l.id); e.style.visibility = on ? 'visible' : 'hidden'; if (on) put(e, l.x, l.y); }
+    // The star does what the line says, and a bead on the line says where it is.
+    if (bead && about?.line && o.along >= 0) { const y = about.line.y, q = o.along * (y.length - 1), j = Math.min(y.length - 2, Math.floor(q)); bead.setAttribute('cx', (o.along * WIDE).toFixed(1)); bead.setAttribute('cy', rise(y[j] + (y[j + 1] - y[j]) * (q - j)).toFixed(1)); }
     if (pin) { pin.setAttribute('cx', (o.u * shape).toFixed(3)); pin.setAttribute('cy', o.v.toFixed(3)); }
     if (!!o.hover !== hot) hot = !!o.hover; if (o.hover) put(dot, o.hover.x, o.hover.y);
     const t = o.target, off = !!t && !t.on; if (off !== aimed) aimed = off; if (t && edge) edge.style.transform = `rotate(${(-t.turn).toFixed(3)}rad)`;
@@ -185,6 +210,8 @@
 
   // ── Hands ──
   const keys = new Set<string>(), fingers = new Map<number, { x: number; y: number }>();
+  /** When something was last chosen by a tap: the click that comes after it may land on a name that has only just appeared there. */
+  let tapped = -Infinity;
   let from = { x: 0, y: 0, t: 0, far: 0, button: 0 }, lastMove = 0, lead: number | null = null, aim = { x: 0, y: 0 }, was = false, /** The mouse takes hold gently: it is usually still on the button that was pressed. */ aimed_for = 0;
   const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
   const MOVES: Record<string, [number, number, number]> = { KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
@@ -226,7 +253,7 @@
   }
   function up(e: PointerEvent) {
     const had = fingers.delete(e.pointerId); if (e.pointerId === lead) { lead = null; stick = null; } if (!engine || !had || stage !== 'explore') return; engine.release(e.timeStamp - lastMove > 90);
-    if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); engine.travel(t); } }
+    if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
   }
   function wheel(e: WheelEvent) { e.preventDefault(); stir(); const k = e.deltaMode === 1 ? 32 : 1; engine?.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009))); }
   function onKey(e: KeyboardEvent) {
@@ -256,22 +283,24 @@
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
-  <div class="deep" class:quiet bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Fly into deep space'} transition:fade={{ duration: still ? 0 : 350 }}>
-    {#if !place}
-      <h1 class="unseen">Fly into deep space</h1>
-      <div class="pick">
-        {#each SHOWN as p, i (p.id)}
+  <div class="deep" class:quiet bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : people ? 'What people have found' : 'Fly into deep space'} transition:fade={{ duration: still ? 0 : 350 }}>
+    {#if !place && people && !book}<!-- its list is on the way -->
+    {:else if !place}
+      <h1 class={people ? 'head' : 'unseen'}>{people ? 'What people have found in Roman’s first pictures' : 'Fly into deep space'}</h1>
+      <div class="pick" class:found={people}>
+        {#each list as p, i (p.id)}
           <button style="--n: {i}" onclick={() => show(p.id)}>
             <img src="{base}{p.id}/{touch ? 'card' : 'picture'}.webp" alt="" style="object-position: {p.middle}" decoding="async" />
             <span>{p.name}</span>
-            {#if voyageStore.best[p.id]}<b class={voyageStore.medal(p.id)}>{clock(voyageStore.best[p.id].t)}</b>{/if}
+            {#if p.people}<b>{book?.many(p.people.count)}</b>{:else if voyageStore.best[p.id]}<b class={voyageStore.medal(p.id)}>{clock(voyageStore.best[p.id].t)}</b>{/if}
           </button>
         {/each}
       </div>
-      <p class="by">NASA, ESA, CSA, STScI, CXC, NOIRLab, Caltech/IPAC</p>
+      <p class="by">{people ? 'NASA, STScI, Caltech/IPAC. Found by people on Skydex, CC BY 4.0' : 'NASA, ESA, CSA, STScI, CXC, NOIRLab, Caltech/IPAC'}</p>
       <div class="tl">{@render bit('Back to the tracker', I.back, leave)}</div>
+      <div class="tr"><button class="other" onclick={swap}>{people ? 'All of deep space' : 'Found by people'}</button></div>
     {:else}
-      {#key `${place.id}${again}`}
+      {#key `${home}${place.id}${again}`}
         <div class="behind" class:gone={stage !== 'loading' && !failed} style="background-image: url('{base}{place.id}/picture.webp')"></div>
         <canvas bind:this={canvas} class:on={stage !== 'loading' && !failed}></canvas>
       {/key}
@@ -286,12 +315,12 @@
           {#if held}<button class="go" onclick={restart}>{@html ICON_STARSHIP}Race</button>{:else}<i class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i>{/if}
         </div>
       {:else if stage === 'loading' || stage === 'picture'}
-        <div class="title" out:fade={{ duration: still ? 0 : 1100 }}><h2>{place.name}</h2><i class="load" class:done={stage !== 'loading'} role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>
+        <div class="title" out:fade={{ duration: still ? 0 : 1100 }}><h2>{place.name}</h2>{#if people}<p class="lead">{place.line}</p>{/if}<i class="load" class:done={stage !== 'loading'} role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>
       {/if}
 
       {#if open && !failed}
-        <div class="over">
-          {#each place.finds as f, i (f.id)}<button class="name" class:got={here.includes(f.id)} aria-label={f.title} bind:this={names[i]} style="visibility: hidden" onclick={() => go(f.id)}><i></i><span>{f.title}</span></button>{/each}
+        <div class="over" class:aloft={stage === 'fly'}>
+          {#each place.finds as f, i (f.id)}<button class="name" class:got={here.includes(f.id)} aria-label={f.title} bind:this={names[i]} style="visibility: hidden" onclick={(e) => { if (e.timeStamp - tapped > 350) go(f.id); }}><i></i><span>{f.title}</span></button>{/each}
           <div class="dot" class:on={hot && stage === 'explore'} bind:this={dot}><i></i></div>
           {#if stage === 'fly' && !won}{#if aimed}<div class="edge" bind:this={edge}><i>{@html I.next}</i></div>{/if}{#if !touch}<div class="cross" bind:this={cross}><i></i></div>{/if}{/if}
         </div>
@@ -299,9 +328,13 @@
 
         {#if stage === 'explore'}
           <div class="ui" transition:fade={{ duration: still ? 0 : 400 }}>
-            {#if about && close}{#key about.id}<div class="say" in:fade={{ duration: still ? 0 : 700, delay: still ? 0 : 150 }}><h2>{about.title}{#if pay}<small>+${pay}M</small>{/if}</h2><p>{about.text}</p></div>{/key}{/if}
+            {#if about && close}{#key about.id}<div class="say" class:theirs={!!about.by} in:fade={{ duration: still ? 0 : 700, delay: still ? 0 : 150 }}>
+              {#if about.line}<div class="line" role="img" aria-label="Its brightness, as it was measured: {about.line.span}"><svg viewBox="0 0 {WIDE} {TALL}" width={WIDE} height={TALL} aria-hidden="true"><polyline points={about.line.y.map((v, i, a) => `${((i / (a.length - 1)) * WIDE).toFixed(1)},${rise(v).toFixed(1)}`).join(' ')} />{#each about.line.dots ?? [] as [x, y]}<circle cx={x * WIDE} cy={rise(y)} r="2" />{/each}<circle class="bead" r="4" cx="-9" cy="0" bind:this={bead} /></svg><span>{about.line.span}</span></div>{/if}
+              <h2>{about.title}{#if pay}<small>+${pay}M</small>{/if}</h2><p>{about.text}</p>
+              {#if about.by && about.entry}<a class="who" href={book?.report(about.entry)} target="_blank" rel="noopener"><span>{about.name ? `${about.name}, found` : 'Found'} by {about.by}.</span> <span>{about.seen || (about.name ? 'The report' : 'No second check yet.')}{@html I.out}</span></a>{/if}
+            </div>{/key}{/if}
             <div class="act">
-              <div class="dots" role="group" aria-label="What there is to see">{#each place.finds as f (f.id)}<button class:got={here.includes(f.id)} class:now={chosen?.id === f.id} aria-label={f.title} onclick={() => go(f.id)}><i></i></button>{/each}</div>
+              {#if place.finds.length > 7}<p class="which">{#if which}{which} of {place.finds.length}{/if}</p>{:else}<div class="dots" role="group" aria-label="What there is to see">{#each place.finds as f (f.id)}<button class:got={here.includes(f.id)} class:now={chosen?.id === f.id} aria-label={f.title} onclick={() => go(f.id)}><i></i></button>{/each}</div>{/if}
               <button class="round" aria-label={nextFind ? `Next: ${nextFind.title}` : `Next picture: ${following?.name}`} onclick={onward}>{@html I.next}</button>
               <button class="go" onclick={fly}>{@html ICON_STARSHIP}Fly</button>
             </div>
@@ -314,7 +347,8 @@
             {#if lapping}<b bind:this={time}>0:00.0</b>{#if split}{#key split.id}<em class:good={split.good}>{split.text}</em>{/key}{/if}
             {:else if goal}<span class={goal.medal}>{goal.t}</span>{/if}
           </div>
-          {#if !best && !lapping}<p class="tell" out:fade={{ duration: 300 }}>{touch ? 'Drag to steer' : 'Mouse to steer, hold to boost'}</p>{/if}
+          {#if passing}{#key passing.id}<p class="tell past" in:fade={{ duration: 400 }} out:fade={{ duration: 300 }}><b>{passing.title}</b>Found by {passing.by}</p>{/key}
+          {:else if !best && !lapping && !(people && here.length > 1)}<p class="tell" out:fade={{ duration: 300 }}>{touch ? 'Drag to steer' : 'Mouse to steer, hold to boost'}</p>{/if}
           {#if stick}<div class="stick" style="left: {stick.x}px; top: {stick.y}px"><i style="transform: translate({Math.max(-30, Math.min(30, stick.dx * 0.5))}px, {Math.max(-30, Math.min(30, stick.dy * 0.5))}px)"></i></div>{/if}
           {#if touch}<button class="boost" class:on={boosting} aria-label="Boost" onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
         {/if}
@@ -338,10 +372,14 @@
           <div class="sheet" transition:fade={{ duration: still ? 0 : 200 }}>
             <div>
               <h2>{place.name}</h2>
-              <p>{place.far}. {place.model}</p>
+              {#if people && book}
+                <p>People found all of this in the first data from NASA’s Roman telescope and posted it on <a href="https://skydex.org" target="_blank" rel="noopener">Skydex</a>. {book.checked} of their {book.entries} reports have been checked by somebody else, so take none of it for certain.</p>
+                {#if place.finds.some((f) => f.line)}<p>{place.id === 'lmc' ? 'Every star keeps the beat that was measured for it, an hour to a second; where in it each begins is made up. ' : ''}The line over a name is the star’s own measurements. How far it swings is drawn larger than it is.</p>{/if}
+                {#if place.finds.some((f) => f.near)}<p>Each thing is at its own place in the picture. Up close it is the finder’s own.</p>{/if}
+              {:else}<p>{place.far}. {place.model}</p>{/if}
               <p>{touch ? 'Drag to look round, pinch to go closer, tap anything to go there. Flying: drag to steer, hold the disc to boost.' : 'Drag to look round, scroll to go closer, click anything to go there. F flies: steer with the mouse, the arrow keys or a controller, hold the button or space to boost, R starts again.'}</p>
-              <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button></p>
-              <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. NASA does not endorse this game.</p>
+              <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button>{#if placeById(place.id) && ROMANS.includes(place.id)}<button onclick={swap}>{@html I.next}{people ? 'What NASA points out here' : 'What people found here'}</button>{/if}</p>
+              <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. {people ? `Discoveries: Skydex contributors, CC BY 4.0, as of ${new Date(`${book?.asOf}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. How deep things are is modelled.` : ''} NASA does not endorse this game.</p>
             </div>
             {@render bit('Close', I.close, () => (sheet = false))}
           </div>
@@ -373,8 +411,11 @@
   .pick b { position: absolute; z-index: 1; left: 26px; bottom: calc(var(--low) - 26px); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m); }
   @media (hover: hover) and (min-width: 700px) {
     .pick button:hover, .pick button:focus-visible, .pick:not(:hover, :focus-within) button:first-child { flex-grow: 4.2; } .pick button:hover img, .pick button:focus-visible img, .pick:not(:hover, :focus-within) button:first-child img { filter: none; }
-    .pick button:hover span, .pick button:focus-visible span, .pick:not(:hover, :focus-within) button:first-child span { opacity: 1; transition: opacity 0.6s 0.25s; }
+    .pick button:hover :is(span, b), .pick button:focus-visible :is(span, b), .pick:not(:hover, :focus-within) button:first-child :is(span, b) { opacity: 1; transition: opacity 0.6s 0.25s; }
   }
+  .pick.found b { color: rgba(255, 255, 255, 0.78); opacity: 0; transition: opacity 0.3s; }
+  .head { position: absolute; z-index: 1; left: 26px; top: calc(74px + env(safe-area-inset-top)); max-width: 11em; margin: 0; font: 400 clamp(26px, 2.6vw, 38px)/1.08 'Instrument Serif', Georgia, serif; letter-spacing: -0.012em; text-wrap: balance; text-shadow: 0 0 24px rgba(0, 0, 0, 0.75); pointer-events: none; }
+  .other { height: 48px; padding: 0 8px; font-size: 15px; opacity: 0.86; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); transition: opacity 0.2s; }
   .by { position: absolute; right: 16px; bottom: 12px; font-size: 11px; color: rgba(255, 255, 255, 0.5); pointer-events: none; }
 
   /* ── A place ── */
@@ -406,7 +447,7 @@
   .round :global(svg) { width: 22px; height: 22px; }
   .go:active, .round:active, .bit:active { transform: scale(0.94); }
   @media (hover: hover) {
-    .bit:hover { opacity: 1; } .go:hover { transform: scale(1.04); } .round:hover { background: rgba(255, 255, 255, 0.28); }
+    .bit:hover, .other:hover { opacity: 1; } .go:hover { transform: scale(1.04); } .round:hover { background: rgba(255, 255, 255, 0.28); }
     [data-tip]:hover::after { content: attr(data-tip); position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 12px; white-space: nowrap; pointer-events: none; }
     .tl [data-tip]:hover::after { left: 12px; transform: none; } .tr [data-tip]:hover::after { left: auto; right: 12px; transform: none; } .won [data-tip]:hover::after { top: auto; bottom: 100%; }
   }
@@ -417,6 +458,16 @@
   .say { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); bottom: var(--low); max-width: min(560px, 46vw); pointer-events: none; }
   .say h2 small { margin-left: 16px; font: 500 16px/1 'Geist', sans-serif; letter-spacing: 0; color: var(--good); vertical-align: middle; }
   .say p { margin-top: 12px; font-size: 17px; line-height: 1.45; color: var(--dim); text-wrap: balance; }
+  /* A star's own measurements, and where on them it is now */
+  .line { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; color: var(--dim); }
+  .line svg { overflow: visible; filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.6)); } .line polyline { fill: none; stroke: rgba(255, 255, 255, 0.72); stroke-width: 1.4; stroke-linejoin: round; } .line circle { fill: rgba(255, 255, 255, 0.72); } .line .bead { fill: #fff; filter: drop-shadow(0 0 5px #fff); }
+  .who { display: inline-block; margin-top: 10px; padding: 4px 0; font-size: 14px; line-height: 1.45; color: rgba(255, 255, 255, 0.6); text-decoration: none; pointer-events: auto; transition: color 0.2s; } .who span { display: inline-block; text-wrap: pretty; }
+  .who :global(svg) { width: 15px; height: 15px; margin-left: 3px; vertical-align: -3px; }
+  .which { margin-right: 14px; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--dim); }
+  .title .lead { max-width: 26em; font-size: 18px; color: rgba(255, 255, 255, 0.84); }
+  .tell.past { bottom: auto; top: calc(24px + env(safe-area-inset-top)); font-size: 14px; color: rgba(255, 255, 255, 0.72); }
+  .tell.past b { display: block; margin-bottom: 4px; color: #fff; font: 400 34px/1.1 'Instrument Serif', Georgia, serif; letter-spacing: -0.015em; }
+  .sheet a { color: #fff; text-underline-offset: 3px; }
   .ui > .act { position: absolute; right: calc(var(--edge) + env(safe-area-inset-right)); bottom: var(--low); }
   .act { display: flex; align-items: center; gap: 10px; }
   .dots { display: flex; margin-right: 8px; }
@@ -429,8 +480,9 @@
   .name::before { content: ''; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; }
   .name i { position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.2), 0 0 14px rgba(0, 0, 0, 0.5); transition: transform 0.3s; }
   .name.got i { transform: scale(0.6); opacity: 0.6; }
-  .name span { position: absolute; left: 16px; top: -12px; font-size: 15px; white-space: nowrap; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); opacity: 0; transition: opacity 0.2s; }
+  .name span { position: absolute; left: 16px; top: -12px; font-size: 15px; white-space: nowrap; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
   @media (hover: hover) { .name:hover i { transform: scale(1.4); opacity: 1; } .name:hover span { opacity: 1; } }
+  .aloft .name { pointer-events: none; opacity: 0.8; }
   .dot { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.15s; }
   .dot.on { opacity: 1; }
   .dot i { position: absolute; left: -10px; top: -10px; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #fff; }
@@ -488,7 +540,8 @@
     .by { display: none; }
     .pick button:first-child { flex-grow: 1.9; }
     .pick span { opacity: 1; left: 22px; bottom: 14px; font-size: 30px; }
-    .pick b { left: auto; right: 22px; bottom: 17px; font-size: 16px; }
+    .pick b, .pick.found b { left: auto; right: 22px; bottom: 17px; font-size: 16px; opacity: 1; }
+    .pick.found button:first-child { flex-grow: 2.3; } .head { left: 22px; top: calc(72px + env(safe-area-inset-top)); font-size: 25px; } .which { margin-right: auto; margin-left: 8px; } .who { font-size: 13px; margin-top: 6px; } .line { margin-bottom: 8px; } .title .lead { font-size: 17px; }
     .say { right: 22px; max-width: none; bottom: calc(var(--low) + 76px); }
     .say h2 { font-size: 44px; } .say p { margin-top: 8px; font-size: 16px; }
     .ui > .act { left: 14px; right: 22px; } .dots { margin-right: auto; }
@@ -497,10 +550,11 @@
     .track { top: calc(22px + env(safe-area-inset-top)); width: 78px; height: 58px; }
     .won { display: block; } .won b { font-size: 92px; } .won .act { margin-top: 30px; } .won .go { margin-left: auto; } .won .bit { margin-left: -8px; }
   }
+  @media (max-width: 760px) and (max-height: 740px) { .theirs h2 { font-size: 37px; } .theirs p { margin-top: 6px; font-size: 15px; line-height: 1.4; } .theirs .line { margin-bottom: 6px; } .theirs .line svg { height: 28px; } .theirs .who { margin-top: 3px; } }
   /* A phone on its side */
   @media (max-height: 480px) {
     .deep { --edge: 30px; --low: calc(18px + env(safe-area-inset-bottom)); }
-    .say h2 { font-size: 36px; } .say p { margin-top: 6px; font-size: 15px; }
+    .say h2 { font-size: 36px; } .say p { margin-top: 6px; font-size: 15px; } .theirs { max-width: 33vw; } .theirs .who { margin-top: 4px; font-size: 13px; }
     .clock b { font-size: 38px; } .track { width: 90px; height: 60px; } .won b { font-size: 84px; }
   }
   @media (prefers-reduced-motion: reduce) { .pick button, .pick img, canvas, .behind, .go, .round, .bit { transition: none; } }

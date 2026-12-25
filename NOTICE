@@ -120,6 +120,17 @@ Roman's first pictures          NASA, STScI, Caltech/IPAC, released 7 December
                                 laid over a modelled depth, with the brightest
                                 stars cut out, by scripts/voyage. NASA
                                 and STScI do not endorse this app.
+Discoveries in Roman's first    The contributors to Skydex (skydex.org,
+pictures (src/voyage/found.json, github.com/macrogrants/skydex), CC BY 4.0, as
+public/voyage/*/found)          of 25 December 2026: each find carries the name
+                                of whoever made it and a link to the report.
+                                Changed: chosen from, summed up, close-ups
+                                turned to lie in NASA's picture, cleaned of
+                                noise and of what was written over them
+                                (scripts/found)
+Where those pictures point      Fitted to stars of AT-HYG by David Nash
+(scripts/found/wcs.json)        (codeberg.org/astronexus/athyg), CC BY-SA 4.0,
+                                from Gaia and Tycho-2
 Pillars of Creation             NASA, ESA, CSA, STScI; image processing Joseph
 (public/voyage/pillars)         DePasquale, Anton Koekemoer, Alyssa Pagan
                                 (STScI). Released 19 October 2022; cropped, and
