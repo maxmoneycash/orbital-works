@@ -84,7 +84,7 @@ const FRAG = /* glsl */ `
       float back = uOpen * mix(uRange.x, uRange.y, f.r), off = deep - back - move;
       float thick = mix(.010, (.006 + f.g * uThick) * mix(.012, 1., L * L), uOpen), g = off * slope / thick, amount = f.b * 6. * uDense * coast(q.xy, a1.x + a2.x * .5);
       // Dust standing free in front of the wall.
-      float off2 = deep - uOpen * mix(uRange.x - .9, uRange.y, m.b) - move * .6, thick2 = mix(.008, (.016 + .02 * fold) * mix(.25, 1., L), uOpen), g2 = off2 / thick2, amount2 = m.a * 5. * uOpen;
+      float off2 = deep - uOpen * mix(uRange.x - .9, uRange.y, m.b) - move * .6, thick2 = mix(.008, mix((.016 + .02 * fold) * mix(.25, 1., L), .008 + .022 * m.a * m.a * mix(.6, 1., L), uFree), uOpen), g2 = off2 / thick2, amount2 = m.a * 5. * uOpen;
       float near2 = m.a > .02 ? max(abs(off2) * .5, thick2 * .3) : 1.;
       float len = clamp(min(abs(off) * slope * .55, near2), max(uFine * thick, t * mix(.0016, .0042, L)), .12);
 

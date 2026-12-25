@@ -100,6 +100,9 @@ wall = blur(d, 24)
 if R.get('clouds'):   # each cloud at a distance of its own
     r0 = np.random.default_rng(11); far = cv2.resize(cv2.GaussianBlur(r0.standard_normal((14, 14)).astype(np.float32), (0, 0), 1.0), (W, H), interpolation=cv2.INTER_CUBIC); far = (far - far.mean()) / far.std(); wall = wall + R['clouds'].get('spread', 0.16) * far - R['clouds'].get('off', 0.35)
 d2 = wall - R.get('dust', 0.14) * (0.5 + 1.0 * blur(D2, 14) / max(1e-6, blur(D2, 14).max())) - 0.05 * blur(D2, 4)
+if R.get('clouds'):   # and all of a cloud at the same distance, or it is a sheet standing at a slant and vanishes edge on
+    one = cv2.connectedComponents((blur(D2, 5) > 0.10).astype(np.uint8))[1]; mean = -R['clouds'].get('off', 0.35) - R['clouds'].get('spread', 0.16) * 0.6 * np.random.default_rng(5).uniform(-1, 1, one.max() + 1)
+    w2 = blur((one > 0).astype(np.float32), 16) + 1e-4; level = blur(mean[one].astype(np.float32) * (one > 0), 16) / w2; d2 = level - 0.03 * blur(D2, 4)
 lo, hi = float(np.percentile(d, 0.05)), float(np.percentile(d, 99.95)); d = np.clip(d, lo, hi)
 w = 1536 if A > 1 else 1280; h = round(H * w / W); small = lambda x: cv2.resize(x, (w, h), interpolation=cv2.INTER_AREA)
 strip = np.vstack([small((d - lo) / (hi - lo)), small(np.clip(thick / R.get('thickmax', 0.2), 0, 1)), small(np.clip(N / 6, 0, 1)), small((d2 - lo + 0.9) / (hi - lo + 0.9)), small(D2 * np.clip(edge / 0.03, 0, 1))])

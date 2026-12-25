@@ -45,7 +45,7 @@ export interface PlaceDef {
 }
 
 /** Raise it when anything in public/voyage is made again: browsers keep those files for a week, and they only fit each other. */
-export const EDITION = 6;
+export const EDITION = 7;
 
 const IMG = 'NASA, STScI, Caltech/IPAC';
 export const PLACES: PlaceDef[] = [
@@ -114,8 +114,8 @@ export const PLACES: PlaceDef[] = [
     line: 'Three hundred million stars in one picture. Fly through the dark clouds to the middle of them.',
     model: 'Colours, clouds and the brightest eighty thousand stars are Roman’s. The crowd between them is filled in where Roman’s light says it is: three hundred million would not fit down the line. The dark clouds really are in front of the stars; how far in front is modelled, and so is the depth of each star.',
     finds: [
-      { id: 'dark', title: 'Not a hole', text: 'It looks empty, but it is a cloud of dust, thick enough to hide the millions of stars behind it.', x: 0.485, y: 0.487, z: -0.38, w: 0.075, from: 0.75, near: 0.13 },
-      { id: 'nursery', title: 'New stars, in the dark', text: 'Newborn stars are heating these pink clouds from inside, deep in the dust.', x: 0.6006, y: 0.3763, z: -0.39, w: 0.03, near: 0.06 },
+      { id: 'dark', title: 'Not a hole', text: 'It looks empty, but it is a cloud of dust, thick enough to hide the millions of stars behind it.', x: 0.485, y: 0.487, z: -0.25, w: 0.075, from: 0.75, near: 0.13 },
+      { id: 'nursery', title: 'New stars, in the dark', text: 'Newborn stars are heating these pink clouds from inside, deep in the dust.', x: 0.6006, y: 0.3763, z: -0.35, w: 0.03, near: 0.06 },
       { id: 'crowd', title: 'Waiting for a flicker', text: 'Every speck is a sun. Roman will come back again and again to watch hundreds of millions of them. A brief flicker can give away a planet.', x: 0.720, y: 0.200, z: 0.05, w: 0.008, near: 0.016 },
       { id: 'centre', title: 'The middle of everything', text: 'The whole galaxy turns round this spot. In the crush of stars sits a black hole as heavy as four million suns.', x: 0.398, y: 0.6235, z: 0.12, w: 0.03, near: 0.05 },
     ],
