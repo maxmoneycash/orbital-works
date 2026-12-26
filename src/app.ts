@@ -591,7 +591,7 @@ export class App {
   // ── From place to place (src/stores/world.svelte.ts says where, and in what order) ──
   private makeLine() {
     return new Line(this.renderer, this.loadStars(), this.liteMode, worldStore.still, {
-      onMove: (s) => { const l = pictures(uiStore.voyageFound || worldStore.people).length - 1; worldStore.k = 4 + Math.min(l, s); },
+      onMove: (s) => { const l = pictures(uiStore.voyageFound || worldStore.people).length - 1; worldStore.k = 4 + (s < 0 ? s * 0.6 : Math.min(l, s)); },      // (from 3.4, where the flight out to them ends)
       onNear: (id) => worldStore.passing(id),
     });
   }
