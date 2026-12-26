@@ -61,7 +61,7 @@ export class Out {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: { tSky: { value: blank }, uGain: { value: 1 } } })); this.sky.frustumCulled = false; this.sky.renderOrder = -10;
     const add = { transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor } as const, sun = () => { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ vertexShader: SUN_V, fragmentShader: SUN_F, ...add, uniforms: { uAt: { value: new THREE.Vector4() }, uDisc: { value: 0.02 }, uK: { value: 1 }, uFar: { value: 0 } } })); m.frustumCulled = false; return m; };
     this.sun = sun(); this.sun.renderOrder = -5; this.veil = sun();
-    const n = lite ? 260 : 700, at = new Float32Array(n * 6), end = new Float32Array(n * 2); let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; for (let i = 0; i < n; i++) { const p = [rnd(), rnd(), rnd()]; at.set([...p, ...p], i * 6); end[i * 2 + 1] = 1; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('end', new THREE.BufferAttribute(end, 1));
+    const n = lite ? 1440 : 2160, at = new Float32Array(n * 6), end = new Float32Array(n * 2); let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; for (let i = 0; i < n; i++) { const p = [rnd(), rnd(), rnd()]; at.set([...p, ...p], i * 6); end[i * 2 + 1] = 1; } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('end', new THREE.BufferAttribute(end, 1));
     this.dust = new THREE.LineSegments(g, new THREE.ShaderMaterial({ vertexShader: DUST_V, fragmentShader: DUST_F, ...add, uniforms: { uEye: { value: new THREE.Vector3() }, uMove: { value: new THREE.Vector3() }, uK: { value: 0 }, uBox: { value: 9 } } })); this.dust.frustumCulled = false;
     this.scene.add(this.sky, this.sun); this.one.add(this.veil, this.dust);
     for (const [id, look] of Object.entries(LOOKS)) { const b = BALLS[id as keyof typeof BALLS]; this.balls.set(id, new Ball(look, toward(b.ra, b.dec), lite)); }
@@ -103,7 +103,14 @@ export class Out {
   get long() { return this.legs.reduce((s, _, i) => s + this.lasts(i), 0); }
 
   // ── Coming and going ──
-  size(w: number, h: number) { this.w = w; this.h = h; this.cam.aspect = w / h; }
+  size(w: number, h: number) {
+    this.w = w;
+    this.h = h;
+    this.cam.aspect = w / h;
+    // A phone sees much less of each sphere of dust than a wide screen.
+    const count = Math.min(1, 0.65 / this.cam.aspect);
+    this.dust.geometry.setDrawRange(0, 2 * Math.round(count * this.dust.geometry.attributes.position.count / 2));
+  }
   /** From here on: the Earth, or whichever she is to set out from. */
   enter(from = 'earth') { this.chart(); this.way = null; this.hurry = 0; this.haste = 1; this.homeView = false; this.size(innerWidth, innerHeight); this.on = true; this.ended = false; this.leg = Math.max(0, this.stops.findIndex((s) => s.id === from)); this.t = 0; this.began = false; this.passing = undefined; this.steer = { x: 0, y: 0, boost: false }; this.off = { x: 0, y: 0 }; this.time = 0; void this.fetch(); }
   /** On, past all of them. Done once the last is behind her and the pictures are ahead; false if somebody goes elsewhere first. */
@@ -118,6 +125,12 @@ export class Out {
   /** Round, and back to where the Earth is a dot in the middle: there the globe's own scene takes over. */
   home(): Promise<void> { this.way?.done(); return new Promise((done) => { this.way = { t: 0, from: this.pos.clone(), view: this.view.clone(), fov: this.cam.fov, to: this.homeward(), done: () => { this.way = null; done(); } }; if (this.calm) this.way.t = 1; }); }
   leave() { this.on = false; this.halt(); this.way?.done(); for (const b of this.balls.values()) b.drop(); }
+  /** During a flyby the body alongside us has its own title. Between them,
+   * give the instruments the next destination and its range from the ship. */
+  get next() {
+    const stop = this.stops[this.leg + 1];
+    return stop && stop.id !== 'on' ? { id: stop.id, km: stop.c.distanceTo(this.pos) } : null;
+  }
   /** The maps of what is next, in good time; and what is behind her gives its own back. */
   private async fetch() {
     const i = this.leg;
@@ -174,7 +187,15 @@ export class Out {
     S.scale.setScalar(tall ? 5.6 * (1 + 1.65 * from) : 8.6 * (1 + 1.3 * from));
     if (from > 0) S.quaternion.multiply(Q.setFromAxisAngle(FORE, 2.5 * from)); S.visible = true; this.began = true;
     const sun = V1.copy(this.sunAt).sub(this.pos).normalize(); if (near.k < 60 || !this.shone) { const l = LOOKS[near.s.id as BodyId]; if (l) { this.shone = true; this.lead.in(`out-${near.s.id}`, glow(l.shine, 0.9)); } } this.lead.update(dt, this.push, this.bank, sun, ZERO, 1.2);
-    const v = (0.5 + 9 * this.push * clamp(this.now.speed / 3e4, 0, 1)) * (this.calm ? 0 : 1); this.drift.addScaledVector(this.dir, v * dt); for (const c of ['x', 'y', 'z'] as const) this.drift[c] %= 900; const U = this.dust.material.uniforms; U.uEye.value.copy(this.drift); U.uMove.value.copy(this.dir).multiplyScalar(v * 0.05); U.uK.value = 0.05 + 0.42 * clamp(v / 9, 0, 1) * (1 - 0.8 * close);
+    // Give acceleration some visible range all the way to the outer planets.
+    const speed = clamp(Math.log1p(this.now.speed / 3000) / 13, 0, 1);
+    const v = this.calm ? 0 : 0.4 + (2 + 8 * speed) * this.push;
+    this.drift.addScaledVector(this.dir, v * dt);
+    for (const c of ['x', 'y', 'z'] as const) this.drift[c] %= 900;
+    const U = this.dust.material.uniforms;
+    U.uEye.value.copy(this.drift);
+    U.uMove.value.copy(this.dir).multiplyScalar(v * 0.055);
+    U.uK.value = (0.08 + 0.48 * speed) * (1 - 0.85 * close);
   }
   private shone = false; private side = 1;
   private draw(dt: number) {

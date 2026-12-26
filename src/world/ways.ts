@@ -39,6 +39,7 @@ export interface SpaceScene {
 export interface OutScene {
   ready: Promise<void>;
   readonly now: { km: number; speed: number };
+  readonly next: { id: string; km: number } | null;
   steer: { x: number; y: number; boost: boolean };
   lean(x: number, y: number): void;
   /** Low over the Earth, or by whatever else she sets out from. */

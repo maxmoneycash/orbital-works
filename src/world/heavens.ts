@@ -49,4 +49,4 @@ export const BALLS: Record<Exclude<BodyId, 'roman'>, { r: number; ra: number; de
  * across the line of sight (JPL DSN 810-005, module 210, §4). Both the angle
  * and the 1 m floor are model assumptions, not mission performance figures. */
 export const ANGLE_NRAD = 5;
-export const unsure = (km: number) => Math.max(0.001, km * ANGLE_NRAD * 1e-9);
+export const unsure = (km: number, angleNrad = ANGLE_NRAD) => Math.max(0.001, km * angleNrad * 1e-9);

@@ -57,9 +57,22 @@ export const SKY_F = /* glsl */ `uniform sampler2D tSky; uniform float uGain; va
     vec3 all = textureGrad(tSky, at, gx, gy).rgb, near = textureGrad(tSky, at, vec2(.004, 0.), vec2(0., .004)).rgb, wide = textureGrad(tSky, at, vec2(.016, 0.), vec2(0., .016)).rgb; float k = smoothstep(1., 1.5, uGain);
     vec3 c = mix(all, max(all - near * 1.12 - .006, 0.) * 1.25 + max(wide - .004, 0.), k); gl_FragColor = vec4(film(c * uGain) + (h(gl_FragCoord.xy) - .5) / 255. * k, 1.);
   }`;
-/** Dust close by: what says that anything moves. It stretches with speed. */
-export const DUST_V = /* glsl */ `attribute float end; uniform vec3 uEye, uMove; uniform float uK, uBox; varying float vK;
-  void main() { vec3 p = mod(position * uBox - uEye, uBox) - uBox * .5; float r = length(p); vK = uK * smoothstep(uBox * .5, uBox * .3, r) * smoothstep(.25, .9, r) * (1. - end * .85); gl_Position = projectionMatrix * viewMatrix * vec4(uEye + p + uMove * end, 1.); }`;
+/** Wrap the field around the moving observer. On the planetary flight the
+ * camera stays at the origin and uEye is a simulated displacement. On the
+ * picture line the camera actually moves. Both need only the view rotation. */
+export const DUST_V = /* glsl */ `
+  attribute float end;
+  uniform vec3 uEye, uMove;
+  uniform float uK, uBox;
+  varying float vK;
+  void main() {
+    vec3 p = mod(position * uBox - uEye, uBox) - uBox * .5;
+    float r = length(p);
+    float fade = (1. - smoothstep(uBox * .3, uBox * .5, r)) * smoothstep(.25, .9, r);
+    vK = uK * fade * (1. - end * .90);
+    vec3 tail = uMove * min(1., .35 * r / max(.001, length(uMove)));
+    gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * (p + tail * end), 1.);
+  }`;
 export const DUST_F = /* glsl */ `varying float vK; void main() { gl_FragColor = vec4(vec3(.72, .82, 1.) * vK, 1.); }`;
 
 interface Card {
@@ -268,7 +281,6 @@ export class Line implements LineScene {
     if (this.since === l[0] && (speed < -0.5 || this.want < l[0] - 0.25)) { this.want = l[0]; return true; }
     this.want = Math.abs(speed) > 0.5 ? l[clamp(l.indexOf(this.since) + Math.sign(speed), 0, l.length - 1)] : this.meant(); return false;
   }
-  /** How far before the first picture the hand has pushed: from about -0.5 on, back toward Earth. */
   /** Normalise away the camera's head start when it comes through a picture.
    * The distance readout starts at the object we just left. */
   get along() {
@@ -277,6 +289,7 @@ export class Line implements LineScene {
     const start = Math.floor(move.from);
     return start + (this.s - move.from) * (move.to - start) / (move.to - move.from || 1);
   }
+  /** How far before the first picture the hand has pushed: from about -0.5 on, back toward Earth. */
   get lag() { return this.want - this.stops[0]; }
   /** The one after the one in front, or before it: null past either end. */
   next(by: 1 | -1): string | null { const l = this.stops, at = l.indexOf(this.nearest(this.go_?.to ?? this.want)); return l[at + by] === undefined ? null : this.cards[l[at + by]].id; }
@@ -333,15 +346,24 @@ export class Line implements LineScene {
     const home = this.stopAt(HOME), e = this.earth; e.position.copy(home.p).add(DIR.clone().applyQuaternion(home.q).multiplyScalar(120)); (e.material as THREE.SpriteMaterial).opacity = this.ahead ? 0 : 0.9 * (1 - out);
   }
   /** Where she sits when she flies by herself: as on the way out (out.ts), in the middle and low. */
-  private berth(q: THREE.Quaternion) { const d = 1.5, t = Math.tan((this.cam.fov * DEG2RAD) / 2) * d, bob = this.calm ? 0 : 1; return new THREE.Vector3((this.tall ? 0.04 : 0.10) * t * this.cam.aspect + 0.02 * bob * Math.sin(this.clock * 0.5), -0.30 * t + 0.014 * bob * Math.sin(this.clock * 0.7), -d - 0.12 * this.push).applyQuaternion(q).add(this.eye); }
+  private berth(q: THREE.Quaternion) {
+    const d = 1.5, t = Math.tan((this.cam.fov * DEG2RAD) / 2) * d, bob = this.calm ? 0 : 1;
+    const x = (this.tall ? 0.04 : 0.10) * t * this.cam.aspect + 0.02 * bob * Math.sin(this.clock * 0.5);
+    const y = (this.tall ? -0.11 : -0.30) * t + 0.014 * bob * Math.sin(this.clock * 0.7);
+    return new THREE.Vector3(x, y, -d - 0.12 * this.push).applyQuaternion(q).add(this.eye);
+  }
   /** Starship, ahead: she leads the way, and waits. */
   private fly(dt: number) {
     const g = this.lead.group; if (!this.lead.ship.ready) return; const c = this.cards[this.nearest(this.s)], ride = this.riding;
     this.shipK += (((this.s > HOME + 0.25 || this.ahead) && (ride || this.in < 0.6) ? 1 : 0) - this.shipK) * (1 - Math.exp(-dt * 1.8)); g.visible = this.shipK > 0.02; if (!g.visible) return;
     if (c.tint && this.push < 0.3) this.lead.in(`line-${c.id}`, c.tint);
     const tall = this.tall, d = 1.5, t = Math.tan((this.cam.fov * DEG2RAD) / 2) * d, bob = this.calm ? 0 : 1, was = this.shipAt.clone();
-    if (ride) { const k = glide(this.in); this.shipAt.lerp(this.berth(this.cam.quaternion), 1 - Math.exp(-dt * 7)); if (k > 0) this.shipAt.lerp(this.dock, k * k * (3 - 2 * k)); }
-    else {
+    if (ride) {
+      // Follow the camera even at peak speed. Easing the world position separately
+      // let the camera catch the ship on the fast approach to the first photo.
+      this.shipAt.copy(this.berth(this.cam.quaternion));
+      if (this.in > 0) this.shipAt.lerp(this.dock, glide(this.in));
+    } else {
       const x = (tall ? 0.30 : 0.42) * t * this.cam.aspect + 0.03 * bob * Math.sin(this.clock * 0.5), y = (tall ? -0.08 : -0.44) * t + 0.02 * bob * Math.sin(this.clock * 0.7), ahead = d + 0.9 * this.push + this.in * 2.6, to = new THREE.Vector3(x * (1 - this.in * 0.7), y, -ahead).applyQuaternion(this.cam.quaternion).add(this.eye);
       this.shipAt.lerp(to, 1 - Math.exp(-dt * (this.push > 0.2 ? 9 : 4))); if (this.shipAt.distanceTo(to) > 3) this.shipAt.copy(to);
     }

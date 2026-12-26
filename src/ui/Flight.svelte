@@ -7,7 +7,8 @@
   import { LINE } from '../world/stops';
   import { delay, distance, lineDistance, speed, within } from '../world/say';
   import { PLACES } from '../voyage/places';
-  import { thumb } from '../voyage/hands';
+  import { drag, thumb, type Drag } from '../voyage/hands';
+  import FlightStick from './FlightStick.svelte';
   import { ICON_CLOSE, ICON_HELP } from './shared/icons';
   import Places from './Places.svelte';
 
@@ -22,12 +23,19 @@
   const fadeMs = w.still ? 0 : 400;
 
   let km = $state(0), kms = $state(0);
+  let target = $state(''), remaining = $state(0);
+  const ahead = $derived(distance(remaining));
+  const nextName = $derived(names[target] ?? PLACES.find(p => p.id === target)?.name);
+  const thumbnail = $derived(names[target] ? `/textures/${target}/thumb.webp` : `/voyage/${target}/card.webp`);
+  let angle = $state(ANGLE_NRAD);
+  const reach = $derived(distance(km));
+  const lateral = $derived(within(unsure(km, angle)));
   const lightTime = $derived(km / LIGHT);
   const reply = $derived(delay(2 * lightTime));
   const stats = $derived([
-    { label: out ? 'Tour speed' : 'From Earth', value: out ? speed(kms) : distance(km) },
+    { label: out ? 'Tour speed' : 'From Earth', value: out ? speed(kms) : reach },
     { label: 'Signal delay', value: delay(lightTime) },
-    { label: 'Lateral error', value: within(unsure(km)) },
+    { label: 'Lateral error', value: lateral },
   ]);
 
   // Read the renderer without making every frame a reactive UI update.
@@ -42,8 +50,16 @@
       if (w.scene === 'out' && reading) {
         km = reading.km;
         kms = reading.speed;
+        const next = w.out?.next;
+        target = next?.id ?? LINE[0].id;
+        remaining = next?.km ?? LINE[0].ly * LIGHT_YEAR;
       } else if (w.scene === 'line' && w.line) {
-        km = lineDistance(w.line.along, reading?.km || LINE[0].ly * LIGHT_YEAR);
+        const along = w.line.along;
+        km = lineDistance(along, reading?.km || LINE[0].ly * LIGHT_YEAR);
+        const next = LINE[Math.floor(along) + 1];
+        target = next?.id ?? '';
+        // The photos are ordered by distance from Earth, not aligned in space.
+        remaining = next ? next.ly * LIGHT_YEAR : 0;
       } else if (w.scene === 'place') {
         const p = LINE.find(p => p.id === w.near);
         if (p) km = p.ly * LIGHT_YEAR;
@@ -67,64 +83,84 @@
     ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
     KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, 1], KeyS: [0, -1],
   };
-  let hold: { id: number; x: number; y: number } | null = null;
-  let stick = { x: 0, y: 0 };
+  const fingers = new Map<number, { x: number; y: number }>();
+  let stick = $state.raw<Drag | null>(null);
+  let boosted = $state(false), touch = $state(false);
   function steer() {
-    let { x, y } = stick;
+    let { x, y } = stick ? thumb(stick.dx, stick.dy, innerWidth, innerHeight) : { x: 0, y: 0 };
     for (const k of keys) {
       const d = directions[k];
       if (d) { x += d[0]; y += d[1]; }
     }
     const magnitude = Math.max(1, Math.hypot(x, y));
-    const boost = keys.has('Space');
+    const boost = fingers.size > 1 || keys.has('Space');
+    boosted = boost;
     steering = !!(x || y || boost);
     if (w.out) w.out.steer = { x: x / magnitude, y: y / magnitude, boost };
   }
   function release() {
     keys.clear();
-    hold = null;
-    stick = { x: 0, y: 0 };
+    fingers.clear();
+    stick = null;
     steer();
     w.out?.lean(0, 0);
   }
   $effect(() => {
     if (up) {
       stir();
-      return () => { clearTimeout(calm); stirred = details = false; release(); };
+      return () => { clearTimeout(calm); stirred = details = false; angle = ANGLE_NRAD; release(); };
     }
   });
   $effect(() => { if (!out) release(); });
 
   function down(e: PointerEvent) {
     details = false;
-    if (!out || hold || e.button !== 0) return;
+    if (!out || e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    hold = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    touch = e.pointerType !== 'mouse';
+    w.out?.lean(0, 0);
+    track(e);
+  }
+  function track(e: PointerEvent) {
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    stick = drag(fingers, stick);
+    steer();
   }
   function move(e: PointerEvent) {
     if (!out) return;
-    if (hold?.id === e.pointerId) {
-      stick = thumb(e.clientX - hold.x, e.clientY - hold.y, innerWidth, innerHeight);
-      steer();
-    } else if (!hold && e.pointerType === 'mouse') {
+    if (fingers.has(e.pointerId)) track(e);
+    else if (!fingers.size && e.pointerType === 'mouse') {
       w.out?.lean(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1);
     }
   }
   function end(e: PointerEvent) {
-    if (hold?.id !== e.pointerId) return;
-    hold = null;
-    stick = { x: 0, y: 0 };
+    if (!fingers.delete(e.pointerId)) return;
+    stick = drag(fingers, stick);
     steer();
+  }
+  function toggleDetails(e: MouseEvent) {
+    details = !details;
+    // A pointer click leaves focus on a button even after the controls fade.
+    // Keep keyboard activation accessible and give Space back to the pilot.
+    if (e.detail > 0 && e.currentTarget instanceof HTMLButtonElement) e.currentTarget.blur();
   }
   function exit() {
     if (w.scene === 'line') w.go({ stop: 'deep', near: w.near });
     else w.go({ stop: 'earth' });
   }
   function key(e: KeyboardEvent) {
-    if (!up || e.metaKey || e.altKey || e.ctrlKey) return;
-    if (e.type === 'keydown') stir();
+    if (!up) return;
+    // Releasing a direction while a modifier is held must still centre the ship.
+    if (e.type === 'keyup' && keys.delete(e.code)) { steer(); e.stopImmediatePropagation(); return; }
+    if (e.type !== 'keydown' || e.metaKey || e.altKey || e.ctrlKey) return;
+    stir();
     if (e.key === 'Escape' && details) {
       e.preventDefault(); e.stopImmediatePropagation(); details = false; return;
+    }
+    if (details && e.target instanceof HTMLInputElement) {
+      // Native slider keys must not turn the ship or change the destination.
+      e.stopImmediatePropagation();
+      return;
     }
     if (w.scene === 'place') return;
     // The hidden tracker must not receive its keyboard shortcuts during flight.
@@ -132,19 +168,19 @@
       e.stopImmediatePropagation();
       return;
     }
-    if (e.key === 'Escape' && e.type === 'keydown') {
+    if (e.key === 'Escape') {
       e.preventDefault(); e.stopImmediatePropagation(); exit(); return;
     }
     if (!out || (!(e.code in directions) && e.code !== 'Space')) return;
-    if (e.type === 'keyup') keys.delete(e.code);
-    else if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
-    else keys.add(e.code);
+    if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
+    keys.add(e.code);
     e.preventDefault();
     e.stopImmediatePropagation();
     steer();
   }
 </script>
 
+<svelte:document onvisibilitychange={() => { if (document.hidden) release(); }} />
 <svelte:window onkeydowncapture={key} onkeyupcapture={key} onblur={release}
   onpointermove={stir} onpointerdown={stir} onfocusin={stir} />
 
@@ -152,14 +188,23 @@
   {#if w.scene !== 'place'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="hands" class:shown={controls} data-world onpointerdown={down} onpointermove={move}
-      onpointerup={end} onpointercancel={end} onlostpointercapture={end}></div>
+      onpointerup={end} onpointercancel={end} onlostpointercapture={end}>
+      {#if stick}<FlightStick {stick} />{/if}
+    </div>
   {/if}
   <div class="flight pl" data-world in:fade={{ duration: fadeMs }} out:fade={{ duration: w.still ? 0 : 140 }}>
-    {#key title}
-      {#if title}
-        <h1 class:long={title.length > 9} in:fade={{ duration: fadeMs * 2 }} out:fade={{ duration: fadeMs }}>{title}</h1>
-      {/if}
-    {/key}
+    <div class="where">
+      {#key title}
+        {#if title}
+          <h1 class:long={title.length > 9} in:fade={{ duration: fadeMs, delay: fadeMs / 2 }} out:fade={{ duration: fadeMs / 2 }}>{title}</h1>
+        {:else if nextName && remaining > 0}
+          <div class="ahead" in:fade={{ duration: fadeMs, delay: fadeMs / 2 }} out:fade={{ duration: fadeMs / 2 }}>
+            <img src={thumbnail} alt="" width="40" height="40" />
+            <div>{nextName}<small>{ahead.n} {ahead.u} {names[target] ? 'ahead' : 'from Earth'}</small></div>
+          </div>
+        {/if}
+      {/key}
+    </div>
     <dl>
       {#each stats as stat}
         <div><dt>{stat.label}</dt><dd><b>{stat.value.n}</b> <span>{stat.value.u}</span></dd></div>
@@ -168,24 +213,47 @@
     <div class="tools" class:shown={controls}>
       {#if w.scene !== 'place'}
         <button aria-label="End flight" title="End flight" onclick={exit}>{@html ICON_CLOSE}</button>
-        <span>{steering ? 'Steering' : 'Autopilot'}{#if out && !steering}<small>Drag to steer</small>{/if}</span>
+        <span>{boosted ? 'Boost' : steering ? 'Steering' : 'Autopilot'}
+          {#if out && !boosted}
+            <small>{!steering ? 'Drag to steer' : touch && stick ? 'Second finger to boost' : 'Hold Space to boost'}</small>
+          {/if}
+        </span>
       {/if}
       <button aria-label="Navigation details" title="Navigation details" aria-expanded={details}
-        onclick={() => details = !details}>{@html ICON_HELP}</button>
+        onclick={toggleDetails}>{@html ICON_HELP}</button>
     </div>
     {#if details}
-      <aside transition:fade={{ duration: fadeMs / 2 }}>
-        <p>At this distance, a radio message from Earth and an immediate reply would take about <strong>{reply.n} {reply.u}</strong>.</p>
-        <p>Even a tiny pointing error grows with distance. The ± figure shows the sideways uncertainty for an angle of {ANGLE_NRAD} billionths of a radian, with a 1 m minimum.</p>
-        <p>This tour speeds up time. The readings are estimates for the simulation.</p>
+      {@const span = angle * 2.7}
+      <aside aria-label="Navigation details" transition:fade={{ duration: fadeMs / 2 }}>
+        <p>Send your position to Earth, <strong>{reach.n} {reach.u}</strong> away. A reply would take about <strong>{reply.n} {reply.u}</strong>.</p>
+        <div class="diagram">
+          <img src="/textures/earth/thumb.webp" alt="" width="30" height="30" />
+          <svg viewBox="0 0 150 64" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="beam">
+                <stop stop-color="white" stop-opacity=".03"/>
+                <stop offset="1" stop-color="white" stop-opacity=".21"/>
+              </linearGradient>
+            </defs>
+            <path d={`M0 32L144 ${32 - span}V${32 + span}Z`} fill="url(#beam)" />
+            <path d="M0 32H144" stroke="white" stroke-opacity=".56" stroke-dasharray="2 3"/>
+            <path d={`M140 ${32 - span}h8m-4 0v${span * 2}m-4 0h8`} stroke="white" stroke-opacity=".85" fill="none"/>
+            <circle cx="144" cy="32" r="2" fill="white"/>
+          </svg>
+          <div>Lateral error<strong>{lateral.n} {lateral.u}</strong></div>
+        </div>
+        <label for="pointing">Pointing error <strong>{angle} nrad</strong></label>
+        <input id="pointing" aria-label="Pointing error" type="range" min="1" max="10" step="1" bind:value={angle}
+          aria-valuetext={`${angle} ${angle === 1 ? 'nanoradian' : 'nanoradians'}, ${lateral.n} ${lateral.u} lateral error`} />
+        <p class="note">1 nrad is a billionth of a radian. The angle is magnified and time is compressed. The smallest error shown is 1 m.</p>
       </aside>
     {/if}
   </div>
 {/if}
-<Places stirred={controls && !details} />
+<Places stirred={controls && !details && !steering} />
 
 <style>
-  .hands { position: fixed; inset: 0; z-index: 3; touch-action: none; cursor: none; }
+  .hands { position: fixed; inset: 0; z-index: 3; overflow: hidden; touch-action: none; cursor: none; }
   .hands.shown { cursor: grab; }
   .hands:active { cursor: grabbing; }
   .flight {
@@ -201,7 +269,12 @@
     background: linear-gradient(transparent, rgb(0 0 0 / 0.6));
     text-shadow: 0 1px 10px #0009;
   }
-  .flight h1 { position: absolute; bottom: var(--foot); margin: 0; max-width: calc(100% - 550px); text-wrap: balance; }
+  .where { position: absolute; bottom: var(--foot); left: var(--left); width: calc(100% - 550px); }
+  .where > * { position: absolute; bottom: 0; margin: 0; }
+  .flight h1 { text-wrap: balance; }
+  .ahead { display: flex; align-items: center; gap: 13px; font-weight: 500; font-size: 18px; line-height: 1.25; }
+  .ahead img { object-fit: cover; border-radius: 50%; }
+  .ahead small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: #fffc; font-variant-numeric: tabular-nums; }
   .flight h1.long { font-size: clamp(42px, 5.3vw, 90px); line-height: 0.98; }
   dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(100%, 458px); gap: 12px; margin: 0 0 4px auto; }
   dt { font-size: 13px; color: rgb(255 255 255 / 0.74); }
@@ -220,26 +293,51 @@
   aside { position: fixed; top: calc(var(--top) + 52px); right: var(--right); width: min(330px, calc(100vw - var(--left) - var(--right)));
     box-sizing: border-box; padding: 18px 20px; border-radius: 20px; background: rgb(12 14 19 / 0.82); backdrop-filter: blur(20px); pointer-events: auto; font-size: 14px; line-height: 1.45; }
   p { margin: 0; }
-  p + p { margin-top: 12px; color: #fffc; }
+  aside { max-height: calc(100dvh - var(--top) - 166px); overflow: auto; overscroll-behavior: contain; }
+  .diagram { display: flex; align-items: center; gap: 10px; margin: 10px 0 14px; }
+  .diagram img { width: 30px; height: 30px; object-fit: cover; border-radius: 50%; }
+  .diagram svg { flex: 1; height: 64px; min-width: 0; }
+  .diagram div, .note { font-size: 12.5px; color: #fffc; }
+  .diagram strong { display: block; color: white; font-size: 15px; }
+  aside strong { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  aside label { display: flex; justify-content: space-between; }
+  aside input { display: block; width: 100%; height: 44px; margin: 0 0 3px; accent-color: white; cursor: pointer; touch-action: pan-y; }
+  aside input:focus-visible { outline: 2px solid white; outline-offset: -5px; border-radius: 12px; }
   @media (max-width: 960px), (max-aspect-ratio: 1/1) {
-    .flight h1, .flight h1.long { max-width: 90%; bottom: calc(var(--foot) + 74px); font-size: clamp(44px, min(14vw, 10vh), 100px); }
+    .where { width: calc(100% - var(--left) - var(--right)); bottom: calc(var(--foot) + 74px); }
+    .flight h1, .flight h1.long { font-size: clamp(44px, min(14vw, 10vh), 100px); }
     .flight h1.long { font-size: clamp(36px, min(11.5vw, 8vh), 74px); }
     dl { margin: 0; }
   }
   @media (max-width: 540px) {
     .flight { --side: clamp(14px, 5vw, 22px); }
-    .flight h1, .flight h1.long { bottom: calc(var(--foot) + 90px); }
+    .where { bottom: calc(var(--foot) + 90px); }
     dl { gap: 8px; }
     dt, dd span { font-size: clamp(11px, 3.2vw, 13px); }
     dd b { display: block; font-size: 20px; }
   }
   @media (max-height: 500px) and (min-width: 560px) {
     .flight { --side: 16px; }
-    .flight h1, .flight h1.long { bottom: var(--foot); max-width: calc(100% - 390px); font-size: clamp(30px, 5.4vw, 50px); }
+    .where { bottom: var(--foot); width: calc(100% - 390px); }
+    .ahead { gap: 8px; font-size: 16px; }
+    .ahead small { font-size: 12px; }
+    .ahead img { width: 30px; height: 30px; }
+    .flight h1, .flight h1.long { font-size: clamp(30px, 5.4vw, 50px); }
     dl { width: 334px; margin-left: auto; }
     dd b { display: block; font-size: 19px; }
     dt, dd span { font-size: 12px; }
-    aside { right: calc(var(--right) + 46px); max-height: calc(100dvh - var(--top) - 68px); overflow: auto; }
+    aside {
+      top: calc(var(--top) + 48px); max-height: calc(100dvh - var(--top) - var(--foot) - 126px);
+      width: min(496px, calc(100vw - var(--left) - var(--right))); padding: 10px 16px;
+      display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; font-size: 13px;
+      grid-template-areas: "message graphic" "hint label" "hint control";
+    }
+    aside > p:first-child { grid-area: message; margin-bottom: 8px; }
+    aside .note { grid-area: hint; font-size: 12px; }
+    .diagram { grid-area: graphic; margin: 0; }
+    .diagram svg { height: 52px; }
+    aside label { grid-area: label; align-self: end; }
+    aside input { grid-area: control; margin: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .tools { transition: none; } }
 </style>

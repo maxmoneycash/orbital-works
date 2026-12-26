@@ -2,7 +2,7 @@
  * A planet, drawn by asking of every pixel where its line of sight meets the ground: no edges to
  * count however close it gets, air round the limb, and Saturn's rings in the same breath, each
  * throwing its shadow on the other. Everything in the planet's own radii, from its middle, its
- * north up; the light in there is the Sun's, from where the Sun is.
+ * north up. The Sun sets the terminator. A little fill keeps the night side legible.
  */
 import * as THREE from 'three';
 import { slowly } from './maps';
@@ -44,7 +44,7 @@ const FRAG = /* glsl */ `precision highp float; varying vec3 vRay;
     vec3 sun = normalize(uSun * S); float b = dot(o, d); vec3 p = o - d * b; float off = length(p), px = uPixel * max(-b, .02), h = 1. - off * off; vec3 n = p - d * sqrt(max(h, 0.));
     float on = b < 0. || dot(o, o) < 1. ? smoothstep(1. + px, 1. - px, off) : 0.; vec3 c = vec3(0.); vec4 res = vec4(0.);
     if (on > 0.) {
-      vec3 up = normalize(n * S), g = up; vec2 q = at(n); float mu = max(dot(up, -eye), 0.);
+      vec3 up = normalize(n * S), g = up; vec2 q = at(n); float mu = clamp(dot(up, -eye), 0., 1.);
 #ifdef HIGH
       vec3 E = normalize(vec3(-up.z, 0., up.x) + 1e-5), N = cross(up, -E); vec2 e = vec2(1. / 4096., 1. / 2048.) * max(1., uFine); float w = 1. / max(.12, length(up.xz));
       g = normalize(up - uBump * ((texture2D(tHigh, q + vec2(e.x, 0.)).r - texture2D(tHigh, q - vec2(e.x, 0.)).r) * w * -E + (texture2D(tHigh, q + vec2(0., e.y)).r - texture2D(tHigh, q - vec2(0., e.y)).r) * N) / max(1., uFine));
@@ -63,7 +63,7 @@ const FRAG = /* glsl */ `precision highp float; varying vec3 vRay;
       float k = smoothstep(-.09, .16, flat0) * max(flat0 + .05, 0.); c = t * 1.42 * pow(k, .82) * (.42 + .58 * pow(mu, .55)); c = mix(c, uAir * k, .30 * pow(1. - mu, 3.));
 #ifndef RINGS
       // Its night: auroras round both poles, and lightning in the clouds, each flash as wide as a country.
-      float night = 1. - smoothstep(-.10, .06, flat0), oval = asin(clamp(up.y, -1., 1.)) * 57.3; oval = exp(-pow((abs(oval) - 70. - 3. * sin(atan(up.z, up.x) + 1.)) / 1.7, 2.)); c += night * oval * vec3(.30, .34, 1.) * (.35 + .9 * noise(vec3(up.xz * 30., uTime * .7))) * .30;
+      float night = 1. - smoothstep(-.10, .06, flat0), oval = asin(clamp(up.y, -1., 1.)) * 57.3; float band = (abs(oval) - 70. - 3. * sin(atan(up.z, up.x) + 1.)) / 1.7; oval = exp(-band * band); c += night * oval * vec3(.30, .34, 1.) * (.35 + .9 * noise(vec3(up.xz * 30., uTime * .7))) * .30;
       for (int i = 0; i < 9; i++) { float w = floor(uTime * 1.7 + float(i) * .37), l = fract(uTime * 1.7 + float(i) * .37); vec3 r = vec3(h1(vec3(w, float(i), 1.)), h1(vec3(w, float(i), 2.)), h1(vec3(w, float(i), 3.))) * 2. - 1.; r.y *= .55; r = normalize(r); float a = acos(clamp(dot(up, r), -1., 1.)); c += night * vec3(.62, .74, 1.) * exp(-a * a * 5200.) * exp(-l * 9.) * step(.2, h1(vec3(w, float(i), 4.))) * (.6 + .6 * noise(up * 150.)) * 2.4; }
 #endif
 #endif
@@ -82,13 +82,19 @@ const FRAG = /* glsl */ `precision highp float; varying vec3 vRay;
       // And their light on its night, on the side of them that the Sun is on.
       float lat = up.y * sign(sun.y); c += t * vec3(1., .93, .80) * .085 * max(lat, 0.) * sqrt(max(1. - lat * lat, 0.)) * (1. - smoothstep(-.1, .2, flat0)) * (.35 + .65 * mu);
 #endif
+      // At closest approach the night side can cover the entire view.
+      // Lift the shadows gently without moving the terminator or losing city lights.
+      float shadow = 1. - smoothstep(-.18, .06, flat0);
+      vec3 fill = t * vec3(.009, .014, .023) * (.5 + .5 * mu);
+      fill += uAir * .007 * pow(1. - mu, 3.);
+      c += shadow * fill;
       res = vec4(c * uLit, 1.) * on;
     }
     // The air beyond its edge, where the Sun is on it.
-    if (uReach > 0. && b < 0.) { float a = exp(-max(off - 1., 0.) / uReach), l = smoothstep(-.22, .42, dot(p / off, uSun)); res.rgb += lin(uAir) * a * a * l * .55 * (1. - on) * uLit; }
+    if (uReach > 0. && b < 0.) { float a = exp(-max(off - 1., 0.) / uReach), l = smoothstep(-.22, .42, dot(p / max(off, 1e-6), uSun)); res.rgb += lin(uAir) * a * a * l * .55 * (1. - on) * uLit; }
 #ifdef RINGS
     // The rings: across its middle, in front of it on this side, behind it on the other.
-    float z = -o.y / d.y; if (z > 0.) {
+    float z = abs(d.y) > 1e-7 ? -o.y / d.y : -1.; if (z > 0.) {
       vec3 w = o + d * z; float r = length(w.xz); vec4 a = ring(r);
       if (a.a > 0.) {
         float hid = on * step(-b - sqrt(max(h, 0.)), z), near = length(w - sun * dot(w, sun)), dark = dot(w, sun) < 0. ? smoothstep(.985, 1.015, near) : 1., same = sun.y * o.y > 0. ? 1. : 0., thin = clamp(a.a / max(abs(d.y), .10), 0., 1.);

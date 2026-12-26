@@ -17,8 +17,9 @@ put your first satellite in orbit.
 **Watch Starship fly.** Leave the launch pad alone and Starship lifts off,
 accelerates past the Moon, Mars, Jupiter, Saturn, Uranus and Neptune, then flies
 through NASA's pictures in order of distance. Drag or use WASD or the arrow keys
-to steer past the planets. Hold Space to boost. Release the controls to let the
-ship follow its course. Move the pointer or tap to see the controls and choose
+to steer past the planets. Hold Space or add a second finger to boost. Between
+flybys you can see the next planet and how far away it is. Release the controls
+to let the ship follow its course. Move the pointer or tap to see the controls and choose
 a destination. Reduced motion and the saved preference to skip launches both
 disable automatic liftoff.
 
@@ -27,8 +28,9 @@ error change together. Open the question mark to see how long Earth would wait
 for a reply. The tour compresses travel time. Its displayed speeds can exceed
 light speed. The estimates use [JPL's approximate planetary positions](https://ssd.jpl.nasa.gov/planets/approx_pos.html)
 and [NASA's definitions of light time](https://science.nasa.gov/learn/basics-of-space-flight/chapter2-3/).
-For the sideways uncertainty, the simulation assumes a fixed pointing error of
-5 billionths of a radian and multiplies it by distance, with a 1 m minimum.
+Adjust the pointing error in Navigation details to see the uncertainty grow.
+The simulation multiplies the distance by the chosen angle in radians, with a
+1 m minimum. It starts at 5 nanoradians. The diagram magnifies this angle.
 [JPL's tracking guide](https://deepspace.jpl.nasa.gov/dsndocs/810-005/210/210E.pdf#page=19)
 explains how angular uncertainty translates into a position error in practice.
 

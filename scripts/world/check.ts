@@ -86,7 +86,7 @@ class Fake extends Ways {
     this.space = { ready: t(4), put: (w) => { log(`put ${w}`); this.where = w; }, prepare: () => t(), fly: async (to) => { const n = ++fly; log(`fly ${to}`); this.need(this.scene === 'space', `flies in space (${to}, on ${this.scene})`); if (to === 'pole') this.need(this.where === 'moon' || this.where === 'pole', 'down from in front of the Moon'); let early = false; const was = this.halts; await nap(2); early = this.halts !== was; if (n === fly) this.where = !early ? to : to === 'pole' ? 'moon' : 'between'; }, halt: () => { this.halts++; halt(); } };
     this.wantOut = () => {
       this.out ??= {
-        ready: t(), now: { km: 0, speed: 0 }, steer: { x: 0, y: 0, boost: false }, lean: () => {},
+        ready: t(), now: { km: 0, speed: 0 }, next: null, steer: { x: 0, y: 0, boost: false }, lean: () => {},
         enter: from => log(`out ${from}`),
         sail: async () => { const was = this.halts; await nap(2); return this.halts === was; },
         rush: async () => true, halt, home: () => t(), leave: () => log('out off'),

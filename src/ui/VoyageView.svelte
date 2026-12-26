@@ -18,7 +18,8 @@
   import { voyageStore } from '../stores/voyage.svelte';
   import { SHOWN, placeById, type Find } from '../voyage/places';
   import type { Voyage, Thing, Stage, Steer, View, Readout } from '../voyage/engine';
-  import { Keys, lever, thumb } from '../voyage/hands';
+  import { Keys, drag, lever, thumb, type Drag } from '../voyage/hands';
+  import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
   import { isLite } from '../lite';
@@ -68,7 +69,7 @@
   let hinted = $state((() => { try { return !!localStorage.getItem(HINTED); } catch { return true; } })());
   function tried() { if (hinted) return; hinted = true; try { localStorage.setItem(HINTED, '1'); } catch { /* private window */ } }
   let boosting = $state(false);
-  let stick = $state<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  let stick = $state.raw<Drag | null>(null);
   // ── A lap ──
   /** Somebody's flight, out of the link that was opened: theirs is the one to beat for as long as this picture is up. */
   let sent = $state<string | null>(null);
@@ -154,7 +155,8 @@
     if (people) { engine.sail(); auto = true; return; }
     void worldStore.ride();
   }
-  function togglePilot() {
+  function togglePilot(event?: MouseEvent) {
+    if (event?.detail && event.currentTarget instanceof HTMLButtonElement) event.currentTarget.blur();
     stir();
     if (auto) take(false); else give();
   }
@@ -274,7 +276,7 @@
   const keys = new Set<string>(), fingers = new Map<number, { x: number; y: number }>();
   /** When something was last chosen by a tap: the click that comes after it may land on a name that has only just appeared there. */
   let tapped = -Infinity;
-  let from = { x: 0, y: 0, t: 0, far: 0, button: 0 }, lastMove = 0, lead: number | null = null, /** Where the mouse is, once it has moved: she goes to what is under it. It takes hold gently, since it is usually still on the button that was pressed. */ aim: { x: number; y: number } | null = null, moved = false, was = false, aimed_for = 0; const steps = new Keys();
+  let from = { x: 0, y: 0, t: 0, far: 0, button: 0 }, lastMove = 0, /** Where the mouse is, once it has moved: she goes to what is under it. It takes hold gently, since it is usually still on the button that was pressed. */ aim: { x: number; y: number } | null = null, moved = false, was = false, aimed_for = 0; const steps = new Keys();
   const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
   const MOVES: Record<string, [number, number, number]> = { KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
   /** A game controller, where there is one: the left stick, A or the trigger to boost, Start to begin again, B to look around. */
@@ -300,13 +302,26 @@
   }
   function down(e: PointerEvent) {
     if (!engine) return; stir(); if (!open) { engine.hurry(); return; } if (sheet) { sheet = false; return; } (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (stage === 'fly') { touched = performance.now(); if (auto) { from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, button: e.button }; if (e.pointerType === 'mouse') { take(); aim = { x: e.clientX, y: e.clientY }; moved = true; } } if (e.pointerType !== 'mouse' && lead == null) { lead = e.pointerId; stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; } return; }
+    if (stage === 'fly') {
+      touched = performance.now();
+      if (e.pointerType === 'mouse') {
+        if (auto) { take(); aim = { x: e.clientX, y: e.clientY }; moved = true; }
+      } else {
+        stick = drag(fingers, stick);
+        if (auto && fingers.size > 1) take();
+      }
+      return;
+    }
     from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: fingers.size > 1 ? 99 : 0, button: e.button }; lastMove = e.timeStamp; engine.point(null);
   }
   function move(e: PointerEvent) {
     if (!engine) return; stir(); if (e.pointerType === 'mouse') put(cross, e.clientX, e.clientY);
     if (stage === 'fly') {
-      if (e.pointerId === lead && stick) { stick = { ...stick, dx: e.clientX - stick.x, dy: e.clientY - stick.y }; if (auto && Math.hypot(stick.dx, stick.dy) > 14) take(); }
+      if (e.pointerType !== 'mouse' && fingers.has(e.pointerId)) {
+        fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        stick = drag(fingers, stick);
+        if (auto && stick && Math.hypot(stick.dx, stick.dy) > 14) take();
+      }
       else if (e.pointerType === 'mouse') { const was = aim; aim = { x: e.clientX, y: e.clientY }; if (!auto && was && Math.hypot(aim.x - was.x, aim.y - was.y) > 1.5) { moved = true; touched = performance.now(); } }
       return;
     }
@@ -319,7 +334,10 @@
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); lastMove = e.timeStamp;
   }
   function up(e: PointerEvent) {
-    const had = fingers.delete(e.pointerId); if (e.pointerId === lead) { lead = null; stick = null; } if (!engine || !had || stage !== 'explore') return; engine.release(e.timeStamp - lastMove > 90);
+    if (!fingers.delete(e.pointerId)) return;
+    if (stick) stick = drag(fingers, stick);
+    if (!engine || stage !== 'explore') return;
+    engine.release(e.timeStamp - lastMove > 90);
     if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
   }
   /** Pulled back as far as it goes, and still pulling: out of the picture, to where it hangs. */
@@ -338,7 +356,7 @@
     if (e.code === 'KeyZ' && !sheet && !lapping && !sent) { togglePilot(); return; }
     if (k === 'r' && stage === 'fly') restart(); else if (k === 'n' || (k === 'enter' && !onButton)) onward(); else if (k === 'h') engine?.home(); else if (k === 'f') fly(); else if (k === 'p') void snap(); else if (k === 'm') soundStore.toggle(); else if ((k === 'i' || k === '?') && !auto) sheet = !sheet;
   }
-  function let_go() { keys.clear(); fingers.clear(); lead = null; stick = null; moved = false; aimed_for = 0; steps.x = steps.y = 0; }
+  function let_go() { keys.clear(); fingers.clear(); stick = null; moved = false; aimed_for = 0; steps.x = steps.y = 0; }
 
   // Nothing under a full screen can be reached by the keyboard or a screen reader.
   $effect(() => {
@@ -350,6 +368,7 @@
   });
 </script>
 
+<svelte:document onvisibilitychange={() => { if (document.hidden) let_go(); }} />
 <svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={let_go}  />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
@@ -363,7 +382,7 @@
         <canvas bind:this={canvas} class:on={stage !== 'loading' && !failed}></canvas>
       {/key}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="hands" class:hot class:fly={stage === 'fly' && !won && !auto} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => { engine?.point(null); moved = false; aimed_for = 0; }} onwheel={wheel} oncontextmenu={(e) => e.preventDefault()}></div>
+      <div class="hands" class:hot class:fly={stage === 'fly' && !won && !auto} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onpointerleave={() => { engine?.point(null); moved = false; aimed_for = 0; }} onwheel={wheel} oncontextmenu={(e) => e.preventDefault()}></div>
 
       {#if failed}
         <div class="title"><h2>{place.name}</h2><p>This browser could not start the 3D graphics.</p><button class="go" onclick={() => (again += 1)}>Try again</button></div>
@@ -407,7 +426,7 @@
           </div>
           {#if passing}{#key passing.id}<p class="tell past" in:fade={{ duration: 400 }} out:fade={{ duration: 300 }}><b>{passing.title}</b>Found by {passing.by}</p>{/key}
           {:else if !best && !lapping && !(people && here.length > 1)}<p class="tell" out:fade={{ duration: 300 }}>{touch ? 'Drag to steer' : 'Mouse to steer, hold to boost'}</p>{/if}
-          {#if stick}<div class="stick" style="left: {stick.x}px; top: {stick.y}px"><i style="transform: translate({Math.max(-30, Math.min(30, stick.dx * 0.5))}px, {Math.max(-30, Math.min(30, stick.dy * 0.5))}px)"></i></div>{/if}
+          {#if stick}<FlightStick {stick} />{/if}
           {#if touch}<button class="boost" class:on={boosting} aria-label="Boost" onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
         {/if}
 
@@ -551,9 +570,6 @@
   .track polygon { fill: none; stroke: rgba(255, 255, 255, 0.36); stroke-width: 0.022; stroke-linejoin: round; }
   .track .done { stroke: #fff; } .track circle { fill: #fff; }
   .tell { position: absolute; left: 0; right: 0; bottom: calc(var(--low) + 4px); text-align: center; pointer-events: none; text-shadow: 0 0 14px rgba(0, 0, 0, 0.7); }
-  .stick { position: absolute; width: 0; height: 0; pointer-events: none; }
-  .stick::before { content: ''; position: absolute; inset: -46px; border-radius: 50%; background: radial-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.16)); }
-  .stick i { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; background: rgba(255, 255, 255, 0.75); }
   .boost { position: absolute; right: calc(22px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom)); width: 104px; height: 104px; border-radius: 50%; background: radial-gradient(rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.10) 62%, rgba(255, 255, 255, 0.04)); touch-action: none; transition: transform 0.15s, background 0.15s; }
   .boost.on { transform: scale(1.12); background: radial-gradient(#fff, rgba(190, 205, 255, 0.55) 55%, rgba(150, 130, 255, 0.10)); }
 

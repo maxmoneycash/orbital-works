@@ -18,6 +18,10 @@ eq(say(delay(0.02)), '0.02 s'); eq(say(delay(1.282)), '1.3 s'); eq(say(delay(479
 eq(say(within(unsure(200))), '±1 m'); eq(say(within(unsure(384_400))), '±2 m'); eq(say(within(unsure(0.96 * AU))), '±720 m'); eq(say(within(unsure(29.9 * AU))), '±22 km'); eq(say(within(unsure(113 * LIGHT_YEAR))), '±5.3 million km'); eq(say(within(unsure(8e8 * LIGHT_YEAR))), '±4 light-years');
 { let last = 0; for (const p of LINE) { const e = unsure(p.ly * LIGHT_YEAR); ok(`${p.id}: ${say(delay(p.ly * 365.25 * 86400))}, ${say(within(e))}`, e > last, ''); last = e; } }
 eq(say(delay(3600)), '1 h');
+eq(say(within(unsure(700e6, 1))), '±700 m');
+eq(say(within(unsure(700e6, 5))), '±3.5 km');
+eq(say(within(unsure(700e6, 10))), '±7 km');
+eq(say(within(unsure(8600, 1))), '±1 m');
 eq(say(distance(113 * LIGHT_YEAR)), '113 ly');
 {
   const departure = 60 * AU;

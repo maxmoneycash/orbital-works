@@ -14,6 +14,19 @@ const whole = (x: number, y: number): Push => { const l = Math.hypot(x, y); retu
 /** Fine near the middle, and all of it at the rim. */
 const soft = (v: number) => v * (0.55 + 0.45 * Math.abs(v));
 
+type Point = { x: number; y: number };
+export type Drag = Point & { id: number; dx: number; dy: number };
+
+/** The first contact steers, the second adds thrust. Lifting the steering
+ * finger centres the stick on the remaining finger, without a sudden turn. */
+export function drag(points: Map<number, Point>, stick: Drag | null): Drag | null {
+  if (!points.size) return null;
+  const current = stick && points.get(stick.id);
+  if (stick && current) return { ...stick, dx: current.x - stick.x, dy: current.y - stick.y };
+  const [id, origin] = points.entries().next().value!;
+  return { ...origin, id, dx: 0, dy: 0 };
+}
+
 /** A thumb, pixels from where it was put down. */
 export function thumb(dx: number, dy: number, w: number, h: number): Push { const r = Math.min(w, h) * 0.17, p = whole(dx / r, -dy / r), l = Math.hypot(p.x, p.y), k = l < 0.08 ? 0 : (l - 0.08) / 0.92 / l; return { x: soft(p.x * k), y: p.y * k }; }
 /** A controller's stick. */

@@ -1,7 +1,7 @@
 /** Is every one of Roman's pictures whole? Files, sizes, the same things in the same order in the app and in the scripts; and is there a lap in it that can be flown, timed and sent?   npx tsx scripts/voyage/check.ts */
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { Keys, lever, thumb } from '../../src/voyage/hands';
+import { Keys, drag, lever, thumb } from '../../src/voyage/hands';
 import { PLACES, type PlaceDef } from '../../src/voyage/places';
 import { Lap, MISSED, WIDE, Way, clock, mark, medalFor, silver, timeOf, unpack, type News } from '../../src/voyage/lap';
 
@@ -12,6 +12,20 @@ let bad = 0; const is = (ok: boolean, what: string) => { if (!ok) { bad++; conso
   is(fine.x === 0 && fine.y === 0, 'a small touch wobble is ignored');
   is(full.x > 0 && full.y > 0 && Math.hypot(full.x, full.y) <= 1, 'a diagonal swipe is bounded and up climbs');
   is(lever(0.2, 0).x < 0.2 && lever(1, 0).x === 1, 'fine stick control without losing full deflection');
+  const points = new Map([[1, { x: 30, y: 80 }]]);
+  let stick = drag(points, null);
+  points.set(1, { x: 45, y: 50 });
+  points.set(2, { x: 300, y: 60 });
+  stick = drag(points, stick);
+  is(stick?.dx === 15 && stick.dy === -30, 'adding a boost finger preserves steering');
+  points.delete(1);
+  stick = drag(points, stick);
+  is(stick?.id === 2 && stick.dx === 0 && stick.dy === 0, 'lifting the first finger hands off without a turn');
+  points.set(2, { x: 291, y: 70 });
+  stick = drag(points, stick);
+  is(stick?.dx === -9 && stick.dy === 10, 'remaining finger can steer immediately');
+  points.clear();
+  is(drag(points, stick) === null, 'lifting both fingers releases the stick');
   const keys = new Keys(), tap = keys.press(1, 1, 1 / 60);
   is(tap.x > 0 && tap.x < 0.1 && tap.y > 0 && tap.y < tap.x, 'a tap gives a small turn and a gentler climb');
   for (let i = 0; i < 60; i++) keys.press(1, 1, 1 / 60);
