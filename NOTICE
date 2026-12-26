@@ -123,7 +123,9 @@ Roman's first pictures          NASA, STScI, Caltech/IPAC, released 7 December
                                 Vihang Mehta (Caltech/IPAC), Maxime Rizzo (NASA
                                 Goddard). Read from STScI's zoomable copies;
                                 laid over a modelled depth, with the brightest
-                                stars cut out, by scripts/voyage. NASA
+                                stars cut out, by scripts/voyage; in flight
+                                carried on in copies of itself, whose edges are
+                                blended (scripts/voyage/endless.py). NASA
                                 and STScI do not endorse this app.
 Discoveries in Roman's first    The contributors to Skydex (skydex.org,
 pictures (src/voyage/found.json, github.com/macrogrants/skydex), CC BY 4.0, as

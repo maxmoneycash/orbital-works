@@ -4,7 +4,7 @@
  * are lines, fainter the later they come; one flown through opens and goes out.
  */
 import * as THREE from 'three';
-import { WIDE, type Way } from './lap';
+import { WIDE, type Gate, type Way } from './lap';
 
 const VERT = /* glsl */ `precision highp float; in vec3 position, at, way; in vec4 how;      // how: light, how far it has burst, 1 for the one to go for, 1 for one that was missed
   uniform mat4 viewMatrix, projectionMatrix; uniform vec3 uCam; uniform float uWide, uDim; out vec2 p; out vec4 h; out float vK;
@@ -32,7 +32,7 @@ const FRAG = /* glsl */ `precision highp float; in vec2 p; in vec4 h; in float v
 
 export class Rings {
   private scene = new THREE.Scene(); private geo = new THREE.InstancedBufferGeometry(); readonly mat: THREE.RawShaderMaterial; private how: THREE.InstancedBufferAttribute; private burst: Float32Array; private lost: Uint8Array; private light: Float32Array; private lit: Float32Array;
-  constructor(way: Way) {
+  constructor(private readonly way: Way) {
     const n = way.gates.length, at = new Float32Array(n * 3), to = new Float32Array(n * 3); way.gates.forEach((g, i) => { g.p.toArray(at, i * 3); g.f.toArray(to, i * 3); });
     this.how = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); this.how.setUsage(THREE.DynamicDrawUsage); this.burst = new Float32Array(n).fill(-1); this.lost = new Uint8Array(n); this.light = new Float32Array(n); this.lit = new Float32Array(n);
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)); this.geo.setIndex([0, 1, 2, 0, 2, 3]);
@@ -54,6 +54,8 @@ export class Rings {
     }
     this.how.needsUpdate = true;
   }
+  /** Where they stand just now, and which way through, when that is not where the way says. */
+  put(at: (g: Gate, p: THREE.Vector3, f: THREE.Vector3) => void) { const a = this.geo.getAttribute('at') as THREE.InstancedBufferAttribute, b = this.geo.getAttribute('way') as THREE.InstancedBufferAttribute, p = new THREE.Vector3(), f = new THREE.Vector3(); this.way.gates.forEach((g, i) => { at(g, p, f); a.setXYZ(i, p.x, p.y, p.z); b.setXYZ(i, f.x, f.y, f.z); }); a.needsUpdate = b.needsUpdate = true; }
   /** Behind a hill it is dimmer, never gone: it is where to fly. */
   draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) { const u = this.mat.uniforms; u.uCam.value.setFromMatrixPosition(c.matrixWorld); this.mat.depthFunc = THREE.GreaterDepth; u.uDim.value = 0.22; r.render(this.scene, c); this.mat.depthFunc = THREE.LessEqualDepth; u.uDim.value = 1; r.render(this.scene, c); }
   dispose() { this.geo.dispose(); this.mat.dispose(); }

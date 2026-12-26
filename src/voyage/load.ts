@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { GlareCells } from './glare';
 import type { Relief } from './ground';
+import type { FreeMap } from './endless';
 
 /** Stars and near galaxies cut out of the picture. Rows of ten: x, y, z; half width as a fraction of the picture's; a flat one's lean (2); its cell in the sheet (3); 0 a star, a half a round galaxy, 1 a flat one. */
 export interface Cuts { n: number; rows: Float32Array; sheet: THREE.Texture; size: [number, number] }
@@ -10,6 +11,7 @@ export interface PlaceData {
   cuts: Cuts | null; glare?: GlareCells; /** How far back the ground is at each find. */ finds: number[]; /** Finds there is a full-size picture for. */ close: string[];
   /** The picture's light, 48 pixels across: for lighting the ship by where it is. */ tint: { w: number; h: number; rgb: Float32Array };
   /** Stars that people found changing (src/voyage/lights.ts). */ stars: Uint16Array | null;
+  /** How it goes on without an end (src/voyage/endless.ts). */ free: FreeMap | null;
 }
 
 import { EDITION } from './places';
@@ -44,10 +46,19 @@ export function texture(b: ImageBitmap, renderer: THREE.WebGLRenderer, sharp = 8
   const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(sharp, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return letGo(t);
 }
 
-interface Meta { aspect: number; finds: number[]; glare?: [number, number]; ground?: { grid: [number, number]; lo: number; hi: number; lift: number; sheet: [number, number]; close?: string[] } }
+interface Meta { aspect: number; finds: number[]; glare?: [number, number]; ground?: { grid: [number, number]; lo: number; hi: number; lift: number; sheet: [number, number]; close?: string[] }; free?: { px: number; py: number; ox: number; turn: [number, number]; lo: number; hi: number; span: number } }
+/** The eight maps of free.webp. */
+function freeMap(b: ImageBitmap, F: NonNullable<Meta['free']>): FreeMap {
+  const w = b.width, h = b.height / 8, n = w * h, px = pixels(b), flat = new Float32Array(n), over = new Uint8Array(n * 4), gain = new Uint8Array(n * 4); b.close(); const g = (x: number, y: number) => px[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * 4];
+  // The heights smoothed as numbers, like the shape below.
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { let s = 0, k = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const q = (2 - Math.abs(u)) * (2 - Math.abs(v)); s += g(x + u, y + v) * q; k += q; } flat[i] = F.lo + (s / k / 255) * (F.hi - F.lo); for (let c = 0; c < 4; c++) over[i * 4 + c] = px[((1 + c) * n + i) * 4]; for (let c = 0; c < 3; c++) gain[i * 4 + c] = px[((5 + c) * n + i) * 4]; }
+  return { px: F.px, py: F.py, ox: F.ox, turn: F.turn, w, h, flat, over, gain, span: F.span };
+}
+/** Of something that has no ground: the same thing over and over, side by side. */
+const bare = (aspect: number): FreeMap => ({ px: 2 * aspect, py: 2, ox: 0, turn: [0, 0], w: 2, h: 2, flat: new Float32Array(4), over: new Uint8Array(16).fill(255), gain: new Uint8Array(16).fill(128), span: 1 });
 export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}, crowds = false): Promise<PlaceData> {
   let done = 0; const step = <T>(p: Promise<T>) => p.then((v) => { onProgress(++done / 4); return v; }), at = (name: string) => file(`${id}/${name}`), meta = await step(get(at('place.json')).then((r) => r.json() as Promise<Meta>)), G = meta.ground;
-  const [all, shape, cuts, rows, stars] = await Promise.all([step(bitmap(at(G ? 'ground.webp' : 'gas.webp'))), step(G ? bitmap(at('relief.webp')) : Promise.resolve(null)), G?.lift ? bitmap(at('lift.webp')) : null, step(G?.lift ? get(at('lift.bin')).then((r) => r.arrayBuffer()) : Promise.resolve(null)), crowds ? get(at('found/stars.bin')).then((r) => r.arrayBuffer()) : null]);
+  const [all, shape, cuts, rows, stars, more] = await Promise.all([step(bitmap(at(G ? 'ground.webp' : 'gas.webp'))), step(G ? bitmap(at('relief.webp')) : Promise.resolve(null)), G?.lift ? bitmap(at('lift.webp')) : null, step(G?.lift ? get(at('lift.bin')).then((r) => r.arrayBuffer()) : Promise.resolve(null)), crowds ? get(at('found/stars.bin')).then((r) => r.arrayBuffer()) : null, meta.free ? bitmap(at('free.webp')) : null]);
   const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(all, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
   for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
 
@@ -59,5 +70,5 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
     relief = { nx: W - 1, ny: H - 1, deep, edge };
   }
   const glare = meta.glare ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(await (await get(at('glare.bin'))).arrayBuffer()) } : undefined;
-  return { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars) };
+  return { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more && meta.free ? freeMap(more, meta.free) : meta.glare ? bare(meta.aspect) : null };
 }

@@ -95,12 +95,16 @@ in December 2026, as places you can go into with Starship, at
 [/sky](https://orbital-works.vercel.app/sky). They hang in the dark past Roman in
 the order of their distances. Fly up to one and it is the picture exactly as
 released; then it opens up. Drag to look round, scroll to go closer, click anything to go
-there, or take the controls: the picture becomes the ground, and its rim rises
-round you. Each has one lap through rings of light, with a clock, medals that
-pay into Command and a ship to chase. A lap packs into a link, so a friend races
-your flight itself. No account and no server.
+there, or take the controls and fly.
 
-![Starship flying through rings of light: over the Pillars of Creation, over the Christmas Tree Cluster, over the Carina Nebula, and among the galaxies of Abell 3128](docs/screenshots/deep-sky.webp)
+There is no edge. The picture is the ground and the sky: it goes on in every
+direction, and another one hangs over it, face down. Dive or climb steeply and you
+go through the clouds and come out over the next, for as long as you like. Wherever
+you are there is a lap through rings of light, with a clock, medals that pay into
+Command and a ship to chase. A lap packs into a link, so a friend races your flight
+itself. No account and no server.
+
+![Starship in the Pillars of Creation, which go on to every side and overhead; climbing toward the Carina Nebula; over a forest of Christmas Tree Clusters; and over a city made of a star's light](docs/screenshots/deep-sky.webp)
 
 What you fly over is NASA's picture itself, at up to 11,000 pixels across, laid
 over a shape: every point sits on the line it was photographed along, so from
@@ -112,6 +116,14 @@ sharpnesses, the sharp ones only for what you are close to.
 `scripts/voyage/ground.py` makes all of it from STScI's zoomable copies, and
 `way.py` lays the laps over it; `npx tsx scripts/voyage/check.ts` says if a piece
 is missing, and flies every lap by the rules.
+
+In flight it goes on in copies of itself. `scripts/voyage/endless.py` finds how the
+copies fit: every other one is turned round so that like edges meet, their broad
+colours and shapes run into one another over a wide band and their detail over a
+narrow one, and a notch in one mosaic is filled by the next. The middle of every
+copy is NASA's picture as it is. `src/voyage/endless.ts` lays them out and bends
+them up toward the eye's level far off, so that there is picture whichever way you
+look; `npx tsx scripts/voyage/endless-check.ts` looks for gaps.
 
 **Found: what people have found in Roman's first pictures**, at
 [/found](https://orbital-works.vercel.app/found). NASA put Roman's first data

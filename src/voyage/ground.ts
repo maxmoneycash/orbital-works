@@ -30,7 +30,7 @@ export function deepAt(r: Relief, u: number, v: number): number {
   const x = Math.min(r.nx - 1e-3, Math.max(0, u * r.nx)), y = Math.min(r.ny - 1e-3, Math.max(0, v * r.ny)), i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, k = j * (r.nx + 1) + i, d = r.deep; return (d[k] * (1 - a) + d[k + 1] * a) * (1 - b) + (d[k + r.nx + 1] * (1 - a) + d[k + r.nx + 2] * a) * b;
 }
 
-interface Square { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>; mid: THREE.Vector3; r: number; url: (sharp: boolean) => string; half: THREE.Texture | null; full: THREE.Texture | null; asked: 0 | 1 | 2; /** Last wanted sharp. */ at: number }
+export interface Square { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>; mid: THREE.Vector3; r: number; /** Which part of the picture: left, top, width, height. */ at: THREE.Vector4; /** Its middle, laid out (endless.ts). */ laid: THREE.Vector3; /** A close-up laid over the squares; and one that no slope may pull out of shape. */ soft: boolean; flat: boolean; url: (sharp: boolean) => string; half: THREE.Texture | null; full: THREE.Texture | null; asked: 0 | 1 | 2; /** Last wanted sharp. */ last: number }
 const EYE = 2.4;
 
 export class Ground {
@@ -39,6 +39,10 @@ export class Ground {
     this.none.needsUpdate = true; this.all = d.picture; const [cols, rows] = d.grid, step = lite ? 2 : 1, w = d.relief.nx / cols, h = d.relief.ny / rows;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const q = this.piece([c / cols, r / rows, 1 / cols, 1 / rows], w / step, h / step, (s) => file(`${d.id}/${s ? 'hd' : 'md'}/${c}_${r}.webp`)); this.squares.push(q); this.scene.add(q.mesh); }
   }
+  /** Every square, and every close-up that has been wanted. */
+  get pieces(): Square[] { return this.near.size ? [...this.squares, ...this.near.values()] : this.squares; }
+  /** Told of every new one. */
+  added: ((q: Square) => void) | null = null;
   /** A piece of the picture (left, top, width, height: fractions of it) on its piece of the shape. */
   private piece(at: [number, number, number, number], nx: number, ny: number, url: Square['url'], soft = false, /** One flat piece, as deep as its middle, and as bright at the picture's edge as anywhere: a close-up of something small, which no slope may pull out of shape. */ flat = false): Square {
     const { relief, aspect: A } = this.d, level = deepAt(relief, at[0] + at[2] / 2, at[1] + at[3] / 2), p = new Float32Array((nx + 1) * (ny + 1) * 4), ix = new Uint16Array(nx * ny * 6), min = new THREE.Vector3(Infinity, Infinity, Infinity), max = min.clone().negate(), e = new THREE.Vector3(); let i = 0;
@@ -47,7 +51,7 @@ export class Ground {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 4)); g.setIndex(new THREE.BufferAttribute(ix, 1));
     const m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, transparent: soft, depthWrite: !soft, depthTest: !flat, polygonOffset: soft, polygonOffsetFactor: -2, polygonOffsetUnits: -4, blending: soft ? THREE.CustomBlending : THREE.NoBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       uniforms: { uEye: this.u.uEye, uOpen: this.u.uOpen, uFade: this.u.uFade, uAspect: { value: A }, uAt: { value: new THREE.Vector4(...at) }, tAll: { value: this.all }, tHalf: { value: this.none }, tFull: { value: this.none }, uHalf: { value: 0 }, uFull: { value: 0 }, uSoft: { value: soft ? 1 : 0 }, /** A patch lies a hair nearer than the ground it is laid over. */ uLift: { value: soft && !flat ? 0.005 : 0 } } });
-    const mesh = new THREE.Mesh(g, m), mid = min.clone().add(max).multiplyScalar(0.5); mesh.frustumCulled = false; return { mesh, mid, r: mid.distanceTo(max), url, half: null, full: null, asked: 0, at: -1 };
+    const mesh = new THREE.Mesh(g, m), mid = min.clone().add(max).multiplyScalar(0.5); mesh.frustumCulled = false; const q: Square = { mesh, mid, r: mid.distanceTo(max), at: new THREE.Vector4(...at), laid: new THREE.Vector3((at[0] * 2 + at[2] - 1) * A, 1 - at[1] * 2 - at[3], 0), soft, flat, url, half: null, full: null, asked: 0, last: -1 }; this.added?.(q); return q;
   }
   /** Roman's full size round a find, laid over the squares: once it is wanted. */
   bring(id: string, x: number, y: number, w: number, /** Somebody's own close-up of what they found. */ theirs = false) {
@@ -59,15 +63,15 @@ export class Ground {
     }).catch(() => { q.asked = q.half ? 1 : 0; }).finally(() => { this.loading--; });
   }
   /** px: pixels of the screen in one half height, one half height off. Sees to it that what is close is sharp, a little at a time. */
-  update(dt: number, r: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, px: number, /** Where the camera will be in a moment. */ soon: THREE.Vector3 | null = null) {
+  update(dt: number, r: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, px: number, /** Where the camera will be in a moment. */ soon: THREE.Vector3 | null = null, /** Laid out: how far the nearest copy of one is, and whether it is in sight. */ copy: ((q: Square) => { d: number; seen: boolean }) | null = null) {
     this.t += dt; const got = this.ready.shift(); if (got) { const { q, t, sharp } = got, u = q.mesh.material.uniforms; r.initTexture(t); if (sharp) { q.full?.dispose(); q.full = t; u.tFull.value = t; u.uFull.value = 0; } else { q.half = t; u.tHalf.value = t; u.uHalf.value = 0; } }
     for (const q of [...this.squares, ...this.near.values()]) { const u = q.mesh.material.uniforms; if (q.half && u.uHalf.value < 1) u.uHalf.value = Math.min(1, u.uHalf.value + dt * 3); if (q.full && u.uFull.value < 1) u.uFull.value = Math.min(1, u.uFull.value + dt * 2.5); }
-    if (--this.look > 0) return; this.look = 6; this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); const ball = new THREE.Sphere(), most = this.lite ? 12 : 40, have = (this.d.grid[1] * 504) / 2, list = this.squares.map((q) => { ball.set(q.mid, q.r); const d = Math.max(0.05, Math.min(cam.position.distanceTo(q.mid), soon ? soon.distanceTo(q.mid) : Infinity) - q.r * 0.8), seen = this.box.intersectsSphere(ball) || (!!soon && soon.distanceTo(q.mid) < 0.6); return { q, seen, need: px / d / have, d }; }).sort((a, b) => (a.seen === b.seen ? a.d - b.d : a.seen ? -1 : 1));
+    if (--this.look > 0) return; this.look = 6; this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); const ball = new THREE.Sphere(), most = this.lite ? 12 : 40, have = (this.d.grid[1] * 504) / 2, list = this.squares.map((q) => { if (copy) { const { d, seen } = copy(q), off = Math.max(0.05, d - q.r * 0.8); return { q, seen, need: px / off / have, d: off }; } ball.set(q.mid, q.r); const d = Math.max(0.05, Math.min(cam.position.distanceTo(q.mid), soon ? soon.distanceTo(q.mid) : Infinity) - q.r * 0.8), seen = this.box.intersectsSphere(ball) || (!!soon && soon.distanceTo(q.mid) < 0.6); return { q, seen, need: px / d / have, d }; }).sort((a, b) => (a.seen === b.seen ? a.d - b.d : a.seen ? -1 : 1));
     let sharp = 0; for (const { q, seen, need } of list) {
-      if (seen && need > 0.9 && sharp < most) { q.at = this.t; sharp++; if (q.asked < 2 && this.loading < 6 && (q.half || need > 2)) this.fetch(q, true); } if (q.asked < 1 && this.loading < 6 && (!this.lite || (seen && need > 0.3))) { q.at = Math.max(q.at, this.t); this.fetch(q, false); }
+      if (seen && need > 0.9 && sharp < most) { q.last = this.t; sharp++; if (q.asked < 2 && this.loading < 6 && (q.half || need > 2)) this.fetch(q, true); } if (q.asked < 1 && this.loading < 6 && (!this.lite || (seen && need > 0.3))) { q.last = Math.max(q.last, this.t); this.fetch(q, false); }
     }
     // Those longest out of use make room.
-    const held = this.squares.filter((q) => q.full); if (held.length > most * 1.3) { const old = held.sort((a, b) => a.at - b.at)[0]; if (old.at < this.t - 1.5) { old.full!.dispose(); old.full = null; old.asked = old.half ? 1 : 0; const u = old.mesh.material.uniforms; u.uFull.value = 0; u.tFull.value = this.none; } }
+    const held = this.squares.filter((q) => q.full); if (held.length > most * 1.3) { const old = held.sort((a, b) => a.last - b.last)[0]; if (old.last < this.t - 1.5) { old.full!.dispose(); old.full = null; old.asked = old.half ? 1 : 0; const u = old.mesh.material.uniforms; u.uFull.value = 0; u.tFull.value = this.none; } }
   }
   /** Everything that has come in shown at once, not faded in. */
   finish() { for (const q of [...this.squares, ...this.near.values()]) { const u = q.mesh.material.uniforms; if (q.half) u.uHalf.value = 1; if (q.full) u.uFull.value = 1; } }

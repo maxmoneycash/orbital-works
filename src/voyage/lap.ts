@@ -33,11 +33,15 @@ export interface Gate { p: THREE.Vector3; /** Which way through. */ f: THREE.Vec
 
 export class Way {
   readonly at: THREE.Vector3[]; readonly to: THREE.Vector3[]; readonly gates: Gate[]; readonly long: number;
-  constructor(points: THREE.Vector3[]) {
+  /** Points of it; or, from() another way, all of it. */
+  constructor(points: THREE.Vector3[], from: Way | null = null) {
+    if (from) { this.at = points; this.long = points.reduce((s, p, i) => s + p.distanceTo(points[(i + 1) % N]), 0); this.to = points.map((_, i) => new THREE.Vector3().subVectors(points[(i + 2) % N], points[(i + N - 2) % N]).normalize()); this.gates = from.gates.map(({ k }) => ({ p: points[k], f: this.to[k], k })); return; }
     const c = new THREE.CatmullRomCurve3(points, true, 'centripetal'); c.arcLengthDivisions = 1600; this.long = c.getLength(); this.at = c.getSpacedPoints(N).slice(0, N);
     this.to = this.at.map((_, i) => new THREE.Vector3().subVectors(this.at[(i + 2) % N], this.at[(i + N - 2) % N]).normalize());
     const n = Math.max(6, Math.round(this.long / APART)); this.gates = Array.from({ length: n }, (_, i) => { const k = Math.round((i / n) * N); return { p: this.at[k], f: this.to[k], k }; });
   }
+  /** The same way, with the same rings, where every point of it is somewhere else. */
+  moved(to: (p: THREE.Vector3) => THREE.Vector3): Way { return new Way(this.at.map((p) => to(p.clone())), this); }
   /** Points of it in one half height. */
   get per() { return N / this.long; }
   /** The point p is beside, looked for so far back and ahead of k; and how far off it p is. */
@@ -74,7 +78,7 @@ export interface News { what: 'start' | 'ring' | 'missed' | 'off' | 'done'; /** 
 export class Lap {
   on = false; done = false; missed = 0; n = 0; first = 0; /** Of the time in the air, how much of it flat out. */ hard = 0;
   private t = 0; private k = 0; private away = 0; private since = 0; private trail: { t: number; p: THREE.Vector3 }[] = [];
-  constructor(readonly way: Way, public rival: Rival | null = null) {}
+  constructor(readonly way: Way, public rival: Rival | null = null, /** Where a place on this way is in the picture as it was taken: that is what a link holds. */ private readonly taken: (p: THREE.Vector3) => THREE.Vector3 = (p) => p) {}
   /** In the air so long, whatever the clock says. */
   get flown() { return this.t; }
   /** What the clock says: every ring missed is on it. */
@@ -109,7 +113,7 @@ export class Lap {
   code(edition: number): string {
     const T = this.trail, end = T[T.length - 1].t, n = Math.min(240, Math.max(8, Math.round(end / 0.6))), at: THREE.Vector3[] = []; let j = 0;
     for (let i = 0; i < n; i++) { const t = (i / n) * end; while (j < T.length - 2 && T[j + 1].t < t) j++; const a = T[j], b = T[j + 1]; at.push(new THREE.Vector3().lerpVectors(a.p, b.p, b.t > a.t ? (t - a.t) / (b.t - a.t) : 0)); }
-    return pack(at, this.first, this.time, edition);
+    for (const p of at) this.taken(p); return pack(at, this.first, this.time, edition);
   }
 }
 

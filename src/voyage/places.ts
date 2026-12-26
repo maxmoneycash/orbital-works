@@ -55,7 +55,7 @@ export interface PlaceDef {
 }
 
 /** Raise it when anything in public/voyage is made again: browsers keep those files for a week, and they only fit each other. */
-export const EDITION = 10;
+export const EDITION = 11;
 
 const IMG = 'NASA, STScI, Caltech/IPAC';
 export const PLACES: PlaceDef[] = [
