@@ -22,7 +22,7 @@ export interface Find {
   /** How far this one is, when it is not where the rest of the picture is. */
   far?: string;
   /** Found by somebody, not by NASA (src/voyage/found.ts): who; whoever has looked at it since, as a sentence; the report on Skydex; and what was measured. */
-  by?: string; seen?: string; entry?: string; line?: Line; /** More reports it draws on. */ also?: string[];
+  by?: string; seen?: string; entry?: string; line?: Line; /** Where our own second check of it is, in checks/README.md. */ check?: string; /** More reports it draws on. */ also?: string[];
   /** It stands for a crowd of stars, all round it. */
   crowd?: boolean;
 }

@@ -85,7 +85,7 @@
   const following = $derived(place ? list[(list.indexOf(place) + 1) % list.length] : null);
   const nextFind = $derived(place?.finds.find((f) => !here.includes(f.id)) ?? null);
   const best = $derived(place ? voyageStore.best[place.id] ?? null : null);
-  const about = $derived.by((): (Pick<Find, 'id' | 'title' | 'text' | 'by' | 'seen' | 'entry' | 'line'> & { name?: string | null }) | null => {
+  const about = $derived.by((): (Pick<Find, 'id' | 'title' | 'text' | 'by' | 'seen' | 'entry' | 'line' | 'check'> & { name?: string | null }) | null => {
     const c = chosen, p = place; if (!c || !p) return null; if (c.kind === 'find') return p.finds.find((f) => f.id === c.id) ?? null;
     const s = c.kind === 'beat' ? engine?.star(c.id) : null; if (!s || !book) return null; const t = book.tell(s), f = p.finds.find((x) => x.id === t.of); return { id: c.id, title: t.title, text: t.text, seen: t.seen, by: f?.by, entry: f?.entry, name: s.name };
   });
@@ -332,7 +332,8 @@
             {#if about && close}{#key about.id}<div class="say" class:theirs={!!about.by} in:fade={{ duration: still ? 0 : 700, delay: still ? 0 : 150 }}>
               {#if about.line}<div class="line" role="img" aria-label="Its brightness, as it was measured: {about.line.span}"><svg viewBox="0 0 {WIDE} {TALL}" width={WIDE} height={TALL} aria-hidden="true"><polyline points={about.line.y.map((v, i, a) => `${((i / (a.length - 1)) * WIDE).toFixed(1)},${rise(v).toFixed(1)}`).join(' ')} />{#each about.line.dots ?? [] as [x, y]}<circle cx={x * WIDE} cy={rise(y)} r="2" />{/each}<circle class="bead" r="4" cx="-9" cy="0" bind:this={bead} /></svg><span>{about.line.span}</span></div>{/if}
               <h2>{about.title}{#if pay}<small>+${pay}M</small>{/if}</h2><p>{about.text}</p>
-              {#if about.by && about.entry}<a class="who" href={book?.report(about.entry)} target="_blank" rel="noopener"><span>{about.name ? `${about.name}, found` : 'Found'} by {about.by}.</span> <span>{about.seen || (about.name ? 'The report' : 'No second check yet.')}{@html I.out}</span></a>{/if}
+              {#if about.by && about.entry && about.check}<div class="who"><a href={book?.report(about.entry)} target="_blank" rel="noopener">Found by {about.by}.{@html I.out}</a> <a href={book?.check(about.check)} target="_blank" rel="noopener">{about.seen}{@html I.out}</a></div>
+              {:else if about.by && about.entry}<a class="who" href={book?.report(about.entry)} target="_blank" rel="noopener"><span>{about.name ? `${about.name}, found` : 'Found'} by {about.by}.</span> <span>{about.seen || (about.name ? 'The report' : 'No second check yet.')}{@html I.out}</span></a>{/if}
             </div>{/key}{/if}
             <div class="act">
               {#if place.finds.length > 7}<p class="which">{#if which}{which} of {place.finds.length}{/if}</p>{:else}<div class="dots" role="group" aria-label="What there is to see">{#each place.finds as f (f.id)}<button class:got={here.includes(f.id)} class:now={chosen?.id === f.id} aria-label={f.title} onclick={() => go(f.id)}><i></i></button>{/each}</div>{/if}
@@ -447,7 +448,7 @@
   /* A star's own measurements, and where on them it is now */
   .line { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; color: var(--dim); }
   .line svg { overflow: visible; filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.6)); } .line polyline { fill: none; stroke: rgba(255, 255, 255, 0.72); stroke-width: 1.4; stroke-linejoin: round; } .line circle { fill: rgba(255, 255, 255, 0.72); } .line .bead { fill: #fff; filter: drop-shadow(0 0 5px #fff); }
-  .who { display: inline-block; margin-top: 10px; padding: 4px 0; font-size: 14px; line-height: 1.45; color: rgba(255, 255, 255, 0.6); text-decoration: none; pointer-events: auto; transition: color 0.2s; } .who span { display: inline-block; text-wrap: pretty; }
+  .who { display: inline-block; margin-top: 10px; padding: 4px 0; font-size: 14px; line-height: 1.45; color: rgba(255, 255, 255, 0.6); text-decoration: none; pointer-events: auto; transition: color 0.2s; } .who span, .who a { display: inline-block; text-wrap: pretty; } .who a { color: inherit; text-decoration: none; }
   .who :global(svg) { width: 15px; height: 15px; margin-left: 3px; vertical-align: -3px; }
   .which { margin-right: 14px; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--dim); }
   .title .lead { max-width: 26em; font-size: 18px; color: rgba(255, 255, 255, 0.84); }

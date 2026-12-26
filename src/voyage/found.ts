@@ -15,6 +15,8 @@ export const FOUND: PlaceDef[] = ['lmc', 'abell', 'core', 'carina', 'fornax', 'o
 export const many = (n: number) => (n > 1000 ? Math.round(n / 1000) * 1000 : n).toLocaleString('en');
 /** The report itself. */
 export const report = (entry: string) => `https://skydex.org/${entry}`;
+/** A second check made here: its part of checks/README.md. */
+export const check = (part: string) => `https://github.com/maxmoneycash/orbital-works/tree/main/checks#${part}`;
 
 const span = (h: number) => { const m = Math.round(h * 60); if (m < 60) return `${m} minutes`; const a = Math.floor(m / 60), b = m % 60; return `${a} hour${a === 1 ? '' : 's'}${b ? ` ${b} minutes` : ''}`; };
 /** What there is to say about one star of the 17,000: how long its beat takes, and what the way it changes suggests. */

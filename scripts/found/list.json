@@ -46,18 +46,27 @@
     "roman-j175114-290014-bulge-brightening-candidates": "Checked by Varun Mathur.",
     "roman-j033138-522330-lsb-galaxy-candidate": "Found again by Wilson Ching Wai Fung."
   },
+  "ours": {
+    "roman-lmc-j052034-692621": "the-same-beat-twice",
+    "roman-lmc-15min-ir-variable": "every-fifteen-minutes",
+    "roman-j052051-691151-pulsating-white-dwarf-candidate": "a-dead-star-trembling",
+    "roman-commissioning-stellar-flare-candidates": "a-flare",
+    "roman-lmc-wfi01-shallow-dips": "a-small-shadow",
+    "lmc-bar-four-massive-star-episodic-events": "the-giant-that-faded",
+    "roman-lmc-rr-lyrae-eight-filter-pl": "stars-that-measure-space"
+  },
   "places": {
     "lmc": {
       "line": "Seventeen thousand stars, caught changing in one night.",
       "finds": [
         { "id": "beat", "entry": "roman-lmc-short-period-variable-candidates", "title": "17,000 changing stars", "text": "All caught in one night. None was in a catalogue of changing stars. Choose any of them.", "spot": [0.56, 0.45], "from": 0.95 },
-        { "id": "quarter", "entry": "roman-lmc-15min-ir-variable", "title": "Every fifteen minutes", "text": "It brightens by a third and fades again, four times an hour. Nobody knows what it is.", "at": [80.382557, -69.180780], "across": 110, "curve": "quarter" },
+        { "id": "quarter", "entry": "roman-lmc-15min-ir-variable", "title": "Every fifteen minutes", "text": "It doubles in brightness and fades again, four times an hour. Nobody knows what it is.", "at": [80.382557, -69.180780], "across": 110, "curve": "quarter" },
         { "id": "cover", "entry": "roman-lmc-j052043-691331", "title": "Something in front", "text": "Twice, this star lost half its light or more. Another star may be passing in front of it.", "at": [80.181375, -69.225500], "across": 110, "curve": "cover" },
-        { "id": "ember", "entry": "roman-j052051-691151-pulsating-white-dwarf-candidate", "title": "A dead star, trembling", "text": "Probably a white dwarf, 870 light-years away, in front of this whole galaxy. It flickers every seven minutes.", "at": [80.213917, -69.197694], "across": 110, "curve": "ember" },
+        { "id": "ember", "entry": "roman-j052051-691151-pulsating-white-dwarf-candidate", "title": "A dead star, trembling", "text": "Probably a white dwarf, 870 light-years away, in front of this whole galaxy. It flickers to at least three beats at once.", "at": [80.213917, -69.197694], "across": 110, "curve": "ember" },
         { "id": "flare", "entry": "roman-commissioning-stellar-flare-candidates", "title": "A flare", "text": "This star jumped by a tenth, then took hours to settle.", "at": [80.489890, -69.393623], "across": 110, "curve": "flare" },
         { "id": "hour", "entry": "roman-j052226-692032-hour-long-brightening", "title": "One bright hour", "text": "For one hour this dim red star shone a tenth brighter. It was never seen to do it again.", "at": [80.612167, -69.342444], "across": 110, "curve": "hour" },
         { "id": "dip", "entry": "roman-lmc-wfi01-shallow-dips", "title": "A small shadow", "text": "One of 22 stars that dimmed by a hair for a few hours, as if something had crossed it.", "at": [80.358642, -69.523014], "across": 110, "curve": "dip" },
-        { "id": "giant", "entry": "lmc-bar-four-massive-star-episodic-events", "title": "Behind its own dust", "text": "In 2017 this red supergiant fell to a third of its light. It may have hidden itself in dust.", "row": "2MASS J05202362-6933268", "across": 130, "curve": "giant" },
+        { "id": "giant", "entry": "lmc-bar-four-massive-star-episodic-events", "title": "The giant that faded", "text": "In 2017 this red supergiant fell to a third of its light. Dust can explain only part of that.", "row": "2MASS J05202362-6933268", "across": 130, "curve": "giant" },
         { "id": "twice", "entry": "roman-lmc-j052034-692621", "title": "The same beat, twice", "text": "It pulses every 80 minutes. An earlier set of Roman pictures has the same beat.", "at": [80.143500, -69.439389], "across": 110, "curve": "twice" },
         { "id": "ruler", "entry": "roman-lmc-rr-lyrae-eight-filter-pl", "title": "Stars that measure space", "text": "The slower these old stars pulse, the brighter they are. So the beat gives away the distance.", "lead": true, "across": 170 }
       ]

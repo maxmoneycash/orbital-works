@@ -131,6 +131,9 @@ that runs along it as the star does the same. Up close you see the finder's own
 picture. Every one says who found it, whether anybody else has checked it, and
 links to the report. Most are candidates, and say so.
 
+Seven of the ten in the first picture had only been looked at by their finder. They
+have been checked again since, and [checks](checks/README.md) says how each one did.
+
 `scripts/found/list.json` holds the words, and `scripts/found/build.py` makes the
 rest from a clone of Skydex; `npx tsx scripts/found/check.ts` says if something is
 missing or out of place.
