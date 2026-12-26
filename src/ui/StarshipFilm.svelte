@@ -1,13 +1,14 @@
 <!--
-  Starship, over the tracker. It is its own page in public/starship-evolution,
-  in a frame, and the globe stops drawing behind it (app.ts), so only one scene
-  runs at a time. Three ways in:
+  Starship's frame: the launch pad, the bottom of the world (src/stores/world.svelte.ts).
+  It is Starship Evolution, in public/starship-evolution, in a frame over the tracker,
+  and the globe stops drawing behind it (app.ts), so only one scene runs at a time.
 
-  'pad'    the front door. The stack stands venting on the pad behind the name
-           and the button (both drawn by index.html, so they are up before any
-           code). Pressed, the count starts in the same scene and the flight
-           ends in a mission. Or the same scene, a minute later: the booster
-           coming home, to be caught (CatchGame.svelte).
+  'pad'    the stack stands venting on the pad behind the name and its two buttons
+           (both drawn by index.html, so they are up before any code). Launch: the
+           count starts in the same scene, and the flight ends over the globe. Catch:
+           the same scene, a minute later, the booster coming home (CatchGame.svelte).
+           Going anywhere else, the camera climbs off the pad to where space takes
+           over, and it comes down the same way (padShot in starship-evolution).
   'launch' one flight that carries LOOKOUT-1 up, from the Command window.
   'free'   the whole of Starship Evolution.
 -->
@@ -15,27 +16,29 @@
   import { onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { uiStore, type DoorWay } from '../stores/ui.svelte';
+  import { worldStore, BLEND } from '../stores/world.svelte';
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
   import { isLite } from '../lite';
   import CatchGame from './CatchGame.svelte';
-  import { ICON_NEBULA } from './shared/icons';
 
   const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const CLOSE = svg('<path d="M4 4l8 8M12 4l-8 8"/>'), SKIP = svg('<path d="M3.500 3.500L9 8l-5.500 4.500zM12.300 3.500v9"/>');
 
-  /** How long a press waits for the 3D before the mission starts without it. */
-  const PATIENCE = 12_000;
+  /** How long a press waits for the 3D before the mission starts without it, and how long anybody waits for the pad. */
+  const PATIENCE = 12_000, LONGEST = 45_000;
+  /** How long the pad is kept, standing still, after it has been left. */
+  const KEEP = 120_000;
+  let resting = $state(false), gone = 0;
 
   let frame: HTMLIFrameElement | undefined = $state();
   let root: HTMLDivElement | undefined = $state();
   const mode = $derived(uiStore.starship);
   /** What is on screen: the mode, held while the screen fades away. */
-  let last: NonNullable<typeof mode> = 'free';
+  let last: NonNullable<typeof mode> = 'pad';
   const shown = $derived(mode ? (last = mode) : last);
-  const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const still = worldStore.still;
 
-  // ── The front door ──
   /** The stack is on the pad and drawn: the picture in front of it can go. */
   let live = $state(false);
   let pressed = $state(false);
@@ -45,163 +48,152 @@
   /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
   let failed = false;
   let late = 0, quiet = 0;
+  /** A flight already begun cannot be taken back: the stack is brought in again. */
+  let take = $state(0);
 
-  // The app reads the career once it is up; the door is there first and asks what has been done.
-  if (typeof window !== 'undefined' && window.__door) careerStore.load();
+  // The app reads the career once it is up; the pad is there first and asks what has been done.
+  if (typeof window !== 'undefined' && worldStore.stop === 'pad') careerStore.load();
   /** The frame's address, settled when it is made. After '#', so a flight watched before is a shorter cut of the same cached page. */
   const address = (m: typeof last) => untrack(() => `/starship-evolution/index.html${m === 'free' ? '' : (m === 'pad' ? '?pad' : '?launch') + (careerStore.done.includes('starship') ? '#quick' : '')}`);
 
   const html = () => document.documentElement;
   const say = (what: string) => frame?.contentWindow?.postMessage({ src: 'orbital-works', say: what }, location.origin);
+  interface Site { lift(k: number): void; catchEnd(): void; pause(on: boolean): void }
+  const site = () => { try { return (frame?.contentWindow as unknown as { __starship?: Site } | null)?.__starship ?? null; } catch { return null; } };
+  /** What of the pad is on screen over the 3D: its picture and its words ('open'), only the words ('back', once the 3D is there), or neither. */
+  const door = (d: 'open' | 'back' | 'go' | 'catch' | 'flying' | null) => { if (d) html().dataset.door = d; else delete html().dataset.door; };
 
-  /** Put the door up: on arrival, and when Back returns to it. */
-  function openDoor() {
-    live = pressed = flying = failed = false;
-    uiStore.doorFlying = false;
-    html().dataset.door = 'open';
-    // Bring the 3D in first: the tracker loads once the stack is on the pad, or if the 3D is taking too long. A phone keeps
-    // the memory for the one scene until there is a reason for the other (the launch starting, or another way chosen).
-    clearTimeout(quiet);
-    if (!isLite) quiet = window.setTimeout(() => uiStore.releaseTracker(), 25_000);
+  // ── Up off the pad, and down to it ──
+  let climb = $state(0), ride = 0;
+  /** Where the camera is: 0 beside the stack, 1 up where space takes over. Up it goes faster and faster, and says so while it still is; down it arrives fast, and settles. */
+  function lift(to: number, secs: number): Promise<void> {
+    cancelAnimationFrame(ride); const from = climb, t0 = performance.now();
+    if (still) { climb = to; site()?.lift(to); return Promise.resolve(); }
+    return new Promise((done) => {
+      const step = (now: number) => { const t = Math.min(1, (now - t0) / 1000 / secs); climb = from + (to - from) * (to ? Math.pow(t, 2.2) : 1 - Math.pow(1 - t, 2.7)); if (!catching) site()?.lift(climb); if (t < 1) ride = requestAnimationFrame(step); if (t >= (to ? 0.84 : 1)) done(); };
+      ride = requestAnimationFrame(step);
+    });
   }
+  let heard: ((ok: boolean) => void)[] = [];
+  const tell = (ok: boolean) => { for (const h of heard) h(ok); heard = []; };
 
-  /** Take the door down and go where it leads (nowhere new, for a step forward through the history). */
-  function shutDoor(way: DoorWay | null) {
-    clearTimeout(late);
-    clearTimeout(quiet);
-    // The rest of that page (its own fleet map) is not part of this: cut to black, and let the globe come up out of it.
-    if (flying && frame) frame.style.visibility = 'hidden';
-    delete html().dataset.door;
-    uiStore.doorFlying = false;
-    uiStore.starship = null;
-    uiStore.doorWay = way;
-    uiStore.releaseTracker();
-    uiStore.onDoor?.();
-  }
+  worldStore.pad = {
+    load() { clearTimeout(gone); if (uiStore.starship !== 'pad') { fresh(); climb = 1; uiStore.starship = 'pad'; } else if (resting) { climb = 1; site()?.lift(1); site()?.pause(false); } resting = false; },
+    ready() { if (live || failed) return Promise.resolve(live); return new Promise((done) => { heard.push(done); setTimeout(() => done(live), LONGEST); }); },
+    async up() {
+      clearTimeout(quiet); if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
+      door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
+    },
+    async down() { if (!live) { door('open'); return; } if (climb > 0) { site()?.lift(climb); await lift(0, 2.7); } door('back'); },
+    // Kept a while for coming back to, unless it has flown. Not on a phone, which needs the room.
+    off() {
+      // (A mission's own flight up, from the Command window, is not the pad's.)
+      if (uiStore.starship === 'launch') return;
+      cancelAnimationFrame(ride); door(null); if (!live) tell(false); const end = () => { if (uiStore.starship === 'pad') uiStore.starship = null; resting = false; fresh(); climb = 0; };
+      if (isLite || !live || pressed || uiStore.starship !== 'pad') { uiStore.starship = null; end(); return; }
+      if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
+      resting = true; site()?.pause(true); clearTimeout(gone); gone = window.setTimeout(end, KEEP);
+    },
+    async open(at) {
+      if (at === 'free') { door(null); fresh(); uiStore.starship = 'free'; return; }
+      if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
+      if (at === 'catch') { if (failed) { worldStore.go({ stop: 'pad' }); return; } clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
+      if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
+      if (pressed) { if (flying && gameStore.phase === 'build') gameStore.close(); clearTimeout(late); fresh(); take++; door('open'); return; }
+      door(live ? 'back' : 'open'); name(); settle();
+    },
+  };
+  function fresh() { live = pressed = flying = failed = catching = false; clearTimeout(late); clearTimeout(quiet); }
+  const name = () => { const l = document.getElementById('door-label'); if (l) l.textContent = gameStore.phase === 'ops' ? 'Continue' : 'Launch'; };
+  // The tracker loads once the stack is on the pad, or if the 3D is taking too long. A phone keeps the memory for the one scene until there is a reason for the other.
+  function settle() { clearTimeout(quiet); if (!isLite) quiet = window.setTimeout(() => uiStore.releaseTracker(), live ? 1500 : 25_000); }
+  $effect(() => { worldStore.hold('pad', mode === 'launch' || (mode === 'pad' && (pressed || catching)) || (mode === 'free' && worldStore.stop === 'pad')); });
 
+  // ── Launch ──
   function choose(way: DoorWay, at = Date.now()) {
-    if (uiStore.starship !== 'pad' || pressed || catching) return;
-    if (way === 'catch') { if (failed) return; clearTimeout(quiet); if (location.pathname !== '/catch') history.pushState({ fromDoor: true }, '', '/catch'); catching = true; html().dataset.door = 'catch'; return; }
-    // Back returns to the door from wherever it led. The tracker and the story have addresses of their own, to reload or keep.
-    history.pushState({ fromDoor: true }, '', way === 'tracker' ? '/?story=0' : way === 'voyage' ? '/sky' : way === 'roman' ? '/?story' : gameStore.phase === 'ops' ? '/command' : undefined);
-    if (way !== 'launch') { shutDoor(way); return; }
+    if (way === 'catch') { if (!pressed) worldStore.go({ stop: 'pad', at: 'catch' }); return; }
+    if (way !== 'launch') { worldStore.go({ stop: way }); return; }
+    if (uiStore.starship !== 'pad' || pressed || catching || worldStore.going) return;
+    // Back returns to the pad from the mission it leads to.
+    history.pushState({ world: true }, '', gameStore.phase === 'ops' ? '/command' : '/earth');
+    pressed = true; clearTimeout(quiet); uiStore.releaseTracker();
     // A mission already under way: back to it, without a second launch. And someone who turned the launch off in the Command window gets none.
-    if (failed || gameStore.phase === 'ops' || launchOff()) { shutDoor('launch'); return; }
-    pressed = true;
-    html().dataset.door = 'go';
-    say('launch');
-    late = window.setTimeout(() => shutDoor('launch'), Math.max(0, PATIENCE - (Date.now() - at)));
+    if (failed || gameStore.phase === 'ops' || launchOff()) { arrive(false); return; }
+    door('go'); say('launch');
+    late = window.setTimeout(() => arrive(false), Math.max(0, PATIENCE - (Date.now() - at)));
   }
-  /** Put the stack back on the pad, and the door up again. */
-  function endCatch() { catching = false; try { (frame?.contentWindow as unknown as { __starship?: { catchEnd(): void } } | null)?.__starship?.catchEnd(); } catch { /* never got that far */ } html().dataset.door = 'open'; if (!isLite && live) quiet = window.setTimeout(() => uiStore.releaseTracker(), 4000); }
-  function leaveCatch() { if (history.state?.fromDoor) history.back(); else { history.replaceState({ door: true }, '', '/'); endCatch(); } }
   function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
+  /** In orbit: the globe comes up in the ship's place. */
+  function arrive(watched: boolean) { clearTimeout(late); clearTimeout(quiet); door('flying'); uiStore.flight = watched ? 'watched' : 'orbit'; uiStore.onOrbit?.(watched); void worldStore.orbit().then(() => (uiStore.flight = null)); }
 
-  function onDoorPhase(phase: string) {
+  function onPad(phase: string) {
     if (phase === 'fail') {
-      failed = true; live = false; if (catching) { leaveCatch(); return; }
-      if (pressed) shutDoor('launch'); else uiStore.releaseTracker();
+      failed = true; live = false; tell(false); if (catching) { worldStore.go({ stop: 'pad' }); return; }
+      if (pressed) arrive(false); else { door('open'); uiStore.releaseTracker(); }
     } else if (phase === 'pad') {
-      live = true;
-      if (pressed) say('launch');
-      if (!isLite && !catching) { clearTimeout(quiet); quiet = window.setTimeout(() => uiStore.releaseTracker(), 1500); }
+      live = true; if (climb > 0) site()?.lift(climb); tell(true);
+      if (pressed) say('launch'); else if (!catching && worldStore.scene === 'pad') settle();
     } else if (phase === 'count') {
-      clearTimeout(late);
-      live = flying = uiStore.doorFlying = true;
-      html().dataset.door = 'flying';
-      uiStore.releaseTracker();
-      uiStore.onDoorLaunch?.();
-    } else if (phase === 'done') {
-      uiStore.doorFlown = true;
-      shutDoor('launch');
-    }
+      clearTimeout(late); live = flying = true; door('flying'); uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.();
+    } else if (phase === 'done' && flying) arrive(true);
   }
 
   onMount(() => {
-    const door = window.__door;
-    if (!door) {
-      // Reloaded further in, and now back at the door's place in the history: the address is the door's, so load it.
-      const onBack = (e: PopStateEvent) => { if (e.state?.door) location.reload(); };
-      addEventListener('popstate', onBack);
-      return () => removeEventListener('popstate', onBack);
-    }
-    door.on = choose;
-    // This page's own place in the history, so coming back to it is known from passing by it.
-    // (A link straight to the catch has the door behind it.)
-    const straight = location.pathname === '/catch'; history.replaceState({ ...history.state, door: true, fromDoor: undefined }, '', straight ? '/' : undefined);
-    openDoor();
-    if (straight) choose('catch'); else if (door.pick) choose(door.pick, door.at);
-    const onPop = (e: PopStateEvent) => {
-      if (catching) { endCatch(); return; }
-      if (e.state?.door) {
-        // Back out of a launch: the mission set up behind it was never flown.
-        if (flying && gameStore.phase === 'build') gameStore.close();
-        clearTimeout(late);
-        const label = document.getElementById('door-label');
-        if (label) label.textContent = gameStore.phase === 'ops' ? 'Continue' : 'Launch';
-        uiStore.doorWay = null;
-        uiStore.starship = 'pad';
-        openDoor();
-        // A flight already begun cannot be taken back: bring the stack in again.
-        take++;
-      } else if (uiStore.starship === 'pad') {
-        const story = new URLSearchParams(location.search).get('story');
-        shutDoor(story != null && story !== '0' ? 'roman' : null);
-      }
-    };
-    addEventListener('popstate', onPop);
-    return () => { removeEventListener('popstate', onPop); door.on = null; clearTimeout(late); clearTimeout(quiet); };
+    const d = window.__door!;
+    d.on = choose;
+    if (worldStore.start.stop === 'pad' && worldStore.start.at !== 'free') uiStore.starship = 'pad';
+    if (d.pick && d.pick !== 'launch' && d.pick !== 'catch') worldStore.begin({ stop: d.pick }); else if (d.pick === 'catch') worldStore.begin({ stop: 'pad', at: 'catch' }); else worldStore.begin();
+    if (d.pick === 'launch') { const at = d.at; setTimeout(() => choose('launch', at), 0); }
+    d.pick = null;
+    // The pad is at the bottom of the world: pulling back from it, or a push upward, leaves the ground.
+    const el = document.getElementById('front-door')!; let far = 0, y0 = 0, x0 = 0, d0 = 0;
+    const free = () => worldStore.scene === 'pad' && !worldStore.going && !worldStore.busy, off = () => { far = 0; worldStore.go({ stop: 'earth' }); };
+    const wheel = (e: WheelEvent) => { if (!free()) return; far = Math.max(0, far + (e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY)); if (far > 90) off(); };
+    const span = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    const start = (e: TouchEvent) => { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; d0 = e.touches.length > 1 ? span(e) : 0; };
+    const move = (e: TouchEvent) => { if (!free()) return; if (e.touches.length > 1) { if (d0 && span(e) < d0 * 0.8) off(); return; } if (y0 - e.touches[0].clientY > 70 && Math.abs(e.touches[0].clientX - x0) < 60) off(); };
+    el.addEventListener('wheel', wheel, { passive: true }); el.addEventListener('touchstart', start, { passive: true }); el.addEventListener('touchmove', move, { passive: true });
+    return () => { d.on = null; clearTimeout(late); clearTimeout(quiet); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move); };
   });
-  let take = $state(0);
 
   // ── Every way in ──
   /** Skip, Escape, or the end of the flight. */
   function leave(flown = false) {
     const m = uiStore.starship;
-    if (m === 'pad') { shutDoor('launch'); return; }
-    if (m === 'launch' && frame) frame.style.visibility = 'hidden';
+    if (m === 'pad') { arrive(false); return; }
+    if (m === 'free') { worldStore.go({ stop: 'pad' }); return; }
+    if (frame) frame.style.visibility = 'hidden';
     uiStore.starship = null;
     if (flown) careerStore.mark('starship');
-    if (m === 'launch') gameStore.launch();
-    if (m === 'free') {
-      // On to the tracker, as from the front door; a page opened at /starship is the tracker's from here on.
-      if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) history.replaceState(history.state, '', '/?story=0');
-      uiStore.doorWay = 'tracker';
-      uiStore.onDoor?.();
-    }
-  }
-  /** From Starship Evolution on into Roman's pictures, with the same ship. */
-  function onward() {
-    uiStore.starship = null;
-    if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) history.replaceState(history.state, '', '/?story=0');
-    uiStore.openVoyage();
+    gameStore.launch();
   }
   function onMessage(e: MessageEvent) {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
     // Looking inside the vehicle: that view has its own way out, so ours steps aside.
     if (typeof e.data.inside === 'boolean') { inside = e.data.inside; return; }
-    if (mode === 'pad') onDoorPhase(e.data.phase);
+    if (mode === 'pad') onPad(e.data.phase);
     else if (e.data.phase === 'done') leave(true);
     // No 3D here: the satellite still launches.
     else if (e.data.phase === 'fail' && mode === 'launch') leave();
   }
   function onKey(e: KeyboardEvent) {
-    if (!mode || catching) return;
-    // At the front door the tracker's shortcuts are not there yet to press.
+    if (!mode || catching || (mode === 'pad' && worldStore.scene !== 'pad')) return;
+    // On the pad the tracker's shortcuts are not there to press.
     if (mode === 'pad') e.stopImmediatePropagation();
     if (e.key === 'Escape' && (mode !== 'pad' || pressed)) leave();
   }
 
-  // Nothing under a full screen can be reached by the keyboard or a screen reader.
+  /** Nothing under a full screen can be reached by the keyboard or a screen reader, but the strip of places can. */
+  const seen = $derived(mode === 'launch' || mode === 'free' || (mode === 'pad' && worldStore.scene === 'pad'));
   $effect(() => {
     const over = root?.parentElement;
-    if (!root || !over) return;
+    if (!root || !over || !seen) return;
     const held = new Set<HTMLElement>();
-    const hold = () => { for (const el of over.children) if (el !== root && el instanceof HTMLElement && !el.inert) { el.inert = true; held.add(el); } };
+    const hold = () => { for (const el of over.children) if (el !== root && el instanceof HTMLElement && !el.inert && !('world' in el.dataset)) { el.inert = true; held.add(el); } };
     hold();
-    const seen = new MutationObserver(hold);
-    seen.observe(over, { childList: true });
-    return () => { seen.disconnect(); for (const el of held) el.inert = false; };
+    const watch = new MutationObserver(hold);
+    watch.observe(over, { childList: true });
+    return () => { watch.disconnect(); for (const el of held) el.inert = false; };
   });
 
   // The words give way to the launch: the keyboard goes to the one control left.
@@ -214,39 +206,40 @@
 <svelte:window onmessage={onMessage} onkeydowncapture={onKey} />
 
 {#if mode}
-  <div class="starship" class:door={shown === 'pad'} class:live bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
-    aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still ? 0 : 450 }}>
+  <div class="starship" class:door={shown === 'pad'} class:live class:rest={resting} class:up={shown === 'launch' || worldStore.shown.pad} style="--blend: {BLEND}ms" bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
+    aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still || shown === 'pad' ? 0 : 450 }}>
     {#key take}
       <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
         src={address(shown)}></iframe>
     {/key}
-    {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} leave={leaveCatch} />{/if}
+    {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} lift={climb} leave={() => worldStore.go({ stop: 'pad' })} />{/if}
     {#if shown === 'free'}
-      <div class="ways" class:away={inside}><button class="leave" aria-label="Deep space" title="Deep space" onclick={onward}>{@html ICON_NEBULA}</button><button class="leave" aria-label="Back to the tracker" title="Back to the tracker" onclick={() => leave()}>{@html CLOSE}</button></div>
-    {:else if shown !== 'pad' || pressed}
+      <button class="leave" class:away={inside} aria-label="Back to the launch pad" title="Back to the launch pad" onclick={() => leave()}>{@html CLOSE}</button>
+    {:else if shown !== 'pad' || (pressed && worldStore.scene === 'pad')}
       <button class="leave" bind:this={skip} aria-label="Skip to orbit" title="Skip to orbit" onclick={() => leave()}>{@html SKIP}</button>
     {/if}
   </div>
 {/if}
 
 <style>
-  .starship { position: fixed; inset: 0; z-index: 3000; background: #03050b; animation: in 0.4s ease-out; }
+  .starship { position: fixed; inset: 0; z-index: 3000; background: #03050b; opacity: 0; pointer-events: none; transition: opacity var(--blend) ease-in-out; }
+  .starship.up { opacity: 1; pointer-events: auto; }
+  .starship:not(.up) { pointer-events: none !important; }
+  /* Kept for coming back to: nothing of it is drawn. */
+  .starship.rest { visibility: hidden; }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-  /* At the front door the picture of the pad is behind (index.html); the live one comes up over it once it is drawn. */
-  .door { animation: none; }
+  /* On the pad its picture is behind (index.html); the live one comes up over it once it is drawn. */
   .door:not(.live) { background: none; }
   .door iframe { opacity: 0; }
   .door.live iframe { opacity: 1; transition: opacity 0.9s ease-out; }
+  .door.live:not(.up) iframe { transition: none; }
   /* Nothing on the picture but a way on: bare, like the rest of the ways out. */
   .leave { position: absolute; top: calc(18px + env(safe-area-inset-top)); right: calc(26px + env(safe-area-inset-right)); width: 48px; height: 48px; padding: 0; display: grid; place-items: center; background: none; border: 0; color: #fff; opacity: 0.88; filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.6)); cursor: pointer; transition: opacity 0.2s, transform 0.2s; }
   .leave :global(svg) { width: 25px; height: 25px; }
   .leave:active { transform: scale(0.94); }
-  .ways { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); display: flex; gap: 8px; }
-  .ways .leave { position: static; }
-  .ways.away { display: none; }
-  @media (max-width: 767px) { .ways { top: calc(6px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); gap: 0; } }
+  .leave.away { display: none; }
+  @media (max-width: 767px) { .leave { top: calc(6px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); } }
   .leave:hover { opacity: 1; }
   .leave:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 24px; }
-  @keyframes in { from { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .starship { animation: none; } .door.live iframe { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .door.live iframe { transition: none; } }
 </style>

@@ -11,6 +11,7 @@ import { SITES } from './scene/models';
 import { World, type RenderStats } from './scene/world';
 import { Store, type PlaySpeed } from './state';
 import { loadSetting } from './storage';
+import { Approach } from './orbit/approach';
 import { arrive, type RunningFilm } from './ui/arrival';
 import { CloseRequest } from './ui/closeRequest';
 import { Hud, INTRO_UNAVAILABLE, type HudActions } from './ui/hud';
@@ -97,6 +98,26 @@ let resumePlaying = false;
 let landing: LandMode | null = null;
 let approaching = false;
 const landsFirst = new URLSearchParams(location.search).has('land');
+/**
+ * Shown inside Orbital Works, as the ground under the Moon's south pole (src/ui/MoonBase.svelte there). The view comes down from space onto
+ * the bare base, with nothing over it; the interface is there once it is asked for.
+ */
+const framed = window.parent !== window && new URLSearchParams(location.search).has('world');
+let bare = framed;
+const tell = (what: Record<string, unknown>) => window.parent.postMessage({ src: 'moon', ...what }, location.origin);
+/** Starship on her pad, the base beyond her and the Earth over the hills. */
+const SHIP = data.assets.find((a) => a.model === 'starship-hls')!.position;
+const GROUND: typeof OVERVIEW = { ...OVERVIEW, id: 'ground', target: { x: SHIP.x + 38, z: SHIP.z - 34 }, distance: 330, azimuthDeg: 24, elevationDeg: 8.5, portrait: { target: { x: SHIP.x, z: SHIP.z }, distance: 430, azimuthDeg: 24, elevationDeg: 10 } };
+/** With the interface, or the ground alone. */
+function setBare(on: boolean) {
+  bare = on;
+  document.body.classList.toggle('bare', on);
+  document.getElementById('ui')!.inert = on;
+  if (!on) {
+    hud?.reveal();
+    prefetchDrive();
+  }
+}
 
 const intro = new Intro({
   isSceneReady: () => ready,
@@ -308,14 +329,18 @@ async function land() {
     const { LandMode } = await import('./land/land');
     landing ??= new LandMode(w, ship, {
       mount: document.getElementById('app')!,
-      onChange: (active, landed) => {
+      onChange: (active, landed, look) => {
         app.setSuspended(active);
+        if (framed) {
+          if (!active) setBare(!look);
+          tell({ open: active ? 'land' : look ? 'explore' : null });
+        }
         if (active) return;
         const { lent, selected } = beforeLanding;
         // She has landed: the timeline has got that far. She has not: it goes back to where it was.
         if (lent) store.set({ buildMode: 'year', ...(landed && { year: Math.max(store.state.year, ship.arrivalYear + 0.05) }) });
         w.assets.finish();
-        if (landsFirst) history.replaceState(history.state, '', location.pathname + location.hash);
+        if (landsFirst && !framed) history.replaceState(history.state, '', location.pathname + location.hash);
         if (landed) actions.select(ship.id);
         else comeBack(w, app, selected);
       },
@@ -391,6 +416,10 @@ function enter(cinematic: boolean, film: RunningFilm | null = null) {
   if (entered || !world || !hud) return;
   entered = true;
   const app = hud;
+  if (framed) {
+    fromSpace(world);
+    return;
+  }
   if (!landsFirst) loader.hide();
   world.start();
   if (shared.selectedId) actions.select(shared.selectedId);
@@ -414,7 +443,75 @@ function enter(cinematic: boolean, film: RunningFilm | null = null) {
   }
 }
 
+/** Held high above the base until Orbital Works says to come down. */
+function fromSpace(w: World) {
+  loader.hide(true);
+  document.body.classList.add('bare');
+  w.start();
+  const seen = window.location.hash.length > 1;
+  // Whoever comes down here sees the base as it will be, near enough to make it out.
+  if (!seen) store.set({ buildMode: 'full' });
+  w.assets.finish();
+  const way = new Approach(w, seen ? OVERVIEW : GROUND);
+  way.hold();
+  Object.assign(space, {
+      down: async () => {
+        await way.down();
+        // A link to a view or to something in particular: there, with everything that can be said about it.
+        if (seen && hud) {
+          setBare(false);
+          tell({ open: 'explore' });
+          if (shared.selectedId) actions.select(shared.selectedId);
+          takeView(w, hud);
+        }
+      },
+      up: async () => {
+        landing?.exit();
+        driving?.exit(true);
+        setBare(true);
+        await way.up();
+      },
+      open: (at?: string) => {
+        if (at === 'land') void land();
+        else setBare(at !== 'explore');
+      },
+      stop: () => w.stop(),
+      start: () => {
+        w.start();
+        way.hold();
+      },
+  });
+  // The way back to Orbital Works is back to the bare base, from where it goes on up.
+  document.addEventListener('click', (e) => {
+    if (!(e.target as Element).closest?.('a[href="/"]')) return;
+    e.preventDefault();
+    setBare(true);
+    if (store.state.selectedId) store.set({ selectedId: null });
+    w.rig.flyToView(GROUND);
+    tell({ open: null });
+  });
+  // Pulled back as far as it goes, and still pulling: up and away.
+  let pulled = 0;
+  window.addEventListener('wheel', (e) => {
+    if (!bare || landing?.active || e.deltaY <= 0 || w.rig.distance < w.rig.controls.maxDistance * 0.97) pulled = 0;
+    else if ((pulled += e.deltaY) > 300) {
+      pulled = 0;
+      tell({ away: true });
+    }
+  }, { passive: true });
+  tell({ ready: true });
+}
+
+/** What Orbital Works may ask for. The ground is made when it says so: the way here is flown first, and nothing else should happen on it. */
+const space = { begin: () => {} };
+const asked = framed ? new Promise<void>((go) => (space.begin = go)) : null;
+if (framed) Object.assign(window, { __space: space });
+
 async function boot() {
+  if (asked) {
+    tell({ loaded: true });
+    await asked;
+  }
   watchMagnification();
   const scene = document.getElementById('scene');
   if (!scene) return;
@@ -426,7 +523,13 @@ async function boot() {
         mobile,
         isForLooking: () => Boolean(sceneIsForLooking()),
         onHover: (id) => store.set({ hoveredId: id }),
-        onSelect: (id) => hud?.pickInScene(id),
+        onSelect: (id) => {
+          if (bare) {
+            setBare(false);
+            tell({ open: 'explore' });
+          }
+          hud?.pickInScene(id);
+        },
         onEmptyClick: () => {
           if (!isSheetLayout() || store.state.selectedId === null) return false;
           if (!hud?.hasJustPicked) actions.select(null);
@@ -446,6 +549,7 @@ async function boot() {
     );
   } catch (err) {
     console.error(err);
+    if (framed) tell({ failed: true });
     intro.skip();
     loader.fail('This explorer needs WebGL 2 to draw the Lunar South Pole in 3D. Try a current browser, or switch hardware acceleration on.');
     return;

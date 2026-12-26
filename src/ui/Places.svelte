@@ -1,0 +1,157 @@
+<!--
+  The two things that are on screen everywhere: the strip of places down the
+  side, and the name of the one you are at with what there is to do there. The
+  strip and the pad's own words are drawn by index.html, so they are up before
+  any code; this moves the ring along as the view moves (src/stores/world.svelte.ts)
+  and says the names of the rest. Both step aside while something is being flown.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { worldStore } from '../stores/world.svelte';
+  import { uiStore } from '../stores/ui.svelte';
+  import { voyageStore } from '../stores/voyage.svelte';
+  import { line, STOPS } from '../world/stops';
+  import { PLACES } from '../voyage/places';
+  import { clock } from '../voyage/lap';
+  import { ICON_STARSHIP } from './shared/icons';
+
+  const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const IN = svg('<path d="M3 8h10M9 4l4 4-4 4"/>'), LAND = svg('<path d="M8 1.500v7.300M5 6l3 3 3-3M2.500 13.500h11"/>');
+  const w = worldStore, still = w.still, base = `${import.meta.env.BASE_URL}voyage/`;
+
+  /** Somewhere else has the screen to itself: a flight, a story, the tracker's own sheets on a phone. */
+  const away = $derived(w.busy || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
+  const pictures = $derived(line(w.people));
+  const deep = $derived(w.stop === 'deep');
+  /** The picture whose name is up. */
+  const near = $derived(PLACES.find((p) => p.id === (w.front ?? w.near)) ?? null);
+  const title = $derived(w.stop === 'pad' ? null : deep ? (w.scene === 'line' ? near?.name : 'Deep space') : STOPS.find((s) => s.id === w.stop)!.name);
+  /** Earth's name goes once it has been read: there is a whole tracker there. */
+  let said = $state(false), sayer = 0;
+  $effect(() => { void w.stop; void w.going; said = false; clearTimeout(sayer); if (!w.going && w.stop === 'earth') sayer = window.setTimeout(() => (said = true), 1400); });
+  const words = $derived(!away && !!title && w.scene !== 'place' && w.scene !== 'pad' && !(w.stop === 'earth' && said) && !(w.stop === 'earth' && uiStore.isMobile && !w.going));
+  /** What can be done here now. */
+  const here = $derived(!w.going && ((w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
+
+  function on() { if (deep && near) w.go({ stop: 'deep', at: near.id, people: w.people }); else if (w.stop === 'moon') w.go({ stop: 'moon', at: 'land' }); else if (w.stop === 'roman') w.go({ stop: 'roman', at: 'story' }); }
+
+  // ── The strip, out of index.html ──
+  let strip: HTMLElement | null = $state(null);
+  onMount(() => { strip = document.getElementById('strip'); });
+  $effect(() => {
+    if (!strip) return; strip.classList.toggle('off', away); document.documentElement.dataset.at = w.stop;
+    for (const a of strip.querySelectorAll<HTMLElement>('a[data-go]')) if (a.dataset.go === w.stop) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+  });
+  $effect(() => { strip?.style.setProperty('--k', Math.min(4, w.k).toFixed(3)); });
+  /** Which of the pictures the view is at, along the ones there are now. */
+  const at = $derived(deep ? pictures.findIndex((p) => p.id === (w.front ?? w.near)) : -1);
+
+  // ── Hands, among the pictures: a wheel, a finger or the arrow keys go along them; pointing at one leans round it ──
+  let hands: HTMLDivElement | undefined = $state(), hot = $state(false);
+  const free = () => w.scene === 'line' && !w.going;
+  let from = { x: 0, y: 0, t: 0, far: 0, id: -1 }, lastY = 0, lastT = 0, speed = 0, spun = 0, spin = 0;
+  const the = () => w.line as unknown as import('../world/line').Line | null;
+  function wheel(e: WheelEvent) {
+    e.preventDefault(); if (!free()) return; const d = (e.deltaMode === 1 ? 32 : 1) * e.deltaY; if (e.ctrlKey) { if (d < -4) on(); return; }
+    // A notch of a wheel is one picture; a long push on a trackpad goes along them as far as it is pushed.
+    if (Math.abs(d) >= 80) { const now = performance.now(); if (now - spun < 260) return; spun = now; step(d > 0 ? 1 : -1); return; }
+    spin = performance.now(); the()?.nudge(d * 0.0024); if ((the()?.lag ?? 0) < -0.55) home();
+  }
+  function home() { w.go({ stop: 'earth' }); }
+  function step(by: 1 | -1) { const id = the()?.next(by); if (id) w.go({ stop: 'deep', near: id, people: w.people }); else if (by < 0) home(); }
+  function down(e: PointerEvent) { if (!free()) return; hands!.setPointerCapture(e.pointerId); from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId }; lastY = e.clientY; lastT = e.timeStamp; speed = 0; }
+  function move(e: PointerEvent) {
+    const l = the(); if (!l || w.scene !== 'line') return;
+    if (e.pointerType === 'mouse' && from.id < 0) { l.look((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); const h = free() && !!l.pick(e.clientX, e.clientY); if (h !== hot) hot = h; return; }
+    if (e.pointerId !== from.id || !free()) return; const dy = e.clientY - lastY; from.far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
+    if (from.far < 8) return; if (e.pointerType === 'mouse') { l.look(((e.clientX - from.x) / innerWidth) * 3, ((e.clientY - from.y) / innerHeight) * 3); return; }
+    l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0); l.nudge(-dy / (innerHeight * 0.62), true); speed = speed * 0.5 + (-dy / Math.max(1, e.timeStamp - lastT)) * 0.5; lastY = e.clientY; lastT = e.timeStamp;
+  }
+  function up(e: PointerEvent) {
+    if (e.pointerId !== from.id) return; from.id = -1; const l = the(); if (!l || !free()) return; if (e.pointerType !== 'mouse') l.look(0, 0);
+    if (from.far >= 8) { if (l.release(e.timeStamp - lastT > 90 ? 0 : speed * 2.2)) home(); return; }
+    if (e.type !== 'pointerup' || e.timeStamp - from.t > 600) return; const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
+  }
+  function key(e: KeyboardEvent) {
+    if (e.metaKey || e.ctrlKey || e.altKey || away || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (deep && w.scene === 'line') {
+      if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1); else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1); else if (e.key === 'Escape') home(); else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) on(); else { if (e.key.length === 1) e.stopImmediatePropagation(); return; }
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }
+</script>
+
+<svelte:window onkeydowncapture={key} />
+
+{#if w.scene === 'line'}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="hands" class:hot data-world bind:this={hands} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => the()?.look(0, 0)}></div>
+{/if}
+
+{#if deep && !away}
+  <!-- The pictures, each a little further: up from the strip. -->
+  <nav class="further" data-world aria-label="Deep space" transition:fade={{ duration: still ? 0 : 400 }}>
+    {#each pictures as p, i (p.id)}
+      <button class:now={at === i} aria-label={PLACES.find((x) => x.id === p.id)?.name} aria-current={at === i ? 'location' : undefined} onclick={() => w.go({ stop: 'deep', at: w.scene === 'place' ? p.id : undefined, near: p.id, people: w.people })}><i style="background-image: url('{base}{p.id}/card.webp')"></i><span>{PLACES.find((x) => x.id === p.id)?.name}</span></button>
+    {/each}
+  </nav>
+{/if}
+
+{#if words}
+  <div class="pl words" data-world out:fade={{ duration: still ? 0 : 260 }}>
+    <div>
+      {#key title}<h1 in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 120 }}>{title}</h1>{/key}
+      {#if deep && w.scene === 'line' && near}{#key near.id}<p in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 200 }}>{near.far}{#if !w.people && voyageStore.best[near.id]}<b class={voyageStore.medal(near.id)}>{clock(voyageStore.best[near.id].t)}</b>{/if}</p>{/key}{/if}
+      {#if here}
+        <div class="pl-acts" in:fade={{ duration: still ? 0 : 420, delay: still ? 0 : 160 }}>
+          {#if w.stop === 'moon'}
+            <button class="pl-go" onclick={on}>{@html LAND}Land</button>
+            <button class="pl-glass" onclick={() => w.base?.open('explore')}>Explore</button>
+          {:else if w.stop === 'roman'}
+            <button class="pl-go" onclick={on}>{@html IN}Look inside</button>
+          {:else}
+            <button class="pl-go" onclick={on}>{@html ICON_STARSHIP}Fly in</button>
+            <button class="pl-glass" onclick={() => w.go({ stop: 'deep', near: w.near, people: !w.people })}>{w.people ? 'All of them' : 'Found by people'}</button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+{#if w.slow}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
+
+<style>
+  .hands { position: fixed; inset: 0; z-index: 2; touch-action: none; }
+  .hands.hot { cursor: pointer; }
+  .words {
+    --side: clamp(22px, 2.8vw, 40px);
+    position: fixed; inset: auto 0 0 0; z-index: 3001; pointer-events: none !important; color: #fff; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none;
+    padding: 160px calc(var(--side) + env(safe-area-inset-right, 0px)) calc(var(--side) + env(safe-area-inset-bottom, 0px)) calc(var(--side) + env(safe-area-inset-left, 0px));
+    font: 400 17px/1.4 'Geist', ui-sans-serif, system-ui, sans-serif; background: linear-gradient(0deg, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.16) 52%, rgba(0, 0, 0, 0));
+  }
+  .words > div { pointer-events: none; }
+  .words :global(button) { pointer-events: auto; }
+  h1 { margin: 0; text-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
+  p { margin: 14px 0 0; color: rgba(255, 255, 255, 0.72); text-shadow: 0 0 14px rgba(0, 0, 0, 0.7); }
+  p b { margin-left: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m); }
+  .gold { --m: #ffd977; } .silver { --m: #dfe6f2; } .bronze { --m: #e6a679; }
+
+  .further { position: fixed; z-index: 3005; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(50% + 115px); display: flex; flex-direction: column-reverse; width: 44px; font: 500 14px/1 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; -webkit-tap-highlight-color: transparent; }
+  .further button { position: relative; display: grid; place-items: center; width: 44px; height: 28px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .further i { width: 15px; height: 15px; border-radius: 50%; background: center / 190% auto; opacity: 0.72; transition: transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s, box-shadow 0.3s; }
+  .further .now i { opacity: 1; transform: scale(1.35); box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95); }
+  .further span { position: absolute; right: 42px; padding: 5px 4px; white-space: nowrap; text-shadow: 0 0 10px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.6); opacity: 0; transform: translateX(6px); transition: opacity 0.2s, transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); pointer-events: none; }
+  .further button:focus-visible { outline: 2px solid #fff; outline-offset: -4px; border-radius: 14px; }
+  .further button:focus-visible span { opacity: 1; transform: none; }
+  @media (hover: hover) { .further button:hover i { transform: scale(1.7); opacity: 1; } .further button:hover span { opacity: 1; transform: none; } }
+
+  .wait { position: fixed; z-index: 3004; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); width: 140px; height: 2px; margin-left: -70px; border-radius: 1px; overflow: hidden; background: rgba(255, 255, 255, 0.18); pointer-events: none !important; }
+  .wait::after { content: ''; position: absolute; inset: 0; border-radius: 1px; background: #fff; transform-origin: 0 0; animation: wait 1.5s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+  @keyframes wait { 0% { transform: translateX(-100%) scaleX(0.4); } 100% { transform: translateX(100%) scaleX(0.6); } }
+
+  @media (max-aspect-ratio: 1/1) { .words { background: linear-gradient(0deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.28) 48%, rgba(0, 0, 0, 0)); padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); } h1 { font-size: clamp(50px, 15vw, 120px); } }
+  @media (max-width: 767px) { .further { right: calc(6px + env(safe-area-inset-right, 0px)); } }
+  @media (max-height: 760px) { .further button { height: 24px; } }
+  @media (max-height: 640px) { .further { display: none; } }
+</style>

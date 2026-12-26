@@ -16,6 +16,7 @@
    * back to the top — and nothing here ever intercepts it.
    */
   import { uiStore } from '../../stores/ui.svelte';
+  import { worldStore } from '../../stores/world.svelte';
   import { CHAPTERS, HOLD, STORY_LENGTH, ACTS, RomanStory, stageCover, type ChapterId } from '../../scene/roman-story';
   import { DEPLOYMENTS, LAUNCH } from '../../roman/chapters';
   import ScienceStage from './ScienceStage.svelte';
@@ -183,18 +184,11 @@
       measureAvoid();
     };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') uiStore.onExitStory?.('skip'); };
-    // A story opened over the tracker takes a step in the history, so Back returns there.
-    const pushed = !uiStore.romanStoryOwnPage;
-    uiStore.romanStoryOwnPage = false;
-    let popped = false;
-    if (pushed) history.pushState({ romanStory: true }, '');
-    const onPop = () => { popped = true; uiStore.onExitStory?.('skip'); };
     const onMotion = () => { reduce = !!motionQuery?.matches; };
 
     addEventListener('scroll', onScroll, { passive: true });
     addEventListener('resize', onResize);
     addEventListener('keydown', key);
-    addEventListener('popstate', onPop);
     motionQuery?.addEventListener('change', onMotion);
     const start = performance.now();
     raf = requestAnimationFrame((n) => tick(n, start));
@@ -203,7 +197,6 @@
       removeEventListener('scroll', onScroll);
       removeEventListener('resize', onResize);
       removeEventListener('keydown', key);
-      removeEventListener('popstate', onPop);
       motionQuery?.removeEventListener('change', onMotion);
       window.scrollTo(0, 0);
       track.remove();
@@ -213,13 +206,6 @@
       if (themeColor != null) meta?.setAttribute('content', themeColor);
       uiStore.romanStoryAvoid = null;
       uiStore.romanStoryCamT = null;
-      if (pushed && !popped && history.state?.romanStory) history.back();
-      // The story was this page's own and has been left for the tracker: a reload stays there.
-      const at = new URL(location.href);
-      if (!pushed && !popped && at.searchParams.has('story')) {
-        if (at.pathname === '/') at.searchParams.set('story', '0'); else at.searchParams.delete('story');
-        history.replaceState(history.state, '', at.pathname + at.search + at.hash);
-      }
     };
   });
 
@@ -418,7 +404,7 @@
           <h2>{@render lines(['In orbit', '<em>around L2</em>'])}</h2>
         {/if}
         <p class="body">On 7 December NASA released its first seven pictures. You can go inside them, or keep scrolling for the live tracker.</p>
-        <button type="button" class="into body" onclick={() => uiStore.openVoyage()}>Go inside the pictures<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.500 8H13M8.700 3.700 13 8l-4.300 4.300" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+        <button type="button" class="into body" onclick={() => { uiStore.onExitStory?.('end'); worldStore.go({ stop: 'deep' }); }}>Go inside the pictures<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.500 8H13M8.700 3.700 13 8l-4.300 4.300" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
         <p class="fine body">Drawn about 60,000 times life size. Positions from JPL Horizons.</p>
       </section>
     </div>
@@ -446,9 +432,8 @@
           </button>
         {/each}
       </div>
-      <button type="button" class="skip" aria-label="Live tracker" onclick={() => uiStore.onExitStory?.('skip')}>
-        <span>Live tracker</span>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" /></svg>
+      <button type="button" class="skip" aria-label="Close" onclick={() => uiStore.onExitStory?.('skip')}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
       </button>
     </nav>
     <div class="veil" class:on={veil} aria-hidden="true"></div>
@@ -606,7 +591,6 @@
   }
   .skip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
   .skip:hover { color: var(--ink); }
-  .skip:hover svg { transform: translateX(3px); }
 
   .model-note {
     position: fixed; left: 62%; top: 46%; transform: translate(-50%, -50%);
@@ -674,7 +658,6 @@
     .act:not(.on) .dot { display: block; }
     .act .bar { left: 10px; right: 10px; bottom: 4px; }
     .skip { height: 40px; width: 40px; padding: 0; justify-content: center; }
-    .skip span { display: none; }
     :global(.roman-tag) { font-size: 10.5px; }
   }
 

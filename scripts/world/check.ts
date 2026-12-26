@@ -1,0 +1,120 @@
+/**
+ * Is the world in one piece? Every address leads somewhere and back, and the page, the app and the server read it the
+ * same way; the pictures stand in the order of their distances; the camera's way from one thing to another starts and
+ * ends where it should; and travellers who keep changing their minds always end up where they last wanted to be, with
+ * nothing left on that they are not at.   npx tsx scripts/world/check.ts [SEEDS]
+ */
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { PLACES } from '../../src/voyage/places';
+import { Arc } from '../../src/world/arc';
+import { addressOf, closest, firstInLine, FOUND_IN, LINE, line, spotOf, STOPS, type Spot, type StopId } from '../../src/world/stops';
+import { ROMAN_AT, Ways, type Host, type SceneId } from '../../src/world/ways';
+
+let bad = 0;
+const is = (ok: unknown, what: string) => { if (!ok) { bad++; console.log('  NOT', what); } };
+const part = (name: string, was: number) => console.log(bad === was ? 'ok  ' : 'BAD ', name);
+
+// ── Addresses ──
+{
+  const was = bad;
+  const spots: Spot[] = [{ stop: 'pad' }, { stop: 'pad', at: 'catch' }, { stop: 'pad', at: 'free' }, { stop: 'earth' }, { stop: 'moon' }, { stop: 'moon', at: 'land' }, { stop: 'roman' }, { stop: 'roman', at: 'story' }, { stop: 'deep' }, { stop: 'deep', people: true },
+    ...LINE.map((p) => ({ stop: 'deep' as const, at: p.id })), ...FOUND_IN.map((id) => ({ stop: 'deep' as const, at: id, people: true }))];
+  for (const s of spots) { const u = new URL(addressOf(s), 'https://x.test'), b = spotOf(u.pathname, u.search); is(b.stop === s.stop && b.at === s.at && !!b.people === !!s.people, `${addressOf(s)} and back (${JSON.stringify(b)})`); }
+  // What has been sent around before.
+  const old: [string, StopId, string?][] = [['/?story=0', 'earth'], ['/?story', 'roman', 'story'], ['/?record', 'roman', 'story'], ['/command', 'earth'], ['/command?roman=storm', 'earth'], ['/?command', 'earth'], ['/?m=refuel&alt=550', 'earth'], ['/?d=abc', 'earth'], ['/sky/orion?at=0,0,0&r=1', 'deep', 'orion'], ['/sky/pillars?lap=AQ', 'deep', 'pillars'], ['/found/lmc', 'deep', 'lmc'], ['/found/tree', 'deep'], ['/sky/nowhere', 'deep'], ['/moon/', 'moon'], ['/starship', 'pad', 'free'], ['/catch/', 'pad', 'catch'], ['/', 'pad'], ['/anything', 'pad'], ['/commander', 'pad'], ['/moonshine', 'pad']];
+  for (const [u, stop, at] of old) { const x = new URL(u, 'https://x.test'), b = spotOf(x.pathname, x.search); is(b.stop === stop && b.at === at, `${u}: ${stop} ${at ?? ''} (${JSON.stringify(b)})`); }
+  // The few lines in index.html that read the address before any code is there.
+  const html = fs.readFileSync('index.html', 'utf8'), inline = html.match(/<script>(\(function\(\)\{var q=new URLSearchParams[\s\S]*?)<\/script>/)![1];
+  for (const u of [...spots.map(addressOf), ...old.map((o) => o[0])]) {
+    const x = new URL(u, 'https://x.test'), dataset: Record<string, string> = {}, s = spotOf(x.pathname, x.search);
+    vm.runInNewContext(inline, { URLSearchParams, RegExp, location: { search: x.search, pathname: x.pathname }, window: {}, document: { documentElement: { dataset }, createElement: () => ({}), head: { appendChild() {} } }, matchMedia: () => ({ matches: false }) });
+    is(dataset.at === s.stop, `index.html takes ${u} for ${s.stop} (${dataset.at})`); is((dataset.door ?? '') === (s.stop === 'pad' && s.at !== 'free' ? (s.at === 'catch' ? 'catch' : 'open') : ''), `index.html: the pad's picture for ${u} (${dataset.door})`);
+  }
+  for (const s of STOPS) is(html.includes(`data-go="${s.id}"`) && html.includes(`href="${addressOf({ stop: s.id })}" data-go="${s.id}"`), `${s.name} is on the strip`);
+  // What the server answers each with.
+  const { rewrites } = JSON.parse(fs.readFileSync('vercel.json', 'utf8')) as { rewrites: { source: string; destination: string }[] };
+  const served = (path: string) => { for (const r of rewrites) { const m = path.match(new RegExp(`^${r.source.replace(/:place\(([^)]*)\)/, '($1)')}$`)); if (m) return r.destination.replace(':place', m[1]); } return null; };
+  for (const s of spots) { const path = addressOf(s).split('?')[0], to = path === '/' ? '/index.html' : served(path); is(to?.endsWith('.html') && !to.includes('/moon/'), `${path} is served by the app (${to})`); }
+  part(`${spots.length + old.length} addresses, the same to the page, the app and the server`, was);
+}
+
+// ── The line ──
+{
+  const was = bad, words: Record<string, number> = { thousand: 1e3, million: 1e6, billion: 1e9 };
+  is(LINE.length === PLACES.length && LINE.every((l) => PLACES.some((p) => p.id === l.id)), 'every picture is on the line');
+  is(LINE.every((l, i) => !i || l.ly > LINE[i - 1].ly), 'each further than the last');
+  for (const l of LINE) { const m = PLACES.find((p) => p.id === l.id)!.far.match(/^([\d,.]+)(?: (thousand|million|billion))? light-years/); is(m && +m[1].replace(/,/g, '') * (words[m[2]] ?? 1) === l.ly, `${l.id}: ${l.ly} light-years, as its words say (${PLACES.find((p) => p.id === l.id)!.far})`); }
+  const found = Object.keys((JSON.parse(fs.readFileSync('src/voyage/found.json', 'utf8')) as { places: object }).places); is(found.length === FOUND_IN.length && found.every((f) => FOUND_IN.includes(f)), 'the pictures people found something in');
+  is(closest('tree', true) === 'orion' && closest('betacar', true) === 'orion' && closest('abell', true) === 'abell' && closest('nowhere') === firstInLine(), 'the nearest picture there is');
+  is(firstInLine(false, new Date(2026, 11, 25)) === 'tree' && firstInLine(false, new Date(2026, 5, 1)) === 'orion' && firstInLine(true, new Date(2026, 11, 25)) === 'orion', 'the tree at Christmas');
+  for (const f of ['coast-far', 'coast-mid', 'coast-near', 'pole']) for (const s of ['', '.lite']) is(fs.existsSync(`public/world/${f}${s}.webp`), `public/world/${f}${s}.webp`);
+  is(fs.existsSync('public/places.webp'), 'public/places.webp');
+  part(`${LINE.length} pictures, ${LINE[0].ly} to ${(LINE[8].ly / 1e6).toFixed(0)} million light-years`, was);
+}
+
+// ── The camera's way ──
+{
+  const was = bad;
+  for (const [a, b, r] of [[11, 1.35, 128], [0.014, 8.9, 0], [11, 0.4, 500], [0.022, 0.6, 480], [1.35, 0.012, 0], [1000, 11, 0], [0.4, 1000, 480], [11, 11, 0]]) {
+    const x = new Arc(a, b, r); let last = -1, back = false; for (let k = 0; k <= 1.0001; k += 0.01) { const u = x.across(k); if (u < last - 1e-9) back = true; last = u; }
+    is(Math.abs(x.distance(0) / a - 1) < 1e-6 && Math.abs(x.distance(1) / b - 1) < 1e-6 && Math.abs(x.across(1) - 1) < 1e-6 && (!r || x.across(0) < 1e-9) && !back && Number.isFinite(x.length), `a way from ${a} to ${b} across ${r}`);
+    if (r) is(Math.max(...Array.from({ length: 101 }, (_, i) => x.distance(i / 100))) > r * 0.4, `both ends in sight on the way across ${r}`);
+  }
+  part('the camera starts and ends where it should', was);
+}
+
+// ── Travellers ──
+/** The world with nothing in it: scenes that take their time, and complain when they are asked for something that makes no sense. */
+class Fake extends Ways {
+  stop: StopId; scene: SceneId; going = false; slow = false; near = firstInLine(); people = false; shown; baseless = false;
+  said: string[] = [];
+  steps: string[] = [];
+  constructor(start: Spot, private rnd: () => number, moonless: boolean, public addr = { now: addressOf(start), story: false }) {
+    super({ address: () => addr.now, setAddress: (n) => { addr.now = n; }, release: () => {}, storyOn: () => addr.story, openStory: (from) => { this.need(this.scene === 'space' && (from === 0 || from === ROMAN_AT), 'a story in space'); addr.story = true; }, closeStory: () => { addr.story = false; } } as Host, start, 2);
+    this.stop = start.stop; this.scene = start.stop === 'pad' ? 'pad' : start.stop === 'moon' ? 'base' : start.stop === 'deep' ? (start.at ? 'place' : 'line') : 'space';
+    this.shown = { pad: start.stop === 'pad', base: start.stop === 'moon', place: !!start.at && start.stop === 'deep' };
+    const t = (k = 1) => new Promise<void>((done) => setTimeout(done, this.rnd() * 9 * k)), log = (s: string) => { this.steps.push(s); };
+    const guest = (id: 'pad' | 'base', scene: SceneId) => {
+      const st = { there: start.stop === (id === 'pad' ? 'pad' : 'moon'), high: start.stop === 'moon' && id === 'base', open: undefined as string | undefined, fail: id === 'base' && moonless };
+      return { st, load: () => { log(`${id} load`); st.there = true; }, ready: async () => { await t(3); return st.there && !st.fail; },
+        up: async () => { log(`${id} up`); this.need(this.scene === scene, `${id} leaves while it is on screen`); st.open = undefined; await t(); st.high = true; }, down: async () => { log(`${id} down`); this.need(st.there, `${id} comes down while it is there`); await t(); st.high = false; },
+        off: () => { st.there = false; st.high = true; st.open = undefined; this.need(this.scene !== scene, `${id} is not switched off while it is on screen`); }, open: async (at?: string) => { log(`${id} open ${at ?? ''}`); this.need(this.scene === scene && st.there && !st.high, `${id} opens something once it is there and down`); st.open = at; } };
+    };
+    this.pad = this.P = guest('pad', 'pad'); this.base = this.B = guest('base', 'base');
+    let fly = 0; const wakes = new Set<() => void>(), nap = (k: number) => new Promise<void>((done) => { const end = () => { wakes.delete(end); done(); }; wakes.add(end); setTimeout(end, this.rnd() * 9 * k); }), halt = () => { for (const w of [...wakes]) w(); };
+    this.space = { ready: t(4), put: (w) => { log(`put ${w}`); this.where = w; }, prepare: () => t(), fly: async (to) => { const n = ++fly; log(`fly ${to}`); this.need(this.scene === 'space', `flies in space (${to}, on ${this.scene})`); if (to === 'pole') this.need(this.where === 'moon' || this.where === 'pole', 'down from in front of the Moon'); let early = false; const was = this.halts; await nap(2); early = this.halts !== was; if (n === fly) this.where = !early ? to : to === 'pole' ? 'moon' : 'between'; }, halt: () => { this.halts++; halt(); } };
+    const L = this.L; this.wantLine = () => { this.line ??= { ready: t(3), people: false, enter: (f) => { log(`line enter ${f}`); L.on = true; L.at = f; L.in = f === 'space' ? 0 : 1; }, go: async (id) => { if (!L.on) { L.on = true; L.in = 0; } this.need(L.in === 0, 'goes along the line from outside a picture'); const was = this.halts; await nap(2); L.at = this.halts !== was ? 'between' : id; }, halt: () => {}, back: async () => { this.need(L.in === 0, 'back from outside a picture'); await t(); L.at = 'home'; }, into: async (id) => { this.need(L.at === id, `into the picture in front (${L.at}, ${id})`); await t(); L.in = 1; }, outOf: async (id) => { this.need(L.at === id, `out of the picture it is in (${L.at}, ${id})`); await t(); L.in = 0; }, leave: () => { L.on = false; } }; };
+    const V = this.V; this.place = { open: async (id, people) => { log(`place ${id}`); V.id = id; V.people = people; await t(3); }, fold: async () => { this.need(this.scene === 'place', 'folds what is on screen'); await t(); }, close: () => { V.id = ''; } }; if (start.stop === 'deep' && start.at) V.id = start.at;
+  }
+  P!: ReturnType<typeof Object> & { st: { there: boolean; high: boolean; open?: string; fail: boolean } }; B!: Fake['P'];
+  where = 'earth'; L = { on: false, at: 'home', in: 0 }; V = { id: '', people: false };
+  halts = 0;
+  need(ok: boolean, what: string) { if (!ok) this.said.push(what); }
+  get resting() { return !this.going && !this.goal; }
+}
+async function travel(seed: number) {
+  let s = seed * 7919 + 1; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647, pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];
+  const any = (): Spot => { const stop = pick(STOPS).id, people = stop === 'deep' && rnd() < 0.3; return stop === 'deep' ? { stop, people, ...(rnd() < 0.5 ? { at: pick(line(people)).id } : { near: pick(LINE).id }) } : { stop, at: stop === 'pad' ? pick([undefined, undefined, 'catch']) : stop === 'moon' ? pick([undefined, 'land']) : stop === 'roman' ? pick([undefined, 'story']) : undefined }; };
+  const w = new Fake(any(), rnd, seed % 5 === 0), sleep = (ms: number) => new Promise((done) => setTimeout(done, ms)); let last = w.start; w.begin();
+  for (let n = 0; n < 9; n++) { if (rnd() < 0.7) await sleep(rnd() * 60); last = any(); w.go(last); }
+  for (let n = 0; n < 400 && !w.resting; n++) await sleep(5);
+  // (What fades out takes its time to be gone: a busy computer, longer.)
+  await sleep(200); for (let n = 0; n < 200 && (w.P.st.there !== (w.scene === 'pad') || w.B.st.there !== (w.scene === 'base')); n++) await sleep(5);
+  const want: SceneId = last.stop === 'pad' ? 'pad' : last.stop === 'moon' ? (w.baseless ? 'space' : 'base') : last.stop === 'deep' ? (w.at.at ? 'place' : 'line') : 'space', told = [...w.said];
+  const need = (ok: unknown, what: string) => { if (!ok) told.push(what); };
+  need(w.resting, 'comes to rest'); need(w.stop === last.stop && w.at.stop === last.stop, `ends at ${last.stop} (${w.stop}, ${w.at.stop})`); need(w.scene === want, `on ${want} (${w.scene})`); if (last.stop === 'deep' && last.at) need(w.at.at === last.at && w.V.id === last.at && w.V.people === !!last.people, `inside ${last.at} (${w.V.id})`);
+  need(w.shown.pad === (w.scene === 'pad') && w.shown.base === (w.scene === 'base') && w.shown.place === (w.scene === 'place'), `only what is on screen is shown (${JSON.stringify(w.shown)})`);
+  need(w.P.st.there === (w.scene === 'pad') && w.B.st.there === (w.scene === 'base'), `nothing is left on (${w.P.st.there} ${w.B.st.there})`); need(w.L.on === (w.scene === 'line'), 'the line is on only where it is'); need(w.scene === 'place' || !w.V.id, 'no picture left open');
+  if (last.stop === 'pad') need(w.P.st.open === last.at, `${last.at ?? 'nothing'} open on the pad`); if (last.stop === 'moon' && !w.baseless) need(w.B.st.open === last.at, `${last.at ?? 'nothing'} open on the Moon`);
+  need(w.addr.story === (last.at === 'story'), 'the story, where it was asked for'); need(w.addr.now === addressOf(w.at), `the address says so (${w.addr.now}, ${addressOf(w.at)})`); if (last.stop === 'earth' || last.stop === 'roman') if (last.at !== 'story') need(w.where === last.stop, `the view is at ${last.stop} (${w.where})`);
+  return told.length ? { seed, last, told: [...new Set(told)], steps: w.steps } : null;
+}
+{
+  const was = bad, warn = console.warn; let warned = 0; console.warn = () => { warned++; };
+  const N = +(process.argv[2] ?? 400), all = (await Promise.all(Array.from({ length: N }, (_, i) => travel(i + 1)))).filter((r) => r !== null); console.warn = warn;
+  for (const r of all.slice(0, 6)) console.log(`  traveller ${r.seed}, to ${JSON.stringify(r.last)}: ${r.told.join('; ')}\n    ${r.steps.slice(-14).join(', ')}`);
+  is(!all.length, `${all.length} of ${N} travellers ended up in trouble`); is(!warned, `${warned} legs failed`);
+  part(`${N} travellers, nine changes of mind each`, was);
+}
+console.log(bad ? `${bad} wrong` : 'all good'); process.exit(bad ? 1 : 0);

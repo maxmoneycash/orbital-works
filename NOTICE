@@ -91,6 +91,11 @@ Changes made in this version:
     and link preview changed, a way back to this app, the credit in its
     menu, and an intro film that plays once per device.
 
+  - Made one world of it: the launch pad, the globe, the Moon and its base,
+    Roman and NASA's pictures are places the camera flies between (src/world),
+    over photographs of the ground at the pad and at the Moon's south pole.
+    The star map behind the globe is turned to where the stars are.
+
 ------------------------------------------------------------------------------
 Third-party data and assets
 ------------------------------------------------------------------------------
@@ -145,6 +150,17 @@ Christmas Tree Cluster          X-ray: NASA/CXC/SAO; optical: T.A. Rector
                                 December 2023, with its optical picture at full
                                 size laid under it in NASA's colours
                                 (scripts/voyage/tree.py), over a modelled depth
+Ground at the launch pad        NASA Blue Marble Next Generation, and the
+(public/world/coast-*)          Landsat mosaic (WELD; NASA, USGS, South Dakota
+                                State University). We acknowledge the use of
+                                imagery provided by services from NASA's Global
+                                Imagery Browse Services (GIBS), part of NASA's
+                                Earth Science Data and Information System
+                                (ESDIS). The sea is redrawn where clouds had
+                                left holes (scripts/world/ground.py)
+Ground at the Moon's pole       Lunar Reconnaissance Orbiter Camera, wide-angle
+(public/world/pole)             mosaic: NASA/GSFC/Arizona State University, by
+                                way of NASA's Moon Trek
 Starship sky reflections        Poly Haven, CC0
 Starship typefaces              Archivo, Newsreader; SIL OFL 1.1
 Moon base                       Moon Base Explorer, Copyright (c) 2026 PonyXCNB,

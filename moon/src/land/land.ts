@@ -15,8 +15,8 @@ export type LandWorld = Pick<World, 'assets' | 'renderer' | 'rig' | 'scene' | 's
 
 export interface LandOptions {
   mount: HTMLElement;
-  /** `landed`: she stands on her pad, and that is where the visitor wants to be. */
-  onChange(active: boolean, landed: boolean): void;
+  /** `landed`: she stands on her pad, and that is where the visitor wants to be. `look`: to look round the base from there. */
+  onChange(active: boolean, landed: boolean, look?: boolean): void;
 }
 
 const SAY: Record<End, string> = {
@@ -131,7 +131,7 @@ export class LandMode {
     this.root.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest<HTMLElement>('[data-land]')?.dataset.land;
       if (act === 'leave') this.exit();
-      else if (act === 'look') this.exit();
+      else if (act === 'look') this.exit(true);
       else if (act === 'next') this.next();
       else if (act === 'send') void this.send();
       else if (act === 'picture') void this.picture();
@@ -164,7 +164,7 @@ export class LandMode {
   }
 
   /** Back to the map, at the ship. */
-  exit() {
+  exit(look = false) {
     if (!this.active) return;
     const landed = this.g?.end === 'landed';
     this.stage = 'off';
@@ -180,7 +180,7 @@ export class LandMode {
     this.root.hidden = true;
     document.body.classList.remove('driving');
     this.world.rig.setDriver(null);
-    this.options.onChange(false, landed);
+    this.options.onChange(false, landed, look);
   }
 
   // ---------------------------------------------------------------------------

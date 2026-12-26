@@ -7,12 +7,13 @@
   <link rel="icon" type="image/png" href="/textures/ui/sat_icon.png">
   <!-- A page left over from an older deploy asks for code that is gone: drop the stale page and load once more from the network. -->
   <script>(function(){var k='ow-recovered';function recover(){try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');}catch(e){}var go=function(){location.reload();};if(window.caches)caches.keys().then(function(n){return Promise.all(n.filter(function(x){return x.indexOf('pages')===0;}).map(function(x){return caches.delete(x);}));}).then(go,go);else go();}addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SCRIPT'&&/\/assets\//.test(t.src||''))recover();},true);addEventListener('vite:preloadError',function(e){e.preventDefault();recover();});addEventListener('unhandledrejection',function(e){var m=String(e.reason&&e.reason.message||e.reason||'');if(/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(m))recover();});addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(e){}},15000);});})();</script>
-  <!-- The front door: at the bare address the page opens on Starship standing on the pad. It is drawn from this file, so it is there
-       (and its button works) before any code or 3D has loaded; StarshipFilm.svelte takes it over. A link to anything else skips it. -->
-  <script>(function(){var q=new URLSearchParams(location.search),skip=['m','command','d','story','record'].some(function(k){return q.has(k);})||/^\/(command|starship|sky|found)(?![a-z0-9-])/i.test(location.pathname);if(/^\/(sky|found)(?![a-z0-9-])/i.test(location.pathname))document.documentElement.dataset.sky='';if(skip)return;window.__door={pick:null,at:0,on:null};document.documentElement.dataset.door=/^\/catch\/?$/.test(location.pathname)?'catch':'open';document.documentElement.classList.add('has-door');var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
+  <!-- One world, opened wherever the address says (src/world/stops.ts reads it the same way). At the bare address that is Starship standing
+       on the pad: it is drawn from this file, so it is there (and its button works) before any code or 3D has loaded; StarshipFilm.svelte
+       takes it over. The strip of places down the side is here too, for the same reason. -->
+  <script>(function(){var q=new URLSearchParams(location.search),h=document.documentElement,p=location.pathname,at=function(x){return new RegExp('^/('+x+')(?![a-z0-9-])','i').test(p);},on=at('sky|found')?'deep':at('moon')?'moon':at('roman')||(q.has('story')&&q.get('story')!=='0')||q.has('record')?'roman':at('command|earth')||['command','m','d','story'].some(function(k){return q.has(k);})?'earth':'pad';window.__door={pick:null,at:0,on:null};h.dataset.at=on;if(on!=='pad'||at('starship'))return;h.dataset.door=at('catch')?'catch':'open';var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();if(!window.__door&&!/^\/(sky|found)(?![a-z0-9-])/i.test(location.pathname)){var pe=document.createElement('link');pe.rel='preload';pe.as='image';pe.crossOrigin='anonymous';pe.href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';document.head.appendChild(pe);}</script>
+  <script>var f='%VITE_TEXTURE_QUALITY%';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();if(/^(earth|roman)$/.test(document.documentElement.dataset.at)){var pe=document.createElement('link');pe.rel='preload';pe.as='image';pe.crossOrigin='anonymous';pe.href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';document.head.appendChild(pe);}</script>
   <meta name="description" content="Launch Starship, catch her on the way home, land on the Moon and fly into NASA’s pictures, around a live globe of thousands of real satellites. Free, in your browser.">
   <meta property="og:title" content="Orbital Works: launch a satellite and fly it among the real ones">
   <meta property="og:description" content="Launch Starship, catch her on the way home, land on the Moon and fly into NASA’s pictures, around a live globe of thousands of real satellites. Free, in your browser.">
@@ -120,11 +121,11 @@
       0%, 100% { opacity: 1; }
       50% { opacity: 0.985; }
     }
-    /* Roman's pictures open on their own screen (VoyageView.svelte); the tracker's loading bar is under it. */
-    html[data-sky] #loading-screen, html[data-door] #loading-screen { visibility: hidden; }
-    /* ── The front door ── data-door on <html>: open, go (pressed, the 3D still on its way), flying, or gone; has-door for good. */
+    /* Only the globe is waited for on a screen of its own: everything else comes up over it while it loads. */
+    html:not([data-at="earth"], [data-at="roman"]) #loading-screen { visibility: hidden; }
+    /* ── The launch pad ── data-door on <html>: open (its picture and its words), back (only the words, over the live scene), go (pressed, the 3D still on its way), catch, flying, or none. */
     #pad-still, #front-door, #door-wait { position: fixed; visibility: hidden; opacity: 0; transition: opacity 0.4s ease-out, visibility 0s 0.4s; }
-    html[data-door="open"] #front-door,
+    html:is([data-door="open"], [data-door="back"]) #front-door,
     html:is([data-door="open"], [data-door="go"], [data-door="catch"]) #pad-still { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out; }
     #pad-still {
       inset: 0; z-index: 2999; background: #14161d;
@@ -132,7 +133,7 @@
     }
     /* The pad as the 3D first shows it (padShot in starship-evolution): 20:9.1 for a wide screen, 3:4 for a tall one, each as tall
        as the screen with the stack at the same place across it (65%, 50%), so the live scene comes up over it in register. */
-    html.has-door #pad-still { background-image: url('/starship-pad.webp'), linear-gradient(#1b2740 0%, #3d4a68 38%, #8a7680 60%, #c79a78 72%, #1b1816 72.4%, #0b0a0a 100%); background-size: auto 100%, auto; background-position: 65% 0, 0 0; background-repeat: no-repeat; }
+    #pad-still { background-image: url('/starship-pad.webp'), linear-gradient(#1b2740 0%, #3d4a68 38%, #8a7680 60%, #c79a78 72%, #1b1816 72.4%, #0b0a0a 100%); background-size: auto 100%, auto; background-position: 65% 0, 0 0; background-repeat: no-repeat; }
     #front-door {
       --side: clamp(22px, 2.8vw, 40px);
       inset: 0; z-index: 3001; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
@@ -141,17 +142,17 @@
       background: linear-gradient(0deg, rgba(0, 0, 0, 0.58), rgba(0, 0, 0, 0.18) 34%, rgba(0, 0, 0, 0) 56%);
       -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
     }
-    #front-door h1 { font: 400 clamp(60px, min(9.4vw, 22vh), 152px)/0.88 'Instrument Serif', 'Iowan Old Style', Georgia, serif; letter-spacing: -0.026em; }
-    #front-door .fd-line { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    #front-door .fd-acts { display: flex; gap: 10px; margin-top: clamp(20px, 3.6vh, 34px); }
-    #front-door .fd-launch, #front-door .fd-sky { display: flex; align-items: center; gap: 10px; height: 54px; border: 0; border-radius: 27px; font: inherit; font-size: 17px; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; text-decoration: none; cursor: pointer; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.2s; }
-    #front-door .fd-launch { padding: 0 26px 0 22px; background: #fff; color: #000; }
-    #front-door .fd-launch svg { width: 20px; height: 20px; flex: none; }
-    #front-door .fd-sky { padding: 0 24px 0 7px; background: rgba(255, 255, 255, 0.18); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); color: #fff; }
-    #front-door .fd-sky img { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; }
-    #front-door :is(.fd-launch, .fd-sky):active { transform: scale(0.95); }
-    #front-door .fd-foot { display: flex; align-items: center; gap: 24px; height: 54px; }
-    #front-door .fd-foot > a, #front-door summary { display: flex; align-items: center; min-height: 44px; color: rgba(255, 255, 255, 0.74); text-decoration: none; cursor: pointer; transition: color 0.2s; }
+    /* The words of a place, the same at every one of them (Places.svelte has the others): its name, and what there is to do. */
+    .pl h1 { font: 400 clamp(60px, min(9.4vw, 22vh), 152px)/0.88 'Instrument Serif', 'Iowan Old Style', Georgia, serif; letter-spacing: -0.026em; }
+    .pl-line { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .pl-acts { display: flex; gap: 10px; margin-top: clamp(20px, 3.6vh, 34px); }
+    .pl-go, .pl-glass { display: flex; align-items: center; justify-content: center; gap: 10px; height: 54px; border: 0; border-radius: 27px; font: inherit; font-size: 17px; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; text-decoration: none; cursor: pointer; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.2s; }
+    .pl-go { padding: 0 26px 0 22px; background: #fff; color: #000; }
+    .pl-go svg { width: 20px; height: 20px; flex: none; }
+    .pl-glass { padding: 0 24px; background: rgba(255, 255, 255, 0.18); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); color: #fff; }
+    :is(.pl-go, .pl-glass):active { transform: scale(0.95); }
+    #front-door details { height: 54px; display: flex; align-items: center; }
+    #front-door summary { display: flex; align-items: center; min-height: 44px; color: rgba(255, 255, 255, 0.6); cursor: pointer; transition: color 0.2s; }
     #front-door summary { list-style: none; }
     #front-door summary::-webkit-details-marker { display: none; }
     #front-door details p {
@@ -160,27 +161,44 @@
     }
     #front-door details[open]::before { content: ''; position: fixed; inset: 0; z-index: -1; background: rgba(0, 0, 0, 0.6); pointer-events: none; }
     #front-door details p a { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
-    #front-door :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    :is(.pl, #strip) :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
     @media (hover: hover) {
-      #front-door :is(.fd-launch, .fd-sky):hover { transform: scale(1.04); }
-      #front-door .fd-sky:hover { background: rgba(255, 255, 255, 0.28); }
-      #front-door .fd-foot > a:hover, #front-door summary:hover { color: #fff; }
+      :is(.pl-go, .pl-glass):hover { transform: scale(1.04); }
+      .pl-glass:hover { background: rgba(255, 255, 255, 0.28); }
+      #front-door summary:hover { color: #fff; }
     }
+    /* ── The strip ── every place there is, the pad at the foot and the furthest at the top; the ring is you, and moves as you do. */
+    #strip {
+      --step: 46px; position: fixed; z-index: 3005; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(50% - var(--step) * 2.5); display: flex; flex-direction: column-reverse; width: 44px;
+      font: 500 14px/1 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; transition: opacity 0.45s, visibility 0s, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    #strip.off { opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(14px); transition: opacity 0.3s, visibility 0s 0.3s, transform 0.3s; }
+    #strip a { position: relative; display: grid; place-items: center; width: 44px; height: var(--step); color: inherit; text-decoration: none; }
+    #strip a + a::after { content: ''; position: absolute; left: 21.5px; bottom: -6px; width: 1px; height: 12px; background: rgba(255, 255, 255, 0.34); }
+    #strip i { width: 27px; height: 27px; border-radius: 50%; background: url('/places.webp?v=2') calc(var(--n) * 25%) 0 / auto 100%; opacity: 0.86; transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s; }
+    #strip a[aria-current] i { opacity: 1; transform: scale(1.12); }
+    #strip span { position: absolute; right: 46px; padding: 6px 4px; white-space: nowrap; text-shadow: 0 0 10px rgba(0, 0, 0, 0.9), 0 0 2px rgba(0, 0, 0, 0.6); opacity: 0; transform: translateX(6px); transition: opacity 0.2s, transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); pointer-events: none; }
+    #strip a:focus-visible span { opacity: 1; transform: none; }
+    #strip b { position: absolute; left: 4px; bottom: calc(var(--step) / 2 - 18px); width: 36px; height: 36px; border-radius: 50%; box-shadow: inset 0 0 0 1.75px #fff, 0 0 14px rgba(0, 0, 0, 0.35); transform: translateY(calc(var(--k, 0) * var(--step) * -1)); pointer-events: none; }
+    html[data-at="earth"] #strip { --k: 1; } html[data-at="moon"] #strip { --k: 2; } html[data-at="roman"] #strip { --k: 3; } html[data-at="deep"] #strip { --k: 4; }
+    @media (hover: hover) { #strip a:hover i { transform: scale(1.22); opacity: 1; } #strip a:hover span { opacity: 1; transform: none; } }
+    @media (max-width: 767px) { #strip { right: calc(6px + env(safe-area-inset-right, 0px)); } }
+    @media (max-height: 420px) { #strip { --step: 40px; right: calc(10px + env(safe-area-inset-right, 0px)); } }
     /* Pressed before the 3D is in: say so, but not for the blink it usually takes. */
     #door-wait { z-index: 3001; left: calc(20px + env(safe-area-inset-left, 0px)); top: calc(16px + env(safe-area-inset-top, 0px)); font: 400 14px/44px 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); pointer-events: none; }
     html[data-door="go"] #door-wait { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out 0.6s; }
-    @media (max-aspect-ratio: 3/4) { html.has-door #pad-still { background-image: url('/starship-pad-phone.webp'), linear-gradient(#1b2740 0%, #3d4a68 28%, #8a7680 46%, #c79a78 55.4%, #1b1816 55.6%, #0b0a0a 100%); background-size: cover, auto; background-position: 50% 0, 0 0; } }
-    @media (min-aspect-ratio: 2197/1000) { html.has-door #pad-still { background-size: cover, auto; } }
+    @media (max-aspect-ratio: 3/4) { #pad-still { background-image: url('/starship-pad-phone.webp'), linear-gradient(#1b2740 0%, #3d4a68 28%, #8a7680 46%, #c79a78 55.4%, #1b1816 55.6%, #0b0a0a 100%); background-size: cover, auto; background-position: 50% 0, 0 0; } }
+    @media (min-aspect-ratio: 2197/1000) { #pad-still { background-size: cover, auto; } }
     @media (max-aspect-ratio: 1/1) {
       #front-door { flex-direction: column; align-items: stretch; justify-content: flex-end; gap: 10px; background: linear-gradient(0deg, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.4) 34%, rgba(0, 0, 0, 0) 58%); padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
-      #front-door h1 { font-size: clamp(60px, 20vw, 150px); }
-      #front-door .fd-foot { height: 48px; }
+      .pl h1 { font-size: clamp(60px, 20vw, 150px); }
+      #front-door details { height: 48px; }
       #front-door details p { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
     }
-    @media (max-width: 560px) { #front-door .fd-acts { display: grid; grid-template-columns: 1fr 1fr; } #front-door .fd-launch { padding: 0 20px 0 17px; } }
-    @media (max-width: 359px) { #front-door .fd-launch, #front-door .fd-sky { font-size: 15px; } #front-door .fd-sky { padding-right: 18px; } }
-    @media (max-height: 420px) { #front-door .fd-acts { margin-top: 14px; } }
-    @media (prefers-reduced-motion: reduce) { #pad-still, #front-door, #door-wait, #front-door * { transition: none !important; } }
+    @media (max-width: 560px) { .pl-acts { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; } .pl-go { padding: 0 20px 0 17px; } }
+    @media (max-width: 359px) { .pl-go, .pl-glass { font-size: 15px; } .pl-glass { padding: 0 14px; } }
+    @media (max-height: 420px) { .pl-acts { margin-top: 14px; } }
+    @media (prefers-reduced-motion: reduce) { #pad-still, #front-door, #door-wait, .pl *, #strip, #strip * { transition: none !important; } }
     @keyframes neon-bar-pulse {
       0% { box-shadow: 0 0 8px rgba(255,0,180,0.25), 0 0 24px rgba(0,200,255,0.12); }
       100% { box-shadow: 0 0 12px rgba(0,200,255,0.30), 0 0 30px rgba(255,0,180,0.15); }
@@ -239,41 +257,44 @@
 <body>
   <div id="pad-still" aria-hidden="true"></div>
   <p id="door-wait" role="status">Getting Starship ready</p>
-  <main id="front-door">
+  <main id="front-door" class="pl">
     <div>
-    <h1>Orbital Works</h1>
-    <p class="fd-line">Launch a satellite and fly it among the real ones in orbit right now.</p>
-    <div class="fd-acts">
-      <button type="button" class="fd-launch" data-go="launch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1.6c1.6 1.4 2.2 3.3 2.2 5.2v7.4H5.8V6.8C5.8 4.9 6.4 3 8 1.6z"/><path d="M5.8 10.5L3.7 12.8v1.400h2.100M10.200 10.5l2.100 2.300v1.400h-2.100M8 14.200v1.300"/></svg><span id="door-label">Launch</span></button>
-      <a class="fd-sky" href="/catch" data-go="catch"><img src="/catch.webp" width="40" height="40" alt="" decoding="async" fetchpriority="low">Catch</a>
-      <a class="fd-sky" href="/moon"><img src="/moon.webp" width="40" height="40" alt="" decoding="async" fetchpriority="low">Moon</a>
-      <a class="fd-sky" href="/sky" data-go="voyage"><img src="/voyage/door.webp?v=4" width="40" height="40" alt="" decoding="async" fetchpriority="low">Deep space</a>
+      <h1>Orbital Works</h1>
+      <p class="pl-line">Launch Starship, and go wherever she goes: over the live Earth, down to the Moon, and into NASA’s pictures.</p>
+      <div class="pl-acts">
+        <button type="button" class="pl-go" data-go="launch"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1.6c1.6 1.4 2.2 3.3 2.2 5.2v7.4H5.8V6.8C5.8 4.9 6.4 3 8 1.6z"/><path d="M5.8 10.5L3.7 12.8v1.400h2.100M10.200 10.5l2.100 2.300v1.400h-2.100M8 14.200v1.300"/></svg><span id="door-label">Launch</span></button>
+        <a class="pl-glass" href="/catch" data-go="catch">Catch</a>
+      </div>
     </div>
-    </div>
-    <nav class="fd-foot" aria-label="More">
-      <a href="/?story=0" data-go="tracker">Tracker</a>
-      <a href="/?story" data-go="roman">Roman</a>
-      <details>
-        <summary>Credits</summary>
-        <p>Starship models by <a href="https://sketchfab.com/clarence365" target="_blank" rel="noopener">clarence365</a>: “SpaceX Starship Block 3” and “SpaceX Starship Ship S25 &amp; Booster 9”, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified, with decals removed. Sky reflections by Poly Haven, CC0. Moon base by <a href="https://github.com/PonyXCNB/moon-base-explorer" target="_blank" rel="noopener">PonyXCNB</a>, MIT. Deep space: NASA, ESA, CSA, STScI, CXC, NOIRLab (T.A. Rector, B.A. Wolpa, CC BY 4.0), Caltech/IPAC. Satellite orbits from CelesTrak.</p>
-      </details>
-    </nav>
-    <script>
-      (function () {
-        var el = document.getElementById('front-door'), html = document.documentElement;
-        el.addEventListener('click', function (e) {
-          var t = e.target.closest('[data-go]'), d = window.__door, cred = el.querySelector('details');
-          if (cred.open && !cred.contains(e.target)) cred.open = false;
-          if (!t || !d || e.metaKey || e.ctrlKey || e.shiftKey) return;
-          e.preventDefault();
-          if (d.on) { d.on(t.dataset.go); return; }
-          // The app is still loading: remember the choice, and show it was heard.
-          d.pick = t.dataset.go; d.at = Date.now();
-          if (d.pick === 'launch') html.dataset.door = 'go'; else if (d.pick === 'catch') html.dataset.door = 'catch'; else delete html.dataset.door;
-        });
-      })();
-    </script>
+    <details>
+      <summary>Credits</summary>
+      <p>Starship models by <a href="https://sketchfab.com/clarence365" target="_blank" rel="noopener">clarence365</a>: “SpaceX Starship Block 3” and “SpaceX Starship Ship S25 &amp; Booster 9”, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, simplified, with decals removed. Sky reflections by Poly Haven, CC0. Moon base by <a href="https://github.com/PonyXCNB/moon-base-explorer" target="_blank" rel="noopener">PonyXCNB</a>, MIT. Deep space: NASA, ESA, CSA, STScI, CXC, NOIRLab (T.A. Rector, B.A. Wolpa, CC BY 4.0), Caltech/IPAC. Ground from orbit: NASA GIBS, USGS, and NASA/GSFC/Arizona State University. Satellite orbits from CelesTrak.</p>
+    </details>
   </main>
+  <nav id="strip" data-world aria-label="Places">
+    <a href="/" data-go="pad"><i style="--n: 0"></i><span>Launch pad</span></a>
+    <a href="/earth" data-go="earth"><i style="--n: 1"></i><span>Earth</span></a>
+    <a href="/moon" data-go="moon"><i style="--n: 2"></i><span>The Moon</span></a>
+    <a href="/roman" data-go="roman"><i style="--n: 3"></i><span>Roman</span></a>
+    <a href="/sky" data-go="deep"><i style="--n: 4"></i><span>Deep space</span></a>
+    <b aria-hidden="true"></b>
+  </nav>
+  <script>
+    (function () {
+      var html = document.documentElement, cred = document.querySelector('#front-door details'), now = document.querySelector('#strip a[data-go="' + html.dataset.at + '"]');
+      if (now) now.setAttribute('aria-current', 'location');
+      document.addEventListener('click', function (e) {
+        var t = e.target.closest('[data-go]'), d = window.__door;
+        if (cred.open && !cred.contains(e.target)) cred.open = false;
+        if (!t || !d || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        if (d.on) { d.on(t.dataset.go); return; }
+        // The app is still loading: remember the choice, and show it was heard.
+        d.pick = t.dataset.go; d.at = Date.now();
+        if (d.pick === 'launch') html.dataset.door = 'go'; else if (d.pick === 'catch') html.dataset.door = 'catch'; else html.dataset.at = d.pick;
+      });
+    })();
+  </script>
   <div id="loading-screen">
     <div class="msg" id="loading-msg">Initializing...</div>
     <div class="bar-outer"><div class="bar-inner" id="loading-bar"></div></div>

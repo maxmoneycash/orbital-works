@@ -41,17 +41,18 @@ function buttplugWasmPlugin() {
   };
 }
 
-// The Moon base (moon/, see its README) is another project taken in whole: the second page of
-// this build, at /moon. It needs a newer three.js than the app, which is installed as three-moon.
+// The Moon base (moon/, see its README) is another project taken in whole: a page of its own in this
+// build, at /moon/index.html, which the app shows in a frame as the ground under the Moon's pole. /moon is
+// the app. It needs a newer three.js than the app, which is installed as three-moon.
 const root = import.meta.dirname;
 const isMoon = (file: string) => file.startsWith(`${root}/moon/`) || /\/node_modules\/(three-moon|simplex-noise)\//.test(file);
 const moonDir = (files: string[]) => (files.some((f) => isMoon(path.resolve(root, f))) ? 'assets/moon' : 'assets');
 
 function moonPage(): Plugin {
-  // Without this, /moon with no slash after it would be answered with the app. On Vercel vercel.json sees to it.
+  // /moon, with a slash after it or without, is the app. On Vercel vercel.json sees to it.
   const serve = ({ middlewares }: ViteDevServer | PreviewServer) => {
     middlewares.use((req, _res, next) => {
-      req.url = req.url?.replace(/^\/moon(?=\?|$)/, '/moon/index.html');
+      req.url = req.url?.replace(/^\/moon\/?(?=\?|$)/, '/index.html');
       next();
     });
   };
@@ -95,7 +96,7 @@ const offlinePages = {
     const { origin, pathname } = new URL(request.url);
     if (origin !== location.origin) return cachedResponse;
     const command = pathname === '/command' || pathname === '/command/' || pathname === '/command.html';
-    if (!command && !['/', '/index.html', '/starship', '/starship/'].includes(pathname)) return cachedResponse;
+    if (!command && !/^\/(index\.html|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/.test(pathname) && !/^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname)) return cachedResponse;
     // Limit ignoreSearch to this worker's precache. Workbox stores the
     // revision in the query and removes old revisions on activation.
     const scope = new URL('./', location.href).href;
@@ -202,6 +203,8 @@ export default defineConfig({
         sky('sky.html', '/sky', 'Fly into deep space', 'The Pillars of Creation, the Christmas Tree, and the first pictures of NASA’s newest space telescope. Each one is a place now. Fly Starship through it, against the clock. Free, in your browser.', `/voyage/og.jpg?v=${EDITION}`, []);
         // And the catch, which opens on the front door's own picture of the pad.
         fs.writeFileSync(path.join(dir, 'catch.html'), [(html: string) => html.replace(/<title>[^<]*<\/title>/, '<title>Catch · Orbital Works</title>'), ...[['name', 'description'], ['property', 'og:description']].map(([a, k]) => meta(a, k, 'Super Heavy comes home at 200 metres a second, then Starship falls out of the sky on her belly. Bring them both back to the tower. Free, in your browser.')), meta('property', 'og:title', 'Catch'), meta('property', 'og:image', `${siteUrl}/catch-og.jpg`), meta('property', 'og:url', `${siteUrl}/catch`)].reduce((html, step) => step(html), index));
+        // The Moon, and Roman.
+        sky('moon.html', '/moon', 'Down to the Moon', 'Fly out to the Moon and down to NASA’s planned base at its south pole. Land Starship there by hand, or take a rover out. Free, in your browser. Fan-made, not affiliated with NASA.', '/moon/social-card.jpg', []);
         for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} ${p.whose ?? 'One of the Roman space telescope’s first pictures'}, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
 
         // The same pictures with what people have found in them (/found, /found/lmc).
@@ -287,9 +290,8 @@ export default defineConfig({
         navigateFallback: null,
         runtimeCaching: [
           {
-            // The Moon base is not this app and has no copy here. Before it existed its address gave this
-            // app, so pages-cache may hold that under it: always the network, and no answer without one.
-            urlPattern: ({ request, url }) => request.mode === 'navigate' && /^\/moon(\/|$)/.test(url.pathname),
+            // The Moon base, in its frame, has no copy here: always the network, and no answer without one.
+            urlPattern: ({ request, url }) => request.mode === 'navigate' && /^\/moon\/./.test(url.pathname),
             handler: 'NetworkOnly',
           },
           {

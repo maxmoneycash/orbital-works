@@ -21,8 +21,8 @@
     { "source": "/found", "destination": "/found.html" },
     { "source": "/found/", "destination": "/found.html" },
     { "source": "/found/:place(lmc|abell|core|carina|fornax|orion)", "destination": "/found-:place.html" },
-    { "source": "/moon", "destination": "/moon/index.html" },
-    { "source": "/moon/", "destination": "/moon/index.html" },
+    { "source": "/moon", "destination": "/moon.html" },
+    { "source": "/moon/", "destination": "/moon.html" },
     { "source": "/((?!api/|assets/|s$).*)", "destination": "/index.html" }
   ],
   "headers": [

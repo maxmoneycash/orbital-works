@@ -27,6 +27,11 @@ by or endorsed by NASA or any company named in it.
   Drive or straight from `/moon?land`. It uses the base's own ship, exhaust, dust and terrain;
   `Touchdown.fly` and `AssetManager.pilot` were added for it. `src/land/flight.ts` is all of the
   flying, and `npx tsx scripts/moon-balance.ts` checks that every descent can be landed.
+- **In the world** (`src/orbit/`, ours): /moon is the app, which shows this page in a frame, as the
+  ground under the Moon's south pole (`src/ui/MoonBase.svelte` there, `?world` here). There is no
+  intro and no loading screen then: the view comes down out of space onto the bare base with
+  Starship on her pad, and the interface is there once somebody presses Explore. The page by itself
+  is at `/moon/index.html`, as it was.
 - `film/`, `docs/` and `scripts/new-update.mjs` were left out.
 
 To take in a newer version of the original, compare it with `c039333` and apply the

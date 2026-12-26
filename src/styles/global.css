@@ -138,3 +138,14 @@ canvas { display: block; }
 
 /* Recording (?record): frames are stepped, not timed, so nothing may ease on the wall clock. */
 html.recording *, html.recording *::before, html.recording *::after { transition: none !important; }
+
+/* The launch pad on the globe (src/scene/starbase.ts): a small warm light on the coast of Texas. */
+.starbase-mark {
+  position: absolute; left: -22px; top: -22px; z-index: 2; display: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent;
+}
+.starbase-mark i { position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 3px rgba(255, 176, 102, 0.95), 0 0 26px 8px rgba(255, 140, 60, 0.45); transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.starbase-mark:hover i, .starbase-mark:focus-visible i { transform: scale(1.6); }
+.starbase-mark:focus-visible { outline: 2px solid #fff; outline-offset: -8px; border-radius: 50%; }
+
+/* What is written on the globe goes with the globe. */
+html:not([data-scene="space"]) :is(.deep-space-labels, .starbase-mark, .scene-label, .roman-tags, .telemetry-labels, .census-rings) { visibility: hidden !important; }

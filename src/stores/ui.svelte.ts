@@ -4,6 +4,7 @@ import type { TelemetryObservation } from '../data/telemetry';
 import type { SatellitePass } from '../passes/pass-types';
 import { ViewMode } from '../types';
 import { MOBILE_BREAKPOINT } from '../constants';
+import { spotOf } from '../world/stops';
 
 /** Roman's live numbers for the story's words (set by the app a few times a second). */
 export interface RomanView {
@@ -17,14 +18,13 @@ export interface RomanView {
   moonCrossing: number | null;
 }
 
-/** Where the front door leads: into a mission by way of the launch, the tracker, or the Roman story. */
-/** /sky chooses one of Roman's pictures to fly through; /sky/orion is one. /found is the same with what people have found in them. */
-export const voyageAt = (path: string) => { const m = path.match(/^\/(sky|found)(?:\/([a-z0-9]+))?\/?$/); return m ? { id: m[2] ?? 'pick', people: m[1] === 'found' } : null; };
-const opened = typeof window !== 'undefined' ? voyageAt(location.pathname) : null;
-export type DoorWay = 'launch' | 'tracker' | 'roman' | 'voyage' | 'catch';
+/** /sky/orion is the inside of one of NASA's pictures. /found/orion is the same with what people have found in it. */
+const opened = (() => { if (typeof window === 'undefined') return null; const at = spotOf(location.pathname, location.search); return at.stop === 'deep' && at.at ? { id: at.at, people: !!at.people } : null; })();
+/** What can be pressed before the app is up (index.html): Starship's two buttons, and the places along the strip. */
+export type DoorWay = 'launch' | 'catch' | 'pad' | 'earth' | 'moon' | 'roman' | 'deep';
 declare global {
   interface Window {
-    /** Set by index.html when the page opens on the front door: a choice made before the app was up, when, and who hears the next one. */
+    /** Set by index.html: a choice made before the app was up, when, and who hears the next one. */
     __door?: { pick: DoorWay | null; at: number; on: ((way: DoorWay) => void) | null };
   }
 }
@@ -167,42 +167,28 @@ class UIStore {
    */
   romanStoryActive = $state(false);
   /**
-   * Starship over the tracker: the front door (the stack on the pad, then its
-   * launch), the flight that carries LOOKOUT-1 up from the Command window, or
-   * the whole of Starship Evolution.
+   * Starship's frame: the launch pad (the stack waiting, then its launch), the
+   * flight that carries LOOKOUT-1 up from the Command window, or the whole of
+   * Starship Evolution. The pad is brought in, and let go, by the world store.
    */
-  starship = $state<'pad' | 'launch' | 'free' | null>(typeof window !== 'undefined' && window.__door ? 'pad' : null);
-  /** Flying through one of Roman's pictures (VoyageView.svelte): its id, or 'pick' while one is chosen. */
+  starship = $state<'pad' | 'launch' | 'free' | null>(null);
+  /** Inside one of NASA's pictures (VoyageView.svelte): its id. */
   voyage = $state<string | null>(opened?.id ?? null);
   /** In them, what people have found (src/voyage/found.ts), and not what NASA pointed out. */
   voyageFound = $state(opened?.people ?? false);
-  /** How it was reached: straight from a link (nothing behind it has loaded yet), the choosing screen, or the tracker. */
-  voyageFrom: 'link' | 'pick' | 'tracker' = opened ? 'link' : 'tracker';
-  private voyageBack = '/?story=0';
-  /** From the tracker (a dock button, a mission's window) into Roman's pictures. */
-  openVoyage(id = 'pick') { if (!this.voyage) this.voyageBack = location.pathname + location.search; this.voyageFrom = 'tracker'; this.voyageFound = false; this.voyage = id; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? '/sky' : `/sky/${id}`); }
-  /** And back to whatever was there: a mission goes on where it was. */
-  closeVoyage() {
-    const own = this.voyageFrom === 'link'; this.voyage = null; this.voyageFound = false; this.voyageFrom = 'tracker'; history.replaceState(history.state, '', own ? '/?story=0' : this.voyageBack);
-    this.releaseTracker(); if (own) { this.doorWay = 'tracker'; this.onDoor?.(); }
-  }
+  /** One of the scenes that are not the tracker's own has the screen (set by the world store). */
+  over = $state(false);
   /** Something else has the whole screen: the globe rests. */
-  get covered() { return !!this.starship || !!this.voyage; }
-  /** The way chosen at the front door, until the app has acted on it. */
-  doorWay: DoorWay | null = null;
-  /** Go where `doorWay` says (set by the app, once it is up). */
-  onDoor: (() => void) | null = null;
-  /** The launch has started from the front door: get the mission ready behind it (set by the app). */
-  onDoorLaunch: (() => void) | null = null;
-  /** The launch from the front door is under way. */
-  doorFlying = false;
-  /** That launch was watched to the end, until the app has put it on the career. */
-  doorFlown = false;
+  get covered() { return this.over || this.starship === 'launch' || this.starship === 'free'; }
+  /** The launch has started from the pad: get the mission ready behind it (set by the app). */
+  onLaunch: (() => void) | null = null;
+  /** And it has reached orbit, watched to the end or skipped (set by the app). */
+  onOrbit: ((watched: boolean) => void) | null = null;
+  /** How far that has got, for an app that comes up in the middle of it. */
+  flight: 'up' | 'orbit' | 'watched' | null = null;
   /** Let the tracker start loading: it holds back while the front door brings its 3D in. */
   releaseTracker: () => void = () => {};
   trackerReleased: Promise<void> = new Promise((done) => { this.releaseTracker = done; });
-  /** The story opened as this page's own (a link, or the front door), not over the tracker: Back leaves the page it is on. */
-  romanStoryOwnPage = false;
   /** Where the story starts when it opens, in screens of scroll. */
   romanStoryStart = 0;
   /** How far the story has been scrolled, in screens (set by the story's page each frame). */

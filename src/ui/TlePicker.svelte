@@ -3,7 +3,7 @@
   import { careerStore } from '../stores/career.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
-  import { ICON_SEARCH, ICON_STARSHIP, ICON_NEBULA, ICON_CATCH, ICON_MOON, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+  import { ICON_SEARCH, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { ViewMode } from '../types';
 
@@ -63,18 +63,6 @@
 
 <div class="toolbar">
   <div class="dock" role="toolbar" aria-label="Tools">
-    <!-- The Roman story, the app's front door, gets a named pill. -->
-    <button class="feature" class:active={uiStore.romanStoryActive} data-tip="Roman telescope" aria-label="The Roman Space Telescope story" onclick={() => uiStore.onEnterStory?.(0)}>
-      {@html ICON_TELESCOPE}<span>Roman</span>
-    </button>
-    <button class="feature" data-tip="Starship" aria-label="Starship Evolution" onclick={() => (uiStore.starship = 'free')}>
-      {@html ICON_STARSHIP}<span>Starship</span>
-    </button>
-    <button class="feature" data-tip="Deep space" aria-label="Deep space" onclick={() => { uiStore.openVoyage(); }}>
-      {@html ICON_NEBULA}<span>Deep space</span>
-    </button>
-    <a class="feature" href="/catch" data-tip="Catch" aria-label="Catch">{@html ICON_CATCH}<span>Catch</span></a>
-    <a class="feature" href="/moon" data-tip="Moon base" aria-label="Moon base">{@html ICON_MOON}<span>Moon</span></a>
     <button class="feature" class:active={uiStore.orreryMode} data-tip={uiStore.orreryMode ? 'Back to Earth' : 'Solar system'} aria-label="Solar System" onclick={() => uiStore.onPlanetButtonClick?.()}>{@html ICON_PLANET}</button>
     <!-- Command: the career and the mission, in one window over this tracker. -->
     <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
@@ -201,10 +189,9 @@
     font-size: 12.5px;
     background: none;
   }
-  a.feature { text-decoration: none; }
   .feature :global(svg) { width: 15px; height: 15px; }
   .feature span { margin-top: 2px; letter-spacing: 0.02em; }
-  /* The places to go say their names when they are pointed at; only the game says it all the time. */
+  /* Only the game says its name all the time. */
   .feature:not(.game) span { display: none; }
   .feature .live { position: absolute; top: 7px; left: 23px; width: 6px; height: 6px; border-radius: 50%; background: var(--live, #44ff44); }
   .feature:hover { background: color-mix(in srgb, var(--text) 11%, transparent); }

@@ -3,7 +3,7 @@
   import MobileSheet from './shared/MobileSheet.svelte';
   import {
     ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
-    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_STARSHIP, ICON_TELESCOPE, ICON_CENSUS, ICON_TELEMETRY, ICON_NEBULA, ICON_CATCH, ICON_MOON, ICON_PLANET } from './shared/icons';
+    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_CENSUS, ICON_TELEMETRY, ICON_PLANET } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { careerStore } from '../stores/career.svelte';
 
@@ -17,11 +17,6 @@
   ];
 
   const moreItems: { id: string; label: string; icon: string }[] = [
-    { id: 'voyage', label: 'Deep space', icon: ICON_NEBULA },
-    { id: 'catch', label: 'Catch', icon: ICON_CATCH },
-    { id: 'moon', label: 'Moon base', icon: ICON_MOON },
-    { id: 'roman', label: 'Roman telescope', icon: ICON_TELESCOPE },
-    { id: 'starship', label: 'Starship', icon: ICON_STARSHIP },
     { id: 'sources', label: 'Data sources', icon: ICON_DATA_SOURCES },
     { id: 'census', label: 'Orbital census', icon: ICON_CENSUS },
     { id: 'telemetry', label: 'Live telemetry', icon: ICON_TELEMETRY },
@@ -51,12 +46,6 @@
   }
 
   function onMoreItem(id: string) {
-    // Roman is not a sheet: the camera flies out to it.
-    if (id === 'voyage') { uiStore.closeMobileSheet(); uiStore.openVoyage(); return; }
-    // Pages of their own: the tracker makes room for them.
-    if (id === 'catch' || id === 'moon') { location.assign(`/${id}`); return; }
-    if (id === 'starship') { uiStore.closeMobileSheet(); uiStore.starship = 'free'; return; }
-    if (id === 'roman') { uiStore.closeMobileSheet(); uiStore.onEnterStory?.(0); return; }
     uiStore.openMobileSheet(id);
   }
 </script>

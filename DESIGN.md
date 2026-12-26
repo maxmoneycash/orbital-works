@@ -219,13 +219,16 @@ components:
 
 At the owner's direction: "remove as much text and borders and ui as you can make it look sleek as fuck."
 
+- **One world, no pages.** At the owner's direction: "I hate how theey are all on their own pages". The pad, Earth, the Moon, Roman and deep space are places, in that order outwards. Going to one is a flight through what lies between, in one movement: a scene is left and entered at the same view and at speed, never by a cut, a loading screen or a black frame. If something has to load, the camera goes on drifting and a thin line runs at the foot of the screen.
+- **The strip** (`#strip`, in `index.html`) is the only navigation: five small round pictures down the right side, the pad at the foot, deep space at the top. The white ring is you; it slides as the view moves. In deep space its pictures go on upwards from there, smaller. It is in the same place everywhere, and gone while something is being flown, landed or read.
+- **A place says its name and what there is to do**, at the bottom left: Instrument Serif, then one white button and at most one of glass (`.pl`, in `index.html`, so that every place has the same). Earth's name goes once it has been read.
 - **The picture is the page.** Earth, the pad, the telescope's pictures fill the screen. Nothing opens over them until it is asked for: on a first visit the tracker shows a globe and one small bar.
 - **One face.** Geist everywhere, with tabular figures; Instrument Serif for the big words. Overpass Mono is left to the four themes made of it (`html[data-theme-style]`) and to element sets typed by hand.
 - **No outlines.** Windows, sheets and the dock are blurred glass with round corners. Inside them `--border` is a 9% tint (`global.css`), so a rule is a breath and a track still shows. Buttons and fields are soft fills; the one to press is white. Over a picture a control is a bare white icon with a small shadow.
 - **No labels on labels.** Section names are sentence case and quiet. No capitals, no letterspacing, no numerals, no eyebrows, no key hints, no units spelled out where the shape says it.
 - **One thing at a time.** A list names things; what a thing is appears when it is the one to do next, or when it is opened. Readouts, targets and logs sit behind one *Details* line that stays as it was left.
 - **Say it when it matters.** The clock shows only when it is not simply now; the pin only once somebody has said where they are; "Loading" only while loading.
-- **The rare tools fold.** The dock holds the places, Command and Search; the rest come out from "…". The guide points at "…" first when what it wants is inside.
+- **The rare tools fold.** The dock holds Command and Search, and is there at Earth only; the rest come out from "…". The guide points at "…" first when what it wants is inside.
 - The themes keep their own looks: every rule of this one is scoped to `html:not([data-theme-style])`.
 
 ## Overview

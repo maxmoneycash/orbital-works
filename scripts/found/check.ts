@@ -5,7 +5,7 @@ import { FOUND, entries, checked, asOf, many, report, tell } from '../../src/voy
 
 let bad = 0; const is = (ok: boolean, what: string) => { if (!ok) { bad++; console.log('  NOT', what); } }, dir = 'public/voyage', size = (f: string) => (fs.existsSync(`${dir}/${f}`) ? fs.statSync(`${dir}/${f}`).size : 0), wcs = JSON.parse(fs.readFileSync('scripts/found/wcs.json', 'utf8'));
 is(entries >= 30 && checked > 0 && checked < entries && /^20\d\d-\d\d-\d\d$/.test(asOf), 'how many reports, how many checked, as of when'); is(many(16986) === '17,000' && many(254) === '254', 'numbers as they are said');
-const routes = fs.readFileSync('vercel.json', 'utf8'); is(routes.includes(`/found/:place(${FOUND.map((p) => p.id).join('|')})`), 'an address for every picture'); is(/\(command\|starship\|sky\|found\)/.test(fs.readFileSync('index.html', 'utf8')), 'the front door stays out of the way');
+const routes = fs.readFileSync('vercel.json', 'utf8'); is(routes.includes(`/found/:place(${FOUND.map((p) => p.id).join('|')})`), 'an address for every picture'); is(fs.readFileSync('index.html', 'utf8').includes("at('sky|found')?'deep'"), 'the front door stays out of the way');
 const reports = new Set<string>();
 for (const p of FOUND) {
   const before = bad, ids = new Set<string>(), base = PLACES.find((x) => x.id === p.id)!; is(!!p.people && !p.lap && p.finds.length > 0 && p.line.length < 80 && p.line !== base.line, `${p.id}: a place of its own, without a lap`); is(!!base.lap && !base.people, `${p.id}: and NASA's as it was`); is(wcs[p.id]?.miss < 1, `${p.id}: the sky fitted to it`); is(size(`${p.id}/found/og.jpg`) > 2e4, `${p.id}: a card to share`);

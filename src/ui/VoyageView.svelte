@@ -1,6 +1,7 @@
 <!--
-  Roman's pictures as places: the whole screen, and next to nothing on it. The
-  picture, one name, one line. What can be pressed has no box round it and goes
+  The inside of one of NASA's pictures, the far end of the world (src/stores/world.svelte.ts):
+  the line outside (src/world/line.ts) comes up to the picture as it was released, and from there
+  it opens. The picture, one name, one line. What can be pressed has no box round it and goes
   away when nobody moves; everything else there is to say is behind the i.
   Exploring, the camera circles whatever is chosen; flying, Starship crosses the
   picture through rings of light, against a clock (src/voyage/lap.ts). The globe
@@ -11,7 +12,8 @@
 -->
 <script lang="ts">
   import { fade } from 'svelte/transition';
-  import { uiStore, voyageAt } from '../stores/ui.svelte';
+  import { uiStore } from '../stores/ui.svelte';
+  import { worldStore, BLEND } from '../stores/world.svelte';
   import { soundStore } from '../stores/sound.svelte';
   import { voyageStore } from '../stores/voyage.svelte';
   import { SHOWN, placeById, type Find } from '../voyage/places';
@@ -38,7 +40,7 @@
   let book = $state.raw<typeof import('../voyage/found') | null>(null);
   $effect(() => { if (mode && people && !book) void import('../voyage/found').then((m) => (book = m)); });
   const list = $derived(people ? book?.FOUND ?? [] : SHOWN), home = $derived(people ? '/found' : '/sky');
-  const place = $derived(mode && mode !== 'pick' ? list.find((p) => p.id === mode) ?? null : null);
+  const place = $derived(mode ? list.find((p) => p.id === mode) ?? null : null);
 
   let root: HTMLDivElement | undefined = $state();
   let canvas: HTMLCanvasElement | undefined = $state();
@@ -100,14 +102,24 @@
   // ── Coming and going ──
   /** Another picture: nothing of the last one may still be on screen when it changes. */
   function to(id: string | null) { stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
-  function show(id: string) { if (id === mode) return; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? home : `${home}/${id}`); to(id); }
+  function show(id: string) { if (id !== mode) worldStore.go({ stop: 'deep', at: id, people }); }
   /** The same picture with what people found in it, or back to NASA's. */
-  function swap() { const id = mode ?? 'pick'; uiStore.voyageFound = !people; history.pushState({ ...history.state, voyage: true }, '', id === 'pick' ? home : `${home}/${id}`); to(id); }
-  function leave() { uiStore.closeVoyage(); }
-  function onPop() {
-    const at = voyageAt(location.pathname); if (!at) { if (uiStore.voyage) { uiStore.voyage = null; uiStore.voyageFound = false; uiStore.releaseTracker(); } return; }
-    const id = placeById(at.id) ? at.id : 'pick'; if (id !== mode || at.people !== people) { uiStore.voyageFound = at.people; to(id); }
-  }
+  function swap() { worldStore.go({ stop: 'deep', at: mode!, people: !people }); }
+  /** Out of it, to where it hangs among the others. */
+  function leave() { worldStore.go({ stop: 'deep', near: mode!, people }); }
+  /** Who waits for the picture to be on the screen; and whether it was there before this was, brought by the line. */
+  let shown: (() => void)[] = [], seen = false;
+  const tell = () => { for (const h of shown) h(); shown = []; };
+  worldStore.place = {
+    open(id, found) {
+      const up = worldStore.scene === 'place'; seen = !up; if (id === uiStore.voyage && found === uiStore.voyageFound) return Promise.resolve();
+      uiStore.voyageFound = found; to(id); return new Promise((done) => { shown.push(done); });
+    },
+    async fold() { sheet = false; if (engine && !failed) await engine.fold(); },
+    close() { to(null); },
+  };
+  // Flying, or with nobody moving, only the picture is on screen.
+  $effect(() => { worldStore.hold('place', !!mode && worldStore.shown.place && !worldStore.going && (stage === 'fly' || quiet || sheet)); });
   /** The address is the view: send it to someone and they are there. (`r`, not `d`: the array designer takes `d` for its own.) */
   function viewFrom(search: string): View | null {
     const q = new URLSearchParams(search), at = (q.get('at') ?? '').split(',').map(Number), n = (k: string, or: number, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or; };
@@ -177,8 +189,8 @@
       const { Voyage: V } = await import('../voyage/engine'); if (dead) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
       v.onStage = (s) => { stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
-      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent || onto); if (dead) return; held = !!sent; shape = v.aspect; if (!p.people) voyageStore.enter(p.id); raf = requestAnimationFrame(loop); if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
-    })().catch((e) => { console.warn('voyage', e); if (!dead) failed = true; });
+      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent || onto, seen); if (dead) return; if (seen) v.frame(1 / 60); held = !!sent; shape = v.aspect; if (!p.people) voyageStore.enter(p.id); raf = requestAnimationFrame(loop); requestAnimationFrame(() => tell()); if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
+    })().catch((e) => { console.warn('voyage', e); if (!dead) { failed = true; tell(); } });
     return () => { dead = true; cancelAnimationFrame(raf); removeEventListener('resize', fit); c.removeEventListener('webglcontextlost', lost); soundStore.voyage(null); v?.dispose(); engine = null; };
   });
   function reached(pid: string, id: string) {
@@ -246,7 +258,7 @@
     const f = fingers.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse') engine.point({ x: e.clientX, y: e.clientY }); return; }
     const dx = e.clientX - f.x, dy = e.clientY - f.y;
     if (fingers.size > 1) {
-      const o = [...fingers].find(([id]) => id !== e.pointerId)![1], d0 = Math.hypot(f.x - o.x, f.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y); if (d0 > 8 && d1 > 8) engine.zoom(d0 / d1); engine.nudge(dx / 2, dy / 2);
+      const o = [...fingers].find(([id]) => id !== e.pointerId)![1], d0 = Math.hypot(f.x - o.x, f.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y); if (d0 > 8 && d1 > 8) { engine.zoom(d0 / d1); pull(Math.log(d0 / d1) * 1.6); } engine.nudge(dx / 2, dy / 2);
     } else if (from.button === 2) engine.nudge(dx, dy);
     else { from.far += Math.hypot(dx, dy); if (from.far > 160) tried(); if (from.far > (touch ? 9 : 4)) engine.drag(dx, dy, (e.timeStamp - lastMove) / 1000); }
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); lastMove = e.timeStamp;
@@ -255,12 +267,15 @@
     const had = fingers.delete(e.pointerId); if (e.pointerId === lead) { lead = null; stick = null; } if (!engine || !had || stage !== 'explore') return; engine.release(e.timeStamp - lastMove > 90);
     if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
   }
-  function wheel(e: WheelEvent) { e.preventDefault(); stir(); const k = e.deltaMode === 1 ? 32 : 1; engine?.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009))); }
+  /** Pulled back as far as it goes, and still pulling: out of the picture, to where it hangs. */
+  let pulled = 0;
+  function pull(by: number) { if (by <= 0 || stage !== 'explore' || !engine || engine.view.d < 7.3) { pulled = 0; return; } pulled += by; if (pulled > 0.5) { pulled = 0; leave(); } }
+  function wheel(e: WheelEvent) { e.preventDefault(); stir(); const k = e.deltaMode === 1 ? 32 : 1; pull(e.deltaY * k * (e.ctrlKey ? 0.009 : 0.0016)); engine?.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009))); }
   function onKey(e: KeyboardEvent) {
     if (!mode) return;
     // The globe's own shortcuts are under this screen, not on it.
     e.stopImmediatePropagation(); stir(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === 'Escape') { e.preventDefault(); if (sheet) sheet = false; else if (stage === 'fly') engine?.stop(); else if (place) show('pick'); else leave(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); if (sheet) sheet = false; else if (stage === 'fly') engine?.stop(); else leave(); return; }
     if (!place) return; const onButton = e.target instanceof HTMLButtonElement; if (!open && !onButton && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); engine?.hurry(); return; }
     if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || (e.code === 'Space' && !onButton)) { if (!e.code.startsWith('Shift')) e.preventDefault(); keys.add(e.code); return; }
     if (e.repeat) return; const k = e.key.toLowerCase();
@@ -270,35 +285,21 @@
 
   // Nothing under a full screen can be reached by the keyboard or a screen reader.
   $effect(() => {
-    if (!root) return; const mine = new Set<HTMLElement>(), top = root;
+    if (!root || worldStore.scene !== 'place') return; const mine = new Set<HTMLElement>(), top = root;
     // The tracker goes on putting itself together under this: look again now and then.
-    const hush = () => { for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) for (const el of up.parentElement.children) if (el !== up && el instanceof HTMLElement && !el.inert) { el.inert = true; mine.add(el); } };
+    const hush = () => { for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) for (const el of up.parentElement.children) if (el !== up && el instanceof HTMLElement && !el.inert && !('world' in el.dataset)) { el.inert = true; mine.add(el); } };
     hush(); const again = setInterval(hush, 1500);
     return () => { clearInterval(again); for (const el of mine) el.inert = false; delete document.documentElement.dataset.sky; };
   });
 </script>
 
-<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={let_go} onpopstate={onPop} />
+<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={let_go}  />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
-  <div class="deep" class:quiet bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : people ? 'What people have found' : 'Fly into deep space'} transition:fade={{ duration: still ? 0 : 350 }}>
-    {#if !place && people && !book}<!-- its list is on the way -->
-    {:else if !place}
-      <h1 class={people ? 'head' : 'unseen'}>{people ? 'What people have found in Roman’s first pictures' : 'Fly into deep space'}</h1>
-      <div class="pick" class:found={people}>
-        {#each list as p, i (p.id)}
-          <button style="--n: {i}" onclick={() => show(p.id)}>
-            <img src="{base}{p.id}/{touch ? 'card' : 'picture'}.webp" alt="" style="object-position: {p.middle}" decoding="async" />
-            <span>{p.name}</span>
-            {#if p.people}<b>{book?.many(p.people.count)}</b>{:else if voyageStore.best[p.id]}<b class={voyageStore.medal(p.id)}>{clock(voyageStore.best[p.id].t)}</b>{/if}
-          </button>
-        {/each}
-      </div>
-      <p class="by">{people ? 'NASA, STScI, Caltech/IPAC. Found by people on Skydex, CC BY 4.0' : 'NASA, ESA, CSA, STScI, CXC, NOIRLab, Caltech/IPAC'}</p>
-      <div class="tl">{@render bit('Back to the tracker', I.back, leave)}</div>
-      <div class="tr"><button class="other" onclick={swap}>{people ? 'All of deep space' : 'Found by people'}</button></div>
+  <div class="deep" class:quiet class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
+    {#if !place}<!-- what people found is on the way -->
     {:else}
       {#key `${home}${place.id}${again}`}
         <div class="behind" class:gone={stage !== 'loading' && !failed} style="background-image: url('{base}{place.id}/picture.webp')"></div>
@@ -314,7 +315,7 @@
           <h2>{place.name}</h2><p class="big">{clock(timeOf(sent) ?? 0)}</p>
           {#if held}<button class="go" onclick={restart}>{@html ICON_STARSHIP}Race</button>{:else}<i class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i>{/if}
         </div>
-      {:else if stage === 'loading' || stage === 'picture'}
+      {:else if (stage === 'loading' || stage === 'picture') && worldStore.scene === 'place' && !worldStore.going}
         <div class="title" out:fade={{ duration: still ? 0 : 1100 }}><h2>{place.name}</h2>{#if people}<p class="lead">{place.line}</p>{/if}<i class="load" class:done={stage !== 'loading'} role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>
       {/if}
 
@@ -365,7 +366,7 @@
           </div>
         {/if}
 
-        <div class="tl">{#if stage === 'fly'}{@render bit('Stop flying', I.close, fly)}{:else}{@render bit('All the pictures', I.back, () => show('pick'))}{/if}</div>
+        <div class="tl">{#if stage === 'fly'}{@render bit('Stop flying', I.close, fly)}{:else}{@render bit('Back out', I.back, leave)}{/if}</div>
         {#if stage === 'explore'}<div class="tr" transition:fade={{ duration: still ? 0 : 400 }}>{@render bit('Save a picture', I.camera, snap)}{@render bit('About', I.info, () => (sheet = !sheet))}</div>{/if}
 
         {#if sheet}
@@ -387,36 +388,21 @@
         {#if flash}<div class="flash" out:fade={{ duration: 500 }}></div>{/if}
         {#if kept || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{kept ? 'Saved' : 'Copied'}</p>{/if}
       {/if}
-      {#if !open}<div class="tl">{@render bit('All the pictures', I.back, () => show('pick'))}</div>{/if}
+      {#if !open}<div class="tl">{@render bit('Back out', I.back, leave)}</div>{/if}
     {/if}
   </div>
 {/if}
 
 <style>
-  .deep { --dim: rgba(255, 255, 255, 0.68); --edge: 40px; --low: calc(40px + env(safe-area-inset-bottom)); --good: #6dffa0; position: fixed; inset: 0; z-index: 3000; background: #000; color: #fff; font: 400 16px/1.5 'Geist', ui-sans-serif, system-ui, sans-serif; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
+  .deep { --dim: rgba(255, 255, 255, 0.68); --edge: 40px; --low: calc(40px + env(safe-area-inset-bottom)); --good: #6dffa0; position: fixed; inset: 0; z-index: 3000; background: #000; color: #fff; opacity: 0; pointer-events: none; transition: opacity var(--blend) ease-in-out; font: 400 16px/1.5 'Geist', ui-sans-serif, system-ui, sans-serif; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; }
+  .deep.up { opacity: 1; pointer-events: auto; }
+  .deep:not(.up) { pointer-events: none !important; }
   h2, p { margin: 0; }
   h2 { font: 400 clamp(42px, 4.8vw, 72px)/0.98 'Instrument Serif', 'Iowan Old Style', Georgia, serif; letter-spacing: -0.02em; text-wrap: balance; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 24px; }
   .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .gold { --m: #ffd977; } .silver { --m: #dfe6f2; } .bronze { --m: #e6a679; }
-
-  /* ── Choosing: the pictures, edge to edge ── */
-  .pick { position: absolute; inset: 0; display: flex; }
-  .pick button { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; text-align: left; transition: flex-grow 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .pick button:focus-visible { outline-offset: -4px; border-radius: 0; }
-  .pick img { position: absolute; inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: brightness(0.62); transition: filter 0.6s; }
-  .pick button::after { content: ''; position: absolute; inset: 55% 0 0; background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), transparent); }
-  .pick span { position: absolute; z-index: 1; left: 24px; bottom: var(--low); font: 400 clamp(34px, 3.4vw, 54px)/1 'Instrument Serif', Georgia, serif; letter-spacing: -0.015em; white-space: nowrap; opacity: 0; transition: opacity 0.3s; }
-  .pick b { position: absolute; z-index: 1; left: 26px; bottom: calc(var(--low) - 26px); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m); }
-  @media (hover: hover) and (min-width: 700px) {
-    .pick button:hover, .pick button:focus-visible, .pick:not(:hover, :focus-within) button:first-child { flex-grow: 4.2; } .pick button:hover img, .pick button:focus-visible img, .pick:not(:hover, :focus-within) button:first-child img { filter: none; }
-    .pick button:hover :is(span, b), .pick button:focus-visible :is(span, b), .pick:not(:hover, :focus-within) button:first-child :is(span, b) { opacity: 1; transition: opacity 0.6s 0.25s; }
-  }
-  .pick.found b { color: rgba(255, 255, 255, 0.78); opacity: 0; transition: opacity 0.3s; }
-  .head { position: absolute; z-index: 1; left: 26px; top: calc(74px + env(safe-area-inset-top)); max-width: 11em; margin: 0; font: 400 clamp(26px, 2.6vw, 38px)/1.08 'Instrument Serif', Georgia, serif; letter-spacing: -0.012em; text-wrap: balance; text-shadow: 0 0 24px rgba(0, 0, 0, 0.75); pointer-events: none; }
-  .other { height: 48px; padding: 0 8px; font-size: 15px; opacity: 0.86; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); transition: opacity 0.2s; }
-  .by { position: absolute; right: 16px; bottom: 12px; font-size: 11px; color: rgba(255, 255, 255, 0.5); pointer-events: none; }
 
   /* ── A place ── */
   .behind, canvas, .hands, .over { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -447,7 +433,7 @@
   .round :global(svg) { width: 22px; height: 22px; }
   .go:active, .round:active, .bit:active { transform: scale(0.94); }
   @media (hover: hover) {
-    .bit:hover, .other:hover { opacity: 1; } .go:hover { transform: scale(1.04); } .round:hover { background: rgba(255, 255, 255, 0.28); }
+    .bit:hover { opacity: 1; } .go:hover { transform: scale(1.04); } .round:hover { background: rgba(255, 255, 255, 0.28); }
     [data-tip]:hover::after { content: attr(data-tip); position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 12px; white-space: nowrap; pointer-events: none; }
     .tl [data-tip]:hover::after { left: 12px; transform: none; } .tr [data-tip]:hover::after { left: auto; right: 12px; transform: none; } .won [data-tip]:hover::after { top: auto; bottom: 100%; }
   }
@@ -534,14 +520,7 @@
   /* ── A phone ── */
   @media (max-width: 760px) {
     .deep { --edge: 22px; --low: calc(24px + env(safe-area-inset-bottom)); }
-    .pick { flex-direction: column; }
-    .pick img { filter: brightness(0.8); }
-    .pick button::after { inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), transparent 70%); }
-    .by { display: none; }
-    .pick button:first-child { flex-grow: 1.9; }
-    .pick span { opacity: 1; left: 22px; bottom: 14px; font-size: 30px; }
-    .pick b, .pick.found b { left: auto; right: 22px; bottom: 17px; font-size: 16px; opacity: 1; }
-    .pick.found button:first-child { flex-grow: 2.3; } .head { left: 22px; top: calc(72px + env(safe-area-inset-top)); font-size: 25px; } .which { margin-right: auto; margin-left: 8px; } .who { font-size: 13px; margin-top: 6px; } .line { margin-bottom: 8px; } .title .lead { font-size: 17px; }
+    .which { margin-right: auto; margin-left: 8px; } .who { font-size: 13px; margin-top: 6px; } .line { margin-bottom: 8px; } .title .lead { font-size: 17px; }
     .say { right: 22px; max-width: none; bottom: calc(var(--low) + 76px); }
     .say h2 { font-size: 44px; } .say p { margin-top: 8px; font-size: 16px; }
     .ui > .act { left: 14px; right: 22px; } .dots { margin-right: auto; }
@@ -557,5 +536,5 @@
     .say h2 { font-size: 36px; } .say p { margin-top: 6px; font-size: 15px; } .theirs { max-width: 33vw; } .theirs .who { margin-top: 4px; font-size: 13px; }
     .clock b { font-size: 38px; } .track { width: 90px; height: 60px; } .won b { font-size: 84px; }
   }
-  @media (prefers-reduced-motion: reduce) { .pick button, .pick img, canvas, .behind, .go, .round, .bit { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .deep, canvas, .behind, .go, .round, .bit { transition: none; } }
 </style>

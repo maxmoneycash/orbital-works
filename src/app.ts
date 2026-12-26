@@ -2,6 +2,13 @@ import * as THREE from 'three';
 import { flushSync } from 'svelte';
 import type { Satellite } from './types';
 import { boardMission, flyMission } from './front-door';
+import { worldStore } from './stores/world.svelte';
+import { Arc, glide, settle, turnTo } from './world/arc';
+import { Line } from './world/line';
+import { line as pictures } from './world/stops';
+import { ROMAN_AT } from './world/ways';
+import { STARBASE, StarbaseMark } from './scene/starbase';
+import { Coast, Pole } from './scene/ground-photos';
 import { isLite } from './lite';
 import { TargetLock, ViewMode } from './types';
 import { defaultConfig } from './config';
@@ -73,6 +80,17 @@ import { rotatorStore } from './stores/rotator.svelte';
 import { rigStore } from './stores/rig.svelte';
 import { FeedbackEvent } from './feedback/types';
 
+const EARTH_R = EARTH_RADIUS_KM / DRAW_SCALE, MOON_R = MOON_RADIUS_KM / DRAW_SCALE;
+/** As far out as the globe is drawn: from here on it is a dot, and NASA's pictures begin. */
+const FAR = 1000;
+/** Down onto something, faster and faster; and off again at that speed, to a soft stop. */
+const DIVE = (t: number) => Math.pow(t, 2.1);
+/** Still going, while something is waited for. */
+const DRIFT = (t: number) => 1 - Math.pow(1 - t, 1.6);
+const LEAVE = (t: number) => 1 - Math.pow(1 - t, 2.2);
+
+const NONE: ReadonlySet<string> = new Set();
+
 export class App {
   private renderer!: THREE.WebGLRenderer;
   private scene3d!: THREE.Scene;
@@ -125,8 +143,24 @@ export class App {
     return this._romanLook.copy(r).multiplyScalar(1 - 0.5 * k * k);
   }
   private _romanLook = new THREE.Vector3();
-  /** A flight out to Roman in progress: look-at glides from Earth to Roman, distance eases out. */
-  private romanFlight: { t: number; dur: number; from: THREE.Vector3; d0: number; d1: number; bump: number } | null = null;
+  /** The camera on its way from one place to another (src/world/arc.ts); `to` moves with what it is going to. */
+  private trip: { arc: Arc; t: number; dur: number; ease: (t: number) => number; from: THREE.Vector3; to: () => THREE.Vector3; x: [number, number]; y: [number, number]; k: [number, number]; floor: [number, number]; soon: number; then?: () => void; done: () => void } | null = null;
+  /** NASA's pictures along the line past Roman, drawn here in place of the globe. */
+  private line: Line | null = null;
+  private starbase!: StarbaseMark;
+  /** What is under the two ways down, photographed. */
+  private coast!: Coast;
+  private pole!: Pole;
+  /** On the way off the pad or down to it. */
+  private overPad = false;
+  /** All of the globe has loaded. */
+  private loaded = false;
+  private allLoaded!: () => void;
+  private stars: Promise<THREE.Texture> | null = null;
+  /** The sky as it hangs over the globe: the map is of the galaxy, the globe's axes are the Earth's. */
+  private readonly skyTurn = new THREE.Quaternion();
+  /** How it was turned when deep space took over, so that it can be given back the same. */
+  private farPose = { x: 0.785, y: 0.42 };
 
   private satManager!: SatelliteManager;
   private orbitRenderer!: OrbitRenderer;
@@ -266,8 +300,9 @@ export class App {
     this.loadingBar = document.getElementById('loading-bar')!;
     this.loadingMsg = document.getElementById('loading-msg')!;
 
-    // The front door has the screen, the network and the GPU first (StarshipFilm.svelte lets this go).
-    if (uiStore.starship === 'pad' || uiStore.voyage) await uiStore.trackerReleased;
+    // The scene that was asked for has the screen, the network and the GPU first: it lets this go once it is up.
+    const ready = new Promise<void>((done) => { this.allLoaded = done; });
+    if (uiStore.covered) await uiStore.trackerReleased;
 
     this.setLoading(0.1, 'Creating renderer...');
 
@@ -313,6 +348,19 @@ export class App {
 
     this.scene2d = new THREE.Scene();
     this.scene2d.background = new THREE.Color(palette.bg);
+
+    // From here on there is something to draw with: NASA's pictures can be up before the globe is.
+    this.mcChannel.port1.onmessage = () => this.animate();
+    this.clock.start();
+    worldStore.space = { ready, put: (where) => this.put(where), fly: (to) => this.fly(to), prepare: (where) => this.prepare(where), halt: () => { const t = this.trip; this.trip = null; t?.done(); } };
+    worldStore.wantLine = () => { if (!this.line) worldStore.line = this.line = this.makeLine(); };
+    this.animate();
+    if (worldStore.scene === 'line') {
+      this.loadingScreen.style.visibility = 'hidden';
+      worldStore.wantLine();
+      await this.line!.ready;
+      if (this.liteMode) await uiStore.trackerReleased; else await Promise.race([uiStore.trackerReleased, new Promise((next) => setTimeout(next, 3500))]);
+    }
 
     // Clean up old localStorage cache entries (migrated to IndexedDB)
     cleanupLocalStorage();
@@ -395,6 +443,7 @@ export class App {
       onSkyClick: (ndcX, ndcY) => this.skyHud.handleClick(ndcX, ndcY),
       onSkyDrag: (dx, dy) => this.skyHud.handleDrag(dx, dy),
       onResize: () => {},
+      onZoom: (delta) => this.zoomed(delta),
       tryStartObserverDrag: () => !this.encounter.swallowing && this.tryStartObserverDrag(),
       onObserverDrag: () => this.handleObserverDrag(),
       tryStartOrbitScrub: () => !this.encounter.swallowing && this.tryStartOrbitScrub(),
@@ -404,9 +453,9 @@ export class App {
     this.setLoading(1.0, 'Ready!');
     setTimeout(() => { this.loadingScreen.style.display = 'none'; }, 150);
 
-    this.mcChannel.port1.onmessage = () => this.animate();
-    this.clock.start();
-    this.animate();
+    this.loaded = true;
+    await this.warm();
+    this.allLoaded();
     if (new URLSearchParams(location.search).has('record')) this.exposeRecorder();
   }
 
@@ -516,7 +565,7 @@ export class App {
     this.romanMission.stop();
     // Back over the globe, as far out as it was. A story opened since has the camera, and a lock chosen since is the player's.
     if (uiStore.romanStoryActive || this.activeLock !== TargetLock.ROMAN) return;
-    this.romanFlight = null;
+    this.trip = null;
     this.activeLock = TargetLock.EARTH;
     this.camera.setTargetDistance(this.romanCameraDistance);
   }
@@ -528,6 +577,155 @@ export class App {
 
   private liteMode = isLite;
 
+  /** The sky: a map of the galaxy, turned to where the galaxy is over the Earth. */
+  private loadStars() {
+    // North of the galaxy is at the foot of the picture. Its middle and its pole, in the Earth's own axes (J2000): x, z, -y.
+    const mid = new THREE.Vector3(-0.0548756, -0.4838350, 0.8734371), pole = new THREE.Vector3(-0.8676661, 0.4559838, 0.1980764);
+    this.skyTurn.setFromRotationMatrix(new THREE.Matrix4().makeBasis(mid, pole, new THREE.Vector3().crossVectors(mid, pole)));
+    return (this.stars ??= new Promise<THREE.Texture>((resolve) => {
+      const done = (t: THREE.Texture) => { t.flipY = false; t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; resolve(t); };
+      new THREE.TextureLoader().load(`/textures/stars${this.liteMode ? '.lite.webp' : '.webp'}`, done, undefined, () => done(new THREE.Texture()));
+    }));
+  }
+
+  // ── From place to place (src/stores/world.svelte.ts says where, and in what order) ──
+  private makeLine() {
+    return new Line(this.renderer, this.loadStars(), this.liteMode, worldStore.still, {
+      onMove: (s) => { const l = pictures(uiStore.voyageFound || worldStore.people).length - 1; worldStore.k = 4 + Math.min(l, s); },
+      onNear: (id) => worldStore.passing(id),
+    });
+  }
+  /** The camera's angles over a point of the Earth, in the frame that turns with it. */
+  private over(lat: number, lon: number): [number, number] {
+    const e = latLonToSurface(lat, lon, 0, 0);
+    return [Math.atan2(e.x, e.z), Math.asin(e.y / e.length())];
+  }
+  /** The angle round a body from which it is seen lit, its night side showing at one edge; from `from` if that will do. In the turning frame. */
+  private lit(from: number | null) {
+    const epoch = this.timeSystem.currentEpoch, sun = calculateSunPosition(epoch), turn = (epochToGmst(epoch) + this.cfg.earthRotationOffset) * DEG2RAD, x = Math.atan2(sun.x, sun.z) - turn;
+    const off = from == null ? -0.95 : Math.atan2(Math.sin(from - x), Math.cos(from - x));
+    return x + THREE.MathUtils.clamp(off, -1.0, 1.0);
+  }
+  /** Out of whatever view of the globe is up, back to the plain one. */
+  private plain() {
+    if (this.lockedSat) this.exitSatLock();
+    if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
+    if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
+    if (this.orreryCtrl.isOrreryMode || this.activeLock === TargetLock.PLANET) { this.orreryCtrl.exitOrrery(); this.orreryCtrl.navigateToEarth(); }
+    if (uiStore.censusOpen) uiStore.censusOpen = false;
+    this.camera.stopInertia();
+  }
+  /** Hold the camera to another body, the view staying as it is: some turn with the Earth, some stand still against the stars. */
+  private hold(lock: TargetLock) {
+    const still = (l: TargetLock) => l === TargetLock.ROMAN || l === TargetLock.SAT || l === TargetLock.PLANET, turn = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
+    if (still(this.activeLock) !== still(lock)) this.camera.setAngleX(this.camera.angleX + (still(lock) ? turn : -turn));
+    this.activeLock = this.prevLock = lock;
+  }
+  private get moonAt() { return this.moonScene.drawPos; }
+  /** Which way the Moon's south pole is from its middle: it leans, so as always to have one side to the Earth. */
+  private get southward() { const m = this.moonScene.mesh.matrix.elements; return this._south.set(-m[4], -m[5], -m[6]).normalize(); }
+  private _south = new THREE.Vector3();
+  /** The angles from right over it, a little short of straight down, in the frame that turns with the Earth. */
+  private overPole(): [number, number] { const { x, y } = RomanStory.anglesOf(this.southward); return [x - (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD, y + 0.02]; }
+  /** The photographs of the ground there, on their way; it is waited for them, but not long. */
+  private async prepare(where: 'pad' | 'pole') { const p = where === 'pad' ? this.coast : this.pole; p.load(); for (let n = 0; !p.ready && n < 40; n++) await new Promise((next) => setTimeout(next, 60)); }
+  /** What is seen of them from here. */
+  private photograph(sun: THREE.Vector3, turn: number) {
+    const eye = this.camera3d.position, km = this.overPad ? (eye.length() - EARTH_R) * DRAW_SCALE : 1e9, off = this._off.copy(eye).sub(this.moonAt), high = off.length();
+    this.coast.group.rotation.y = turn; this.coast.update(km, sun, 1 - THREE.MathUtils.smoothstep(km, 260, 1500)); this.cloudLayer.setFade(this.overPad ? THREE.MathUtils.smoothstep(km, 400, 1700) : 1);
+    this.pole.update(high < 2 && off.dot(this.southward) > high * 0.8 ? (high - MOON_R) * DRAW_SCALE : 1e9, sun, 1);
+  }
+  private _off = new THREE.Vector3();
+  /** The camera at once to where another scene hands over. */
+  private put(where: 'pad' | 'pole' | 'far' | 'orbit') {
+    this.trip = null; this.plain(); this.catchUp(); this.timeSystem.currentEpoch = timeStore.epoch;
+    if (where === 'pole') {
+      this.moonScene.update(timeStore.epoch); this.hold(TargetLock.MOON); this.camera.snapTarget3d(this.moonAt);
+      this.camera.snapAngles(...this.overPole()); this.camera.snapDistance(MOON_R + 0.022);
+      return;
+    }
+    this.hold(TargetLock.EARTH); this.camera.snapTarget3dXYZ(0, 0, 0);
+    if (where === 'far') { this.camera.snapAngles(this.farPose.x, this.farPose.y); this.camera.snapDistance(FAR); return; }
+    const [x, y] = this.over(STARBASE.lat, STARBASE.lon); this.camera.snapAngles(where === 'orbit' ? x + 0.12 : x, where === 'orbit' ? y - 0.05 : y); this.camera.snapDistance(EARTH_R + (where === 'orbit' ? 0.9 : 0.014)); this.overPad = where === 'pad';
+  }
+  /**
+   * Fly there. Down onto the pad or the Moon's pole it speeds up all the way, and says it is there while it is still moving: the scene that takes over
+   * comes up in the same movement, and slows down in it.
+   */
+  private async fly(to: 'earth' | 'moon' | 'roman' | 'coast' | 'pad' | 'pole' | 'far'): Promise<void> {
+    // Where Roman is comes in a file of its own, a moment after the globe.
+    if (to === 'roman') { for (let n = 0; !this.deepSpace.roman && n < 200; n++) await new Promise((next) => setTimeout(next, 60)); if (!this.deepSpace.roman) return; }
+    // A mission, a challenge or a design has a view of its own.
+    if (to === 'earth' && !this.landedOnce && (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d'))) { this.landedOnce = true; worldStore.k = 1; return; }
+    this.landedOnce = true; this.plain(); this.trip?.done(); this.trip = null;
+    const wide = Math.min(1, (innerWidth / innerHeight) * 1.25), low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
+    const turn = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
+    if (to === 'coast') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); void this.prepare('pad'); this.hold(TargetLock.EARTH); return this.travel(() => zero, EARTH_R + 1.7 / wide, x, y, 0.6, { f0, f1: EARTH_R, soon: 0.82, then: () => void this.travel(() => zero, EARTH_R + 0.95 / wide, x, y, 0.5, { f0: EARTH_R, f1: EARTH_R, ease: DRIFT, dur: 16 }) }); }
+    if (to === 'pad') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); this.hold(TargetLock.EARTH); this.overPad = true; void this.prepare('pad'); return this.travel(() => zero, EARTH_R + 0.008, x, y, 0, { ease: DIVE, dur: 2.8, f0, f1: EARTH_R, soon: 0.8 }); }
+    if (to === 'pole') { this.hold(TargetLock.MOON); const [x, y] = this.overPole(); return this.travel(() => this.moonAt, MOON_R + 0.012, x, y, 2, { ease: DIVE, dur: 2.3, f0, f1: MOON_R, soon: 0.8 }); }
+    if (to === 'moon') { void this.prepare('pole'); this.hold(TargetLock.MOON); const x = this.lit(Math.atan2(-this.moonAt.x, -this.moonAt.z) - turn); return this.travel(() => this.moonAt, MOON_R + 1.35 / wide, x, -0.42, 2, { f0, f1: MOON_R, ease: low ? LEAVE : glide, soon: 0.86, then: () => void this.travel(() => this.moonAt, MOON_R + 0.95 / wide, x + 0.10, -0.72, 2, { f0: MOON_R, f1: MOON_R, ease: DRIFT, dur: 18 }) }); }
+    if (to === 'far') { const same = from === TargetLock.EARTH; this.hold(TargetLock.EARTH); return this.travel(() => zero, FAR, same ? this.camera.angleX + 0.5 : this.camera.angleX, 0.42, 3.4, { f0, f1: EARTH_R, ease: low ? LEAVE : glide }).then(() => { this.farPose = { x: this.camera.angleX, y: this.camera.angleY }; this.line?.meet(this.camera3d.quaternion, this.skyTurn); }); }
+    if (to === 'roman') { this.hold(TargetLock.ROMAN); const p = this.romanShot(), { x, y } = RomanStory.anglesOf(p.dir); return this.travel(() => this.romanShot().target, p.dist, x, y, 3, { f0, f1: 0, ease: low ? LEAVE : settle }); }
+    const here = from === TargetLock.EARTH && this.camera.distance < 40; this.hold(TargetLock.EARTH);
+    return this.travel(() => zero, 11 / wide, here || low ? this.camera.angleX : this.lit(null), 0.36, 1, { f0, f1: EARTH_R, ease: low || this.camera.distance > 500 ? LEAVE : settle });
+  }
+  private landedOnce = false;
+  private warming = false;
+  /** The globe drawn once while something else has the screen, so that its first frame is not made in the middle of flying to it. */
+  private async warm() {
+    if (!uiStore.covered) return;
+    if (worldStore.stop === 'pad') this.coast.load();
+    try { await Promise.race([this.renderer.compileAsync(this.scene3d, this.camera3d), new Promise((next) => setTimeout(next, 6000))]); } catch { /* compiled when it is drawn, then */ }
+    if (!uiStore.covered) return;
+    this.warming = this.held = true; try { this.forcedDt = 1 / 60; this.animate(); } finally { this.warming = this.held = false; }
+  }
+  /** Starship has just brought a mission up: the globe comes in from close over where it is. */
+  private fromPad = false;
+  /** Below this there is ground: height over it is what a zoom goes by, close in. */
+  private get floor() { return this.activeLock === TargetLock.MOON ? MOON_R : this.activeLock === TargetLock.EARTH ? EARTH_R : 0; }
+  /** Where Roman is looked at from: as its story does when it gets there, so that the one goes on from the other. */
+  private romanShot() { const p = this.story.pose(ROMAN_AT); return { ...p, dist: p.dist * (innerWidth < innerHeight ? 1.25 : 1) }; }
+  private travel(to: () => THREE.Vector3, d: number, x: number, y: number, k: number, o: { f0: number; f1: number; ease?: (t: number) => number; dur?: number; /** How much of the way counts as there: what comes next may begin. */ soon?: number; /** And what the camera does once it has got to the end, if nothing has. */ then?: () => void }): Promise<void> {
+    const c = this.camera, from = c.target3d.clone(), arc = new Arc(Math.max(0.004, c.distance - o.f0), Math.max(0.004, d - o.f1), from.distanceTo(to())), was = worldStore.k;
+    const dur = worldStore.still ? 0.01 : o.dur ?? THREE.MathUtils.clamp(1.1 + arc.length * 0.27, 1.4, 4.4);
+    c.stopInertia();
+    return new Promise((done) => { this.trip = { arc, t: 0, dur, ease: o.ease ?? glide, from, to, x: [c.angleX, turnTo(c.angleX, x)], y: [c.angleY, y], k: [was, k], floor: [o.f0, o.f1], soon: o.soon ?? 1, then: o.then, done: () => done() }; });
+  }
+  /** One frame of a flight. */
+  private advance(dt: number) {
+    const T = this.trip!, c = this.camera; T.t = Math.min(1, T.t + Math.min(dt, 0.05) / T.dur);
+    const e = T.ease(T.t), a = T.arc.across(e), dive = T.ease === DIVE, turned = dive ? glide(Math.min(1, T.t * 1.35)) : e;
+    c.snapTarget3d(this.tmpVec3.copy(T.from).lerp(T.to(), a)); c.snapDistance(THREE.MathUtils.lerp(T.floor[0], T.floor[1], T.arc.across(e)) + T.arc.distance(e));
+    c.snapAngles(THREE.MathUtils.lerp(T.x[0], T.x[1], turned), THREE.MathUtils.lerp(T.y[0], T.y[1], turned)); worldStore.k = THREE.MathUtils.lerp(T.k[0], T.k[1], e);
+    // (A dive hands over before its end, at full speed.)
+    if (T.t >= T.soon) T.done();
+    if (T.t >= 1) { this.trip = null; if (T.floor[1] !== EARTH_R || !(dive || T.then)) this.overPad = false; T.done(); T.then?.(); }
+  }
+  /** The zoom has been moved by hand: past the ends of what there is to zoom, something else begins. */
+  private zoomed(delta: number) {
+    if (this.trip || worldStore.going || worldStore.scene !== 'space' || this.orreryCtrl.isOrreryMode || uiStore.romanStoryActive || this.romanMissionOn) return;
+    const c = this.camera, d = c.targetDistance, L = this.activeLock;
+    if (delta < 0) {
+      this.pushed = 0;
+      // Away from the Moon or Roman the Earth comes back into the middle; far enough out, it is a dot, and the pictures are next.
+      if (L === TargetLock.MOON && d > 40) { this.activeLock = this.prevLock = TargetLock.EARTH; worldStore.at = { stop: 'earth' }; worldStore.stop = 'earth'; }
+      if (d > FAR * 0.8) { c.setTargetDistance(FAR * 0.8); worldStore.go({ stop: 'deep', near: worldStore.near }); }
+      return;
+    }
+    if (d > getMinZoom(L) * 1.004) { this.pushed = 0; return; }
+    // Up against the ground: over the pad, or over the Moon, on through.
+    this.pushed += Math.min(1, delta); if (this.pushed < 3) return; this.pushed = 0;
+    if (L === TargetLock.MOON) worldStore.go({ stop: 'moon' });
+    else if (L === TargetLock.EARTH) { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); if (Math.hypot(Math.atan2(Math.sin(c.angleX - x), Math.cos(c.angleX - x)) * Math.cos(y), c.angleY - y) < 0.30) worldStore.go({ stop: 'pad' }); }
+  }
+  private pushed = 0;
+  /** Where the view is along the line of places, when it is moved by hand. */
+  private mark() {
+    if (this.trip || worldStore.going || worldStore.scene !== 'space') return; const d = this.camera.distance;
+    const k = this.activeLock === TargetLock.MOON ? 2 : this.activeLock === TargetLock.ROMAN ? 3 : d < 40 ? 1 : 1 + (3 * Math.log(d / 40)) / Math.log(FAR / 40);
+    if (Math.abs(k - worldStore.k) > 0.004) worldStore.k = k;
+  }
+
   private async loadTextures() {
     const loader = new THREE.TextureLoader();
     let texLoaded = 0;
@@ -538,7 +736,6 @@ export class App {
       `/textures/earth/color${ext}`,
       `/textures/earth/night${ext}`,
       '/textures/ui/sat_sprites.png',
-      `/textures/stars${ext}`,
       `/textures/earth/clouds${ext}`,
       `/textures/moon/color${ext}`,
       ...(lite ? [] : [
@@ -562,11 +759,11 @@ export class App {
     });
 
     // Load ALL textures behind the loading screen — no deferred loads, no post-load stutter
-    const results = await Promise.all(texUrls.map(load));
-    const [dayTex, nightTex, satTex, starTex, cloudTex, moonTex] = results;
-    const earthNormal = lite ? null : results[6];
-    const earthDisp = lite ? null : results[7];
-    const moonDisp = lite ? null : results[8];
+    const [starTex, ...results] = await Promise.all([this.loadStars(), ...texUrls.map(load)]);
+    const [dayTex, nightTex, satTex, cloudTex, moonTex] = results;
+    const earthNormal = lite ? null : results[5];
+    const earthDisp = lite ? null : results[6];
+    const moonDisp = lite ? null : results[7];
 
     for (const tex of [dayTex, nightTex, cloudTex, moonTex, ...(lite ? [] : [earthNormal!, earthDisp!, moonDisp!])]) {
       tex.flipY = false;
@@ -575,17 +772,15 @@ export class App {
     cloudTex.generateMipmaps = false;
     cloudTex.minFilter = THREE.LinearFilter;
 
-    // Star background (equirectangular -> 3D skybox)
-    starTex.mapping = THREE.EquirectangularReflectionMapping;
-    starTex.colorSpace = THREE.SRGBColorSpace;
     this.starTex = starTex;
     this.scene3d.background = starTex;
+    { const e = new THREE.Euler().setFromQuaternion(this.skyTurn.clone().invert()); this.scene3d.backgroundRotation.set(-e.x, -e.y, -e.z); }
 
     // Pre-upload all textures to GPU behind the loading screen
     for (const tex of results) {
       this.renderer.initTexture(tex);
-      // Behind Starship, one at a time: together they would hold its picture still.
-      if (uiStore.covered) await new Promise((next) => setTimeout(next, 50));
+      // Behind another scene, one at a time: together they would hold its picture still.
+      if (uiStore.covered || this.line?.on) await new Promise((next) => setTimeout(next, 50));
     }
 
     this.setLoading(0.5, 'Building scene...');
@@ -642,6 +837,8 @@ export class App {
     // Moon
     this.moonScene = new MoonScene(moonTex, moonDisp ?? null);
     this.scene3d.add(this.moonScene.mesh);
+    this.scene3d.add((this.coast = new Coast(this.liteMode, this.renderer)).group);
+    this.moonScene.mesh.add((this.pole = new Pole(this.liteMode, this.renderer)).group);
 
     // Sun
     this.sunScene = new SunScene();
@@ -666,7 +863,9 @@ export class App {
     // Deep space: Roman's trajectory to L2, its neighbours there, its downlink.
     this.deepSpace = new DeepSpaceLayer(this.camera3d, overlay, this.renderer);
     this.scene3d.add(this.deepSpace.group);
-    this.deepSpace.onPickRoman = () => uiStore.onEnterStory?.(3.4);
+    this.deepSpace.onPickRoman = () => worldStore.go({ stop: 'roman' });
+    // The launch pad, where it stands.
+    this.starbase = new StarbaseMark(overlay, () => worldStore.go({ stop: 'pad' }));
 
     // The orbital census: everything in orbit, around the globe.
     this.census = new CensusLayer(overlay);
@@ -1155,7 +1354,7 @@ export class App {
       if (this.lockedSat) this.exitSatLock();
       if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
       if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
-      this.romanFlight = null;
+      this.trip = null;
       if (romanStore.active) { romanStore.stepAside(); this.romanMission.hush(); this.deepSpace.setPath(romanStore.path); }
       uiStore.romanStoryStart = t;
       uiStore.romanStoryActive = true;
@@ -1192,11 +1391,12 @@ export class App {
         // story's end, head home to the tracker.
         this.activeLock = this.prevLock = TargetLock.ROMAN;
         this.camera.snapAngles(x, y);
-        if (why === 'end') leaveRoman();
+        if (!worldStore.going) { worldStore.settle({ stop: 'roman' }); void this.fly('roman'); }
       } else {
         // Still by Earth: the Earth lock turns with the globe.
         this.activeLock = this.prevLock = TargetLock.EARTH;
         this.camera.snapAngles(x - earthRot, y);
+        if (!worldStore.going) worldStore.settle({ stop: 'earth' });
       }
     };
     uiStore.onRetryRomanModel = () => this.deepSpace.loadModel();
@@ -1205,39 +1405,17 @@ export class App {
       this.story.yaw -= dx * 0.005;
       this.story.pitch = THREE.MathUtils.clamp(this.story.pitch + dy * 0.004, -0.6, 0.6);
     };
-    const leaveRoman = () => {
-      this.romanFlight = null;
-      this.activeLock = TargetLock.EARTH;
-      this.camera.setTargetDistance(12);
-    };
-    /** The first look at the tracker: in from far out, to where Earth fills the middle of the screen. */
-    const arrive = () => {
-      if (this.activeLock === TargetLock.EARTH && this.camera.distance > 30) this.camera.setTargetDistance(11 / Math.min(1, (innerWidth / innerHeight) * 1.25));
-    };
     careerStore.start();
-    uiStore.onDoorLaunch = () => { this.catchUp(); boardMission(); };
-    uiStore.onDoor = () => {
-      this.catchUp();
-      const way = uiStore.doorWay;
-      uiStore.doorWay = null;
-      if (uiStore.doorFlown) careerStore.mark('starship');
-      uiStore.doorFlown = false;
-      if (way === 'launch') flyMission();
-      else if (way === 'roman') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory?.(0); }
-      else if (way === 'tracker') { arrive(); welcomePhone(); }
-      else if (way === 'voyage') { uiStore.voyageFrom = 'tracker'; uiStore.voyage = 'pick'; }
-    };
+    uiStore.onLaunch = () => { this.catchUp(); boardMission(); };
+    uiStore.onOrbit = (watched) => { this.catchUp(); if (watched) careerStore.mark('starship'); this.fromPad = true; flyMission(); };
+    worldStore.onArrive = (at) => { if (at.stop === 'earth') welcomePhone(); };
     try {
-      const q = new URLSearchParams(location.search);
-      const challenge = readChallenge(q);
-      if (/^\/starship(?![a-z0-9-])/i.test(location.pathname)) uiStore.starship = 'free';
-      else if (challenge) gameStore.openChallenge(challenge);
+      const q = new URLSearchParams(location.search), challenge = readChallenge(q);
+      if (challenge) gameStore.openChallenge(challenge);
       else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) void gameStore.reopen();
-      // The front door is up, or was and has been answered while this loaded.
-      else if (window.__door) { if (uiStore.doorFlying) uiStore.onDoorLaunch(); else uiStore.onDoor(); }
-      else if (!q.get('d') && (q.has('story') || q.has('record')) && q.get('story') !== '0') { uiStore.romanStoryOwnPage = true; uiStore.onEnterStory(0); }
-      else if (!q.get('d')) arrive();
-    } catch { /* no story without a location */ }
+      // The launch began, or was over, while this loaded.
+      if (uiStore.flight === 'up') uiStore.onLaunch(); else if (uiStore.flight) uiStore.onOrbit(uiStore.flight === 'watched');
+    } catch { /* no address to read */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
 
     // Command palette: get satellite list for search
@@ -1772,7 +1950,10 @@ export class App {
 
     const dt = this.forcedDt ?? this.clock.getDelta();
     this.forcedDt = null;
-    if (uiStore.covered) { this.covered = true; return; }
+    if (uiStore.covered && !this.warming) { this.covered = true; return; }
+    // Out among NASA's pictures the globe is not there to be drawn.
+    if (this.line?.on) { this.covered = true; this.line.frame(dt); return; }
+    if (!this.loaded) return;
     if (this.covered) { this.covered = false; this.catchUp(); }
 
     if (timeStore.warping) {
@@ -1855,19 +2036,10 @@ export class App {
     } else if (this.activeLock === TargetLock.SAT && this.lockedSat) {
       this.camera.setTarget3dXYZ(0, 0, 0);
     } else if (this.activeLock === TargetLock.ROMAN && this.deepSpace.roman) {
-      const f = this.romanFlight;
-      if (f) {
-        f.t = Math.min(1, f.t + dt / f.dur);
-        const e = f.t < 0.5 ? 4 * f.t ** 3 : 1 - (-2 * f.t + 2) ** 3 / 2;
-        this.camera.snapTarget3d(this.tmpVec3.copy(f.from).lerp(this.romanTarget(f.d1), e));
-        this.camera.snapDistance(Math.exp(Math.log(f.d0) + (Math.log(f.d1) - Math.log(f.d0)) * e + f.bump * Math.sin(Math.PI * e)));
-        if (f.t >= 1) this.romanFlight = null;
-      } else {
-        this.camera.setTarget3d(this.romanTarget(this.camera.targetDistance));
-      }
-    } else {
-      this.romanFlight = null;
+      if (worldStore.stop === 'roman' && this.camera.targetDistance < 6) this.camera.setTarget3d(this.romanShot().target); else this.camera.setTarget3d(this.romanTarget(this.camera.targetDistance));
     }
+
+    if (this.trip) this.advance(dt); else this.mark();
 
     // Expose lock target to UI
     const lockLabels: Record<number, string> = {
@@ -1889,11 +2061,11 @@ export class App {
         ? (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : 0.35) + 66) / 2
         : 0;
       // In the story the words sit low: frame the scene above them.
-      this.camera.setViewOffsetY(uiStore.romanStoryActive ? window.innerHeight * 0.16 : sheetOffset);
+      this.camera.setViewOffsetY(uiStore.romanStoryActive || worldStore.stop === 'roman' ? window.innerHeight * 0.16 : worldStore.stop === 'earth' ? sheetOffset : 0);
     } else {
       // On a wide screen the story's words sit left: frame the scene right of
       // centre. The census window sits right: frame it left of centre.
-      this.camera.setViewOffsetX(uiStore.romanStoryActive ? -window.innerWidth * 0.11 : this.census.group.visible ? 175 : 0);
+      this.camera.setViewOffsetX(uiStore.romanStoryActive || worldStore.stop === 'roman' ? -window.innerWidth * 0.11 : this.census.group.visible ? 175 : 0);
     }
 
     // Update sky-view camera origin + ground disc + grid
@@ -1923,14 +2095,14 @@ export class App {
     // near plane in with the camera, and put it back on the way out.
     if (!this.camera.isSkyView) {
       const d = uiStore.romanStoryActive ? this.storyPose?.dist ?? 10 : this.activeLock === TargetLock.ROMAN ? this.camera.distance : 10;
-      const near = THREE.MathUtils.clamp(d * 0.02, 0.0005, 0.01);
+      const near = THREE.MathUtils.clamp(Math.min(d * 0.02, (this.camera.distance - this.floor) * 0.2), 0.0005, 0.01);
       if (Math.abs(this.camera3d.near - near) > near * 0.05) { this.camera3d.near = near; this.camera3d.updateProjectionMatrix(); }
     }
     // The flagship steers the tracker's own camera, until it is touched.
     if (this.romanMissionOn) {
       const at = this.romanMission.steer(romanStore.sim, this.missionFrame(dt, epoch));
       if (at) {
-        if (at.take && this.activeLock !== TargetLock.ROMAN) { if (this.lockedSat) this.exitSatLock(); this.romanFlight = null; this.activeLock = this.prevLock = TargetLock.ROMAN; }
+        if (at.take && this.activeLock !== TargetLock.ROMAN) { if (this.lockedSat) this.exitSatLock(); this.trip = null; this.activeLock = this.prevLock = TargetLock.ROMAN; }
         const { x, y } = RomanStory.anglesOf(at.dir);
         this.camera.stopInertia();
         this.camera.snapTarget3d(at.target);
@@ -2122,14 +2294,14 @@ export class App {
       const globeUp = this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible;
       // Close shots: only over the open globe, never under a story, Starship or a flight elsewhere.
       this.encounter.observe(sim, gameStore.phase === 'off' ? null : gameStore.scenario,
-        globeUp && !uiStore.romanStoryActive && !uiStore.covered && !uiStore.censusActive && !this.romanFlight && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
+        globeUp && !uiStore.romanStoryActive && !uiStore.covered && !uiStore.censusActive && !this.trip && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
       // A jump that rested on a picture waits for its close shot to end.
       gameStore.jumpHeld = this.encounter.active || !!this.encounter.director.pending;
       this.gameLinks.update(sim, commandOn && globeUp && !this.encounter.near,
         at(LOOKOUT_NORAD, 0), sim?.inspectorActive ? at(OBJECT_NORAD, 1) : null, at(sim?.target?.norad, 2),
         gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
     }
-    if (commandOn && lookoutAt && lookoutAt.lengthSq() > 0 && gameStore.focus !== this.commandFocus) {
+    if (commandOn && lookoutAt && lookoutAt.lengthSq() > 0 && gameStore.focus !== this.commandFocus && worldStore.stop === 'earth' && !this.trip) {
       // Turn the globe to the satellite, so what just happened is in view; from
       // far out, come in to the distance the tracker arrives at after the story.
       this.commandFocus = gameStore.focus;
@@ -2147,7 +2319,10 @@ export class App {
       if (this.activeLock !== TargetLock.SAT) {
         const lat = Math.asin(sp.z / r) * RAD2DEG, lon = Math.atan2(sp.y, sp.x) * RAD2DEG - gmstDeg - this.cfg.earthRotationOffset;
         const e = latLonToSurface(lat, lon, 0, 0), er = e.length();
-        this.camera.setTargetAngles(Math.atan2(e.x, e.z), THREE.MathUtils.clamp(Math.asin(e.y / er), -1.2, 1.2));
+        const ax = Math.atan2(e.x, e.z), ay = THREE.MathUtils.clamp(Math.asin(e.y / er), -1.2, 1.2);
+        // Out of the launch: from right over it, back to where the whole of the globe can be seen.
+        if (this.fromPad) { this.fromPad = false; this.camera.snapAngles(ax + 0.14, ay - 0.10); this.camera.snapDistance(EARTH_R + 0.9); void this.travel(() => new THREE.Vector3(), 9 / Math.min(1, (innerWidth / innerHeight) * 1.25), ax, ay, 1, { f0: EARTH_R, f1: EARTH_R, dur: 4.6 }); }
+        else this.camera.setTargetAngles(ax, ay);
       }
     }
 
@@ -2171,13 +2346,15 @@ export class App {
         const storyOn = uiStore.romanStoryActive;
         const t = uiStore.romanStoryT;
         const missionView = !storyOn && this.romanMissionOn ? this.romanMission.view(romanStore.sim, this.missionFrame(dt, epoch)) : null;
-        const storyView = storyOn ? this.story.view(t) : missionView ?? TRACKER_VIEW;
+        // Close to the Moon or to Roman the lines drawn through space, and what is written on them, are in the way.
+        const near = storyOn || missionView ? 0 : this.activeLock === TargetLock.MOON ? THREE.MathUtils.smoothstep(9 - this.camera.distance, 0, 5) : this.activeLock === TargetLock.ROMAN ? THREE.MathUtils.smoothstep(8 - this.camera.distance, 0, 6) : 0;
+        const storyView = storyOn ? this.story.view(t) : missionView ?? (near > 0 ? { ...TRACKER_VIEW, tracks: 1 - near, beam: 1 - near, labels: near > 0.3 ? NONE : TRACKER_VIEW.labels, marks: near < 0.3 } : TRACKER_VIEW);
         // LOOKOUT-1's own mission: Roman's downlink is not part of it, and its label lands on the targets.
         this.deepSpace.quiet = commandOn && !gameStore.isFlagship;
         this.deepSpace.update(epochToUnix(epoch) * 1000, gmstDeg * DEG2RAD, dt, window.innerWidth, window.innerHeight, storyView);
         // Contact shade on the hardware, close in, on screens with room for it;
         // not through the x-ray, which draws its own edges.
-        const inClose = !!missionView && this.romanMission.near;
+        const inClose = (!!missionView && this.romanMission.near) || (!storyOn && worldStore.stop === 'roman' && this.activeLock === TargetLock.ROMAN && this.camera.distance < 3);
         const ao = (storyOn ? t > 3.3 : inClose) && !uiStore.isMobile && (storyView.model?.xray ?? 0) < 0.02;
         this.postProcessing.setAO(ao, 0.6 * MODEL_SCALE);
         if ((this.liveCssClock += dt) > 1) {
@@ -2214,6 +2391,8 @@ export class App {
         uiStore.romanView = null;
       }
 
+      this.starbase.update(!isSkyView && earthMode && worldStore.stop === 'earth' && !worldStore.going && !uiStore.romanStoryActive && !this.encounter.near && !this.census.group.visible && this.camera.distance < 40,
+        gmstDeg, this.cfg.earthRotationOffset, this.camera3d, window.innerWidth, window.innerHeight);
       /** A close shot has the camera: the tracker's own marks stand aside. */
       const closeUp = this.encounter.near || (this.romanMissionOn && !uiStore.romanStoryActive && this.romanMission.near);
       // Geographic overlays rotate with Earth (hidden in sky view via setSkyViewVisible)
@@ -2224,6 +2403,7 @@ export class App {
 
       // Sun direction in ECI/world space
       const sunEciDir = this.tmpVec3.copy(calculateSunPosition(epoch)).normalize();
+      if (!isSkyView && !this.orreryCtrl.isOrreryMode) this.photograph(sunEciDir, earthRotRad);
       this.atmosphere.update(sunEciDir);
       this.moonScene.updateSunDir(sunEciDir);
       this.atmosphere.setVisible(this.atmosphereGlowEnabled && !isSkyView && this.activeLock !== TargetLock.PLANET && !this.orreryCtrl.isOrreryMode);
@@ -2294,7 +2474,7 @@ export class App {
               });
             }
           }
-          this.footprintRenderer.update(fpEntries);
+          if (this.trip && this.camera.distance - this.floor < 3) this.footprintRenderer.clear(); else this.footprintRenderer.update(fpEntries);
 
           // Beam cone — always visible when rotator connected, otherwise optional
           const rotConnected = rotatorStore.status === 'connected';
@@ -2610,7 +2790,7 @@ export class App {
     if (this.lockedSat) this.exitSatLock();
     if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
     if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
-    this.romanFlight = null;
+      this.trip = null;
     this.activeLock = this.prevLock = TargetLock.EARTH;
     // Pull back until the geostationary belt fits: above the sheet, on a phone.
     const R = (EARTH_RADIUS_KM + 37000) / DRAW_SCALE;

@@ -9,6 +9,7 @@
  * Progress lives in this browser (localStorage), like the tracker's own
  * window layout and settings.
  */
+import { worldStore } from './world.svelte';
 import { uiStore } from './ui.svelte';
 import { timeStore } from './time.svelte';
 import { observerStore } from './observer.svelte';
@@ -85,13 +86,13 @@ const PHONE: Record<string, () => Element | null> = {
   'SatNOGS database': () => more('SatNOGS Database'),
   'Designer': () => more('Designer'),
   'Rotator': () => more('Rotator'),
-  'The Roman Space Telescope story': () => more('Roman telescope'),
   'Data sources': () => more('Data sources'),
   'Solar System': () => more('Solar System'),
-  'Deep space': () => more('Deep space'),
 };
 /** A dock button, by the start of its name; on a phone, the same tool in the bottom bar or More. */
 const dock = (name: string) => (uiStore.isMobile ? PHONE[name]?.() ?? null : document.querySelector(`.dock button[aria-label^="${name}"]`) ?? document.querySelector('.dock .more[aria-expanded="false"]'));
+/** A place, on the strip down the side. */
+const strip = (id: string) => q(`#strip a[data-go="${id}"]`);
 /** A button in one of the tracker's windows, by its text. */
 function button(windowTitle: string, text: string): Element | null {
   for (const w of document.querySelectorAll('.draggable-window')) {
@@ -115,7 +116,7 @@ function mission(id: string, chapter: number, xp: number, hint: string): Step {
   return { id, chapter, xp, hint, mission: sc, title: `Win ${sc.name}`, show: () => gameStore.open(id), check: () => gameStore.wins[id] != null, point: () => launchButton(id) };
 }
 
-/** The Moon base is a page of its own: what it has kept says whether Starship has stood there (moon/src/land). */
+/** The Moon base keeps its own things: they say whether Starship has stood there (moon/src/land). */
 const landedOnMoon = () => { try { return (JSON.parse(localStorage.getItem('mbe:land') || '{}').landed ?? 0) > 0; } catch { return false; } };
 
 export const STEPS: Step[] = [
@@ -212,27 +213,27 @@ export const STEPS: Step[] = [
     show: () => open('anatomyOpen'),
     check: () => uiStore.anatomyOpen },
   { id: 'roman', chapter: 3, xp: 150, title: 'Fly to L2', hint: 'Follow the Roman Space Telescope out to L2, to the end of its story.',
-    show: () => uiStore.onEnterStory?.(0),
-    point: () => dock('The Roman Space Telescope story') },
+    show: () => worldStore.go({ stop: 'roman', at: 'story' }),
+    point: () => strip('roman') },
   { id: 'starship', chapter: 3, xp: 100, title: 'Ride Starship to orbit', hint: 'Launch a mission and watch Starship carry LOOKOUT-1 up, from the pad to deploy.',
     show: () => gameStore.open(),
     point: () => launchButton() },
   { id: 'catch', chapter: 3, xp: 150, title: 'Catch a booster', hint: 'Bring Super Heavy back to the tower that launched it.',
-    show: () => { location.assign('/catch'); } },
+    show: () => worldStore.go({ stop: 'pad', at: 'catch' }) },
   { id: 'catch-ship', chapter: 3, xp: 200, title: 'Catch Starship', hint: 'She falls on her belly. Hold to burn, low down, and she stands up into the arms.',
-    show: () => { location.assign('/catch'); } },
+    show: () => worldStore.go({ stop: 'pad', at: 'catch' }) },
   { id: 'moon', chapter: 3, xp: 100, title: 'Visit the Moon base', hint: 'NASA’s plan for the lunar south pole, year by year. Take a rover out while you are there.',
-    show: () => { location.assign('/moon'); },
+    show: () => worldStore.go({ stop: 'moon' }),
     check: () => { try { return localStorage.getItem('mbe:introPlayed') != null || Object.keys(localStorage).some((k) => k.startsWith('mbe:')); } catch { return false; } } },
   { id: 'moon-land', chapter: 3, xp: 200, title: 'Land on the Moon', hint: 'Bring Starship down to her pad at the Moon base. No air: nothing slows her but her engines.',
-    show: () => { location.assign('/moon?land'); }, check: landedOnMoon },
+    show: () => worldStore.go({ stop: 'moon', at: 'land' }), check: landedOnMoon },
   { id: 'voyage', chapter: 3, xp: 150, title: 'Fly into deep space', hint: 'Take Starship inside one of NASA’s pictures.',
-    show: () => { uiStore.openVoyage(); },
-    point: () => dock('Deep space') },
+    show: () => worldStore.go({ stop: 'deep' }),
+    point: () => strip('deep') },
   { id: 'voyage-place', chapter: 3, xp: 200, title: 'See all there is in one', hint: 'Find everything marked in one picture.',
-    show: () => { uiStore.openVoyage(); } },
+    show: () => worldStore.go({ stop: 'deep' }) },
   { id: 'voyage-lap', chapter: 3, xp: 200, title: 'Fly a lap', hint: 'Through every ring of light in one picture, against the clock.',
-    show: () => { uiStore.openVoyage(); } },
+    show: () => worldStore.go({ stop: 'deep' }) },
   { id: 'solar', chapter: 3, xp: 75, title: 'Leave Earth', hint: 'Open the solar system.',
     show: () => uiStore.onPlanetButtonClick?.(),
     check: () => uiStore.orreryMode,
@@ -259,11 +260,11 @@ export const STEPS: Step[] = [
     check: () => MISSIONS.some((x) => gameStore.wins[x.id] != null && medalFor(x, gameStore.wins[x.id]) === 'gold'),
     point: () => launchButton() },
   { id: 'catch-5', chapter: 4, xp: 250, title: 'Catch five in one run', hint: 'Three to lose, and every flight is harder than the last.',
-    show: () => { location.assign('/catch'); } },
+    show: () => worldStore.go({ stop: 'pad', at: 'catch' }) },
   { id: 'voyage-gold', chapter: 4, xp: 250, title: 'Win gold in deep space', hint: 'Fly a lap fast enough for gold. The Fly button says what gold takes.',
-    show: () => { uiStore.openVoyage(); } },
+    show: () => worldStore.go({ stop: 'deep' }) },
   { id: 'voyage-all', chapter: 4, xp: 300, title: 'Fly into every picture', hint: 'All of deep space, one place after another.',
-    show: () => { uiStore.openVoyage(); } },
+    show: () => worldStore.go({ stop: 'deep' }) },
   // The end of the program.
   { ...mission('roman-l2', 4, 800, 'The flagship the program was built for: from the rocket to L2, and its first picture.'), title: 'Bring Roman to first light',
     point: () => (gameStore.phase === 'build' && gameStore.isFlagship ? button('Command', 'Take over') : null) },

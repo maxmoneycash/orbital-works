@@ -5536,7 +5536,9 @@ function makeV3D(T3) {
   // A drone hanging off the south of the pad, drifting a few metres a second and never arriving anywhere: the stack venting, the
   // tower beside it. The page lays its words over the foot of a tall screen and the left of a wide one, so the stack stands clear
   // of them: in the upper part of the one, right of centre in the other
-  const PADW = { t: 0 };
+  // Lifted (`k` from 0 to 1, by the page that framed this): the way up to where the globe takes over, and the way down from it. One
+  // steady zoom away from the mount, the view tipping over on the way until it looks straight down with north at the top.
+  const PADW = { t: 0, k: 0, hi: 0 };
   function padShot(L, dt) {
     if (!L.calm) PADW.t += dt;
     const w = PADW.t * Math.PI * 2, a = -0.42 + 0.2 * Math.sin(w / 110), R = 234 - 14 * Math.sin(w / 150), asp = L.asp || 1;
@@ -5544,6 +5546,12 @@ function makeV3D(T3) {
     const p = SH.pos, g = SH.tgt;
     p.set(Math.sin(a) * R, 29 + 5 * Math.sin(w / 130), Math.cos(a) * R); g.set(-Math.cos(a) * off, mid, Math.sin(a) * off);
     SH.fov = fovFor(p.distanceTo(g), see); SH.near = 4; SH.lag = 0; SH.label = '';
+    if (PADW.k > 0) {
+      const k = PADW.k, r0 = p.distanceTo(g), over = sstep(0, 0.6, k), d = tA.subVectors(p, g); PADW.hi = k >= 1 ? PADW.hi + dt : 0;
+      const el = lerp(Math.asin(d.y / r0), 89.6 * D2R, over), az = Math.atan2(d.x, d.z) * (1 - over), r = r0 * Math.pow(24000 / r0, k) * (1 + 0.5 * PADW.hi / (6 + PADW.hi));
+      g.multiplyScalar(1 - over); p.set(g.x + r * Math.cos(el) * Math.sin(az), Math.max(3, g.y + r * Math.sin(el)), g.z + r * Math.cos(el) * Math.cos(az));
+      SH.fov = lerp(SH.fov, 45, over); SH.near = Math.max(4, r * 0.02);
+    }
   }
   // ---------------------------------------------------------------- liftoff's small violence: sparks and ice
   // Sparks: glowing grit and burning droplets flung out of the trench mouth and off the deck as the engines come up; streaks drawn
@@ -6714,7 +6722,7 @@ function makeV3D(T3) {
 
   let DBGC = null;
   return {
-    padCam(q) { DBGC = q || null; },
+    padCam(q) { DBGC = q || null; }, padLift(k) { PADW.k = Math.max(0, Math.min(1, k || 0)); },
     catchBegin, catchFrame, catchEnd, init, begin, launchFrame, replayBegin, replayFrame, landBegin, landFrame, landEnd, setPreset, degrade, perfTick, dissolve, flash, clear: clearDyn,
     get renderer() { return renderer; }, get lib() { return THREE; }, skyKit() { return SK; },
     space() { if (!SP && renderer && typeof makeSpace3D === 'function') { try { SP = makeSpace3D({ THREE, renderer, mobile, fc: FC, present: (fn, W, H, mode, ci) => present(fn, W, H, mode, ci), warmRT: () => (comp && st.q >= 1 ? (LZ.ok ? LZ.rt : comp.readBuffer) : null), dissolve, model: () => (st.ready ? { boostG, shipG, bLenM, sLenM, MS, makePlume, setPlume, glowTex, FU, engB, engS, rapSet, heatStep, puffTex, wind: shipG.userData.wind || [1, 0], flaps: shipG.userData.flaps || [], HOT } : null), pad: { kit: () => (st.ready ? padKit() : null), rig: kitRig, arms: rigArms, OLM_H, TX, T_TOP } }); } catch (e) { if (window.console) console.warn('space view', e); SP = null; } } return SP; },
@@ -16842,6 +16850,7 @@ const SYS = (() => {
     }, get cam() { return cam; }, get ms() { return [+msEma.toFixed(2), DPR]; }, get pip() { return null; }, get MS() { return MS; }, get HC() { return HC; }, setEra(k) { world.era = k; world.eraGen = 0; },
   };
   Object.assign(window.__starship, {
+    lift(k) { if (EMB) { EMB.still = false; EMB.warm = 0; } if (G3.v && G3.v.padLift) G3.v.padLift(k); },
     catchBegin(o) {
       if (!v3ok()) return false;
       PAUSE = true; G3.etx = G3.spPre = true; freeSet(false); if (!G3.v.k0) G3.v.k0 = G3.v.dims.sizeK;

@@ -14,6 +14,15 @@ decoding from satellites right now, draws everything humanity has left in
 orbit, and has a space program to run among them: it opens on Starship on the pad,
 and one button puts your first satellite in orbit.
 
+**It is one place.** Pull back from the pad and the coast of Texas falls away under
+you, night comes on, and there is the live Earth. Further out is the Moon, with a
+base at its south pole that you come down to; then the Roman telescope, where it
+really is; and past that NASA's pictures, each further away than the last, from 113
+light-years to 800 million. Scroll, swipe, or press a place on the strip down the
+side: the camera flies there through everything in between. Nothing opens as a page.
+
+![From the launch pad out: the pad, the coast of Texas, Earth at night, the Moon, its south pole, Starship at the base, the Roman telescope, and the Christmas Tree Cluster](docs/screenshots/world.webp)
+
 <p align="center">
   <img src="docs/screenshots/phones.webp" width="860" alt="On a phone: the career over the live Earth, Starship swinging upright, and Starship on the Moon" />
 </p>
@@ -72,7 +81,7 @@ at it. It happens on the live pad of the front page. `src/catch/` is all of the
 flying, with nothing drawn in it; `npx tsx scripts/catch-balance.ts` sends five
 kinds of pilot through every flight and fails if it stops being fair.
 
-**Landing on the Moon.** Then take her to the Moon base: [/moon?land](https://orbital-works.vercel.app/moon?land).
+**Landing on the Moon.** Then take her down to the Moon base: [/moon?land](https://orbital-works.vercel.app/moon?land).
 A sixth of the weight and no air, so nothing slows her but her engines; the same two
 hands, the Earth over the hills, and when she stands you are in the base, in 2028.
 
@@ -83,8 +92,9 @@ hands, the Earth over the hills, and when she stands you are in the base, in 202
 **Deep sky: NASA's pictures, from the inside.** The Pillars of Creation, the
 Christmas Tree Cluster and the seven pictures the Roman space telescope sent home
 in December 2026, as places you can go into with Starship, at
-[/sky](https://orbital-works.vercel.app/sky). Each opens exactly as released,
-then opens up. Drag to look round, scroll to go closer, click anything to go
+[/sky](https://orbital-works.vercel.app/sky). They hang in the dark past Roman in
+the order of their distances. Fly up to one and it is the picture exactly as
+released; then it opens up. Drag to look round, scroll to go closer, click anything to go
 there, or take the controls: the picture becomes the ground, and its rim rises
 round you. Each has one lap through rings of light, with a clock, medals that
 pay into Command and a ship to chase. A lap packs into a link, so a friend races
@@ -125,7 +135,7 @@ links to the report. Most are candidates, and say so.
 rest from a clone of Skydex; `npx tsx scripts/found/check.ts` says if something is
 missing or out of place.
 
-**Moon base.** NASA's planned base at the lunar south pole, at
+**Moon base.** NASA's planned base, on the ground under the Moon's south pole, at
 [/moon](https://orbital-works.vercel.app/moon). Fly over it like on a map, watch it
 being built from 2026 to 2035 and beyond, look at each lander, rover, reactor and
 habitat up close, and drive a rover between them. This is
@@ -199,8 +209,8 @@ The Ku user link uses Starlink's actual OFDM waveform — 1024 subcarriers,
 750 Hz frames, 4QAM and 16QAM only — not DVB-S2X. Gateway links fall back to
 DVB-S2X, labelled as the assumption it is.
 
-Everything lives in draggable, resizable windows on one canvas. `Ctrl+K` opens
-the command palette; the dock along the bottom reopens anything you've closed.
+The tracker's tools live in draggable, resizable windows over the globe. `Ctrl+K`
+opens the command palette; the dock along the bottom reopens anything you've closed.
 Layout persists across reloads. 12 themes, and a theme editor.
 
 ## Run it
@@ -211,8 +221,16 @@ npm run dev      # http://localhost:1420
 npm run build
 ```
 
-No tokens, no registry configuration: a clean checkout builds. `?story=0` in the
-URL skips the Roman story and opens the tracker.
+No tokens, no registry configuration: a clean checkout builds. `/earth` opens on
+the globe.
+
+Five scenes draw the world, each its own piece of 3D: the pad, the tracker, the line
+through the pictures, the inside of one, and the Moon base. `src/world/ways.ts` takes
+you from any of them to any other, and each hands over at the same view: the last
+of the globe over Texas or the Moon's pole is a photograph from orbit
+(`scripts/world/ground.py`), at the scale the next one begins at.
+`npx tsx scripts/world/check.ts` sends thousands of travellers through it who keep
+changing their minds, and fails if one of them ends up in the wrong place.
 
 Desktop builds via Tauri: `npm run tauri dev`.
 

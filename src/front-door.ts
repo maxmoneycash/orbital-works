@@ -1,5 +1,5 @@
 /**
- * From the front door into a mission. It is set up while Starship climbs, and
+ * From the launch pad into a mission. It is set up while Starship climbs, and
  * LOOKOUT-1 is in orbit when the globe comes back.
  */
 import { gameStore, SCENARIOS } from './stores/game.svelte';
@@ -27,7 +27,7 @@ export function flyMission() {
   // run in the order they were set, so a longer chain, started after it, launches the build it settled on.
   let ticks = 12;
   const next = () => {
-    if (uiStore.starship || gameStore.phase !== 'build') return;
+    if (uiStore.starship === 'launch' || gameStore.phase !== 'build') return;
     if (ticks-- > 0) setTimeout(next, 0); else gameStore.launch();
   };
   next();

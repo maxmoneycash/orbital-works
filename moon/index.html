@@ -56,6 +56,10 @@
           opacity 0.7s ease,
           visibility 0s 0.7s;
       }
+      /* Inside Orbital Works nothing is said while it loads: space is still on the screen. */
+      .world #loader {
+        display: none;
+      }
       .loader-inner {
         width: min(280px, 76vw);
         text-align: center;
@@ -412,7 +416,9 @@
         try {
           asked = new URLSearchParams(location.search);
           // Whoever comes to land Starship comes straight in.
-          asked = asked.has('land') ? '0' : asked.get('intro');
+          // The same inside Orbital Works, where the way in is from space.
+          if (asked.has('world') && window.parent !== window) root.classList.add('world');
+          asked = asked.has('land') || root.classList.contains('world') ? '0' : asked.get('intro');
           seen = localStorage.getItem('mbe:introPlayed') === '1';
         } catch (e) {}
         var net = navigator.connection || {};

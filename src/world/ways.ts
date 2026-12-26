@@ -1,0 +1,323 @@
+/**
+ * How to get from anywhere in the world to anywhere else: out of the scene
+ * that is on screen, across space, and into the next, one leg at a time. Whoever
+ * changes their mind on the way goes on from wherever they have got to. The
+ * scenes know how to climb out and come down; this knows the order. What is on
+ * screen while it happens is src/stores/world.svelte.ts, and scripts/world/check.ts
+ * sends impatient travellers through it.
+ */
+import { addressOf, closest, type Spot, type StopId } from './stops';
+
+export type SceneId = 'pad' | 'space' | 'line' | 'base' | 'place';
+
+/** Every scene: from its own view up to the one it hands over at, and back down. False: it cannot be shown here. */
+interface Guest {
+  /** Bring it in, under whatever is on screen: only what does not disturb that. */
+  load(): void;
+  /** Make it ready, now: drawn, and waiting at the top. No, if it cannot be, or was let go again before it was. */
+  ready(): Promise<boolean>;
+  up(): Promise<void>;
+  down(): Promise<void>;
+  /** Nobody is there any more: give back what it holds. */
+  off(): void;
+  /** What is open there. */
+  open(at?: string): void | Promise<void>;
+}
+export interface SpaceScene {
+  /** Everything of it has loaded. */
+  ready: Promise<void>;
+  /** The camera at once to where a scene hands over: low over the pad, over the Moon's pole, or far out. */
+  put(where: 'pad' | 'pole' | 'far' | 'orbit'): void;
+  /** Over the coast, or in front of the Moon, it is there before it has quite stopped, and goes on drifting closer until the next leg. */
+  fly(to: 'earth' | 'moon' | 'roman' | 'coast' | 'pad' | 'pole' | 'far'): Promise<void>;
+  /** Stop where it is: it is wanted somewhere else. */
+  halt(): void;
+  /** The photographs of the ground under a way down. */
+  prepare(where: 'pad' | 'pole'): Promise<void>;
+}
+export interface LineScene {
+  ready: Promise<void>;
+  /** Only the pictures in which people have found something. */
+  people: boolean;
+  /** From far out in space, looking back at Earth, or with a picture filling the screen. */
+  enter(from: 'space' | string): void;
+  go(id: string): Promise<void>;
+  halt(): void;
+  /** Back to where Earth is a dot, and space takes over. */
+  back(): Promise<void>;
+  /** On, until the picture fills the screen as it was released. */
+  into(id: string): Promise<void>;
+  /** And from there back to where it hangs. */
+  outOf(id: string): Promise<void>;
+  leave(): void;
+}
+export interface PlaceScene {
+  /** Up, with the released picture on screen. */
+  open(id: string, people: boolean): Promise<void>;
+  /** Flat again, filling the screen. */
+  fold(): Promise<void>;
+  close(): void;
+}
+
+/** What the ways need of the page round them. */
+export interface Host {
+  /** The address, as it is now, and changed: a step to go back through, or not. */
+  address(): string;
+  setAddress(next: string, push: boolean): void;
+  /** The tracker may load now: until then it leaves the network and the graphics to the scene that was asked for. */
+  release(): void;
+  /** Roman's story, over the tracker. */
+  storyOn(): boolean;
+  openStory(from: number): void;
+  closeStory(): void;
+}
+/** Where in its story Roman is when it has been flown to, screens of scroll. */
+export const ROMAN_AT = 3.95;
+export const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+/** True if it is there already. */
+const soon = (p: Promise<boolean>) => Promise.race([p, wait(60).then(() => false)]);
+type Over = 'pad' | 'base' | 'place';
+
+export abstract class Ways {
+  /** Where you are, or on the way to. */
+  abstract stop: StopId;
+  /** What is on screen. The tracker draws space and the line; the others are over it. */
+  abstract scene: SceneId;
+  /** Between two places. */
+  abstract going: boolean;
+  /** Going, and what is ahead is still loading. */
+  abstract slow: boolean;
+  /** The picture in front, in deep space. */
+  abstract near: string;
+  /** Deep space, with what people have found in it. */
+  abstract people: boolean;
+  /** Which of the frames over the tracker can be seen. */
+  abstract shown: Record<Over, boolean>;
+  /** The Moon could not be shown here. */
+  abstract baseless: boolean;
+
+  /** Somebody has got somewhere (set by the app). */
+  onArrive: ((at: Spot) => void) | null = null;
+  /** Bring in the line through the pictures (set by the app). */
+  wantLine: (() => void) | null = null;
+  pad: Guest | null = null;
+  base: Guest | null = null;
+  space: SpaceScene | null = null;
+  line: LineScene | null = null;
+  place: PlaceScene | null = null;
+  protected goal: Spot | null = null;
+  private running = false;
+
+  constructor(protected readonly host: Host, /** Where the page opened. */ readonly start: Spot, /** How long one scene takes to come up over another, ms. */ protected readonly blend: number, public at: Spot = start) {}
+
+  /** Go somewhere. */
+  go(to: Spot, push = true) {
+    if (to.stop === 'deep') { const near = closest(to.at ?? to.near ?? this.near, to.people); to = { ...to, near, at: to.at && near === to.at ? to.at : undefined }; this.people = !!to.people; }
+    // Along the pictures the address stays the same: nothing to go back through.
+    if (push && addressOf(to) !== this.host.address()) this.host.setAddress(addressOf(to), true);
+    this.goal = to;
+    this.stop = to.stop;
+    if (this.running) { this.space?.halt(); this.line?.halt(); }
+    void this.run();
+  }
+  /** The page has opened: to where its address says, unless something else has been chosen since. */
+  begin(chosen: Spot | null = null) {
+    if (this.scene === 'space') this.at = { stop: 'earth' };
+    this.goal ??= this.start.stop === 'deep' ? { ...this.start, near: this.near } : this.start;
+    void this.run();
+    if (chosen) this.go(chosen);
+  }
+  /** Starship has reached orbit: out of the film, and there is the globe. */
+  async orbit() {
+    this.host.release();
+    await this.spaceUp();
+    this.space!.put('orbit');
+    this.goal = null;
+    this.stop = 'earth';
+    this.at = { stop: 'earth' };
+    this.scene = 'space';
+    await this.fade('pad', false);
+  }
+  /** It is somewhere else now, by a way of its own (a story's end): only the address is behind. */
+  settle(at: Spot) {
+    this.at = at;
+    this.goal = null;
+    this.stop = at.stop;
+    if (addressOf(at) !== this.host.address()) this.host.setAddress(addressOf(at), false);
+  }
+
+  private async run() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (let n = 0; this.goal && n < 200; n++) {
+        const g = this.goal;
+        this.going = true;
+        let there = false;
+        try { there = await this.leg(g); } catch (e) { console.warn('world', e); await wait(400); if (this.goal === g && n > 3) { this.goal = null; break; } }
+        if (there && this.goal === g) { this.at = g; this.goal = null; this.onArrive?.(g); }
+      }
+    } finally { this.running = false; this.going = this.slow = false; this.tidy(); }
+  }
+
+  /** Says so when it takes long. */
+  private async patient<T>(p: Promise<T>): Promise<T> {
+    const t = setTimeout(() => (this.slow = true), 700);
+    try { return await p; } finally { clearTimeout(t); this.slow = false; }
+  }
+  /** One of the frames over the tracker, up or away. The tracker draws underneath meanwhile: it is told first when one goes, and last when one comes. */
+  private async fade(which: Over, on: boolean) {
+    const n = ++this.veil[which], mine = () => this.veil[which] === n;
+    if (!on) await wait(150);
+    // (Somebody may be back there before it has gone.)
+    if (!mine()) return;
+    this.shown = { ...this.shown, [which]: on };
+    await wait(this.blend);
+    if (on) this.scene = which; else if (mine()) this.tidy();
+  }
+  private veil: Record<Over, number> = { pad: 0, base: 0, place: 0 };
+  /** What nobody is at, or on the way to, gives back what it holds. */
+  private tidy() {
+    if (this.scene !== 'pad' && this.goal?.stop !== 'pad' && !this.shown.pad) this.pad?.off();
+    if (this.scene !== 'base' && this.goal?.stop !== 'moon' && !this.shown.base) this.base?.off();
+  }
+
+  /** One leg of the way there. True once there. */
+  private async leg(g: Spot): Promise<boolean> {
+    const s = this.scene, a = this.at, there = () => this.goal === g;
+    // ── Out of wherever this is ──
+    if ((s === 'pad' && g.stop !== 'pad') || (s === 'base' && g.stop !== 'moon')) {
+      const pad = s === 'pad', from = pad ? this.pad! : this.base!;
+      this.host.release();
+      await from.up();
+      await this.patient(this.spaceUp().then(() => this.space!.prepare(pad ? 'pad' : 'pole')));
+      // Changed their mind on the way up: down again.
+      if (this.goal?.stop === (pad ? 'pad' : 'moon')) { await from.down(); return false; }
+      this.space!.put(pad ? 'pad' : 'pole');
+      this.scene = 'space';
+      this.at = { stop: pad ? 'pad' : 'moon' };
+      void this.fade(s, false);
+      return false;
+    }
+    if (s === 'place' && (g.stop !== 'deep' || g.at !== a.at || !!g.people !== !!a.people)) {
+      const id = a.at!;
+      // From one picture straight into the next, and between NASA's and people's of the same one.
+      if (g.stop === 'deep' && g.at) { await this.place!.open(g.at, !!g.people); this.near = g.at; this.at = { stop: 'deep', at: g.at, people: g.people }; return there(); }
+      this.host.release();
+      await this.place!.fold();
+      await this.patient(this.lineUp());
+      this.line!.enter(id);
+      this.scene = 'line';
+      this.at = { stop: 'deep', near: id, people: a.people };
+      await this.fade('place', false);
+      this.place!.close();
+      await this.line!.outOf(id);
+      return false;
+    }
+    if (s === 'line' && g.stop !== 'deep') {
+      this.host.release();
+      await Promise.all([this.line!.back(), this.patient(this.spaceUp())]);
+      if (this.goal?.stop === 'deep') return false;
+      this.space!.put('far');
+      this.line!.leave();
+      this.scene = 'space';
+      this.at = { stop: 'earth' };
+      return false;
+    }
+    if (s === 'space') { await this.patient(this.spaceUp()); return this.across(g, a); }
+    // ── Among the pictures, and into one ──
+    if (s === 'line') {
+      await this.patient(this.lineUp());
+      this.line!.people = !!g.people;
+      await this.line!.go(g.near!);
+      if (!there()) return false;
+      this.near = g.near!;
+      this.at = { stop: 'deep', near: g.near, people: g.people };
+      if (!g.at) return true;
+      const id = g.at, came = this.place!.open(id, !!g.people);
+      await this.line!.into(id);
+      if (there()) await this.patient(came);
+      if (!there()) { this.place!.close(); await this.line!.outOf(id); return false; }
+      await this.fade('place', true);
+      this.at = { stop: 'deep', at: id, people: g.people };
+      this.line!.leave();
+      return there();
+    }
+    // ── There already, for something else ──
+    if (s === 'pad') { await this.pad!.open(g.at); return there(); }
+    if (s === 'base') {
+      // Straight here, from a link: it comes up out of the dark, and the view down to it.
+      this.base!.load();
+      if (await this.patient(this.base!.ready())) { await this.base!.down(); await this.base!.open(g.at); return there(); }
+      this.baseless = true;
+      this.host.release();
+      await this.patient(this.spaceUp());
+      this.space!.put('pole');
+      this.scene = 'space';
+      this.at = { stop: 'moon' };
+      await this.fade('base', false);
+      return false;
+    }
+    this.near = g.at!;
+    return there();
+  }
+
+  /** From space to wherever it is. */
+  private async across(g: Spot, a: Spot): Promise<boolean> {
+    const there = () => this.goal === g, space = this.space!;
+    if (g.stop === 'earth' || g.stop === 'roman') {
+      // Its story, from the beginning, when that is what the address asks for; from here on, once there.
+      const story = g.at === 'story';
+      if (story && this.host.storyOn()) return there();
+      if (this.host.storyOn()) this.host.closeStory();
+      // Turned back halfway, it is nowhere in particular: as good as at Earth.
+      if (!story) { this.at = { stop: 'earth' }; await space.fly(g.stop); return there(); }
+      if (a.stop !== 'roman' && a.stop !== 'earth') { this.at = { stop: 'earth' }; await space.fly('earth'); }
+      if (there()) this.host.openStory(a.stop === 'roman' ? ROMAN_AT : 0);
+      return there();
+    }
+    if (this.host.storyOn()) this.host.closeStory();
+    if (g.stop === 'pad') {
+      // Not there yet: over the coast first, and it is made ready there. Doing that takes the whole machine for a moment, which nobody should notice on the way.
+      this.at = { stop: 'earth' };
+      if (!(await soon(this.pad!.ready()))) { await space.fly('coast'); if (!there()) return false; }
+      this.pad!.load();
+      const ok = await this.patient(this.pad!.ready());
+      if (!there()) return false;
+      await space.fly('pad');
+      if (!there()) return false;
+      await Promise.all([this.fade('pad', true), ok ? this.pad!.down() : null]);
+      await this.pad!.open(this.goal?.stop === 'pad' ? this.goal.at : undefined);
+      this.at = { stop: 'pad' };
+      return there();
+    }
+    if (g.stop === 'moon') {
+      if (!this.baseless) this.base!.load();
+      if (a.stop !== 'moon') { this.at = { stop: 'earth' }; await space.fly('moon'); }
+      if (!there()) return false;
+      this.at = { stop: 'moon' };
+      if (this.baseless) return true;
+      const ok = await this.patient(this.base!.ready());
+      if (!there()) return false;
+      if (!ok) { this.baseless = true; this.base!.off(); return true; }
+      await space.fly('pole');
+      if (!there()) return false;
+      await Promise.all([this.fade('base', true), this.base!.down()]);
+      await this.base!.open(this.goal?.stop === 'moon' ? this.goal.at : undefined);
+      return there();
+    }
+    void this.lineUp();
+    this.at = { stop: 'earth' };
+    await space.fly('far');
+    if (!there()) return false;
+    await this.patient(this.lineUp());
+    if (!there()) return false;
+    this.line!.enter('space');
+    this.scene = 'line';
+    this.at = { stop: 'deep', people: g.people };
+    return false;
+  }
+  /** The tracker, once it is there at all. */
+  private async spaceUp() { while (!this.space) await wait(60); await this.space.ready; }
+  private async lineUp() { while (!this.wantLine) await wait(60); this.wantLine(); await this.line!.ready; }
+}

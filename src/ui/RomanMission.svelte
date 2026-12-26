@@ -10,6 +10,7 @@
   import { romanStore, ROMAN } from '../stores/roman.svelte';
   import { programStore } from '../stores/program.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { worldStore } from '../stores/world.svelte';
   import { SAFE_MIN, ROMAN_LAUNCH, type SafeId } from '../game/roman';
 
   /** The fold the whole Command window shares: what is there to be looked up. */
@@ -85,7 +86,7 @@
   const flown = $derived(MISSIONS.filter((x) => g.wins[x.id] != null));
   const golds = $derived(flown.filter((x) => medalFor(x, g.wins[x.id]) === 'gold').length);
 
-  function story() { g.close(); if (uiStore.isMobile) uiStore.closeMobileSheet(); uiStore.onEnterStory?.(0); }
+  function story() { g.close(); if (uiStore.isMobile) uiStore.closeMobileSheet(); worldStore.go({ stop: 'roman', at: 'story' }); }
 </script>
 
 {#snippet tank()}
@@ -163,7 +164,7 @@
         </div>
         <p class="note">Everything stays open: the missions, the daily, and more years for Roman.</p>
         <p class="note">The real Roman reached L2 on 11 December 2026, and has sent home its first pictures.</p>
-        <div class="end"><Button size="sm" active onclick={() => uiStore.openVoyage()}>Fly into its pictures</Button><Button size="sm" onclick={story}>See its story</Button></div>
+        <div class="end"><Button size="sm" active onclick={() => worldStore.go({ stop: 'deep' })}>Fly into its pictures</Button><Button size="sm" onclick={story}>See its story</Button></div>
       {/if}
       {@render tank()}
     {:else}

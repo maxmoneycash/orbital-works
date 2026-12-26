@@ -1,0 +1,66 @@
+/**
+ * Where in the world you are, and what of it is on screen.
+ *
+ * Five scenes draw it, each its own piece of 3D: the launch pad (the frame in
+ * StarshipFilm.svelte), space (the tracker: Earth, the Moon, Roman), the line
+ * through NASA's pictures (src/world/line.ts), the inside of one of them
+ * (VoyageView.svelte) and the Moon base (MoonBase.svelte). To whoever looks
+ * they are one place: going somewhere climbs out of the scene that is up, crosses
+ * space, and comes down into the next, and each scene hands over at the same view.
+ * How that goes, leg by leg, is src/world/ways.ts.
+ */
+import { firstInLine, order, spotOf, type Spot, type StopId } from '../world/stops';
+import { Ways, type LineScene, type SceneId } from '../world/ways';
+import { uiStore } from './ui.svelte';
+
+export type { LineScene, SceneId };
+
+const here = typeof location !== 'undefined' ? spotOf(location.pathname, location.search) : ({ stop: 'earth' } as Spot);
+const first = (s: Spot): SceneId => (s.stop === 'pad' ? 'pad' : s.stop === 'moon' ? 'base' : s.stop === 'deep' ? (s.at ? 'place' : 'line') : 'space');
+const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** How long one scene takes to come up over another, ms. */
+export const BLEND = still ? 220 : 620;
+
+class WorldStore extends Ways {
+  stop = $state<StopId>(here.stop);
+  // Said on the page as well (data-scene, data-going on <html>): what is not at its scene is hidden by the style sheet.
+  private up = $state<SceneId>(first(here));
+  get scene() { return this.up; }
+  set scene(s: SceneId) { this.up = s; uiStore.over = s === 'pad' || s === 'base' || s === 'place'; if (typeof document !== 'undefined') document.documentElement.dataset.scene = s; }
+  private onWay = $state(false);
+  get going() { return this.onWay; }
+  set going(on: boolean) { this.onWay = on; if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-going', on); }
+  slow = $state(false);
+  near = $state(here.at && here.stop === 'deep' ? here.at : firstInLine(here.people));
+  people = $state(!!here.people);
+  shown = $state({ pad: here.stop === 'pad', base: here.stop === 'moon', place: here.stop === 'deep' && !!here.at });
+  baseless = $state(false);
+
+  /** How far along the line of places the view is: 0 on the pad, 1 at Earth, 4 at the pictures. Space and the pictures set it as they move. */
+  k = $state(order(here.stop));
+  /** The picture right in front, while one is. */
+  front = $state<string | null>(null);
+  passing(id: string | null) { if (id) this.near = id; this.front = id; }
+  /** Something is being flown, landed, read or explored: nothing else is on screen. */
+  private holds = $state<Record<string, boolean>>({});
+  readonly busy = $derived(Object.values(this.holds).some(Boolean));
+  hold(who: string, on: boolean) { if (!!this.holds[who] !== on) this.holds[who] = on; }
+  readonly still = still;
+
+  constructor() {
+    super({
+      address: () => location.pathname + location.search,
+      setAddress: (next, push) => { if (push) history.pushState({ world: true }, '', next); else history.replaceState({ world: true }, '', next); },
+      release: () => uiStore.releaseTracker(),
+      storyOn: () => uiStore.romanStoryActive,
+      openStory: (from) => uiStore.onEnterStory?.(from),
+      closeStory: () => uiStore.onExitStory?.('skip'),
+    }, here, BLEND);
+    this.scene = this.up;
+    if (typeof window === 'undefined') return;
+    history.replaceState({ ...history.state, world: true }, '');
+    addEventListener('popstate', () => this.go(spotOf(location.pathname, location.search), false));
+  }
+}
+export const worldStore = new WorldStore();
+if (import.meta.env?.DEV && typeof window !== 'undefined') (window as unknown as { __world: WorldStore }).__world = worldStore;

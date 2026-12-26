@@ -22,6 +22,8 @@ export interface InputCallbacks {
   onSkyClick(ndcX: number, ndcY: number): void;
   onSkyDrag(ndcX: number, ndcY: number): void;
   onResize(w: number, h: number): void;
+  /** The 3D view has been zoomed by hand: in above 0, out below. */
+  onZoom(delta: number): void;
   tryStartObserverDrag(): boolean;
   onObserverDrag(): void;
   tryStartOrbitScrub(): boolean;
@@ -235,6 +237,7 @@ export class InputHandler {
         this.cb.clearTargetLock();
       } else {
         this.camera.applyZoom3d(delta, this.cb.getMinZoom());
+        this.cb.onZoom(delta);
       }
     }, { passive: false });
 
@@ -551,6 +554,7 @@ export class InputHandler {
           this.camera.pinchZoom2d(scale);
         } else {
           this.camera.pinchZoom3d(scale, this.cb.getMinZoom());
+          this.cb.onZoom(Math.log(scale) * 9);
         }
       }
 

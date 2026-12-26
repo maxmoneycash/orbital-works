@@ -23,6 +23,7 @@ export class CloudLayer {
         cloudTexture: { value: cloudTex },
         sunDir: { value: new THREE.Vector3(1, 0, 0) },
         bloomEnabled: { value: 1.0 },
+        fade: { value: 1.0 },
       },
       vertexShader: cloudVertSrc,
       fragmentShader: cloudFragSrc,
@@ -42,6 +43,12 @@ export class CloudLayer {
 
   setBloomEnabled(on: boolean) {
     this.shaderMat.uniforms.bloomEnabled.value = on ? 1.0 : 0.0;
+  }
+
+  /** Thinned out, for looking down through at the ground from close by. */
+  setFade(k: number) {
+    this.shaderMat.uniforms.fade.value = k;
+    this.defaultMat.opacity = k;
   }
 
   setScale(s: number) {

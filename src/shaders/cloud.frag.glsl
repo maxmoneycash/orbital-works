@@ -1,6 +1,7 @@
 uniform sampler2D cloudTexture;
 uniform vec3 sunDir;
 uniform float bloomEnabled;
+uniform float fade;
 
 varying vec2 vUv;
 
@@ -23,5 +24,5 @@ void main() {
     float sunsetStrength = bloomEnabled > 0.5 ? 0.6 : 0.5;
     vec3 cloudColor = mix(texel.rgb, sunsetColor, scatterMult * sunsetStrength);
 
-    gl_FragColor = vec4(cloudColor, texel.a * alpha);
+    gl_FragColor = vec4(cloudColor, texel.a * alpha * fade);
 }

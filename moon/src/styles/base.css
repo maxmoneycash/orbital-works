@@ -223,11 +223,14 @@ svg {
  * It also waits for the camera to settle after the intro. Not at 0: the browser would put off drawing it
  * until it shows, and that first drawing stops the picture for a third of a second.
  */
+.bare #ui,
+.bare .label-layer,
 .booting #ui,
 .booting .label-layer {
   opacity: 0.001;
 }
 
+.bare #ui *,
 .booting #ui *,
 .driving #ui * {
   pointer-events: none;

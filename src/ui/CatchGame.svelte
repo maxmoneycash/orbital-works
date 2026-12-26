@@ -15,7 +15,7 @@
   import { soundStore } from '../stores/sound.svelte';
   import { ICON_SOUND_OFF, ICON_SOUND_ON } from './shared/icons';
 
-  let { frame, ready, leave }: { frame: HTMLIFrameElement | undefined; /** The launch site is there to be drawn on. */ ready: boolean; leave: () => void } = $props();
+  let { frame, ready, lift = 0, leave }: { frame: HTMLIFrameElement | undefined; /** The launch site is there to be drawn on. */ ready: boolean; /** Leaving: how far the camera has climbed away, 0 to 1. */ lift?: number; leave: () => void } = $props();
 
   interface Site { catchBegin(o: object): object | false; catchFrame(s: object, dt: number, real: number): object | null; catchCue(k: string): void; catchSound(on: boolean): void; g3: { v: { progress?: number } | null; etx: boolean; spPre: boolean } }
   const site = () => (frame?.contentWindow as unknown as { __starship?: Site } | null)?.__starship ?? null;
@@ -96,7 +96,13 @@
   }
   /** Behind and above her, looking down past her at the tower; and down beside the arms by the time she is there. */
   let shot = { p: [0, 0, 0], t: [0, 0, 0], fov: 50 };
-  function eye(r: Craft, caught: boolean, on: boolean, dt: number) {
+  function eye(r: Craft, caught: boolean, on: boolean, dt: number) { return away(look(r, caught, on, dt)); }
+  /** Leaving: up from wherever it was, until it looks straight down on the pad (as padShot in starship-evolution does). */
+  function away<T extends { p: number[]; t: number[]; fov: number }>(c: T): T {
+    if (!lift) return c; const d = c.p.map((v, i) => v - c.t[i]), r0 = Math.hypot(...d), over = smooth(0, 0.6, lift), el = lerp(Math.asin(d[1] / r0), 1.5638, over), az = Math.atan2(d[0], d[2]) * (1 - over), r = r0 * Math.pow(24000 / r0, lift), t = c.t.map((v) => v * (1 - over));
+    return { ...c, t, p: [t[0] + r * Math.cos(el) * Math.sin(az), Math.max(3, t[1] + r * Math.sin(el)), t[2] + r * Math.cos(el) * Math.cos(az)], fov: lerp(c.fov, 45, over), near: Math.max(1, r * 0.02), shake: 0 };
+  }
+  function look(r: Craft, caught: boolean, on: boolean, dt: number) {
     const near = r.ship ? lerp(0.78, 0.6, smooth(60, 420, r.h)) : 1, tall = innerHeight > innerWidth, h = Math.max(0, r.h), /* (Starship from lower down: lying flat, and then the swing, are the sight of it.) */ E = r.ship ? lerp(0.12, 0.92, smooth(60, 980, h)) : lerp(0.13, 1.05, smooth(20, 640, h)), R = near * lerp(tall ? 196 : 162, tall ? 300 : 262, smooth(24, 330, h)), mid = r.ship ? [r.x, r.y + SHIP.mid + 5, r.z] : [r.x + r.lx * 34, r.y + 34, r.z + r.lz * 34], turn = caught ? 0.16 * smooth(0, 5, since) : 0, F = [AHEAD[0] * Math.cos(turn) - AHEAD[1] * Math.sin(turn), AHEAD[0] * Math.sin(turn) + AHEAD[1] * Math.cos(turn)];
     if (gone) { const b = shot, away = (r.ship ? 120 : 46) * smooth(0, 0.5, since) * (1 - smooth(3.5, 6, since)); return { p: [b.p[0] - F[0] * away * dt, b.p[1] + away * 0.16 * dt, b.p[2] - F[1] * away * dt], t: b.t, fov: b.fov, near: 1, shake: calm ? 0 : Math.max(0, 1.1 - since) }; }
     const RR = R * (caught ? lerp(1, 0.86, smooth(0, 4, since)) : 1), p = [mid[0] - F[0] * RR * Math.cos(E), Math.max(14, mid[1] + RR * Math.sin(E) + (caught ? 6 : 0)), mid[2] - F[1] * RR * Math.cos(E)], u = (q: number[]) => { const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], L = Math.hypot(...d) || 1; return d.map((v) => v / L); }, a = u(mid), b = u([-4, 92, 0]), m = lerp(tall ? 0.10 : 0.16, tall ? 0.40 : r.ship ? 0.33 : 0.44, smooth(30, 380, h)), t = [0, 1, 2].map((i) => p[i] + (a[i] * (1 - m) + b[i] * m) * RR);

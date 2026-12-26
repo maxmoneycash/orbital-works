@@ -19,6 +19,7 @@
   import { periodMin } from '../game/sim';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { worldStore } from '../stores/world.svelte';
   import { soundStore } from '../stores/sound.svelte';
   import { programStore } from '../stores/program.svelte';
   import { UPGRADES, missionPay, nextPrice, nextStep, statsFor, type UpgradeId } from '../game/program';
@@ -460,7 +461,7 @@
     {#if view === 'career'}
       {@render career()}
     {:else if g.phase === 'off'}
-      <button class="mission sky" onclick={() => { uiStore.openVoyage(); }}>
+      <button class="mission sky" onclick={() => worldStore.go({ stop: 'deep' })}>
         <img src="{import.meta.env.BASE_URL}voyage/strip.webp?v=4" alt="" width="330" height="90" />
         <span class="row"><span class="name">Fly into deep space</span>{#if voyageStore.golds}<span class="pill won">{voyageStore.golds} gold</span>{/if}<span class="pill" class:won={voyageStore.all === voyageStore.outOf}>{voyageStore.all} of {voyageStore.outOf} found</span></span>
       </button>

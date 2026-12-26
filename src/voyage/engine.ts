@@ -19,7 +19,7 @@ import { loadPlace, type PlaceData } from './load';
 import { Lights } from './lights';
 import type { PlaceDef } from './places';
 
-export type Stage = 'loading' | 'picture' | 'arriving' | 'explore' | 'fly';
+export type Stage = 'loading' | 'picture' | 'arriving' | 'explore' | 'fly' | 'leaving';
 /** Something chosen: one of the finds, a star, a galaxy, one of the stars that people found changing, or just a spot in space. */
 export interface Thing { kind: 'find' | 'star' | 'galaxy' | 'beat' | 'spot' | 'home'; id: string; /** Which one, brightest or largest first. */ n: number; p: THREE.Vector3; /** Half heights behind the picture's plane. */ deep: number; /** Where in the picture: fractions, from the top left. */ u: number; v: number; color: [number, number, number]; disc?: number; /** From how far off it is best first seen. */ from?: number; /** A flat close-up: seen from nearly straight in front. */ flat?: boolean }
 export interface Steer { x: number; y: number; boost: boolean; active: boolean }
@@ -85,7 +85,7 @@ export class Voyage {
   private fit() { const most = this.lite ? 2.2e6 : 4.2e6; this.renderer.setPixelRatio(Math.min(this.dpr, 2, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); }
 
   // ── Arriving ──
-  async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false) {
+  async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false, /** The picture is on the screen already, drawn by somebody else (src/world/line.ts): go on from there. */ seen = false) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
     const [d] = await Promise.all([loadPlace(place.id, this.renderer, onProgress, place.people?.stars), this.ship.ready ? null : this.ship.load().catch((e) => console.warn('starship', e))]);
     if (this.place !== place) { d.picture.dispose(); d.cuts?.sheet.dispose(); return; }
@@ -97,7 +97,7 @@ export class Voyage {
     this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env;
     // Everything drawn once while the title is still up: the graphics chip gets its programs ready now, not in the first second of the flight.
     const u = this.u; this.ship.group.visible = true; u.uOpen.value = 1; u.uFade.value = 1; this.look(0); if (this.way) { this.rings!.update(1, 0, 0, 99, 1, this.hue); this.ghost!.update(1, (t, o) => this.way!.point(20 + t * 20, o), 1, this.cam.position, this.cam.position); this.ringsK = 0.02; } this.draw(); this.ringsK = 0; this.ghost?.update(0, (_, o) => o, 0, this.pos, this.pos); u.uOpen.value = 0; u.uFade.value = 0;
-    if (view) this.restore(view); else this.begin(); this.held = hold;
+    if (view) this.restore(view); else this.begin(); this.held = hold; if (seen && !view) { this.fade = 1; this.t = 1.7; }
   }
   private held = false;
   /** On with the way in. */
@@ -203,6 +203,19 @@ export class Voyage {
   set rival(r: Rival | null) { if (this.lap) this.lap.rival = r; this.ghostK = 0; }
   /** The lap that has just ended. */
   get resting() { return this.rest > 0; }
+  // ── Leaving ──
+  private folding: { t: number; T: number; a: THREE.Vector3; d: number; az: number; el: number; fov: number; open: number; done: () => void } | null = null;
+  /** Everything flat again, and back to where the picture was taken from: it fills the screen as it was released, and the line outside takes over. */
+  fold(): Promise<void> {
+    if (!this.data || this.stage === 'loading' || this.stage === 'picture') { this.held = true; return Promise.resolve(); }
+    if (this.stage === 'fly') { const c = this.cam.position, at = this.pos.clone().addScaledVector(this.dir(), 0.30), v = new THREE.Vector3().subVectors(c, at), d = clamp(v.length(), 0.12, 1.2); this.rest = 0; this.lap?.reset(); this.rings?.forget(); this.anchor.copy(at); this.now = { az: Math.atan2(v.x, v.z), el: Math.asin(clamp(v.y / v.length(), -1, 1)), d }; }
+    this.trip = null; this.chosen = null; this.spin = { az: 0, el: 0 }; this.onArrive(null); this.set('leaving');
+    return new Promise((done) => { this.folding = { t: 0, T: this.calm ? 0.01 : 1.25, a: this.anchor.clone(), d: this.now.d, az: wrap(this.now.az), el: this.now.el, fov: this.cam.fov, open: this.open, done }; });
+  }
+  private unfold(dt: number) {
+    const F = this.folding!; F.t += dt; const k = clamp(F.t / F.T, 0, 1), e = glide(k); this.anchor.copy(F.a).multiplyScalar(1 - e); this.now = { az: F.az * (1 - e), el: F.el * (1 - e), d: Math.exp(lerp(Math.log(F.d), Math.log(EYE), e)) }; this.want = { ...this.now }; this.open = F.open * (1 - ease((k - 0.15) / 0.85)); this.chase *= 1 - e; this.dim = lerp(this.dim, 1, e);
+    if (k > 0.4) this.ship.group.visible = false; if (k >= 1) { this.folding = null; this.held = true; this.chase = 0; this.set('picture'); F.done(); }
+  }
   /** Hand the controls back: to the nearest thing there is to see. */
   stop() {
     if (this.stage !== 'fly') return; this.rest = 0; this.lap?.reset(); this.rings?.forget(); const near = [...this.finds].sort((a, b) => a.p.distanceTo(this.pos) - b.p.distanceTo(this.pos))[0], c = this.cam.position, at = this.pos.clone().addScaledVector(this.dir(), 0.30), v = new THREE.Vector3().subVectors(c, at), d = clamp(v.length(), 0.12, 1.2);
@@ -246,7 +259,7 @@ export class Voyage {
   private get lens() { return this.cam.aspect < 1 ? 58 : LENS; }
 
   private circle(dt: number) {
-    if (this.stage === 'picture') return; const T = this.trip;
+    if (this.stage === 'picture') return; if (this.folding) { this.unfold(dt); return; } const T = this.trip;
     if (T) {
       T.t += dt * (T.first ? this.haste : 1); const k = clamp(T.t / T.T, 0, 1), e = T.first ? glide(Math.pow(k, 0.86)) : glide(k); this.anchor.lerpVectors(T.from.a, T.to.a, e);
       // Far apart: pull back on the way over and come in again.
@@ -328,7 +341,7 @@ export class Voyage {
     const flying = this.stage === 'fly', n = this.now, c = Math.cos(n.el); this.chase += ((flying ? 1 : 0) - this.chase) * (1 - Math.exp(-dt * (flying ? 2.1 : 3.4))); if (!flying && this.chase < 0.002) this.chase = 0;
     const seat = new THREE.Vector3(c * Math.sin(n.az), Math.sin(n.el), c * Math.cos(n.az)).multiplyScalar(n.d).add(this.anchor), eye = seat, at = this.anchor.clone(), tall = this.cam.aspect < 1;
     // On a tall screen the card is at the bottom: what is circled sits a little above the middle.
-    let fov = this.stage === 'picture' ? this.wide : this.trip?.first ? lerp(this.wide, this.lens, glide(this.trip.t / this.trip.T)) : this.lens;
+    let fov = this.stage === 'picture' ? this.wide : this.folding ? lerp(this.folding.fov, this.wide, glide(this.folding.t / this.folding.T)) : this.trip?.first ? lerp(this.wide, this.lens, glide(this.trip.t / this.trip.T)) : this.lens;
     const upright = new THREE.Vector3(0, 1, 0), turned = new THREE.Matrix4(), how = new THREE.Quaternion().setFromRotationMatrix(turned.lookAt(eye, at, upright)), stand = eye.clone();
     if (this.chase > 0) {
       const f = this.dir(), up = upright.clone().applyQuaternion(this.lie), P = this.pose, back = LENGTH * P.back * (tall ? 1.15 : 1) * (1 - 0.10 * this.push), behind = this.pos.clone().addScaledVector(f, -back).addScaledVector(up, LENGTH * P.up), ahead = this.pos.clone().addScaledVector(f, LENGTH * P.ahead).addScaledVector(up, -LENGTH * P.down);
@@ -343,7 +356,7 @@ export class Voyage {
     } else { this.eyeAt.copy(eye); this.lookAt.copy(at); }
     { const low = this.face(stand) - ROOM + this.room - stand.z; if (low > 0) stand.z += low; }
     this.cam.position.copy(stand); this.cam.quaternion.copy(how); this.cam.fov = fov;
-    const lift = tall && !flying && this.stage !== 'picture' ? (this.place!.people && this.h < 740 ? 0.155 : 0.10) * (this.trip?.first ? glide(this.trip.t / this.trip.T) : 1) * (1 - this.chase) : (tall || this.h < 480) && this.rest > 0 ? 0.10 * ease(this.rest / 2.6) : 0; if (lift > 0.001) this.cam.setViewOffset(this.w, this.h, 0, this.h * lift, this.w, this.h); else this.cam.clearViewOffset();
+    const lift = tall && !flying && this.stage !== 'picture' ? (this.place!.people && this.h < 740 ? 0.155 : 0.10) * (this.trip?.first ? glide(this.trip.t / this.trip.T) : this.folding ? 1 - glide(this.folding.t / this.folding.T) : 1) * (1 - this.chase) : (tall || this.h < 480) && this.rest > 0 ? 0.10 * ease(this.rest / 2.6) : 0; if (lift > 0.001) this.cam.setViewOffset(this.w, this.h, 0, this.h * lift, this.w, this.h); else this.cam.clearViewOffset();
     this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
   }
   private px(p: THREE.Vector3) { const v = p.clone().project(this.cam); return { x: (v.x + 1) * this.w / 2, y: (1 - v.y) * this.h / 2, on: v.z < 1 }; }

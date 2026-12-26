@@ -1,5 +1,6 @@
 <script lang="ts">
   import { uiStore } from '../stores/ui.svelte';
+  import { worldStore } from '../stores/world.svelte';
   import { rotatorStore } from '../stores/rotator.svelte';
   import { timeStore } from '../stores/time.svelte';
   import { settingsStore } from '../stores/settings.svelte';
@@ -97,7 +98,12 @@
 
     // Navigation
     actions.push({ id: 'nav-earth', category: 'Navigate', label: 'Earth', execute: () => { uiStore.onNavigateTo?.('earth'); close(); } });
-    actions.push({ id: 'nav-moon', category: 'Navigate', label: 'Moon', execute: () => { uiStore.onNavigateTo?.('moon'); close(); } });
+    actions.push({ id: 'nav-pad', category: 'Navigate', label: 'Launch pad', keywords: 'starship starbase launch texas', execute: () => { close(); worldStore.go({ stop: 'pad' }); } });
+    actions.push({ id: 'nav-catch', category: 'Navigate', label: 'Catch', keywords: 'booster super heavy starship tower chopsticks game', execute: () => { close(); worldStore.go({ stop: 'pad', at: 'catch' }); } });
+    actions.push({ id: 'nav-starship', category: 'Navigate', label: 'Starship Evolution', keywords: 'starship generations look inside vehicle engines', execute: () => { close(); worldStore.go({ stop: 'pad', at: 'free' }); } });
+    actions.push({ id: 'nav-moon', category: 'Navigate', label: 'Moon', keywords: 'moon base land lunar south pole rover', execute: () => { close(); worldStore.go({ stop: 'moon' }); } });
+    actions.push({ id: 'nav-roman', category: 'Navigate', label: 'Roman telescope', keywords: 'nasa l2 observatory', execute: () => { close(); worldStore.go({ stop: 'roman' }); } });
+    actions.push({ id: 'nav-deep', category: 'Navigate', label: 'Deep space', keywords: 'nebula galaxy pictures webb roman fly', execute: () => { close(); worldStore.go({ stop: 'deep' }); } });
     actions.push({ id: 'nav-solar', category: 'Navigate', label: 'Solar System', keywords: 'orrery planets', execute: () => { uiStore.onNavigateTo?.('solar-system'); close(); } });
     for (const planet of PLANETS) {
       actions.push({
@@ -158,7 +164,7 @@
     actions.push({ id: 'win-anatomy', category: 'Window', label: 'Toggle Anatomy', keywords: 'spacecraft hardware parts subsystem exploded bus payload mass power budget', execute: () => { uiStore.anatomyOpen = !uiStore.anatomyOpen; uiStore.anatomyFocus++; close(); } });
     actions.push({ id: 'telemetry', category: 'View', label: 'Live telemetry: frames from ground stations', keywords: 'telemetry satnogs downlink frames ax25 beacon ground station radio live decoded hex packets', execute: () => { close(); uiStore.openTelemetry(); } });
     actions.push({ id: 'census', category: 'View', label: 'Orbital census: everything in orbit', keywords: 'census debris rocket body payload space junk catalogue satcat leo meo geo objects count population', execute: () => { close(); uiStore.openCensus(); } });
-    actions.push({ id: 'roman-story', category: 'View', label: 'Roman Space Telescope: the story', keywords: 'roman nasa telescope observatory wfirst l2 mirror optics coronagraph wide field instrument 3d model downlink', execute: () => { close(); uiStore.onEnterStory?.(0); } });
+    actions.push({ id: 'roman-story', category: 'View', label: 'Roman Space Telescope: the story', keywords: 'roman nasa telescope observatory wfirst l2 mirror optics coronagraph wide field instrument 3d model downlink', execute: () => { close(); worldStore.go({ stop: 'roman', at: 'story' }); } });
     actions.push({ id: 'roman-path', category: 'View', label: 'Roman’s path to L2', keywords: 'roman l2 deep space trajectory jwst euclid orbit lagrange halo launch', execute: () => { close(); uiStore.onEnterStory?.(1.3); } });
     actions.push({ id: 'win-linkbudget', category: 'Window', label: 'Toggle Link Budget', keywords: 'rf eirp fspl phased array beam gain modulation ku ka e-band signal', execute: () => { uiStore.linkBudgetOpen = !uiStore.linkBudgetOpen; uiStore.linkBudgetFocus++; close(); } });
     actions.push({ id: 'win-rotator', category: 'Window', label: 'Toggle Rotator', shortcut: 'R', keywords: 'radar scope antenna dish sky overhead rotator', execute: () => { uiStore.rotatorOpen = !uiStore.rotatorOpen; close(); } });

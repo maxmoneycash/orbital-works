@@ -25,6 +25,9 @@
   import GuideRing from './GuideRing.svelte';
   import StarshipFilm from './StarshipFilm.svelte';
   import VoyageView from './VoyageView.svelte';
+  import MoonBase from './MoonBase.svelte';
+  import Places from './Places.svelte';
+  import { worldStore } from '../stores/world.svelte';
   import DesignerWindow from './DesignerWindow.svelte';
   import PhasedArrayWindow from './PhasedArrayWindow.svelte';
   import WaveformWindow from './WaveformWindow.svelte';
@@ -48,7 +51,8 @@
   });
 </script>
 
-<div id="ui-overlay">
+<!-- The tracker's own things are at Earth: anywhere else they step aside, and are there again as they were. -->
+<div id="ui-overlay" class:elsewhere={worldStore.stop !== 'earth'}>
   {#if uiStore.chromeVisible}
     <TopPanel />
     <StatsPanel />
@@ -90,8 +94,10 @@
   <RomanStory />
   <CensusPanel />
   <TelemetryPanel />
-  <StarshipFilm />
+  <Places />
+  <MoonBase />
   <VoyageView />
+  <StarshipFilm />
 </div>
 
 <style>
@@ -107,4 +113,6 @@
   #ui-overlay > :global(*) {
     pointer-events: auto;
   }
+  #ui-overlay > :global(*:not([data-world], .starship, .deep, .roman-story)) { transition: opacity 0.45s; }
+  #ui-overlay.elsewhere > :global(*:not([data-world], .starship, .deep, .roman-story)) { opacity: 0 !important; pointer-events: none !important; }
 </style>

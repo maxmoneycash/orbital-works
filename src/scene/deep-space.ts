@@ -32,6 +32,8 @@ export interface DeepView {
   tracks: number;
   /** The Ka-band line down to the station, 0 … 1. */
   beam: number;
+  /** The dots that say where things are: not when something else is in front of them. */
+  marks?: boolean;
   /** Which far labels may show. */
   labels: ReadonlySet<string>;
   /** The observatory's state, and whether its names show. */
@@ -461,6 +463,7 @@ export class DeepSpaceLayer {
     place('jwst', jw && toRender(jw));
     place('euclid', eu && toRender(eu));
     place('l2', l2 && toRender(l2));
+    if (view.marks === false) { for (const m of this.markers.values()) m.visible = false; this.pulse.visible = false; }
 
     // The downlink: dashes running from Roman down to the station.
     if (contact && view.beam > 0.01) {

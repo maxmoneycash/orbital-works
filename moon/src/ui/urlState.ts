@@ -116,7 +116,9 @@ export function shareUrl(s: Shared, rig: CameraRig, groundAt: (x: number, z: num
   const arriving = rig.isFlying && s.selectedId;
   const pose = arriving ? '' : `cam=${cameraText(rig, groundAt)}`;
   const hash = [encodeHash(s), pose].filter(Boolean).join('&');
-  return `${window.location.origin}${window.location.pathname}#${hash}`;
+  // Shown inside Orbital Works, this page has no address of its own that anybody should be sent.
+  const path = window.parent === window ? window.location.pathname : '/moon';
+  return `${window.location.origin}${path}#${hash}`;
 }
 
 // ---------------------------------------------------------------------------
