@@ -10,7 +10,7 @@
   import { isLite } from '../lite';
 
   /** What the page in the frame can be told. */
-  interface Ground { begin(): void; down(): Promise<void>; up(): Promise<void>; open(at?: string): void; stop(): void; start(): void }
+  interface Ground { begin(): void; down(): Promise<void>; up(): Promise<void>; open(at?: string): void; stop(): void; again(): void }
   /** Kept a while after leaving, for coming back to: not on a phone, which needs the room. */
   const KEEP = 90_000, LONGEST = 90_000;
 
@@ -25,7 +25,7 @@
   const tell = (ok: boolean) => { for (const h of heard) h(ok); heard = []; };
 
   worldStore.base = {
-    load() { clearTimeout(later); there = true; if (resting) { resting = false; ground()?.start(); } },
+    load() { clearTimeout(later); there = true; if (resting) { resting = false; ground()?.again(); } },
     // Its code and its pictures come at once; the ground is only made when it is asked for (that is heavy work, and it is done on this page's time).
     ready() { wanted = there; if (wanted) ground()?.begin(); if (ready || failed) return Promise.resolve(ready); return new Promise((done) => { heard.push(done); setTimeout(() => done(ready), LONGEST); }); },
     async up() { worldStore.hold('base', false); down = false; await ground()?.up(); },

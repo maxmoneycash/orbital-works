@@ -293,6 +293,8 @@ export class DeepSpaceLayer {
     this.romanTimes = this.times('roman', r0, hole ? Math.min(hole[0], until) : until);
     // The mission's path is four times as long, and is redrawn through a jump: every four hours is plenty past the first bend.
     if (this.flown) this.romanTimes = this.romanTimes.filter((_, i, all) => i < 144 || i % 8 === 0 || i === all.length - 1);
+    // Its first hours bend hard round Earth, half an hour from one sample to the next: drawn there as the curve through them.
+    this.romanTimes = this.romanTimes.flatMap((t, i, all) => (t < r0 + DAY / 2 && i + 1 < all.length ? Array.from({ length: 10 }, (_, k) => t + ((all[i + 1] - t) * k) / 10) : [t]));
     const rp = this.synodic('roman', this.romanTimes, now);
     const future = this.mat(0x44ff44, 1.2, 0.45, true);
     future.dashSize = 1.6; future.gapSize = 1.6;

@@ -78,13 +78,14 @@
   const tell = (ok: boolean) => { for (const h of heard) h(ok); heard = []; };
 
   worldStore.pad = {
-    load() { clearTimeout(gone); if (uiStore.starship !== 'pad') { fresh(); climb = 1; uiStore.starship = 'pad'; } else if (resting) { climb = 1; site()?.lift(1); site()?.pause(false); } resting = false; },
+    load() { clearTimeout(gone); if (uiStore.starship !== 'pad') { fresh(); climb = 1; uiStore.starship = 'pad'; } else if (resting) { climb = 1; site()?.lift(1); } resting = false; },
     ready() { if (live || failed) return Promise.resolve(live); return new Promise((done) => { heard.push(done); setTimeout(() => done(live), LONGEST); }); },
     async up() {
       clearTimeout(quiet); if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
       door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
     },
-    async down() { if (!live) { door('open'); return; } if (climb > 0) { site()?.lift(climb); await lift(0, 2.7); } door('back'); },
+    // It has stood still until now: the way here was being flown over it, and two scenes at a time would be felt in both.
+    async down() { site()?.pause(false); if (!live) { door('open'); return; } if (climb > 0) { site()?.lift(climb); await lift(0, 2.7); } door('back'); },
     // Kept a while for coming back to, unless it has flown. Not on a phone, which needs the room.
     off() {
       // (A mission's own flight up, from the Command window, is not the pad's.)
@@ -131,7 +132,7 @@
       failed = true; live = false; tell(false); if (catching) { worldStore.go({ stop: 'pad' }); return; }
       if (pressed) arrive(false); else { door('open'); uiStore.releaseTracker(); }
     } else if (phase === 'pad') {
-      live = true; if (climb > 0) site()?.lift(climb); tell(true);
+      live = true; if (climb > 0) site()?.lift(climb); if (!worldStore.shown.pad) requestAnimationFrame(() => requestAnimationFrame(() => { if (!worldStore.shown.pad) site()?.pause(true); })); tell(true);
       if (pressed) say('launch'); else if (!catching && worldStore.scene === 'pad') settle();
     } else if (phase === 'count') {
       clearTimeout(late); live = flying = true; door('flying'); uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.();

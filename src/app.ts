@@ -657,6 +657,8 @@ export class App {
     if (to === 'roman') { for (let n = 0; !this.deepSpace.roman && n < 200; n++) await new Promise((next) => setTimeout(next, 60)); if (!this.deepSpace.roman) return; }
     // A mission, a challenge or a design has a view of its own.
     if (to === 'earth' && !this.landedOnce && (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d'))) { this.landedOnce = true; worldStore.k = 1; return; }
+    // The first look at the globe, when nothing has been seen of it yet, is at its sunlit side.
+    if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') this.camera.snapAngles(this.lit(this.camera.angleX), this.camera.angleY);
     this.landedOnce = true; this.plain(); this.trip?.done(); this.trip = null;
     const wide = Math.min(1, (innerWidth / innerHeight) * 1.25), low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
     const turn = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;

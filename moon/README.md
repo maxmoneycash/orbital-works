@@ -31,7 +31,8 @@ by or endorsed by NASA or any company named in it.
   ground under the Moon's south pole (`src/ui/MoonBase.svelte` there, `?world` here). There is no
   intro and no loading screen then: the view comes down out of space onto the bare base with
   Starship on her pad, and the interface is there once somebody presses Explore. The page by itself
-  is at `/moon/index.html`, as it was.
+  is at `/moon/index.html`, as it was. On a computer that is slow or busy it is built in longer
+  steps (`src/scene/async.ts`), so that it does not take ten times as long there.
 - `film/`, `docs/` and `scripts/new-update.mjs` were left out.
 
 To take in a newer version of the original, compare it with `c039333` and apply the

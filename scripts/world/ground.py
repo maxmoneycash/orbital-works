@@ -53,6 +53,20 @@ def pole(name, level, k):
     return np.asarray(Image.open(f)).astype(np.float32)
 
 
+def joined(a, w=90):
+    """The mosaic is of four quarters, each photographed in a light of its own, which meet in a cross at the pole. Along the
+    joins the brighter side goes down softly to what the darker one has there, as at the edge of a shadow: no straight line is
+    left, and nothing is put in."""
+    for _ in range(2):
+        n, x = a.shape[1] // 2, np.arange(w); t = np.clip(1 - (x + .5) / w, 0, 1); t = t * t * (3 - 2 * t)
+        left, right = a[:, n - 1 - x], a[:, n + x]                      # (each from the join outwards)
+        near = [nd.gaussian_filter1d(q[:, :14].mean(1), 5) + 3 for q in (left, right)]; low = np.minimum(*near)
+        a = a.copy()
+        a[:, n - 1 - x] = left * (1 + (low / near[0] - 1)[:, None] * t); a[:, n + x] = right * (1 + (low / near[1] - 1)[:, None] * t)
+        a = a.T
+    return a
+
+
 def sea(a, km):
     """The open sea of the Landsat mosaic drawn afresh. `km`: how wide the picture is."""
     s = nd.gaussian_filter(a, (1.2, 1.2, 0))
@@ -112,4 +126,4 @@ far, mid, near = coast('far', 'BlueMarble_NextGeneration', '2004-08-01', 9), coa
 save(deep(far * np.array([1.12, 1.06, 1.0]) + 3), 'coast-far')
 save(sea(mid, 4 * KM), 'coast-mid')
 save(sea(near, .8 * KM), 'coast-near')
-save(pole('pole', 5, 4), 'pole', 76)   # (the finest the service has: 268 m a pixel)
+save(joined(pole('pole', 5, 4)), 'pole', 76)   # (the finest the service has: 268 m a pixel)

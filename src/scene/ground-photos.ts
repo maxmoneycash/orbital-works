@@ -41,7 +41,7 @@ class Photos {
   /** Fetch them: on the way there. Without them the globe's own map does. */
   load() {
     if (this.asked) return; this.asked = true; this.left = this.photos.length; const l = new THREE.TextureLoader();
-    for (const p of this.photos) l.load(`/world/${p.file}${this.lite ? '.lite' : ''}.webp?v=1`, (t) => { t.colorSpace = THREE.NoColorSpace; t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); this.renderer.initTexture(t); p.mesh.material.uniforms.map.value = t; this.left--; }, undefined, () => { this.left--; });
+    for (const p of this.photos) l.load(`/world/${p.file}${this.lite ? '.lite' : ''}.webp?v=2`, (t) => { t.colorSpace = THREE.NoColorSpace; t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); this.renderer.initTexture(t); p.mesh.material.uniforms.map.value = t; this.left--; }, undefined, () => { this.left--; });
   }
   get ready() { return this.asked && this.left <= 0; }
   /** `km`: how high the view is over this ground; `day`: how much of the photograph's own daylight is kept, 0 to 1. */

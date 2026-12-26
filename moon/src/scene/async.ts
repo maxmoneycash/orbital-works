@@ -21,16 +21,26 @@ export function nextTask(): Promise<void> {
 
 export type ProgressFn = (fraction: number, label?: string) => void;
 
+/** The longest slice, ms: while somebody is looking, and in a tab nobody sees. */
+const MOST = 60;
+const MOST_HIDDEN = 400;
+
 /**
  * Returns a `tick()` that yields to the event loop only when the current slice has run longer
  * than `budgetMs`. Call it inside hot loops (once per row, not per element).
+ *
+ * Where the page has a lot else to do, every turn is a long wait for the next one. The slices grow with that wait then,
+ * or a slow computer would spend nearly all of the time waiting.
  */
 export function makeSlicer(budgetMs = 10) {
+  let budget = budgetMs;
   let sliceStart = performance.now();
   return async function tick(): Promise<void> {
-    if (performance.now() - sliceStart < budgetMs) return;
+    const now = performance.now();
+    if (now - sliceStart < budget) return;
     await nextTask();
     sliceStart = performance.now();
+    budget = Math.max(budgetMs, Math.min((sliceStart - now) * 0.8, document.hidden ? MOST_HIDDEN : MOST));
   };
 }
 

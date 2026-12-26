@@ -5352,7 +5352,15 @@ function makeV3D(T3) {
     // a night launch stands under floodlights: one bank on the north-east side, aimed up the stack from near the ground, so that
     // the ship's steel is lit on the side the cameras see it from (the pad's lamp lights the south-east). Dark by day
     flood = new THREE.SpotLight(0xe8efff, 0, 0, 0.42, 0.6, 2); flood.position.set(118, 16, -128); flood.target.position.set(0, 92, 0); scene.add(flood); scene.add(flood.target);
-    groundTex(); buildPad(); initClouds(); initFx(); setPreset(1); setArms(OLM_H + 100, 1, 0, OLM_H + 70); initPost(); loadEnvSkies();
+    // the ground, the tower, the clouds, the light: all at once; or, for the page that framed this one, one at a time with a picture
+    // of its own in between, as it may be flying over the coast meanwhile
+    const make = [groundTex, buildPad, initClouds, initFx, () => { setPreset(1); setArms(OLM_H + 100, 1, 0, OLM_H + 70); }, initPost, loadEnvSkies];
+    let made = Promise.resolve();
+    if (typeof url === 'object' && url.gently) {
+      const breath = () => new Promise((go) => { const t = setTimeout(go, 120); requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); go(); }, 0)); });
+      made = (async () => { for (const f of make) { f(); await breath(); } })();
+      made.catch((e) => { st.failed = true; st.why = 'the pad could not be made'; if (window.console) console.warn('3D pad', e); });
+    } else for (const f of make) f();
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     loader.register((parser) => { parser.textureLoader = new THREE.TextureLoader(parser.options.manager); return { name: 'img_textures' }; });
     // the model ships as base64 in a few script files (the host serves scripts, not .glb); progress counts the chunks in
@@ -5375,7 +5383,7 @@ function makeV3D(T3) {
     const one = () => {
       if (bad || next >= n) return;
       const sc = document.createElement('script'); sc.src = stem + '-' + next++ + '.js'; sc.async = true;
-      sc.onload = () => { if (bad) return; got++; prog(got / n); if (got === n) setTimeout(done, 0); else one(); };
+      sc.onload = () => { if (bad) return; got++; prog(got / n); if (got === n) made.then(() => setTimeout(done, 0), () => {}); else one(); };
       sc.onerror = () => { bad = true; st.failed = true; st.why = 'the model did not download'; };
       document.head.appendChild(sc);
     };
@@ -13318,7 +13326,7 @@ const SYS = (() => {
     // the phone may reclaim the GPU under memory pressure; three.js re-uploads everything when it hands it back
     glc.addEventListener('webglcontextrestored', () => { G3.lost = false; }, false);
     const sc = document.createElement('script'); sc.src = 'three3d.js'; sc.async = true;
-    sc.onload = () => { try { G3.v = makeV3D(window.T3); if (!G3.v || !G3.v.init(glc, { base: 'ss3b', n: 8 })) G3.fail = true; } catch (e) { G3.fail = true; } };
+    sc.onload = () => { try { G3.v = makeV3D(window.T3); if (!G3.v || !G3.v.init(glc, { base: 'ss3b', n: 8, gently: !!(EMB && EMB.pad) })) G3.fail = true; } catch (e) { G3.fail = true; } };
     sc.onerror = () => { G3.fail = true; };
     document.head.appendChild(sc);
   })();

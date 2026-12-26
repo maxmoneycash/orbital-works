@@ -18,7 +18,9 @@ const VERT = /* glsl */ `precision highp float;
     else { right = normalize(cross(vec3(0., 1., 0.), to) + vec3(1e-5, 0., 0.)); up = cross(to, right); }
     vUv = vec2(cell.x + (position.x * .5 + .5) * cell.z, cell.y + (.5 - position.y * .5) * cell.z) * uSheet; // Gone before it is too close to be sharp.
     vK = smoothstep(.30, 1.1, d / h) * smoothstep(5., 2.6, h / d * uPx / (cell.z * 2048.));
-    gl_Position = vK < .004 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(c + (right * position.x + up * position.y) * h, 1.);
+    vec3 p = c + (right * position.x + up * position.y) * h; gl_Position = vK < .004 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.);
+    // Until the picture has opened, everything in it lies in one plane, which would cut these in half: they count as standing a little nearer than they do.
+    if (uOpen < 1. && vK >= .004) { vec4 n = projectionMatrix * viewMatrix * vec4(p + to * min(h * 1.3, d * .5) * (1. - uOpen), 1.); gl_Position.z = n.z / n.w * gl_Position.w; }
   }`;
 const FRAG = /* glsl */ `precision highp float; in vec2 vUv; in float vK; out vec4 o; uniform sampler2D tSheet; uniform float uFade;
   void main() { vec3 c = max(texture(tSheet, vUv).rgb - .008, 0.) * 1.008; if (c.r + c.g + c.b < .006) discard; o = vec4(c * vK * uFade, 0.); }`;

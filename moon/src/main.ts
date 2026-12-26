@@ -417,7 +417,7 @@ function enter(cinematic: boolean, film: RunningFilm | null = null) {
   entered = true;
   const app = hud;
   if (framed) {
-    fromSpace(world);
+    void fromSpace(world);
     return;
   }
   if (!landsFirst) loader.hide();
@@ -443,43 +443,45 @@ function enter(cinematic: boolean, film: RunningFilm | null = null) {
   }
 }
 
-/** Held high above the base until Orbital Works says to come down. */
-function fromSpace(w: World) {
+/**
+ * Held high above the base until Orbital Works says to come down. It is drawn once from there and then keeps still:
+ * the way here is being flown over it, and two scenes at a time would be felt in both.
+ */
+async function fromSpace(w: World) {
   loader.hide(true);
   document.body.classList.add('bare');
-  w.start();
   const seen = window.location.hash.length > 1;
   // Whoever comes down here sees the base as it will be, near enough to make it out.
   if (!seen) store.set({ buildMode: 'full' });
   w.assets.finish();
   const way = new Approach(w, seen ? OVERVIEW : GROUND);
   way.hold();
+  await w.warmUp();
   Object.assign(space, {
-      down: async () => {
-        await way.down();
-        // A link to a view or to something in particular: there, with everything that can be said about it.
-        if (seen && hud) {
-          setBare(false);
-          tell({ open: 'explore' });
-          if (shared.selectedId) actions.select(shared.selectedId);
-          takeView(w, hud);
-        }
-      },
-      up: async () => {
-        landing?.exit();
-        driving?.exit(true);
-        setBare(true);
-        await way.up();
-      },
-      open: (at?: string) => {
-        if (at === 'land') void land();
-        else setBare(at !== 'explore');
-      },
-      stop: () => w.stop(),
-      start: () => {
-        w.start();
-        way.hold();
-      },
+    down: async () => {
+      w.start();
+      await way.down();
+      // A link to a view or to something in particular: there, with everything that can be said about it.
+      if (seen && hud) {
+        setBare(false);
+        tell({ open: 'explore' });
+        if (shared.selectedId) actions.select(shared.selectedId);
+        takeView(w, hud);
+      }
+    },
+    up: async () => {
+      landing?.exit();
+      driving?.exit(true);
+      setBare(true);
+      await way.up();
+    },
+    open: (at?: string) => {
+      if (at === 'land') void land();
+      else setBare(at !== 'explore');
+    },
+    stop: () => w.stop(),
+    // Back at the top, for the next time somebody comes down.
+    again: () => way.hold(),
   });
   // The way back to Orbital Works is back to the bare base, from where it goes on up.
   document.addEventListener('click', (e) => {

@@ -51,6 +51,18 @@
       ]
     },
     {
+      "source": "/world/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800" }
+      ]
+    },
+    {
+      "source": "/places.webp",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800" }
+      ]
+    },
+    {
       "source": "/moon/(.+\\.(?:mp4|jpg|txt))",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=604800" }
