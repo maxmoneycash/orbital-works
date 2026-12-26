@@ -25,6 +25,28 @@ if (q.get('fly')) (async () => {
   };
   const fit = () => { v.size(innerWidth, innerHeight, +(q.get('dpr') ?? 1)); c.style.width = innerWidth + 'px'; c.style.height = innerHeight + 'px'; }; fit(); w.fit = fit;
   await v.enter(q.has('found') ? FOUND.find((p) => p.id === q.get('fly'))! : placeById(q.get('fly')!)!); w.run = (s: number, dt = 1 / 30) => { for (let t = 0; t < s - 1e-6; t += dt) v.frame(dt, false); for (let i = 0; i < 40; i++) v.frame(0.0001); return [v.stage, v.chosen?.id, [...v.found].join(), JSON.stringify(v.view)].join(' | '); };
+  /** Fly through the same starting gate twice. Touching the controls during
+   * a tour must leave autopilot available. A manual start still counts. */
+  w.checkTakeover = () => {
+    if (!v.way || !v.lap) throw new Error('Pick a picture with a race course');
+    const cross = (temporary: boolean) => {
+      v.race(0);
+      v.sail();
+      v.take(temporary);
+      v.steer = { x: 0, y: 0, boost: false, active: false };
+      for (let i = 0; i < 9 * 60; i++) {
+        v.frame(1 / 60, false);
+        if (v.lap!.on) return true;
+      }
+      return false;
+    };
+    const borrowed = cross(true);
+    v.sail();
+    const resumed = v.auto;
+    const manual = cross(false);
+    if (borrowed || !resumed || !manual) throw new Error('Tour and race controls interfered');
+    return { borrowed, resumed, manual };
+  };
   /** Wait for the sharp squares of what is in view. */
   const settle = async (most = 5000) => { const g = (v as unknown as { ground: { settled: boolean; finish(): void } | null }).ground; if (!g) return; for (let t0 = performance.now(), still = 0; still < 9 && performance.now() - t0 < most;) { v.frame(1e-5); still = g.settled ? still + 1 : 0; await new Promise((r) => setTimeout(r, 12)); } g.finish(); v.frame(1e-5); }; w.settle = settle;
   /** Look from an angle: seconds to run first, then round, up, distance. */

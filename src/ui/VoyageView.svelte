@@ -134,17 +134,19 @@
   // ── By herself ──
   /** Seconds in a picture on the way past; and how long nobody touches anything before she goes on. */
   const TOUR_SECONDS = 26, RESUME_AFTER = 9000;
-  let auto = $state(false), resume = false, ended: ((ok: boolean) => void) | null = null, touched = 0;
+  let auto = $state(false), resume = $state(false), ended: ((ok: boolean) => void) | null = null, touched = 0;
+  let secondsLeft = $state(0);
   /** A steering input borrows the controls. Explicitly switching off stays off. */
   function take(temporary = true) {
     if (!auto) return;
     resume = temporary && !still;
+    secondsLeft = 0;
     auto = false;
-    engine?.take();
+    engine?.take(resume);
     moved = false;
     aimed_for = 0;
     touched = performance.now();
-    if (engine) line(engine);
+    if (engine && !resume) line(engine);
     worldStore.rest();
   }
   function give() {
@@ -230,7 +232,11 @@
       raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v || away || (sheet && stage === 'fly')) return;
       hands(v, dt);
       v.frame(dt);
-      if (resume && !auto && stage === 'fly' && !sheet && !sent && !won && !lapping && now - touched > RESUME_AFTER) give();
+      if (resume && !auto && stage === 'fly' && !sheet && !sent && !won && !lapping) {
+        const idle = now - touched;
+        secondsLeft = idle < 500 ? 0 : Math.max(0, Math.ceil((RESUME_AFTER - idle) / 1000));
+        if (idle >= RESUME_AFTER) give();
+      }
       paint(v.readout, v.stage);
       remember(v, now);
       quiet = !sheet && (auto ? now - stirredAt > 3600 : stage === 'explore' && now - stirredAt > (hinted ? (touch ? 9000 : 5500) : 16000));
@@ -419,15 +425,15 @@
         {/if}
 
         {#if stage === 'fly' && !won && !auto}
-          {#if track}<svg class="track" viewBox={track.box} aria-hidden="true"><polygon points={track.line} />{#if lapping}<polygon class="done" points={track.line} pathLength="1" stroke-dasharray="{behind / rings} {1 - behind / rings}" stroke-dashoffset={-first / rings} />{/if}<circle bind:this={pin} r="0.035" /></svg>{/if}
+          {#if track && !resume}<svg class="track" viewBox={track.box} aria-hidden="true"><polygon points={track.line} />{#if lapping}<polygon class="done" points={track.line} pathLength="1" stroke-dasharray="{behind / rings} {1 - behind / rings}" stroke-dashoffset={-first / rings} />{/if}<circle bind:this={pin} r="0.035" /></svg>{/if}
           <div class="clock">
             {#if lapping}<b bind:this={time}>0:00.0</b>{#if split}{#key split.id}<em class:good={split.good}>{split.text}</em>{/key}{/if}
-            {:else if goal}<span class={goal.medal}>{goal.t}</span>{/if}
+            {:else if goal && !resume}<span class={goal.medal}>{goal.t}</span>{/if}
           </div>
           {#if passing}{#key passing.id}<p class="tell past" in:fade={{ duration: 400 }} out:fade={{ duration: 300 }}><b>{passing.title}</b>Found by {passing.by}</p>{/key}
-          {:else if !best && !lapping && !(people && here.length > 1)}<p class="tell" out:fade={{ duration: 300 }}>{touch ? 'Drag to steer' : 'Mouse to steer, hold to boost'}</p>{/if}
+          {:else if !resume && !best && !lapping && !(people && here.length > 1)}<p class="tell" out:fade={{ duration: 300 }}>{touch ? 'Drag to steer' : 'Mouse to steer, hold to boost'}</p>{/if}
           {#if stick}<FlightStick {stick} />{/if}
-          {#if touch}<button class="boost" class:on={boosting} aria-label="Boost" onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
+          {#if touch}<button class="boost" class:on={boosting} aria-label="Boost" onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} onlostpointercapture={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
         {/if}
 
         {#if won}
@@ -445,7 +451,7 @@
         <div class="tl">
           {#if stage === 'fly'}{@render bit('Stop flying', I.close, fly)}{:else}{@render bit('Back out', I.back, leave)}{/if}
           {#if !won && !sheet && !sent && !lapping}
-            <button class="pilot" aria-pressed={auto} onclick={togglePilot}>Autopilot</button>
+            <button class="pilot" aria-pressed={auto} onclick={togglePilot}>Autopilot{#if resume && secondsLeft}<span aria-hidden="true">in {secondsLeft}s</span>{/if}</button>
           {/if}
         </div>
         {#if stage === 'explore'}<div class="tr" transition:fade={{ duration: still ? 0 : 400 }}>{@render bit('Save a picture', I.camera, snap)}{@render bit('About', I.info, () => (sheet = !sheet))}</div>{/if}
@@ -597,6 +603,7 @@
   .quiet :is(.tl, .tr, .ui) { pointer-events: none; }
   .quiet :is(.tl, .tr, .ui):has(:focus-visible) { opacity: 1; pointer-events: auto; }
   .pilot { min-height: 44px; padding: 0 8px; font-size: 14px; font-weight: 500; text-shadow: 0 1px 6px #000; }
+  .pilot span { margin-left: 0.28em; font-variant-numeric: tabular-nums; opacity: 0.8; }
   .pilot[aria-pressed="true"]::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin: 0 7px 2px 0; background: var(--good); }
 
   /* ── A phone ── */

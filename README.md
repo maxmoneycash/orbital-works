@@ -19,8 +19,10 @@ accelerates past the Moon, Mars, Jupiter, Saturn, Uranus and Neptune, then flies
 through NASA's pictures in order of distance. Drag or use WASD or the arrow keys
 to steer past the planets. Hold Space or add a second finger to boost. Between
 flybys you can see the next planet and how far away it is. Release the controls
-to let the ship follow its course. Move the pointer or tap to see the controls and choose
-a destination. Reduced motion and the saved preference to skip launches both
+to let the ship follow its course. In deep space, steering pauses autopilot for
+nine seconds after your last input. Press Z or tap Autopilot to switch it off
+or on. Switch it off to race through the rings. Move the pointer or tap to see
+the controls and choose a destination. Reduced motion and the saved preference to skip launches both
 disable automatic liftoff.
 
 **Why navigation gets harder.** Watch the one-way signal delay and the lateral
