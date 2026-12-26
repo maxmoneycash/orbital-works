@@ -1,5 +1,6 @@
 /** A bench for Roman's pictures as places. Development only: /voyage-lab.html?fly=carina */
-import type { Voyage as V } from './engine';
+import { Voyage } from './engine';
+import { HANDS } from './hands';
 import { PEOPLE, lapBy, tourBy, levelBy, type Hands } from './lab-people';
 import { placeById } from './places';
 import { FOUND } from './found';
@@ -7,12 +8,12 @@ import * as THREE from 'three';
 const q = new URLSearchParams(location.search), w = window as unknown as Record<string, unknown>;
 if (q.get('fly')) (async () => {
   const c = document.createElement('canvas'); document.querySelector('canvas')?.remove(); document.body.prepend(c);
-  const { Voyage } = (await (q.has('before') ? import(/* @vite-ignore */ '../voyage-before/engine') : import('./engine'))) as { Voyage: typeof V };
   const v = new Voyage(c, q.has('lite')); w.voy = v;
   /** What the screen made of a hand until December 2026. */
   const share = (d: number, r: number, dead = 0.07) => { const k = d / r; return Math.abs(k) < dead ? 0 : Math.max(-1, Math.min(1, k - Math.sign(k) * dead)); }, one = (x: number, y: number) => { const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y }; };
   const BEFORE: Hands = { mouse: (x, y, W, H) => one(share(x - W / 2, W * 0.34), share(H / 2 - y, H * 0.38)), thumb: (dx, dy, W, H) => { const r = Math.min(W, H) * 0.16; return one(dx / r, -dy / r); }, keys: (x, y) => one(x, y) };
-  const NOW = q.has('before') ? BEFORE : ((await import('./hands').catch(() => null)) as { HANDS?: Hands } | null)?.HANDS ?? BEFORE;
+  // Compare the two input mappings against the same flight model.
+  const NOW: Hands = q.has('before') ? BEFORE : HANDS;
   /** People fly: laps, going to see things, and letting go. seeds: how many times each. */
   w.people = async (o: { seeds?: number; who?: string[]; w?: number; h?: number; tours?: boolean; most?: number } = {}) => {
     const W = o.w ?? 1440, H = o.h ?? 900, t0 = performance.now(), rest = () => new Promise((r) => setTimeout(r)), full = () => performance.now() - t0 > (o.most ?? 40) * 1000; v.size(W, H, 1); if (v.stage === 'picture' || v.stage === 'arriving') { v.hurry(); (w.run as (s: number) => string)(5); } const out: Record<string, unknown> = {};
