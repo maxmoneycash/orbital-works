@@ -5,6 +5,8 @@ import { boardMission, flyMission } from './front-door';
 import { worldStore } from './stores/world.svelte';
 import { Arc, glide, settle, turnTo } from './world/arc';
 import { Line } from './world/line';
+import { Out } from './world/out';
+import { Lead } from './world/lead';
 import { line as pictures } from './world/stops';
 import { ROMAN_AT } from './world/ways';
 import { STARBASE, StarbaseMark } from './scene/starbase';
@@ -147,6 +149,7 @@ export class App {
   private trip: { arc: Arc; t: number; dur: number; ease: (t: number) => number; from: THREE.Vector3; to: () => THREE.Vector3; x: [number, number]; y: [number, number]; k: [number, number]; floor: [number, number]; soon: number; then?: () => void; done: () => void } | null = null;
   /** NASA's pictures along the line past Roman, drawn here in place of the globe. */
   private line: Line | null = null;
+  private out: Out | null = null;
   private starbase!: StarbaseMark;
   /** What is under the two ways down, photographed. */
   private coast!: Coast;
@@ -302,7 +305,7 @@ export class App {
 
     // The scene that was asked for has the screen, the network and the GPU first: it lets this go once it is up.
     const ready = new Promise<void>((done) => { this.allLoaded = done; });
-    if (uiStore.covered) await uiStore.trackerReleased;
+    if (uiStore.covered) await Promise.race([uiStore.trackerReleased, uiStore.rendererWanted]);
 
     this.setLoading(0.1, 'Creating renderer...');
 
@@ -354,7 +357,10 @@ export class App {
     this.clock.start();
     worldStore.space = { ready, put: (where) => this.put(where), fly: (to) => this.fly(to), prepare: (where) => this.prepare(where), halt: () => { const t = this.trip; this.trip = null; t?.done(); } };
     worldStore.wantLine = () => { if (!this.line) worldStore.line = this.line = this.makeLine(); };
+    worldStore.wantOut = () => { if (!this.out) worldStore.out = this.out = this.makeOut(); };
     this.animate();
+    // She is about to fly past the planets: the globe can wait until somebody wants it.
+    if (worldStore.toFly) { this.loadingScreen.style.visibility = 'hidden'; worldStore.wantOut(); await uiStore.trackerReleased; }
     if (worldStore.scene === 'line') {
       this.loadingScreen.style.visibility = 'hidden';
       worldStore.wantLine();
@@ -593,7 +599,18 @@ export class App {
     return new Line(this.renderer, this.loadStars(), this.liteMode, worldStore.still, {
       onMove: (s) => { const l = pictures(uiStore.voyageFound || worldStore.people).length - 1; worldStore.k = 4 + (s < 0 ? s * 0.6 : Math.min(l, s)); },      // (from 3.4, where the flight out to them ends)
       onNear: (id) => worldStore.passing(id),
-    });
+    }, this.lead, () => (this.out ? { view: this.out.cam.quaternion, sky: this.skyTurn } : null));
+  }
+  /** Starship, for as long as she is in front of the camera: the same one all the way out. */
+  private get lead() { return (this._lead ??= new Lead(this.renderer)); }
+  private _lead: Lead | null = null;
+  private makeOut() {
+    const out = new Out(this.renderer, this.loadStars(), this.lead, this.skyTurn, this.liteMode, worldStore.still, { onMove: (k) => { worldStore.k = k; }, onPass: (id) => worldStore.pass(id) });
+    out.homeward = () => {
+      const { x, y } = this.farPose, a = x + (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD, d = new THREE.Vector3(Math.sin(a) * Math.cos(y), Math.sin(y), Math.cos(a) * Math.cos(y));
+      return { p: d.clone().multiplyScalar(FAR * DRAW_SCALE), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(d, new THREE.Vector3(), new THREE.Vector3(0, 1, 0))), fov: settingsStore.fov };
+    };
+    return out;
   }
   /** The camera's angles over a point of the Earth, in the frame that turns with it. */
   private over(lat: number, lon: number): [number, number] {
@@ -782,7 +799,7 @@ export class App {
     for (const tex of results) {
       this.renderer.initTexture(tex);
       // Behind another scene, one at a time: together they would hold its picture still.
-      if (uiStore.covered || this.line?.on) await new Promise((next) => setTimeout(next, 50));
+      if (uiStore.covered || this.line?.on || this.out?.on) await new Promise((next) => setTimeout(next, 50));
     }
 
     this.setLoading(0.5, 'Building scene...');
@@ -1954,6 +1971,7 @@ export class App {
     this.forcedDt = null;
     if (uiStore.covered && !this.warming) { this.covered = true; return; }
     // Out among NASA's pictures the globe is not there to be drawn.
+    if (this.out?.on) { this.covered = true; this.out.frame(dt); return; }
     if (this.line?.on) { this.covered = true; this.line.frame(dt); return; }
     if (!this.loaded) return;
     if (this.covered) { this.covered = false; this.catchUp(); }

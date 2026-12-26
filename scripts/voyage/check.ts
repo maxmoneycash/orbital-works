@@ -1,11 +1,24 @@
 /** Is every one of Roman's pictures whole? Files, sizes, the same things in the same order in the app and in the scripts; and is there a lap in it that can be flown, timed and sent?   npx tsx scripts/voyage/check.ts */
 import fs from 'node:fs';
 import * as THREE from 'three';
+import { Keys, lever, thumb } from '../../src/voyage/hands';
 import { PLACES, type PlaceDef } from '../../src/voyage/places';
 import { Lap, MISSED, WIDE, Way, clock, mark, medalFor, silver, timeOf, unpack, type News } from '../../src/voyage/lap';
 
 const dir = 'public/voyage', made = JSON.parse(fs.readFileSync('scripts/voyage/places.json', 'utf8')) as Record<string, { finds?: { id: string; x: number; y: number; w: number; near?: number; z?: number }[] }>;
 let bad = 0; const is = (ok: boolean, what: string) => { if (!ok) { bad++; console.log('  NOT', what); } };
+{
+  const fine = thumb(2, -2, 390, 844), full = thumb(120, -100, 390, 844);
+  is(fine.x === 0 && fine.y === 0, 'a small touch wobble is ignored');
+  is(full.x > 0 && full.y > 0 && Math.hypot(full.x, full.y) <= 1, 'a diagonal swipe is bounded and up climbs');
+  is(lever(0.2, 0).x < 0.2 && lever(1, 0).x === 1, 'fine stick control without losing full deflection');
+  const keys = new Keys(), tap = keys.press(1, 1, 1 / 60);
+  is(tap.x > 0 && tap.x < 0.1 && tap.y > 0 && tap.y < tap.x, 'a tap gives a small turn and a gentler climb');
+  for (let i = 0; i < 60; i++) keys.press(1, 1, 1 / 60);
+  is(keys.x === 1 && keys.y === 1, 'held keys reach full deflection');
+  for (let i = 0; i < 10; i++) keys.press(0, 0, 1 / 60);
+  is(keys.x === 0 && keys.y === 0, 'the controls centre after release');
+}
 const size = (f: string) => (fs.existsSync(`${dir}/${f}`) ? fs.statSync(`${dir}/${f}`).size : 0);
 is(size('strip.webp') > 0 && size('og.jpg') > 0, 'the strip and the shared card');
 for (const p of PLACES) {

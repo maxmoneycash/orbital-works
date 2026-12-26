@@ -1,12 +1,27 @@
 /** A bench for Roman's pictures as places. Development only: /voyage-lab.html?fly=carina */
-import { Voyage } from './engine';
+import type { Voyage as V } from './engine';
+import { PEOPLE, lapBy, tourBy, levelBy, type Hands } from './lab-people';
 import { placeById } from './places';
 import { FOUND } from './found';
 import * as THREE from 'three';
 const q = new URLSearchParams(location.search), w = window as unknown as Record<string, unknown>;
 if (q.get('fly')) (async () => {
   const c = document.createElement('canvas'); document.querySelector('canvas')?.remove(); document.body.prepend(c);
+  const { Voyage } = (await (q.has('before') ? import(/* @vite-ignore */ '../voyage-before/engine') : import('./engine'))) as { Voyage: typeof V };
   const v = new Voyage(c, q.has('lite')); w.voy = v;
+  /** What the screen made of a hand until December 2026. */
+  const share = (d: number, r: number, dead = 0.07) => { const k = d / r; return Math.abs(k) < dead ? 0 : Math.max(-1, Math.min(1, k - Math.sign(k) * dead)); }, one = (x: number, y: number) => { const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y }; };
+  const BEFORE: Hands = { mouse: (x, y, W, H) => one(share(x - W / 2, W * 0.34), share(H / 2 - y, H * 0.38)), thumb: (dx, dy, W, H) => { const r = Math.min(W, H) * 0.16; return one(dx / r, -dy / r); }, keys: (x, y) => one(x, y) };
+  const NOW = q.has('before') ? BEFORE : ((await import('./hands').catch(() => null)) as { HANDS?: Hands } | null)?.HANDS ?? BEFORE;
+  /** People fly: laps, going to see things, and letting go. seeds: how many times each. */
+  w.people = async (o: { seeds?: number; who?: string[]; w?: number; h?: number; tours?: boolean; most?: number } = {}) => {
+    const W = o.w ?? 1440, H = o.h ?? 900, t0 = performance.now(), rest = () => new Promise((r) => setTimeout(r)), full = () => performance.now() - t0 > (o.most ?? 40) * 1000; v.size(W, H, 1); if (v.stage === 'picture' || v.stage === 'arriving') { v.hurry(); (w.run as (s: number) => string)(5); } const out: Record<string, unknown> = {};
+    for (const p of PEOPLE.filter((p) => !o.who || o.who.includes(p.name))) {
+      const laps: ReturnType<typeof lapBy>[] = []; for (let i = 0; i < (o.seeds ?? 4) && !full(); i++) { laps.push(lapBy(v, p, NOW, W, H, i + 1)); await rest(); } const ok = laps.filter((l) => l.t != null), mean = (f: (l: (typeof laps)[0]) => number, l = laps) => +(l.reduce((s, x) => s + f(x), 0) / Math.max(1, l.length)).toFixed(1);
+      out[p.name] = { lap: ok.length ? mean((l) => l.t!, ok) : null, missed: mean((l) => l.missed), gaveUp: laps.length - ok.length, lost: mean((l) => l.off), rough: mean((l) => l.rough), of: laps.length }; if (o.tours !== false && !full()) { (out[p.name] as Record<string, unknown>).tour = tourBy(v, p, NOW, W, H, 3, 6); await rest(); }
+    }
+    out.level = [levelBy(v, NOW, W, H, 1), levelBy(v, NOW, W, H, -1)]; out.secs = +((performance.now() - t0) / 1000).toFixed(0); return out;
+  };
   const fit = () => { v.size(innerWidth, innerHeight, +(q.get('dpr') ?? 1)); c.style.width = innerWidth + 'px'; c.style.height = innerHeight + 'px'; }; fit(); w.fit = fit;
   await v.enter(q.has('found') ? FOUND.find((p) => p.id === q.get('fly'))! : placeById(q.get('fly')!)!); w.run = (s: number, dt = 1 / 30) => { for (let t = 0; t < s - 1e-6; t += dt) v.frame(dt, false); for (let i = 0; i < 40; i++) v.frame(0.0001); return [v.stage, v.chosen?.id, [...v.found].join(), JSON.stringify(v.view)].join(' | '); };
   /** Wait for the sharp squares of what is in view. */
@@ -19,7 +34,7 @@ if (q.get('fly')) (async () => {
     if (e.stage === 'picture' || e.stage === 'arriving') { v.hurry(); (w.run as (s: number) => string)(5); } const was = v.onLap; v.onLap = (n) => { news.push(`${n.what}${n.n}@${n.t.toFixed(1)}${n.gap == null ? '' : `(${n.gap.toFixed(1)})`}`); if (n.what === 'done') end = n; was(n); }; v.race(o.ring ?? 0); k = way.beside(e.pos)[0];
     for (let t = 0, next = 0; t < (o.most ?? 120) && !end; t += dt) {
       [k] = way.beside(e.pos, k, 6, 60); const g = e.gate, f = e.dir().clone(), to = late ? g.p : way.point(k + ((o.look ?? 0.13) + 0.34 * e.speed) * way.per), [x, y] = e.toward(to), bend = Math.max(...[0.12, 0.24, 0.36, 0.48].map((d) => f.angleTo(way.along(k + d * way.per)))), off = g ? g.p.clone().sub(e.pos).angleTo(f) : 0;
-      wob = wob.map((q) => q * 0.96 + rnd() * 0.5 * (o.shake ?? 0)); const b = o.boost === false ? false : late ? off < (o.keen ?? 0.42) : bend < (o.keen ?? 0.85); held.push({ x: Math.max(-1, Math.min(1, (late ? 1.25 : 1.6) * x + wob[0])), y: Math.max(-1, Math.min(1, (late ? 1.25 : 1.6) * y + wob[1])), b }); const h = held[Math.max(0, held.length - 1 - Math.round(late / dt))]; v.steer = { x: h.x, y: h.y, boost: h.b, active: true }; fast += h.b ? 1 : 0; all++;
+      wob = wob.map((q) => q * 0.96 + rnd() * 0.5 * (o.shake ?? 0)); const b = o.boost === false ? false : late ? off < (o.keen ?? 0.42) : bend < (o.keen ?? 0.85); held.push({ x: Math.max(-1, Math.min(1, (late ? 1.25 : 1.6) * x + wob[0])), y: Math.max(-1, Math.min(1, y + 0.4 * wob[1])), b }); const h = held[Math.max(0, held.length - 1 - Math.round(late / dt))]; v.steer = { x: h.x, y: h.y, boost: h.b, active: true }; fast += h.b ? 1 : 0; all++;
       const shoot = !!o.every && t >= next; if (shoot) { if (o.card) { v.frame(dt); if (t > (o.from ?? 0)) { await settle(); pics.push(v.photo(...o.card).toDataURL('image/jpeg', 0.9)); } } else { v.frame(dt); await settle(); pics.push(c.toDataURL('image/jpeg', 0.86)); } next += o.every!; } else v.frame(dt, false); floor.push(e.pos.z);
     }
     v.onLap = was; const L = v.lap!; return { time: end ? (end as { t: number }).t : null, missed: L.missed, rings: way.gates.length, long: +way.long.toFixed(2), boosted: +(fast / all).toFixed(2), code: end ? L.code(placeById(q.get('fly')!)!.lap!.v) : '', news: news.join(' '), pics };

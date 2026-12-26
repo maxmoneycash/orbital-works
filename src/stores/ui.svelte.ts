@@ -189,6 +189,9 @@ class UIStore {
   /** Let the tracker start loading: it holds back while the front door brings its 3D in. */
   releaseTracker: () => void = () => {};
   trackerReleased: Promise<void> = new Promise((done) => { this.releaseTracker = done; });
+  /** Only what is needed to draw with: Starship is about to need it, and the globe not yet. */
+  wakeRenderer: () => void = () => {};
+  rendererWanted: Promise<void> = new Promise((done) => { this.wakeRenderer = done; });
   /** Where the story starts when it opens, in screens of scroll. */
   romanStoryStart = 0;
   /** How far the story has been scrolled, in screens (set by the story's page each frame). */

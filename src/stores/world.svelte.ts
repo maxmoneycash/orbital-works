@@ -1,10 +1,11 @@
 /**
  * Where in the world you are, and what of it is on screen.
  *
- * Five scenes draw it, each its own piece of 3D: the launch pad (the frame in
- * StarshipFilm.svelte), space (the tracker: Earth, the Moon, Roman), the line
- * through NASA's pictures (src/world/line.ts), the inside of one of them
- * (VoyageView.svelte) and the Moon base (MoonBase.svelte). To whoever looks
+ * Six scenes draw it, each its own piece of 3D: the launch pad (the frame in
+ * StarshipFilm.svelte), space (the tracker: Earth, the Moon, Roman), the way out
+ * past the planets (src/world/out.ts), the line through NASA's pictures
+ * (src/world/line.ts), the inside of one of them (VoyageView.svelte) and the Moon
+ * base (MoonBase.svelte). To whoever looks
  * they are one place: going somewhere climbs out of the scene that is up, crosses
  * space, and comes down into the next, and each scene hands over at the same view.
  * How that goes, leg by leg, is src/world/ways.ts.
@@ -35,11 +36,19 @@ class WorldStore extends Ways {
   people = $state(!!here.people);
   shown = $state({ pad: here.stop === 'pad', base: here.stop === 'moon', place: here.stop === 'deep' && !!here.at });
   baseless = $state(false);
+  riding = $state(false);
 
   /** How far along the line of places the view is: 0 on the pad, 1 at Earth, 4 at the pictures. Space and the pictures set it as they move. */
   k = $state(order(here.stop));
   /** The picture right in front, while one is. */
   front = $state<string | null>(null);
+  /** What of the Sun's own she is passing on the way out, and the numbers of the flight: the scene tells, the screen reads (Flight.svelte). */
+  by = $state<string | null>(null);
+  pass(id: string | null) { this.by = id; if (id === 'moon' && this.riding) this.stop = 'moon'; }
+  /** The flight outward is what comes next: the page was opened on the pad, and nobody has chosen anything else. */
+  toFly = false;
+  /** Left alone, she goes on by herself. */
+  auto = $state(!still && here.stop === 'pad' && !here.at);
   passing(id: string | null) { if (id) this.near = id; this.front = id; }
   /** Something is being flown, landed, read or explored: nothing else is on screen. */
   private holds = $state<Record<string, boolean>>({});
@@ -52,6 +61,7 @@ class WorldStore extends Ways {
       address: () => location.pathname + location.search,
       setAddress: (next, push) => { if (push) history.pushState({ world: true }, '', next); else history.replaceState({ world: true }, '', next); },
       release: () => uiStore.releaseTracker(),
+      wake: () => uiStore.wakeRenderer(),
       storyOn: () => uiStore.romanStoryActive,
       openStory: (from) => uiStore.onEnterStory?.(from),
       closeStory: () => uiStore.onExitStory?.('skip'),

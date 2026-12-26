@@ -8417,7 +8417,7 @@ function makeSpace3D(C) {
     load();
     if (!SG.built && !buildStage()) return false;
     o = o || {};
-    SG.on = true; SG.t = 0; SG.short = !!o.short; SG.alt = clamp((o.alt || 66000) / 1000, 45, 90);
+    SG.on = true; SG.t = o.at || 0; SG.short = !!o.short; SG.away = !!o.away; SG.gone = 0; SG.alt = clamp((o.alt || 66000) / 1000, 45, 90);
     // a local vertical at 26°N with the sun 30° up (after a night launch, 16° below the horizon: the night side lies below with its
     // cities lit, and the stack shows by its own fire), then a heading that puts the sun behind and to the right of the trackers
     SG.night = o.night ? 1 : 0;
@@ -8507,7 +8507,7 @@ function makeSpace3D(C) {
     };
     const flk = 0.93 + 0.07 * Math.sin(time * 37) * Math.sin(time * 23);
     // (the ship's plume only has room to form as the gap opens: until then its exhaust is the fire coming out of the vents)
-    setPl(SG.vps, ign * flk, clamp(8 + sOff * 3, 8, 210), 3.9, 0.42);
+    setPl(SG.vps, ign * flk * (SG.away ? 1 - 0.4 * sstep(5.6, 8.6, t) : 1), clamp(8 + sOff * 3, 8, SG.away ? lerp(210, 120, sstep(5.6, 8.6, t)) : 210), 3.9, SG.away ? lerp(0.42, 0.26, sstep(5.4, 8, t)) : 0.42);
     setPl(SG.vpb, (full + three * 0.42 + bb * 1.5) * flk, full * 320 + three * 120 + bb * 250, full * 4.5 + three * 1.5 + bb * 3.2, full * 0.5 + three * 0.3 + bb * 0.46);
     // fire out of the vents: a hard burst as the Raptors light into the dome, then the ship's exhaust splashing off it as the gap opens
     const gap = sOff, fireK = sstep(0.92, 1.02, t) * (1 - 0.65 * sstep(1.5, 3.6, t)) * (1 - sstep(3.8, 5.0, t));
@@ -8549,6 +8549,12 @@ function makeSpace3D(C) {
       const u = sstep(2.75, 5.3, t); lbl = SGL.c;
       pos.copy(shipBase).addScaledVector(ax, 10.5).addScaledVector(rt, 6.0).addScaledVector(sS2, 4.4).add(jit(0.035));
       aim.copy(shipBase).addScaledVector(ax, -40).addScaledVector(rt, lerp(-1.5, -4, u)).addScaledVector(sS2, lerp(-1, 3, u)); fov = 62; upv.copy(up).multiplyScalar(0.8).addScaledVector(fw, 0.6).normalize(); camN.near = 0.25;
+    } else if (SG.away) {
+      // she goes on, and the view with her: from beside her engines out, round behind, and up as she climbs away, until there is only her and the dark ahead
+      const s = t - 5.3, u = sstep(0, 4.8, s), v = sstep(0.5, 4.4, s); SG.gone = clamp(s / 4.9, 0, 1); lbl = 'Chase camera, on her way out'; SG.bw.visible = false;
+      // (off to the side of her fire, never in it)
+      pos.copy(sC).addScaledVector(ax, lerp(-34, -100, u)).addScaledVector(rt, lerp(46, 74, u)).addScaledVector(up, lerp(20, 58, u)).add(dr(0.35, 0));
+      aim.copy(sC).addScaledVector(ax, lerp(26, 22, v)).addScaledVector(up, lerp(-26, 15, v)); fov = lerp(50, 46, u);
     } else if (t < 8.7) {
       const u = sstep(5.3, 8.7, t); lbl = SGL.d0;
       pos.copy(bC).addScaledVector(fw, lerp(62, 96, u)).addScaledVector(rt, lerp(70, 46, u)).addScaledVector(up, lerp(56, 40, u)).add(dr(0.4, 1));
@@ -8590,6 +8596,7 @@ function makeSpace3D(C) {
       SG.dome.position.copy(camN.position);
       camF.quaternion.copy(camN.quaternion);
       camF.position.copy(SG.P).addScaledVector(SG.fwd, 1.6 * t).addScaledVector(up, 0.25 * t).addScaledVector(camN.position, 0.001);
+      if (SG.away && t > 5.3) { const s = t - 5.3; camF.position.addScaledVector(up, 0.9 * s * s * s).addScaledVector(SG.fwd, 2.4 * s * s); }
       camF.fov = fov; camF.aspect = asp; camF.near = 2; camF.far = 3e8; camF.setViewOffset(W, H, 0, yOff, W, H); camF.updateProjectionMatrix();
       far.userData.stars && (far.userData.stars.uniforms.uPx.value = r.getPixelRatio(), far.userData.stars.uniforms.uVis.value = 0.3);
       earthG.visible = true; marsG.visible = false; moonG.visible = false; earthG.position.set(0, 0, 0); atm.visible = false;
@@ -8605,7 +8612,7 @@ function makeSpace3D(C) {
       r.setClearColor(cc, ca);
     }
     r.toneMappingExposure = ex; camN.clearViewOffset(); FU.uFrost.value = fr0;
-    if (t >= T) stageEnd();
+    if (t >= T || (SG.away && SG.gone >= 1 && t > 12)) stageEnd();
     return { label: lbl, done: !SG.on, t: SG.t, shot, fire: +fl.toFixed(2), n: 0, phase: t < 0.9 ? 'meco' : t < 2.6 ? 'ignite' : t < 7.4 ? 'flip' : 'boostback' };
   }
   // ---------------------------------------------------------------- shared by the space sequences
@@ -10664,7 +10671,7 @@ function makeSpace3D(C) {
     (C.present || ((fn) => fn()))(() => { r.render(ER.scene, camF); }, W, H, 'spaceHard', { cam: camF, space: 1, key: 'dbg' });
     r.toneMappingExposure = ex; SUN.value.copy(s0); for (const n in k) U[n].value = k[n]; return [ER.ready, h];
   }
-  return { dbgEarth, mapEarth, globeStill, loadEast() { if (ER) ER.loadEast(); }, get earthReady() { return !!(ER && ER.ready); }, get dbgSG() { return SG; }, get dbgRL() { return RL; }, load, prewarm, futureFrame, futureLaunch, baseBegin, baseFrame, baseEnd, baseIdle, baseParts, basePrep, baseCam(q) { BS.dbgCam = q || null; }, get basing() { return BS.on; }, dbg, deployBegin, deployFrame, stageBegin, stageFrame, stageEnd, entryBegin, entryFrame, entryEnd, entryHeat() { return EN.on ? EN.heat || 0 : 0; }, get entering() { return EN.on; }, get deploying() { return DP.on; }, get staging() { return SG.on; }, get ready() { return nLoaded >= LIST.length; }, SUN, RE, far, near, camF, camN, earthG, earthMat, cloudMat, atmMat, swarmU, tu };
+  return { stageAway: () => (SG.on && SG.away ? SG.gone : 1), dbgEarth, mapEarth, globeStill, loadEast() { if (ER) ER.loadEast(); }, get earthReady() { return !!(ER && ER.ready); }, get dbgSG() { return SG; }, get dbgRL() { return RL; }, load, prewarm, futureFrame, futureLaunch, baseBegin, baseFrame, baseEnd, baseIdle, baseParts, basePrep, baseCam(q) { BS.dbgCam = q || null; }, get basing() { return BS.on; }, dbg, deployBegin, deployFrame, stageBegin, stageFrame, stageEnd, entryBegin, entryFrame, entryEnd, entryHeat() { return EN.on ? EN.heat || 0 : 0; }, get entering() { return EN.on; }, get deploying() { return DP.on; }, get staging() { return SG.on; }, get ready() { return nLoaded >= LIST.length; }, SUN, RE, far, near, camF, camN, earthG, earthMat, cloudMat, atmMat, swarmU, tu };
 }
 
 </script>
@@ -16741,7 +16748,7 @@ const SYS = (() => {
     const de = document.documentElement; de.classList.add('pad'); G3.presetOvr = 2;
     window.addEventListener('message', (e) => {
       if (EMB.go || window.parent === window || e.source !== window.parent || e.origin !== location.origin || !e.data || e.data.src !== 'orbital-works' || e.data.say !== 'launch') return;
-      EMB.go = true; EMB.still = false; de.classList.remove('pad'); measure();
+      EMB.go = true; EMB.away = !!e.data.away; EMB.still = false; de.classList.remove('pad'); measure();
     });
     // (a turned phone is a new picture: draw it, then stand still again)
     window.addEventListener('resize', () => { EMB.still = false; EMB.warm = 0; });
@@ -16756,10 +16763,12 @@ const SYS = (() => {
     if (G3.on && padHold()) { EMB.warm += dt; if (EMB.warm > 0.6) { embPhase('pad'); EMB.still = CALM; } return; }
     if (G3.on) embPhase(stage === 'build' ? 'count' : 'climb');
     else if (EMB.phase === 'climb') {
-      if (!EMB.T.staging) embDeploy(sp);
-      else if (sp && sp.stageBegin({ short: true, alt: 66000, pitch: 58, seed: 1 })) { G3.stg = true; G3.stgGen = world.gen; G3.stgPh = 'meco'; fadeIn = FADE_T * 0.6; embPhase('staging'); }
+      // (going on past the planets, she is not cut to in orbit: the camera comes round behind her as she leaves, and that is where the page takes over)
+      if (!EMB.T.staging && !EMB.away) embDeploy(sp);
+      else if (sp && sp.stageBegin({ short: true, alt: 66000, pitch: 58, seed: 1, away: EMB.away, at: EMB.away && !EMB.T.staging ? 2.6 : 0 })) { G3.stg = true; G3.stgGen = world.gen; G3.stgPh = 'meco'; fadeIn = FADE_T * 0.6; embPhase('staging'); }
       else embPhase('done');
-    } else if (EMB.phase === 'staging' && (!G3.stg || EMB.t > EMB.T.staging)) { stopStaging(); embDeploy(sp); }
+    } else if (EMB.phase === 'staging' && EMB.away) { if (!G3.stg || (sp && sp.stageAway && sp.stageAway() >= 1)) embPhase('done'); }
+    else if (EMB.phase === 'staging' && (!G3.stg || EMB.t > EMB.T.staging)) { stopStaging(); embDeploy(sp); }
     else if (EMB.phase === 'deploy' && (!G3.dep || EMB.t > EMB.T.deploy)) embPhase('done');
   }
   function embDeploy(sp) {

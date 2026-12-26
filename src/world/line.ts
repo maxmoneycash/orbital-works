@@ -12,8 +12,8 @@
  */
 import * as THREE from 'three';
 import { PLACES } from '../voyage/places';
-import { bitmap, file, get, letGo, type PlaceData } from '../voyage/load';
-import { Ship } from '../voyage/ship';
+import { bitmap, file, get, letGo } from '../voyage/load';
+import type { Lead } from './lead';
 import { glide, turnTo } from './arc';
 import { LINE, line as along } from './stops';
 import type { LineScene } from './ways';
@@ -47,14 +47,20 @@ const CARD_F = /* glsl */ `uniform sampler2D tMap, tFine; uniform float uFine, u
     a = mix(1., a, uSoft); gl_FragColor = vec4(c * a * uLit, a * a * uLit);
   }`;
 /** The whole sky, as the tracker shows it, and brighter further out. */
-const SKY_V = /* glsl */ `varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.); gl_Position = p.xyww; }`;
-const SKY_F = /* glsl */ `uniform sampler2D tSky; uniform float uGain; varying vec3 vDir;
+export const SKY_V = /* glsl */ `varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * mat4(mat3(modelViewMatrix)) * vec4(position, 1.); gl_Position = p.xyww; }`;
+export const SKY_F = /* glsl */ `uniform sampler2D tSky; uniform float uGain; varying vec3 vDir;
   vec3 film(vec3 x) { x /= .6; return clamp((x * (x + .0245786) - .000090537) / (x * (.983729 * x + .4329510) + .238081), 0., 1.); }
-  void main() { vec3 d = normalize(vDir); vec2 at = vec2(atan(d.z, d.x) * .15915494 + .5, asin(clamp(d.y, -1., 1.)) * .31830989 + .5); vec3 c = textureGrad(tSky, at, dFdx(d.xy) * .16, dFdy(d.xy) * .16).rgb; gl_FragColor = vec4(film(c * uGain), 1.); }`;
+  float h(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+  void main() {
+    vec3 d = normalize(vDir); vec2 at = vec2(atan(d.z, d.x) * .15915494 + .5, asin(clamp(d.y, -1., 1.)) * .31830989 + .5), gx = dFdx(d.xy) * .16, gy = dFdy(d.xy) * .16;
+    // The stars as sharp as they are; the glow between them, which the picture has in blocks, smooth. Brighter, both are, and a grain of noise keeps the dark from banding.
+    vec3 all = textureGrad(tSky, at, gx, gy).rgb, near = textureGrad(tSky, at, vec2(.004, 0.), vec2(0., .004)).rgb, wide = textureGrad(tSky, at, vec2(.016, 0.), vec2(0., .016)).rgb; float k = smoothstep(1., 1.5, uGain);
+    vec3 c = mix(all, max(all - near * 1.12 - .006, 0.) * 1.25 + max(wide - .004, 0.), k); gl_FragColor = vec4(film(c * uGain) + (h(gl_FragCoord.xy) - .5) / 255. * k, 1.);
+  }`;
 /** Dust close by: what says that anything moves. It stretches with speed. */
-const DUST_V = /* glsl */ `attribute float end; uniform vec3 uEye, uMove; uniform float uK, uBox; varying float vK;
+export const DUST_V = /* glsl */ `attribute float end; uniform vec3 uEye, uMove; uniform float uK, uBox; varying float vK;
   void main() { vec3 p = mod(position * uBox - uEye, uBox) - uBox * .5; float r = length(p); vK = uK * smoothstep(uBox * .5, uBox * .3, r) * smoothstep(.25, .9, r) * (1. - end * .85); gl_Position = projectionMatrix * viewMatrix * vec4(uEye + p + uMove * end, 1.); }`;
-const DUST_F = /* glsl */ `varying float vK; void main() { gl_FragColor = vec4(vec3(.72, .82, 1.) * vK, 1.); }`;
+export const DUST_F = /* glsl */ `varying float vK; void main() { gl_FragColor = vec4(vec3(.72, .82, 1.) * vK, 1.); }`;
 
 interface Card {
   id: string;
@@ -68,7 +74,7 @@ interface Card {
   fine: 'no' | 'asked' | 'in';
 }
 interface Pose { p: THREE.Vector3; q: THREE.Quaternion; fov: number }
-interface Go { from: number; to: number; t: number; T: number; done: () => void }
+interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number }
 
 const DIR = new THREE.Vector3(0, 0, -1), UP = new THREE.Vector3(0, 1, 0), TINY = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 TINY.needsUpdate = true;
@@ -89,17 +95,12 @@ export class Line implements LineScene {
   /** Only the pictures in which people have found something. */
   people = false;
   private scene = new THREE.Scene();
-  private front = new THREE.Scene();
   private cards: Card[] = [];
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private dust: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private earth: THREE.Sprite;
-  private ship = new Ship();
   private shipAt = new THREE.Vector3();
   private shipK = 0;
-  private env: THREE.Texture | null = null;
-  private envOf = '';
-  private hue = new THREE.Color(0.35, 0.4, 0.55);
   /** Where along it: the view, and where the hand has pushed it to. */
   private s = HOME;
   private want = HOME;
@@ -123,7 +124,15 @@ export class Line implements LineScene {
   /** How the sky is turned: set so that it hangs as it does in space at the moment the one takes over from the other. */
   private readonly turned = new THREE.Quaternion();
 
-  constructor(private renderer: THREE.WebGLRenderer, stars: Promise<THREE.Texture>, private lite: boolean, private calm: boolean, events: LineEvents) {
+  // ── She flies by herself (ways.ts) ──
+  /** She came straight on from the planets, or has been through a picture: what is behind is behind, and nobody looks back at the Earth. */
+  private ahead = false;
+  private riding = false;
+  /** Where in the picture she goes in: the start of the way round inside it. */
+  private dock = new THREE.Vector3();
+  /** How she was seen before this: how large, and how wide the view. */
+  private big = 1;
+  constructor(private renderer: THREE.WebGLRenderer, stars: Promise<THREE.Texture>, private lite: boolean, private calm: boolean, events: LineEvents, private lead: Lead, /** How the way out was looking when it ended, and how the sky hangs there. */ private came: () => { view: THREE.Quaternion; sky: THREE.Quaternion } | null = () => null) {
     this.events = events;
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: { tSky: { value: TINY }, uGain: { value: 1 } } }));
     this.sky.frustumCulled = false; this.sky.renderOrder = -10;
@@ -132,10 +141,9 @@ export class Line implements LineScene {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(at, 3)); g.setAttribute('end', new THREE.BufferAttribute(end, 1));
     this.dust = new THREE.LineSegments(g, new THREE.ShaderMaterial({ vertexShader: DUST_V, fragmentShader: DUST_F, transparent: true, depthWrite: false, depthTest: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, uniforms: { uEye: { value: new THREE.Vector3() }, uMove: { value: new THREE.Vector3() }, uK: { value: 0 }, uBox: { value: 9 } } }));
     this.dust.frustumCulled = false; this.dust.renderOrder = 5;
-    this.earth = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.ship.dot, color: 0x9fc4ff, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, sizeAttenuation: false, toneMapped: false }));
+    this.earth = new THREE.Sprite(new THREE.SpriteMaterial({ map: lead.ship.dot, color: 0x9fc4ff, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true, sizeAttenuation: false, toneMapped: false }));
     this.earth.scale.setScalar(0.018);
     this.scene.add(this.sky, this.dust, this.earth);
-    this.front.add(this.ship.group, this.ship.lights); this.ship.group.visible = false;
     LINE.forEach((l, i) => {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, lite ? 64 : 110, lite ? 48 : 80), new THREE.ShaderMaterial({ vertexShader: CARD_V, fragmentShader: CARD_F, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
         uniforms: { tMap: { value: TINY }, tFine: { value: TINY }, tShape: { value: TINY }, uDeep: { value: new THREE.Vector2() }, uRows: { value: 2 }, uAspect: { value: 1.4 }, uOpen: { value: 1 }, uFine: { value: 0 }, uLit: { value: 0 }, uSoft: { value: 1 }, uSeed: { value: i * 7.3 } } }));
@@ -144,7 +152,6 @@ export class Line implements LineScene {
     });
     // What it opens on first; the rest after it.
     this.ready = Promise.all([stars.then((t) => { this.sky.material.uniforms.tSky.value = t; }), ...this.cards.map((c) => this.load(c))]).then(() => undefined);
-    void this.ship.load().catch((e) => console.warn('starship', e));
   }
 
   // ── Pictures ──
@@ -186,7 +193,7 @@ export class Line implements LineScene {
     const c = this.cards[clamp(i, 0, this.cards.length - 1)], d = this.off(c), t = Math.tan((LENS * DEG2RAD) / 2) * d;
     // On a wide screen a little to the right of the middle, clear of its name; on a tall one above it.
     const p = c.at.clone().add(this.tall ? new THREE.Vector3(0, -t * 0.17, d) : new THREE.Vector3(-t * this.cam.aspect * 0.09, -t * 0.02, d));
-    if (i < 0) return { p: p.clone().add(new THREE.Vector3(this.tall ? 0.6 : 2.4, 1.2, 9)), q: new THREE.Quaternion().setFromAxisAngle(UP, 2.62), fov: LENS };
+    if (i < 0) return this.ahead ? { p: p.add(new THREE.Vector3(this.tall ? 0.4 : 1.2, 0.5, STEP * 1.5)), q: new THREE.Quaternion(), fov: LENS } : { p: p.clone().add(new THREE.Vector3(this.tall ? 0.6 : 2.4, 1.2, 9)), q: new THREE.Quaternion().setFromAxisAngle(UP, 2.62), fov: LENS };
     return { p, q: new THREE.Quaternion(), fov: LENS };
   }
   /** The view anywhere along the line. */
@@ -211,25 +218,37 @@ export class Line implements LineScene {
   /** What space looked at last: the sky is turned to match. */
   meet(from: THREE.Quaternion, sky: THREE.Quaternion) { this.turned.copy(this.stopAt(HOME).q).multiply(from.clone().invert()).multiply(sky); }
   enter(from: 'space' | string) {
-    this.size(innerWidth, innerHeight); this.on = true; this.go_ = this.inTo = null; this.loose = false; this.lean = { x: 0, y: 0, tx: 0, ty: 0 }; this.nearId = undefined;
-    if (from === 'space') { this.s = this.want = HOME; this.in = 0; this.ship.group.visible = false; this.shipK = 0; }
-    else { this.s = this.want = this.card(from).i; this.in = 1; this.sharpen(this.card(from)); this.ship.group.visible = false; }
+    this.fresh(); this.ahead = this.riding = false; const ship = this.lead.group;
+    if (from === 'space') { this.s = this.want = HOME; this.in = 0; ship.visible = false; this.shipK = 0; }
+    else { this.s = this.want = this.card(from).i; this.in = 1; this.sharpen(this.card(from)); ship.visible = false; }
     this.lastS = this.s; this.eye.copy(this.poseAt(this.s).p); this.shipAt.copy(this.eye);
   }
-  leave() { this.on = false; for (const c of this.cards) if (c.fine === 'in') { const u = c.mesh.material.uniforms; (u.tFine.value as THREE.Texture).dispose(); u.tFine.value = TINY; u.uFine.value = 0; c.fine = 'no'; } }
+  private fresh() { this.size(innerWidth, innerHeight); this.on = true; this.go_ = this.inTo = null; this.loose = false; this.lean = { x: 0, y: 0, tx: 0, ty: 0 }; this.nearId = undefined; }
+  /** She is where the way out left her, with the first picture far ahead: the sky hangs as it did there. */
+  arrive() { this.fresh(); this.ahead = this.riding = true; this.s = this.want = -0.9; this.in = 0; const c = this.came(), q = this.poseAt(this.s).q; if (c) this.turned.copy(q).multiply(c.view.clone().invert()).multiply(c.sky); this.start(1); }
+  /** She comes out of the back of a picture. */
+  through(id: string) { this.fresh(); this.ahead = this.riding = true; this.s = this.want = this.card(id).i + 0.27; this.in = 0; this.start(0.55); }
+  private start(push: number) { this.lastS = this.s; const at = this.poseAt(this.s); this.eye.copy(at.p); this.cam.position.copy(at.p); this.cam.quaternion.copy(at.q); this.push = push; this.shipK = 1; this.yaw = this.bank = 0; this.lead.group.visible = true; this.shipAt.copy(this.berth(at.q)); this.big = 1; }
+  /** Up to a picture, off at the speed she has and slower as it comes near. */
+  async sail(id: string): Promise<boolean> {
+    if (!this.on) return false; const to = this.card(id).i, from = this.s; this.go_?.done(); this.riding = true; this.loose = false; const T = this.calm ? 0.01 : from < 0 ? 5.2 : 4.6; let all = false; this.sharpen(this.card(id));
+    await new Promise<void>((done) => { this.go_ = { from, to, t: 0, T, sail: from < 0 ? 1 : 0.35, done: () => { all = !!this.go_ && this.go_.t >= this.go_.T; this.go_ = null; done(); } }; }); return all;
+  }
+  leave() { this.on = false; this.riding = false; if (this.in < 1) this.lead.group.visible = false; for (const c of this.cards) if (c.fine === 'in') { const u = c.mesh.material.uniforms; (u.tFine.value as THREE.Texture).dispose(); u.tFine.value = TINY; u.uFine.value = 0; c.fine = 'no'; } }
   go(id: string): Promise<void> {
     // The page opened here: a little way off, and on to it.
     if (!this.on) { this.enter('space'); this.s = this.want = this.card(id).i - 0.55; this.lastS = this.s; this.eye.copy(this.poseAt(this.s).p); this.shipAt.copy(this.eye); }
+    this.riding = false;
     return this.run(this.card(id).i);
   }
-  back() { return this.run(HOME); }
-  halt() { if (this.go_ && this.go_.to !== HOME) { this.want = this.s; this.go_.done(); } }
+  back() { this.riding = this.ahead = false; return this.run(HOME); }
+  halt() { this.riding = false; if (this.go_ && this.go_.to !== HOME) { this.want = this.s; this.go_.done(); } }
   private run(to: number): Promise<void> {
     this.go_?.done(); this.loose = false; const from = this.s, far = Math.abs(to - from);
     if (far < 0.002) { this.s = this.want = to; return Promise.resolve(); }
     return new Promise((done) => { this.go_ = { from, to, t: 0, T: this.calm ? 0.01 : clamp(1.35 + 0.95 * Math.sqrt(far), 1.5, 4.4), done: () => { this.go_ = null; done(); } }; });
   }
-  into(id: string) { this.sharpen(this.card(id)); return this.dive(1, 1.5); }
+  into(id: string) { this.sharpen(this.card(id)); if (this.riding) { const c = this.card(id), w = told(id).lap?.way[0], [x, y, d] = w ?? [0.5, 0.5, 0], s = (EYE + d) / EYE; this.dock.set((x * 2 - 1) * c.aspect * s, (1 - y * 2) * s, -d).add(c.at); } return this.dive(1, this.riding ? 2.1 : 1.5); }
   outOf(_id: string) { return this.dive(0, 1.5); }
   private dive(to: number, T: number): Promise<void> { this.inTo?.done(); return new Promise((done) => { this.inTo = { to, from: this.in, t: 0, T: this.calm ? 0.01 : T, done: () => { this.inTo = null; done(); } }; }); }
 
@@ -250,6 +269,14 @@ export class Line implements LineScene {
     this.want = Math.abs(speed) > 0.5 ? l[clamp(l.indexOf(this.since) + Math.sign(speed), 0, l.length - 1)] : this.meant(); return false;
   }
   /** How far before the first picture the hand has pushed: from about -0.5 on, back toward Earth. */
+  /** Normalise away the camera's head start when it comes through a picture.
+   * The distance readout starts at the object we just left. */
+  get along() {
+    const move = this.go_;
+    if (!move || move.sail === undefined) return this.riding ? Math.floor(this.s) : this.s;
+    const start = Math.floor(move.from);
+    return start + (this.s - move.from) * (move.to - start) / (move.to - move.from || 1);
+  }
   get lag() { return this.want - this.stops[0]; }
   /** The one after the one in front, or before it: null past either end. */
   next(by: 1 | -1): string | null { const l = this.stops, at = l.indexOf(this.nearest(this.go_?.to ?? this.want)); return l[at + by] === undefined ? null : this.cards[l[at + by]].id; }
@@ -269,7 +296,7 @@ export class Line implements LineScene {
   frame(dt: number) {
     if (this.w !== innerWidth || this.h !== innerHeight) this.size(innerWidth, innerHeight);
     dt = Math.min(dt, 0.05); this.clock += dt; const go = this.go_;
-    if (go) { go.t += dt; const e = glide(clamp(go.t / go.T, 0, 1)); this.s = this.want = lerp(go.from, go.to, e); if (go.t >= go.T) { this.s = this.want = go.to; go.done(); } }
+    if (go) { go.t += dt; const u = clamp(go.t / go.T, 0, 1), e = go.sail === undefined ? glide(u) : lerp(glide(u), 1 - Math.pow(1 - u, 2.6), go.sail); this.s = this.want = lerp(go.from, go.to, e); if (go.t >= go.T) { this.s = this.want = go.to; go.done(); } }
     else if (this.loose) {
       // Pushed along by hand, it comes to rest at a picture.
       if (!this.held) this.idle += dt; if (this.idle > 0.22 && this.want > -0.6) { const to = this.meant(); if (to !== this.since) this.since = to; this.want += (to - this.want) * (1 - Math.exp(-dt * 6)); if (Math.abs(this.want - to) < 0.001) this.want = to; }
@@ -287,41 +314,46 @@ export class Line implements LineScene {
     // It leans round the picture with the hand, and a little by itself: that is what shows how deep it is.
     if (rest > 0) { const d = at.p.z - c.at.z, a = (L.x * 0.16 + (this.calm ? 0 : 0.045 * Math.sin(this.clock * 0.21))) * rest, b = (L.y * 0.10 + (this.calm ? 0 : 0.025 * Math.sin(this.clock * 0.17 + 1))) * rest, turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(-b, a, 0, 'YXZ')), r = at.p.clone().sub(c.at); at.p.copy(c.at).add(r.applyQuaternion(turn)); at.q.premultiply(turn); if (d < 0) at.p.z = Math.max(at.p.z, c.at.z + 0.6); }
     if (this.in > 0) { const to = this.eyeOf(this.cards[Math.round(this.s)]); at.p.lerp(to.p, this.in); at.q.slerp(to.q, this.in); at.fov = lerp(at.fov, to.fov, this.in); }
+    if (this.riding && !this.calm) at.fov += 9 * this.push * (1 - this.in);
     const was = this.cam.position.clone(); this.cam.position.copy(at.p); this.cam.quaternion.copy(at.q); this.cam.fov = at.fov; this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld();
     const v = at.p.clone().sub(was).divideScalar(Math.max(dt, 1e-3)), speed = v.length() > 200 ? 0 : v.length(); this.push += (clamp(speed / 9, 0, 1) - this.push) * (1 - Math.exp(-dt * 4)); this.eye.copy(at.p);
     const u = this.dust.material.uniforms; u.uEye.value.copy(at.p); u.uMove.value.copy(v).multiplyScalar(speed ? 0.035 : 0); u.uK.value = (0.10 + 0.5 * this.push) * (1 - this.in);
   }
   private light(dt: number) {
     const only = new Set(this.stops), u = this.sky.material.uniforms, out = smoothstep(this.s, HOME, HOME + 0.8);
-    this.sky.quaternion.copy(this.turned); u.uGain.value = lerp(1, 3.4, out) * (1 - this.in) ** 2;
+    this.sky.quaternion.copy(this.turned); u.uGain.value = (this.ahead ? 3.2 : lerp(1, 3.4, out)) * (1 - this.in) ** 2;
     for (const c of this.cards) {
       const m = c.mesh.material.uniforms, off = c.i - this.s, ahead = this.eye.z - c.at.z;
       // The one in front at its full light; the ones beyond it dimmer; one that is gone past thins out before it is walked into.
-      let to = only.has(c.i) && c.mesh.visible ? (Math.abs(off) < 0.5 ? 1 : lerp(1, 0.5, clamp((Math.abs(off) - 0.5) * 1.6, 0, 1))) * smoothstep(3.6, 1.4, off) * smoothstep(this.s, HOME + 0.1, HOME + 0.65) : 0;
+      let to = only.has(c.i) && c.mesh.visible ? (Math.abs(off) < 0.5 ? 1 : lerp(1, 0.5, clamp((Math.abs(off) - 0.5) * 1.6, 0, 1))) * smoothstep(3.6, 1.4, off) * (this.ahead ? smoothstep(this.s, HOME + 0.1, HOME + 0.3) : smoothstep(this.s, HOME + 0.1, HOME + 0.65)) : 0;
       to *= smoothstep(ahead, 0.25, 1.5); if (this.in > 0 && Math.round(this.s) !== c.i) to *= 1 - this.in;
       c.lit += (to - c.lit) * (1 - Math.exp(-dt * 9)); if (this.in === 1 && Math.round(this.s) === c.i) c.lit = 1; m.uLit.value = c.lit; c.mesh.renderOrder = -Math.round(ahead * 10) / 1000;
       const k = Math.round(this.s) === c.i ? this.in : 0; m.uSoft.value = 1 - smoothstep(k, 0.25, 0.9); m.uOpen.value = 1 - smoothstep(k, 0.3, 1); if (c.fine === 'in' && m.uFine.value < 1) m.uFine.value = Math.min(1, m.uFine.value + dt * 2.5);
     }
-    const home = this.stopAt(HOME), e = this.earth; e.position.copy(home.p).add(DIR.clone().applyQuaternion(home.q).multiplyScalar(120)); (e.material as THREE.SpriteMaterial).opacity = 0.9 * (1 - out);
+    const home = this.stopAt(HOME), e = this.earth; e.position.copy(home.p).add(DIR.clone().applyQuaternion(home.q).multiplyScalar(120)); (e.material as THREE.SpriteMaterial).opacity = this.ahead ? 0 : 0.9 * (1 - out);
   }
-  /** Starship, ahead and to one side: she leads the way, and waits. */
+  /** Where she sits when she flies by herself: as on the way out (out.ts), in the middle and low. */
+  private berth(q: THREE.Quaternion) { const d = 1.5, t = Math.tan((this.cam.fov * DEG2RAD) / 2) * d, bob = this.calm ? 0 : 1; return new THREE.Vector3((this.tall ? 0.04 : 0.10) * t * this.cam.aspect + 0.02 * bob * Math.sin(this.clock * 0.5), -0.30 * t + 0.014 * bob * Math.sin(this.clock * 0.7), -d - 0.12 * this.push).applyQuaternion(q).add(this.eye); }
+  /** Starship, ahead: she leads the way, and waits. */
   private fly(dt: number) {
-    const g = this.ship.group; if (!this.ship.ready) return; const c = this.cards[this.nearest(this.s)];
-    this.shipK += ((this.s > HOME + 0.25 && this.in < 0.6 ? 1 : 0) - this.shipK) * (1 - Math.exp(-dt * 1.8)); g.visible = this.shipK > 0.02; if (!g.visible) return;
-    if (c.tint && this.envOf !== c.id && this.push < 0.3) { this.envOf = c.id; const old = this.env; this.env = this.ship.surround({ tint: c.tint } as PlaceData, this.renderer); this.front.environment = this.env; old?.dispose(); const j = Math.floor(c.tint.w * c.tint.h * 0.5) * 3; this.hue.setRGB(c.tint.rgb[j] + 0.15, c.tint.rgb[j + 1] + 0.15, c.tint.rgb[j + 2] + 0.2); }
-    const tall = this.tall, d = 1.5, t = Math.tan((this.cam.fov * DEG2RAD) / 2) * d, bob = this.calm ? 0 : 1;
-    const x = (tall ? 0.30 : 0.42) * t * this.cam.aspect + 0.03 * bob * Math.sin(this.clock * 0.5), y = (tall ? -0.08 : -0.44) * t + 0.02 * bob * Math.sin(this.clock * 0.7), ahead = d + 0.9 * this.push + this.in * 2.6;
-    const to = new THREE.Vector3(x * (1 - this.in * 0.7), y, -ahead).applyQuaternion(this.cam.quaternion).add(this.eye), was = this.shipAt.clone();
-    this.shipAt.lerp(to, 1 - Math.exp(-dt * (this.push > 0.2 ? 9 : 4))); if (this.shipAt.distanceTo(to) > 3) this.shipAt.copy(to);
-    const v = this.shipAt.clone().sub(was).applyQuaternion(this.cam.quaternion.clone().invert()), yaw = clamp(Math.atan2(v.x, Math.abs(v.z) + 0.02), -0.8, 0.8) * this.push + 0.42 * (1 - this.push); this.yaw += (yaw - this.yaw) * (1 - Math.exp(-dt * 3)); this.bank += (clamp(-v.x * 14, -0.9, 0.9) - this.bank) * (1 - Math.exp(-dt * 3));
-    g.position.copy(this.shipAt); g.quaternion.copy(this.cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12 * (1 - this.push), -this.yaw, 0, 'YXZ'))); g.scale.setScalar(7 * (0.3 + 0.7 * this.shipK) * (tall ? 0.72 : 1));
-    this.ship.update(dt, 0.12 + 0.88 * Math.max(this.push, this.inTo?.to === 1 ? this.in : 0), this.bank, c.at, this.hue, this.eye, 1.4);
+    const g = this.lead.group; if (!this.lead.ship.ready) return; const c = this.cards[this.nearest(this.s)], ride = this.riding;
+    this.shipK += (((this.s > HOME + 0.25 || this.ahead) && (ride || this.in < 0.6) ? 1 : 0) - this.shipK) * (1 - Math.exp(-dt * 1.8)); g.visible = this.shipK > 0.02; if (!g.visible) return;
+    if (c.tint && this.push < 0.3) this.lead.in(`line-${c.id}`, c.tint);
+    const tall = this.tall, d = 1.5, t = Math.tan((this.cam.fov * DEG2RAD) / 2) * d, bob = this.calm ? 0 : 1, was = this.shipAt.clone();
+    if (ride) { const k = glide(this.in); this.shipAt.lerp(this.berth(this.cam.quaternion), 1 - Math.exp(-dt * 7)); if (k > 0) this.shipAt.lerp(this.dock, k * k * (3 - 2 * k)); }
+    else {
+      const x = (tall ? 0.30 : 0.42) * t * this.cam.aspect + 0.03 * bob * Math.sin(this.clock * 0.5), y = (tall ? -0.08 : -0.44) * t + 0.02 * bob * Math.sin(this.clock * 0.7), ahead = d + 0.9 * this.push + this.in * 2.6, to = new THREE.Vector3(x * (1 - this.in * 0.7), y, -ahead).applyQuaternion(this.cam.quaternion).add(this.eye);
+      this.shipAt.lerp(to, 1 - Math.exp(-dt * (this.push > 0.2 ? 9 : 4))); if (this.shipAt.distanceTo(to) > 3) this.shipAt.copy(to);
+    }
+    const v = this.shipAt.clone().sub(was).applyQuaternion(this.cam.quaternion.clone().invert()), yaw = clamp(Math.atan2(v.x, Math.abs(v.z) + 0.02), -0.8, 0.8) * this.push + (ride ? 0.24 * (1 - this.in) : 0.42) * (1 - this.push); this.yaw += (yaw - this.yaw) * (1 - Math.exp(-dt * 3)); this.bank += (clamp(-v.x * 14, -0.9, 0.9) - this.bank) * (1 - Math.exp(-dt * 3));
+    // As large as she is on the way out; into a picture, as small as she is in it.
+    this.big += ((ride ? 1 : 0) - this.big) * (1 - Math.exp(-dt * 3)); const size = lerp(7 * (tall ? 0.72 : 1), tall ? 5.6 : 8.6, this.big); g.position.copy(this.shipAt); g.quaternion.copy(this.cam.quaternion).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12 * (1 - this.push), -this.yaw, 0, 'YXZ'))); g.scale.setScalar(ride ? Math.exp(lerp(Math.log(size), 0, glide(this.in))) : size * (0.3 + 0.7 * this.shipK));
+    this.lead.update(dt, 0.12 + 0.88 * Math.max(this.push, this.inTo?.to === 1 ? this.in : 0), this.bank, this.sunny.copy(c.at).sub(this.shipAt).normalize(), this.eye);
   }
+  private sunny = new THREE.Vector3();
   private draw() {
     const r = this.renderer, was = { tone: r.toneMapping, exp: r.toneMappingExposure, space: r.outputColorSpace }; r.setRenderTarget(null);
-    r.toneMapping = THREE.NoToneMapping; r.clear(); r.render(this.scene, this.cam);
-    if (this.ship.group.visible) { r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.outputColorSpace = THREE.SRGBColorSpace; r.clearDepth(); r.render(this.front, this.cam); }
-    r.toneMapping = was.tone; r.toneMappingExposure = was.exp; r.outputColorSpace = was.space;
+    r.toneMapping = THREE.NoToneMapping; r.clear(); r.render(this.scene, this.cam); r.toneMapping = was.tone; r.toneMappingExposure = was.exp; r.outputColorSpace = was.space; this.lead.draw(this.cam);
   }
   /** How the camera is turned where the line begins, for space to take over from. */
   get home() { return this.stopAt(HOME).q; }

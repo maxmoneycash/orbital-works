@@ -57,7 +57,7 @@
   const address = (m: typeof last) => untrack(() => `/starship-evolution/index.html${m === 'free' ? '' : (m === 'pad' ? '?pad' : '?launch') + (careerStore.done.includes('starship') ? '#quick' : '')}`);
 
   const html = () => document.documentElement;
-  const say = (what: string) => frame?.contentWindow?.postMessage({ src: 'orbital-works', say: what }, location.origin);
+  const say = (what: string) => frame?.contentWindow?.postMessage({ src: 'orbital-works', say: what, away: outward }, location.origin);
   interface Site { lift(k: number): void; catchEnd(): void; pause(on: boolean): void }
   const site = () => { try { return (frame?.contentWindow as unknown as { __starship?: Site } | null)?.__starship ?? null; } catch { return null; } };
   /** What of the pad is on screen over the 3D: its picture and its words ('open'), only the words ('back', once the 3D is there), or neither. */
@@ -81,7 +81,7 @@
     load() { clearTimeout(gone); if (uiStore.starship !== 'pad') { fresh(); climb = 1; uiStore.starship = 'pad'; } else if (resting) { climb = 1; site()?.lift(1); } resting = false; },
     ready() { if (live || failed) return Promise.resolve(live); return new Promise((done) => { heard.push(done); setTimeout(() => done(live), LONGEST); }); },
     async up() {
-      clearTimeout(quiet); if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
+      clearTimeout(quiet); clearTimeout(soon); worldStore.auto = false; if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
       door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
     },
     // It has stood still until now: the way here was being flown over it, and two scenes at a time would be felt in both.
@@ -104,28 +104,59 @@
       door(live ? 'back' : 'open'); name(); settle();
     },
   };
-  function fresh() { live = pressed = flying = failed = catching = false; clearTimeout(late); clearTimeout(quiet); }
-  const name = () => { const l = document.getElementById('door-label'); if (l) l.textContent = gameStore.phase === 'ops' ? 'Continue' : 'Launch'; };
+  function fresh() { live = pressed = flying = failed = catching = outward = false; clearTimeout(late); clearTimeout(quiet); clearTimeout(soon); }
+  function name(seconds = 0) {
+    const label = document.getElementById('door-label');
+    if (!label) return;
+    if (gameStore.phase === 'ops') label.textContent = 'Continue';
+    else label.textContent = seconds ? `Launch in ${seconds}` : 'Launch';
+  }
+
+  // Start only after the pad is visible. A returning visitor can still resume
+  // Command, and keyboard users can explore the other destinations first.
+  let soon = 0, outward = false;
+  function byHerself(seconds = 3) {
+    clearTimeout(soon);
+    if (still || !worldStore.auto || !live || pressed || catching || launchOff() ||
+        uiStore.starship !== 'pad' || worldStore.scene !== 'pad') return;
+    if (document.hidden) { name(); return; }
+    if (worldStore.going || document.querySelector('#front-door details[open], #front-door a:hover, #front-door :focus-visible, #strip :focus-visible')) {
+      name();
+      return;
+    }
+    if (seconds > 0) {
+      name(seconds);
+      soon = window.setTimeout(() => byHerself(seconds - 1), 1000);
+      return;
+    }
+    outward = true;
+    choose('launch');
+  }
   // The tracker loads once the stack is on the pad, or if the 3D is taking too long. A phone keeps the memory for the one scene until there is a reason for the other.
-  function settle() { clearTimeout(quiet); if (!isLite) quiet = window.setTimeout(() => uiStore.releaseTracker(), live ? 1500 : 25_000); }
+  function settle() { clearTimeout(quiet); if (!worldStore.going) byHerself(); if (!isLite && (still || !worldStore.auto || launchOff())) quiet = window.setTimeout(() => uiStore.releaseTracker(), live ? 1500 : 25_000); }
   $effect(() => { worldStore.hold('pad', mode === 'launch' || (mode === 'pad' && (pressed || catching)) || (mode === 'free' && worldStore.stop === 'pad')); });
 
   // ── Launch ──
   function choose(way: DoorWay, at = Date.now()) {
+    clearTimeout(soon);
+    worldStore.auto = false;
+    name();
     if (way === 'catch') { if (!pressed) worldStore.go({ stop: 'pad', at: 'catch' }); return; }
     if (way !== 'launch') { worldStore.go({ stop: way }); return; }
     if (uiStore.starship !== 'pad' || pressed || catching || worldStore.going) return;
-    // Back returns to the pad from the mission it leads to.
-    history.pushState({ world: true }, '', gameStore.phase === 'ops' ? '/command' : '/earth');
-    pressed = true; clearTimeout(quiet); uiStore.releaseTracker();
-    // A mission already under way: back to it, without a second launch. And someone who turned the launch off in the Command window gets none.
-    if (failed || gameStore.phase === 'ops' || launchOff()) { arrive(false); return; }
+    // A mission already under way, and somebody who wants to go on with it: back to that. Otherwise she goes out, past the planets (src/world/out.ts). Back returns to the pad.
+    const continuing = gameStore.phase === 'ops' && !outward;
+    outward ||= !continuing && !failed && !launchOff() && !still;
+    history.pushState({ world: true }, '', outward ? '/' : continuing ? '/command' : '/earth');
+    pressed = true; clearTimeout(quiet); if (outward) { worldStore.toFly = true; uiStore.wakeRenderer(); } else uiStore.releaseTracker();
+    // (Without a second launch; and someone who turned the launch off in the Command window gets none.)
+    if (failed || continuing || launchOff() || still) { arrive(false); return; }
     door('go'); say('launch');
     late = window.setTimeout(() => arrive(false), Math.max(0, PATIENCE - (Date.now() - at)));
   }
   function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
   /** In orbit: the globe comes up in the ship's place. */
-  function arrive(watched: boolean) { clearTimeout(late); clearTimeout(quiet); door('flying'); uiStore.flight = watched ? 'watched' : 'orbit'; uiStore.onOrbit?.(watched); void worldStore.orbit().then(() => (uiStore.flight = null)); }
+  function arrive(watched: boolean) { clearTimeout(late); clearTimeout(quiet); door('flying'); if (outward) { if (watched) careerStore.mark('starship'); void worldStore.ride(); return; } uiStore.flight = watched ? 'watched' : 'orbit'; uiStore.onOrbit?.(watched); void worldStore.orbit().then(() => (uiStore.flight = null)); }
 
   function onPad(phase: string) {
     if (phase === 'fail') {
@@ -135,7 +166,7 @@
       live = true; if (climb > 0) site()?.lift(climb); if (!worldStore.shown.pad) requestAnimationFrame(() => requestAnimationFrame(() => { if (!worldStore.shown.pad) site()?.pause(true); })); tell(true);
       if (pressed) say('launch'); else if (!catching && worldStore.scene === 'pad') settle();
     } else if (phase === 'count') {
-      clearTimeout(late); live = flying = true; door('flying'); uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.();
+      clearTimeout(late); live = flying = true; door('flying'); if (!outward) { uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.(); }
     } else if (phase === 'done' && flying) arrive(true);
   }
 
@@ -148,13 +179,31 @@
     d.pick = null;
     // The pad is at the bottom of the world: pulling back from it, or a push upward, leaves the ground.
     const el = document.getElementById('front-door')!; let far = 0, y0 = 0, x0 = 0, d0 = 0;
+    // A paused countdown starts afresh once the visitor is back.
+    const restart = () => { if (worldStore.auto) byHerself(); };
+    const credits = el.querySelector('details');
+    const other = el.querySelector('a[data-go="catch"]');
+    const strip = document.getElementById('strip');
+    const blurred = () => queueMicrotask(restart);
+    document.addEventListener('visibilitychange', restart);
+    credits?.addEventListener('toggle', restart);
+    other?.addEventListener('pointerleave', restart);
+    el.addEventListener('focusout', blurred);
+    strip?.addEventListener('focusout', blurred);
     const free = () => worldStore.scene === 'pad' && !worldStore.going && !worldStore.busy, off = () => { far = 0; worldStore.go({ stop: 'earth' }); };
     const wheel = (e: WheelEvent) => { if (!free()) return; far = Math.max(0, far + (e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY)); if (far > 90) off(); };
     const span = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     const start = (e: TouchEvent) => { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; d0 = e.touches.length > 1 ? span(e) : 0; };
     const move = (e: TouchEvent) => { if (!free()) return; if (e.touches.length > 1) { if (d0 && span(e) < d0 * 0.8) off(); return; } if (y0 - e.touches[0].clientY > 70 && Math.abs(e.touches[0].clientX - x0) < 60) off(); };
     el.addEventListener('wheel', wheel, { passive: true }); el.addEventListener('touchstart', start, { passive: true }); el.addEventListener('touchmove', move, { passive: true });
-    return () => { d.on = null; clearTimeout(late); clearTimeout(quiet); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move); };
+    return () => {
+      document.removeEventListener('visibilitychange', restart);
+      credits?.removeEventListener('toggle', restart);
+      other?.removeEventListener('pointerleave', restart);
+      el.removeEventListener('focusout', blurred);
+      strip?.removeEventListener('focusout', blurred);
+      d.on = null; clearTimeout(late); clearTimeout(quiet); clearTimeout(soon); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
+    };
   });
 
   // ── Every way in ──
@@ -201,7 +250,7 @@
   let inside = $state(false);
   $effect(() => { if (!mode) inside = false; });
   let skip: HTMLButtonElement | undefined = $state();
-  $effect(() => { if (pressed && skip) untrack(() => skip?.focus({ preventScroll: true })); });
+  $effect(() => { if (pressed && skip && !outward) untrack(() => skip?.focus({ preventScroll: true })); });
 </script>
 
 <svelte:window onmessage={onMessage} onkeydowncapture={onKey} />

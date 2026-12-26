@@ -1,0 +1,28 @@
+/**
+ * What the screen makes of a hand, for flying Starship (engine.ts does the rest).
+ *
+ * A mouse points: she flies to whatever is under it, over the clouds or through the ring, and
+ * holds her height on the way. A thumb, keys or a controller push: sideways turns her, up and down
+ * is how steeply she climbs or dives, and let go she flies on straight and level. Used by the screen
+ * (VoyageView.svelte) and by the people of the bench (lab-people.ts) alike.
+ */
+import type { Steer } from './engine';
+type Push = Pick<Steer, 'x' | 'y' | 'to'>;
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+/** Never more than all the way, in any direction. */
+const whole = (x: number, y: number): Push => { const l = Math.hypot(x, y); return l > 1 ? { x: x / l, y: y / l } : { x, y }; };
+/** Fine near the middle, and all of it at the rim. */
+const soft = (v: number) => v * (0.55 + 0.45 * Math.abs(v));
+
+/** A thumb, pixels from where it was put down. */
+export function thumb(dx: number, dy: number, w: number, h: number): Push { const r = Math.min(w, h) * 0.17, p = whole(dx / r, -dy / r), l = Math.hypot(p.x, p.y), k = l < 0.08 ? 0 : (l - 0.08) / 0.92 / l; return { x: soft(p.x * k), y: p.y * k }; }
+/** A controller's stick. */
+export const lever = (x: number, y: number): Push => { const p = whole(x, y); return { x: soft(p.x), y: p.y }; };
+/** Keys are all or nothing: this gets there by degrees, so that a tap is a touch. */
+export class Keys {
+  x = 0; y = 0;
+  press(x: number, y: number, dt: number): Push { const go = (is: number, to: number, up: number) => is + clamp(to - is, -dt * (to === 0 || to * is < 0 ? 7 : up), dt * (to === 0 || to * is < 0 ? 7 : up)); this.x = go(this.x, x, 4.5); this.y = go(this.y, y, 1.7); return { x: this.x, y: this.y }; }
+}
+const keys = new Keys();
+/** As the bench needs them. */
+export const HANDS = { mouse: (x: number, y: number): Push => ({ x: 0, y: 0, to: { x, y } }), thumb, keys: (x: number, y: number, dt: number) => keys.press(x, y, dt) };

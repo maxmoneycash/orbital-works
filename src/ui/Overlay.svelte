@@ -26,7 +26,7 @@
   import StarshipFilm from './StarshipFilm.svelte';
   import VoyageView from './VoyageView.svelte';
   import MoonBase from './MoonBase.svelte';
-  import Places from './Places.svelte';
+  import Flight from './Flight.svelte';
   import { worldStore } from '../stores/world.svelte';
   import DesignerWindow from './DesignerWindow.svelte';
   import PhasedArrayWindow from './PhasedArrayWindow.svelte';
@@ -52,7 +52,7 @@
 </script>
 
 <!-- The tracker's own things are at Earth: anywhere else they step aside, and are there again as they were. -->
-<div id="ui-overlay" class:elsewhere={worldStore.stop !== 'earth'}>
+<div id="ui-overlay" class:elsewhere={worldStore.stop !== 'earth' || worldStore.scene === 'out'}>
   {#if uiStore.chromeVisible}
     <TopPanel />
     <StatsPanel />
@@ -94,7 +94,7 @@
   <RomanStory />
   <CensusPanel />
   <TelemetryPanel />
-  <Places />
+  <Flight />
   <MoonBase />
   <VoyageView />
   <StarshipFilm />
@@ -114,5 +114,5 @@
     pointer-events: auto;
   }
   #ui-overlay > :global(*:not([data-world], .starship, .deep, .roman-story)) { transition: opacity 0.45s; }
-  #ui-overlay.elsewhere > :global(*:not([data-world], .starship, .deep, .roman-story)) { opacity: 0 !important; pointer-events: none !important; }
+  #ui-overlay.elsewhere > :global(*:not([data-world], .starship, .deep, .roman-story)) { opacity: 0 !important; pointer-events: none !important; visibility: hidden; transition: opacity 0.45s, visibility 0s 0.45s; }
 </style>

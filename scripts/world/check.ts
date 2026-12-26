@@ -67,11 +67,11 @@ const part = (name: string, was: number) => console.log(bad === was ? 'ok  ' : '
 // ── Travellers ──
 /** The world with nothing in it: scenes that take their time, and complain when they are asked for something that makes no sense. */
 class Fake extends Ways {
-  stop: StopId; scene: SceneId; going = false; slow = false; near = firstInLine(); people = false; shown; baseless = false;
+  stop: StopId; scene: SceneId; going = false; riding = false; slow = false; near = firstInLine(); people = false; shown; baseless = false;
   said: string[] = [];
   steps: string[] = [];
   constructor(start: Spot, private rnd: () => number, moonless: boolean, public addr = { now: addressOf(start), story: false }) {
-    super({ address: () => addr.now, setAddress: (n) => { addr.now = n; }, release: () => {}, storyOn: () => addr.story, openStory: (from) => { this.need(this.scene === 'space' && (from === 0 || from === ROMAN_AT), 'a story in space'); addr.story = true; }, closeStory: () => { addr.story = false; } } as Host, start, 2);
+    super({ address: () => addr.now, setAddress: (n) => { addr.now = n; }, release: () => {}, wake: () => { log('wake'); }, storyOn: () => addr.story, openStory: (from) => { this.need(this.scene === 'space' && (from === 0 || from === ROMAN_AT), 'a story in space'); addr.story = true; }, closeStory: () => { addr.story = false; } } as Host, start, 2);
     this.stop = start.stop; this.scene = start.stop === 'pad' ? 'pad' : start.stop === 'moon' ? 'base' : start.stop === 'deep' ? (start.at ? 'place' : 'line') : 'space';
     this.shown = { pad: start.stop === 'pad', base: start.stop === 'moon', place: !!start.at && start.stop === 'deep' };
     const t = (k = 1) => new Promise<void>((done) => setTimeout(done, this.rnd() * 9 * k)), log = (s: string) => { this.steps.push(s); };
@@ -84,14 +84,66 @@ class Fake extends Ways {
     this.pad = this.P = guest('pad', 'pad'); this.base = this.B = guest('base', 'base');
     let fly = 0; const wakes = new Set<() => void>(), nap = (k: number) => new Promise<void>((done) => { const end = () => { wakes.delete(end); done(); }; wakes.add(end); setTimeout(end, this.rnd() * 9 * k); }), halt = () => { for (const w of [...wakes]) w(); };
     this.space = { ready: t(4), put: (w) => { log(`put ${w}`); this.where = w; }, prepare: () => t(), fly: async (to) => { const n = ++fly; log(`fly ${to}`); this.need(this.scene === 'space', `flies in space (${to}, on ${this.scene})`); if (to === 'pole') this.need(this.where === 'moon' || this.where === 'pole', 'down from in front of the Moon'); let early = false; const was = this.halts; await nap(2); early = this.halts !== was; if (n === fly) this.where = !early ? to : to === 'pole' ? 'moon' : 'between'; }, halt: () => { this.halts++; halt(); } };
-    const L = this.L; this.wantLine = () => { this.line ??= { ready: t(3), people: false, enter: (f) => { log(`line enter ${f}`); L.on = true; L.at = f; L.in = f === 'space' ? 0 : 1; }, go: async (id) => { if (!L.on) { L.on = true; L.in = 0; } this.need(L.in === 0, 'goes along the line from outside a picture'); const was = this.halts; await nap(2); L.at = this.halts !== was ? 'between' : id; }, halt: () => {}, back: async () => { this.need(L.in === 0, 'back from outside a picture'); await t(); L.at = 'home'; }, into: async (id) => { this.need(L.at === id, `into the picture in front (${L.at}, ${id})`); await t(); L.in = 1; }, outOf: async (id) => { this.need(L.at === id, `out of the picture it is in (${L.at}, ${id})`); await t(); L.in = 0; }, leave: () => { L.on = false; } }; };
-    const V = this.V; this.place = { open: async (id, people) => { log(`place ${id}`); V.id = id; V.people = people; await t(3); }, fold: async () => { this.need(this.scene === 'place', 'folds what is on screen'); await t(); }, close: () => { V.id = ''; } }; if (start.stop === 'deep' && start.at) V.id = start.at;
+    this.wantOut = () => {
+      this.out ??= {
+        ready: t(), now: { km: 0, speed: 0 }, steer: { x: 0, y: 0, boost: false }, lean: () => {},
+        enter: from => log(`out ${from}`),
+        sail: async () => { const was = this.halts; await nap(2); return this.halts === was; },
+        rush: async () => true, halt, home: () => t(), leave: () => log('out off'),
+      };
+    };
+    const L = this.L; this.wantLine = () => { this.line ??= {
+      ready: t(3), people: false, along: 0,
+      arrive: () => { L.on = true; L.in = 0; log('past planets'); },
+      through: id => { L.on = true; L.at = id; L.in = 0; },
+      sail: async id => { const was = this.halts; await nap(2); L.at = id; return this.halts === was; },
+      enter: (f) => { log(`line enter ${f}`); L.on = true; L.at = f; L.in = f === 'space' ? 0 : 1; }, go: async (id) => { if (!L.on) { L.on = true; L.in = 0; } this.need(L.in === 0, 'goes along the line from outside a picture'); const was = this.halts; await nap(2); L.at = this.halts !== was ? 'between' : id; }, halt: () => {}, back: async () => { this.need(L.in === 0, 'back from outside a picture'); await t(); L.at = 'home'; }, into: async (id) => { this.need(L.at === id, `into the picture in front (${L.at}, ${id})`); await t(); L.in = 1; }, outOf: async (id) => { this.need(L.at === id, `out of the picture it is in (${L.at}, ${id})`); await t(); L.in = 0; }, leave: () => { L.on = false; } }; };
+    const V = this.V; this.place = {
+      halt: () => {},
+      sail: async (last) => { log(`tour ${V.id}`); await t(); return !last; },
+      open: async (id, people) => { log(`place ${id}`); V.id = id; V.people = people; await t(3); }, fold: async () => { this.need(this.scene === 'place', 'folds what is on screen'); await t(); }, close: () => { V.id = ''; } }; if (start.stop === 'deep' && start.at) V.id = start.at;
   }
   P!: ReturnType<typeof Object> & { st: { there: boolean; high: boolean; open?: string; fail: boolean } }; B!: Fake['P'];
   where = 'earth'; L = { on: false, at: 'home', in: 0 }; V = { id: '', people: false };
   halts = 0;
   need(ok: boolean, what: string) { if (!ok) this.said.push(what); }
   get resting() { return !this.going && !this.goal; }
+}
+// The last picture normally keeps flying. Fake.sail ends it so we can inspect the whole route.
+{
+  const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);
+  await w.ride();
+  is(w.steps.includes('out earth') && w.steps.includes('past planets'), 'from the pad past the planets');
+  is(w.steps.filter(s => s.startsWith('tour ')).join() === LINE.map(p => 'tour ' + p.id).join(), 'every picture in order');
+  is(w.scene === 'place' && w.at.at === LINE[LINE.length - 1].id && w.addr.now === addressOf(w.at), 'arrived in the last picture');
+  is(w.shown.place && !w.shown.pad && !w.L.on && !w.said.length, w.said.join(', ') || 'only the last picture is shown');
+  part('one flight from the pad through the whole sky', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);
+  w.wantOut!();
+  // Change destination in mid-flight. Halt must release the pending flight promise.
+  const flying = new Promise<void>(ready => {
+    w.out!.sail = () => new Promise(done => { w.out!.halt = () => done(false); ready(); });
+  });
+  const arrived = new Promise<Spot>(done => w.onArrive = done);
+  const tour = w.ride();
+  await flying;
+  w.go({ stop: 'earth' });
+  await tour;
+  is((await arrived).stop === 'earth' && w.scene === 'space' && !w.riding && w.addr.now === '/earth', 'Earth takes priority over the next flyby');
+  is(!w.steps.includes('past planets') && !w.said.length, 'no unrequested transition to the sky');
+  part('choosing Earth interrupts the tour', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'deep', at: 'orion' }, () => 0.1, false);
+  w.near = 'orion';
+  w.place!.sail = () => new Promise(done => { w.place!.halt = () => done(false); });
+  const tour = w.ride();
+  w.rest();
+  await tour;
+  is(!w.riding && w.scene === 'place' && w.V.id === 'orion' && w.addr.now === '/sky/orion' && !w.L.on, 'keep the same picture under manual control');
+  part('taking control in a picture', was);
 }
 async function travel(seed: number) {
   let s = seed * 7919 + 1; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647, pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];

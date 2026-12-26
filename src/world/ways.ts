@@ -6,9 +6,9 @@
  * screen while it happens is src/stores/world.svelte.ts, and scripts/world/check.ts
  * sends impatient travellers through it.
  */
-import { addressOf, closest, type Spot, type StopId } from './stops';
+import { addressOf, closest, LINE, type Spot, type StopId } from './stops';
 
-export type SceneId = 'pad' | 'space' | 'line' | 'base' | 'place';
+export type SceneId = 'pad' | 'space' | 'line' | 'base' | 'place' | 'out';
 
 /** Every scene: from its own view up to the one it hands over at, and back down. False: it cannot be shown here. */
 interface Guest {
@@ -35,8 +35,32 @@ export interface SpaceScene {
   /** The photographs of the ground under a way down. */
   prepare(where: 'pad' | 'pole'): Promise<void>;
 }
+/** The way out past the planets (out.ts), Starship ahead all along it. */
+export interface OutScene {
+  ready: Promise<void>;
+  readonly now: { km: number; speed: number };
+  steer: { x: number; y: number; boost: boolean };
+  lean(x: number, y: number): void;
+  /** Low over the Earth, or by whatever else she sets out from. */
+  enter(from?: string): void;
+  /** Past every one of them, to where the pictures begin. No, if it was stopped on the way. */
+  sail(): Promise<boolean>;
+  /** The same in a few seconds. */
+  rush(): Promise<boolean>;
+  halt(): void;
+  /** Round, and back to where space sees the Earth from far out. */
+  home(): Promise<void>;
+  leave(): void;
+}
 export interface LineScene {
   ready: Promise<void>;
+  readonly along: number;
+  /** Out of the planets, with Starship ahead and the first of the pictures in the distance. */
+  arrive(): void;
+  /** She flies up to a picture. No, if it was stopped on the way. */
+  sail(id: string): Promise<boolean>;
+  /** Out of the back of a picture that she has flown through, with the next one ahead. */
+  through(id: string): void;
   /** Only the pictures in which people have found something. */
   people: boolean;
   /** From far out in space, looking back at Earth, or with a picture filling the screen. */
@@ -54,6 +78,9 @@ export interface LineScene {
 export interface PlaceScene {
   /** Up, with the released picture on screen. */
   open(id: string, people: boolean): Promise<void>;
+  /** She flies in it by herself for a while, and then through it, out of its back: yes, once she is. No, if somebody has her, or goes elsewhere. For good: she stays in it. */
+  sail(forGood: boolean): Promise<boolean>;
+  halt(): void;
   /** Flat again, filling the screen. */
   fold(): Promise<void>;
   close(): void;
@@ -66,6 +93,8 @@ export interface Host {
   setAddress(next: string, push: boolean): void;
   /** The tracker may load now: until then it leaves the network and the graphics to the scene that was asked for. */
   release(): void;
+  /** There is something to be drawn with, and nothing more, yet. */
+  wake(): void;
   /** Roman's story, over the tracker. */
   storyOn(): boolean;
   openStory(from: number): void;
@@ -95,15 +124,20 @@ export abstract class Ways {
   abstract shown: Record<Over, boolean>;
   /** The Moon could not be shown here. */
   abstract baseless: boolean;
+  /** She flies by herself, on and on, and nobody has gone anywhere. */
+  abstract riding: boolean;
 
   /** Somebody has got somewhere (set by the app). */
   onArrive: ((at: Spot) => void) | null = null;
   /** Bring in the line through the pictures (set by the app). */
   wantLine: (() => void) | null = null;
+  /** And the way out past the planets. */
+  wantOut: (() => void) | null = null;
   pad: Guest | null = null;
   base: Guest | null = null;
   space: SpaceScene | null = null;
   line: LineScene | null = null;
+  out: OutScene | null = null;
   place: PlaceScene | null = null;
   protected goal: Spot | null = null;
   private running = false;
@@ -117,7 +151,7 @@ export abstract class Ways {
     if (push && addressOf(to) !== this.host.address()) this.host.setAddress(addressOf(to), true);
     this.goal = to;
     this.stop = to.stop;
-    if (this.running) { this.space?.halt(); this.line?.halt(); }
+    if (this.running) this.halt();
     void this.run();
   }
   /** The page has opened: to where its address says, unless something else has been chosen since. */
@@ -127,6 +161,81 @@ export abstract class Ways {
     void this.run();
     if (chosen) this.go(chosen);
   }
+  /** Whatever is on its way stops where it is: something else is wanted. */
+  private halt() { this.riding = false; this.space?.halt(); this.line?.halt(); this.out?.halt(); this.place?.halt(); }
+
+  // ── By herself ──
+  /** The last picture she has flown through. */
+  private behind: string | null = null;
+  /** Starship goes on by herself from wherever this is, outward: off the Earth, past the planets, and through one picture after another. Until somebody goes anywhere. */
+  async ride() {
+    if (this.running || this.riding) return;
+    this.running = this.riding = true;
+    this.behind = null;
+    try { for (let n = 0; this.riding && !this.goal && n < 400; n++) if (!(await this.stretch())) break; } catch (e) { console.warn('world', e); }
+    this.running = this.riding = false;
+    this.tidy();
+    if (this.goal) void this.run();
+  }
+  /** Somebody has taken her, or the next stretch is not to begin: she stays where she is. */
+  rest() { if (this.riding) this.halt(); }
+  /** One stretch of it. False: it is over. */
+  private async stretch(): Promise<boolean> {
+    const s = this.scene, on = () => this.riding && !this.goal;
+    const settle = (at: Spot) => { this.at = at; this.stop = at.stop; if (at.near ?? at.at) this.near = (at.near ?? at.at)!; if (addressOf(at) !== this.host.address()) this.host.setAddress(addressOf(at), false); };
+    if (s === 'pad' || s === 'base' || s === 'space') {
+      const from = s === 'space' ? this.at.stop : s === 'pad' ? 'earth' : 'moon';
+      this.host.wake();
+      if (s === 'base') await this.base!.up();
+      await this.outUp();
+      if (!on()) { if (s === 'base') await this.base!.down(); return false; }
+      this.out!.enter(from);
+      this.scene = 'out';
+      settle({ stop: from === 'moon' || from === 'roman' ? from : 'earth' });
+      if (s !== 'space') void this.fade(s, false);
+      return on();
+    }
+    if (s === 'out') {
+      if (!(await this.out!.sail()) || !on()) return false;
+      await this.lineUp();
+      if (!on()) return false;
+      this.line!.people = this.people = false;
+      this.line!.arrive();
+      this.out!.leave();
+      this.scene = 'line';
+      settle({ stop: 'deep', near: LINE[0].id });
+      return on();
+    }
+    if (s === 'line') {
+      const i = this.behind ? LINE.findIndex((p) => p.id === this.behind) + 1 : Math.max(0, LINE.findIndex((p) => p.id === this.near)), id = LINE[i]?.id;
+      if (!id) return false;
+      this.line!.people = this.people = false;
+      const came = this.place!.open(id, false);
+      if (!(await this.line!.sail(id)) || !on()) { this.place!.close(); return false; }
+      settle({ stop: 'deep', near: id });
+      await this.line!.into(id);
+      if (on()) await this.patient(came);
+      if (!on()) { this.place!.close(); await this.line!.outOf(id); return false; }
+      await this.fade('place', true);
+      if (on()) settle({ stop: 'deep', at: id });
+      else this.at = { stop: 'deep', at: id };
+      this.line!.leave();
+      return on();
+    }
+    const id = this.at.at!, last = id === LINE[LINE.length - 1].id;
+    if (this.people || !(await this.place!.sail(last)) || !on()) return false;
+    this.host.wake();
+    await this.lineUp();
+    if (!on()) return false;
+    this.line!.through(id);
+    this.behind = id;
+    this.scene = 'line';
+    this.at = { stop: 'deep', near: id };
+    await this.fade('place', false);
+    this.place!.close();
+    return on();
+  }
+
   /** Starship has reached orbit: out of the film, and there is the globe. */
   async orbit() {
     this.host.release();
@@ -147,17 +256,19 @@ export abstract class Ways {
   }
 
   private async run() {
-    if (this.running) return;
+    if (this.running || !this.goal) return;
     this.running = true;
     try {
       for (let n = 0; this.goal && n < 200; n++) {
-        const g = this.goal;
+        const g: Spot = this.goal;
         this.going = true;
         let there = false;
         try { there = await this.leg(g); } catch (e) { console.warn('world', e); await wait(400); if (this.goal === g && n > 3) { this.goal = null; break; } }
         if (there && this.goal === g) { this.at = g; this.goal = null; this.onArrive?.(g); }
       }
     } finally { this.running = false; this.going = this.slow = false; this.tidy(); }
+    // (Something chosen in the very last moment.)
+    if (this.goal) void this.run();
   }
 
   /** Says so when it takes long. */
@@ -186,6 +297,26 @@ export abstract class Ways {
   private async leg(g: Spot): Promise<boolean> {
     const s = this.scene, a = this.at, there = () => this.goal === g;
     // ── Out of wherever this is ──
+    if (s === 'out') {
+      if (g.stop === 'deep') {
+        if (!(await this.out!.rush()) || this.goal?.stop !== 'deep') return false;
+        await this.patient(this.lineUp());
+        if (this.goal?.stop !== 'deep') return false;
+        this.line!.arrive();
+        this.out!.leave();
+        this.scene = 'line';
+        this.at = { stop: 'deep', people: g.people };
+        return false;
+      }
+      this.host.release();
+      await Promise.all([this.out!.home(), this.patient(this.spaceUp())]);
+      if (this.goal?.stop === 'deep') return false;
+      this.space!.put('far');
+      this.out!.leave();
+      this.scene = 'space';
+      this.at = { stop: 'earth' };
+      return false;
+    }
     if ((s === 'pad' && g.stop !== 'pad') || (s === 'base' && g.stop !== 'moon')) {
       const pad = s === 'pad', from = pad ? this.pad! : this.base!;
       this.host.release();
@@ -320,4 +451,5 @@ export abstract class Ways {
   /** The tracker, once it is there at all. */
   private async spaceUp() { while (!this.space) await wait(60); await this.space.ready; }
   private async lineUp() { while (!this.wantLine) await wait(60); this.wantLine(); await this.line!.ready; }
+  private async outUp() { while (!this.wantOut) await wait(60); this.wantOut(); await this.out!.ready; }
 }

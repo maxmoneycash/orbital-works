@@ -18,10 +18,12 @@
 
   const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const IN = svg('<path d="M3 8h10M9 4l4 4-4 4"/>'), LAND = svg('<path d="M8 1.500v7.300M5 6l3 3 3-3M2.500 13.500h11"/>');
+  /** She flies by herself (Flight.svelte says what there is to say), and somebody has just moved. */
+  let { stirred = false }: { stirred?: boolean } = $props();
   const w = worldStore, still = w.still, base = `${import.meta.env.BASE_URL}voyage/`;
 
   /** Somewhere else has the screen to itself: a flight, a story, the tracker's own sheets on a phone. */
-  const away = $derived(w.busy || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
+  const away = $derived(w.busy || (w.riding && !stirred) || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
   const pictures = $derived(line(w.people));
   const deep = $derived(w.stop === 'deep');
   /** The picture whose name is up. */
@@ -30,7 +32,7 @@
   /** Earth's name goes once it has been read: there is a whole tracker there. */
   let said = $state(false), sayer = 0;
   $effect(() => { void w.stop; void w.going; said = false; clearTimeout(sayer); if (!w.going && w.stop === 'earth') sayer = window.setTimeout(() => (said = true), 1400); });
-  const words = $derived(!away && !!title && w.scene !== 'place' && w.scene !== 'pad' && !(w.stop === 'earth' && said) && !(w.stop === 'earth' && uiStore.isMobile && !w.going));
+  const words = $derived(!away && !w.riding && w.scene !== 'out' && !!title && w.scene !== 'place' && w.scene !== 'pad' && !(w.stop === 'earth' && said) && !(w.stop === 'earth' && uiStore.isMobile && !w.going));
   /** What can be done here now. */
   const here = $derived(!w.going && ((w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
 
@@ -49,7 +51,7 @@
 
   // ── Hands, among the pictures: a wheel, a finger or the arrow keys go along them; pointing at one leans round it ──
   let hands: HTMLDivElement | undefined = $state(), hot = $state(false);
-  const free = () => w.scene === 'line' && !w.going;
+  const free = () => w.scene === 'line' && !w.going && !w.riding;
   let from = { x: 0, y: 0, t: 0, far: 0, id: -1 }, lastY = 0, lastT = 0, speed = 0, spun = 0, spin = 0;
   const the = () => w.line as unknown as import('../world/line').Line | null;
   function wheel(e: WheelEvent) {
@@ -74,7 +76,7 @@
     if (e.type !== 'pointerup' || e.timeStamp - from.t > 600) return; const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
   }
   function key(e: KeyboardEvent) {
-    if (e.metaKey || e.ctrlKey || e.altKey || away || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || w.riding || away || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (deep && w.scene === 'line') {
       if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1); else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1); else if (e.key === 'Escape') home(); else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) on(); else { if (e.key.length === 1) e.stopImmediatePropagation(); return; }
       e.preventDefault(); e.stopImmediatePropagation();
@@ -84,14 +86,14 @@
 
 <svelte:window onkeydowncapture={key} />
 
-{#if w.scene === 'line'}
+{#if w.scene === 'line' && !w.riding}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="hands" class:hot data-world bind:this={hands} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => the()?.look(0, 0)}></div>
 {/if}
 
 {#if deep && !away}
   <!-- The pictures, each a little further: up from the strip. -->
-  <nav class="further" data-world aria-label="Deep space" transition:fade={{ duration: still ? 0 : 400 }}>
+  <nav class="further" class:riding={w.riding} data-world aria-label="Deep space" transition:fade={{ duration: still ? 0 : 400 }}>
     {#each pictures as p, i (p.id)}
       <button class:now={at === i} aria-label={PLACES.find((x) => x.id === p.id)?.name} aria-current={at === i ? 'location' : undefined} onclick={() => w.go({ stop: 'deep', at: w.scene === 'place' ? p.id : undefined, near: p.id, people: w.people })}><i style="background-image: url('{base}{p.id}/card.webp')"></i><span>{PLACES.find((x) => x.id === p.id)?.name}</span></button>
     {/each}
@@ -152,6 +154,8 @@
 
   @media (max-aspect-ratio: 1/1) { .words { background: linear-gradient(0deg, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.28) 48%, rgba(0, 0, 0, 0)); padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); } h1 { font-size: clamp(50px, 15vw, 120px); } }
   @media (max-width: 767px) { .further { right: calc(6px + env(safe-area-inset-right, 0px)); } }
-  @media (max-height: 760px) { .further button { height: 24px; } }
+  @media (max-height: 905px) { .further.riding button { height: clamp(20px, calc((50vh - 182px) / 9), 28px); } }
+  @media (max-height: 765px) { .further:not(.riding) button { height: clamp(20px, calc((50vh - 126px) / 9), 28px); } }
+  @media (max-height: 724px) { .further.riding { display: none; } }
   @media (max-height: 640px) { .further { display: none; } }
 </style>

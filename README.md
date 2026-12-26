@@ -11,8 +11,26 @@ Propagates the public catalogue with SGP4 against live orbital elements,
 renders it on a textured Earth, and tells you when things fly over you and how
 bright they will be. It streams the frames that volunteer ground stations are
 decoding from satellites right now, draws everything humanity has left in
-orbit, and has a space program to run among them: it opens on Starship on the pad,
-and one button puts your first satellite in orbit.
+orbit, and has a space program to run among them. Open Command on Earth to
+put your first satellite in orbit.
+
+**Watch Starship fly.** Leave the launch pad alone and Starship lifts off,
+accelerates past the Moon, Mars, Jupiter, Saturn, Uranus and Neptune, then flies
+through NASA's pictures in order of distance. Drag or use WASD or the arrow keys
+to steer past the planets. Hold Space to boost. Release the controls to let the
+ship follow its course. Move the pointer or tap to see the controls and choose
+a destination. Reduced motion and the saved preference to skip launches both
+disable automatic liftoff.
+
+**Why navigation gets harder.** Watch the one-way signal delay and the lateral
+error change together. Open the question mark to see how long Earth would wait
+for a reply. The tour compresses travel time. Its displayed speeds can exceed
+light speed. The estimates use [JPL's approximate planetary positions](https://ssd.jpl.nasa.gov/planets/approx_pos.html)
+and [NASA's definitions of light time](https://science.nasa.gov/learn/basics-of-space-flight/chapter2-3/).
+For the sideways uncertainty, the simulation assumes a fixed pointing error of
+5 billionths of a radian and multiplies it by distance, with a 1 m minimum.
+[JPL's tracking guide](https://deepspace.jpl.nasa.gov/dsndocs/810-005/210/210E.pdf#page=19)
+explains how angular uncertainty translates into a position error in practice.
 
 **It is one place.** Pull back from the pad and the coast of Texas falls away under
 you, night comes on, and there is the live Earth. Further out is the Moon, with a
@@ -96,6 +114,12 @@ in December 2026, as places you can go into with Starship, at
 the order of their distances. Fly up to one and it is the picture exactly as
 released; then it opens up. Drag to look round, scroll to go closer, click anything to go
 there, or take the controls and fly.
+
+In a picture, press **Autopilot** or **Z** to switch between the tour and
+manual flight. While watching the tour, drag, press a direction key or move a
+controller stick to take over briefly. Autopilot returns after nine seconds of
+inactivity. Switching it off explicitly or stopping flight keeps it off.
+Shared race links open directly in the race.
 
 There is no edge. The picture is the ground and the sky: it goes on in every
 direction, and another one hangs over it, face down. Dive or climb steeply and you
@@ -236,13 +260,15 @@ npm run build
 No tokens, no registry configuration: a clean checkout builds. `/earth` opens on
 the globe.
 
-Five scenes draw the world, each its own piece of 3D: the pad, the tracker, the line
-through the pictures, the inside of one, and the Moon base. `src/world/ways.ts` takes
+Six 3D scenes draw the world. They cover the launch pad, the tracker, the planetary
+flight (`src/world/out.ts`), the line of pictures, the inside of a picture and the
+Moon base. `src/world/ways.ts` takes
 you from any of them to any other, and each hands over at the same view: the last
 of the globe over Texas or the Moon's pole is a photograph from orbit
 (`scripts/world/ground.py`), at the scale the next one begins at.
-`npx tsx scripts/world/check.ts` sends thousands of travellers through it who keep
-changing their minds, and fails if one of them ends up in the wrong place.
+Run `npx tsx scripts/world/check.ts` to check the full route, manual takeover and
+changes of destination. Run `npx tsx scripts/world/heavens-check.ts` to verify
+planet positions, navigation estimates and the handoff to the first picture.
 
 Desktop builds via Tauri: `npm run tauri dev`.
 
