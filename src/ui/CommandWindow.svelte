@@ -987,7 +987,7 @@
   .mission:disabled { cursor: default; }
   /* The end of the program: set apart from the eight before it. */
   .mission.flagship { margin-top: 8px; }
-  .mission:disabled .name, .mission:disabled .how { opacity: 0.45; }
+  .mission:disabled .name { opacity: 0.45; }
   .pill.won { color: var(--live); }
   .vt.plain { color: var(--text); margin-bottom: 2px; }
   .hint { font-size: 10px; color: var(--text-ghost); }

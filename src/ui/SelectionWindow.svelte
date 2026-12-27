@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { GAME_NORADS } from '../stores/game.svelte';
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
@@ -40,7 +41,8 @@
 
   let expandedSats = $state(new Set<number>());
   let searchQuery = $state('');
-  let searchFocused = $state(false);
+  let searchOpen = $state(false);
+  const listId = $props.id();
 
   // When a new sat is added, collapse all and expand the new one
   $effect(() => {
@@ -51,7 +53,7 @@
     }
   });
   let searchResults = $derived.by(() => {
-    if (!searchFocused) return [] as { noradId: number; name: string }[];
+    if (!searchOpen) return [] as { noradId: number; name: string }[];
     const all = uiStore.getSatelliteList?.() ?? [];
     const selected = new Set(uiStore.selectedSatData.map(s => s.noradId));
     if (!searchQuery) {
@@ -78,27 +80,31 @@
 
   function selectFromSearch(noradId: number) {
     uiStore.onSelectSatellite?.(noradId);
+    searchOpen = false;
     searchQuery = '';
     searchSelectedIdx = 0;
   }
 
   function onSearchKeydown(e: KeyboardEvent) {
-    if (e.key === 'ArrowDown') {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      searchSelectedIdx = Math.min(searchSelectedIdx + 1, searchResults.length - 1);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      searchSelectedIdx = Math.max(searchSelectedIdx - 1, 0);
+      const step = searchOpen ? (e.key === 'ArrowDown' ? 1 : -1) : 0;
+      searchOpen = true;
+      searchSelectedIdx = Math.max(0, Math.min(searchSelectedIdx + step, searchResults.length - 1));
+      tick().then(() => document.getElementById(listId + '-' + searchSelectedIdx)?.scrollIntoView({ block: 'nearest' }));
     } else if (e.key === 'Enter' && searchResults[searchSelectedIdx]) {
       e.preventDefault();
       selectFromSearch(searchResults[searchSelectedIdx].noradId);
     } else if (e.key === 'Escape') {
+      searchOpen = false;
       searchQuery = '';
       searchSelectedIdx = 0;
     }
   }
 
   function onSearchInput() {
+    searchOpen = true;
     searchSelectedIdx = 0;
   }
 
@@ -172,29 +178,41 @@
         class="search-input"
         size="lg"
         type="text"
+        role="combobox"
+        aria-label="Add satellite"
+        aria-autocomplete="list"
+        aria-expanded={searchOpen && searchResults.length > 0}
+        aria-controls={searchResults.length ? listId : undefined}
+        aria-activedescendant={searchResults[searchSelectedIdx] ? listId + '-' + searchSelectedIdx : undefined}
         placeholder="Add satellite..."
         bind:value={searchQuery}
         oninput={onSearchInput}
         onkeydown={onSearchKeydown}
-        onfocus={() => searchFocused = true}
-        onblur={() => setTimeout(() => searchFocused = false, 150)}
+        onfocus={onSearchInput}
+        onclick={() => searchOpen = true}
+        onblur={() => searchOpen = false}
         spellcheck="false"
         autocomplete="off"
       />
-      {#if searchFocused && searchResults.length > 0}
-        <div class="search-results">
+      {#if searchResults.length > 0}
+        <div class="search-results" id={listId} role="listbox" aria-label="Matching satellites">
           {#each searchResults as sr, i}
-            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <div
+            <button
+              type="button"
+              role="option"
+              id={listId + '-' + i}
+              tabindex="-1"
+              aria-selected={i === searchSelectedIdx}
+              onmousedown={(event) => event.preventDefault()}
               class="search-item"
               class:selected={i === searchSelectedIdx}
               onclick={() => selectFromSearch(sr.noradId)}
               onmouseenter={() => searchSelectedIdx = i}
-            >{sr.name} <span class="search-norad">#{sr.noradId}</span></div>
+            >{sr.name} <span class="search-norad">#{sr.noradId}</span></button>
           {/each}
         </div>
-      {:else if searchFocused && searchQuery}
-        <div class="search-results">
+      {:else if searchOpen && searchQuery}
+        <div class="search-results" role="status">
           <div class="search-empty">No matches</div>
         </div>
       {/if}
@@ -207,7 +225,7 @@
       {/if}
     {:else}
       <div class="header-row">
-        <Checkbox size="sm" class="master-cb"
+        <Checkbox size="sm" class="master-cb" aria-label="Show selected satellites"
           checked={!someHidden}
           mixed={someHidden && uiStore.hiddenSelectedSats.size < uiStore.selectedSatData.length}
           onchange={() => someHidden ? showAll() : hideAll()} />
@@ -220,22 +238,21 @@
           {@const hidden = uiStore.hiddenSelectedSats.has(sat.noradId)}
           <div class="sat-row" class:sat-hidden={hidden}>
             <div class="sat-compact">
-              <Checkbox size="sm" color={colorRgb(sat)}
+              <Checkbox size="sm" color={colorRgb(sat)} aria-label="Show {sat.name}"
                 checked={!hidden}
                 onchange={() => uiStore.toggleSatVisibility(sat.noradId)} />
-              <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-              <span class="sat-name" onclick={() => toggle(sat.noradId)}>{sat.name}</span>
+              <button type="button" class="sat-name" aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)}>{sat.name}</button>
               <span class="pill">Alt {fmt(sat.altKm, 0)} km</span>
               {#if aosLabel(sat.noradId) != null}
                 {@const label = aosLabel(sat.noradId)!}
                 <span class="pill aos-pill" class:aos-live={label === 'LIVE'}>{label === 'LIVE' ? 'LIVE' : `AOS ${label}`}</span>
               {/if}
-              <button class="expand-btn" onclick={() => toggle(sat.noradId)} title={expandedSats.has(sat.noradId) ? 'Collapse' : 'Expand'}>
+              <button class="expand-btn" aria-label="{expandedSats.has(sat.noradId) ? 'Collapse' : 'Expand'} {sat.name}" aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)} title={expandedSats.has(sat.noradId) ? 'Collapse' : 'Expand'}>
                 <svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={expandedSats.has(sat.noradId)}>
                   <polygon points="0,0 10,0 5,6"/>
                 </svg>
               </button>
-              <button class="deselect-btn" onclick={() => deselect(sat.noradId)} title="Deselect">&times;</button>
+              <button class="deselect-btn" aria-label="Deselect {sat.name}" onclick={() => deselect(sat.noradId)} title="Deselect">&times;</button>
             </div>
             {#if expandedSats.has(sat.noradId)}
               <div class="sat-detail">
@@ -317,7 +334,16 @@
     max-height: 180px;
     overflow-y: auto;
   }
+  .search-item, .sat-name {
+    font: inherit;
+    padding: 0;
+    background: none;
+    border: 0;
+    text-align: left;
+  }
   .search-item {
+    display: block;
+    width: 100%;
     padding: 4px 8px;
     font-size: 12px;
     color: var(--text-dim);

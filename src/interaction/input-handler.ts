@@ -286,6 +286,8 @@ export class InputHandler {
       // The Roman story is a page: its keys (Space, Page Down, Home, the
       // arrows) scroll it, and the tracker's shortcuts wait until it ends.
       if (uiStore.romanStoryActive) return;
+      // Keep shortcuts inside the active Help or source editor dialog.
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
       // Ctrl+K: open command palette, Ctrl+F: open satellite search
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'f')) {
         e.preventDefault();

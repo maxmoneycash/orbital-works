@@ -22,8 +22,7 @@
 
 <div class="bottom-panel">
   {#if showRotator && rotatorState}
-    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-    <span class="rot-line" onclick={() => { uiStore.rotatorOpen = true; }}>
+    <button type="button" class="rot-line" title="Open rotator" onclick={() => { uiStore.rotatorOpen = true; }}>
       <span class="rot-dot"></span>
       {#if rotatorState.hasActual}
         <span>Az {rotatorState.aAz?.toFixed(1)}°  El {rotatorState.aEl?.toFixed(1)}°  Rate {rotatorStore.velocityDegS.toFixed(2)}°/s</span>
@@ -39,7 +38,7 @@
       {:else if rotatorState.hasActual}
         <span class="rot-state idle">IDLE</span>
       {/if}
-    </span>
+    </button>
   {/if}
 </div>
 
@@ -53,12 +52,15 @@
     color: var(--scene-text-dim);
   }
   .rot-line {
+    border: 0;
+    padding: 0;
+    background: none;
+    font: inherit;
     display: flex;
     align-items: center;
     gap: 8px;
     cursor: pointer;
     pointer-events: auto;
-    font-size: 11px;
     font-variant-numeric: tabular-nums;
     color: var(--scene-text-dim);
   }

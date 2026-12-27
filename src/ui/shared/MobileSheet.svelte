@@ -80,7 +80,7 @@
         {title}
       </span>
       {#if headerExtra}{@render headerExtra()}{/if}
-      <button class="sheet-close" onclick={() => uiStore.closeMobileSheet()}>{@html uiStore.canGoBack ? ICON_BACK : ICON_CLOSE}</button>
+      <button class="sheet-close" aria-label={uiStore.canGoBack ? 'Back' : 'Close ' + title} onclick={() => uiStore.closeMobileSheet()}>{@html uiStore.canGoBack ? ICON_BACK : ICON_CLOSE}</button>
     </div>
     <div class="sheet-body">
       {@render children()}

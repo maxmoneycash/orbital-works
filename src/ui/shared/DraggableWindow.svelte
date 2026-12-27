@@ -51,7 +51,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { ICON_CLOSE } from './icons';
@@ -106,13 +106,18 @@
   let rightAnchored = $state(false); // true when window is snapped/positioned at right edge
   let rightOffset = 0; // distance from right viewport edge to window's right edge
 
-  // Restore open/closed state from localStorage (skip for modals — they're controlled externally)
-  if (!modal && rememberOpen) {
+  // Restore visibility once. A title change must never reopen a dismissed window.
+  untrack(() => {
+    if (modal || !rememberOpen) return;
     const key = id || title;
-    if (key) {
-      const saved = localStorage.getItem(`${WIN_PREFIX}${key}_open2`);
-      if (saved !== null) open = saved === 'true';
-    }
+    if (!key) return;
+    const saved = localStorage.getItem(WIN_PREFIX + key + '_open2');
+    if (saved !== null) open = saved === 'true';
+  });
+
+  function showModal(dialog: HTMLDialogElement) {
+    dialog.showModal();
+    return { destroy: () => dialog.close() };
   }
 
   // Snap guide state
@@ -158,7 +163,7 @@
   }
 
   function onTitlePointerDown(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.target instanceof Element && e.target.closest('button, input, select, a'))) return;
     dragging = true;
     dragOffX = e.clientX - x;
     dragOffY = e.clientY - y;
@@ -278,7 +283,7 @@
   });
 
   // External bring-to-front trigger — track focus value change
-  let prevFocus = focus;
+  let prevFocus = untrack(() => focus);
   $effect(() => {
     if (focus !== prevFocus) {
       prevFocus = focus;
@@ -346,8 +351,7 @@
 </script>
 
 {#if open && modal}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="modal-overlay" onclick={(e: MouseEvent) => { if (e.target === e.currentTarget) open = false; }}>
+  <dialog class="modal-overlay" aria-label={title} use:showModal onclose={() => open = false}>
     <div
       class="draggable-window modal-window"
       bind:this={windowEl}
@@ -361,7 +365,7 @@
         </span>
         {#if headerExtra}{@render headerExtra()}{/if}
         <div class="window-controls">
-          <button class="window-close" onclick={() => open = false}>{@html ICON_CLOSE}</button>
+          <button class="window-close" aria-label="Close {title}" onclick={() => open = false}>{@html ICON_CLOSE}</button>
         </div>
       </div>
       <div class="window-body" class:has-footer={!!footer} class:no-pad={noPad}>
@@ -373,7 +377,8 @@
         </div>
       {/if}
     </div>
-  </div>
+    <button class="modal-backdrop" tabindex="-1" aria-label="Dismiss {title}" onclick={() => open = false}></button>
+  </dialog>
 {:else if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -381,6 +386,7 @@
     bind:this={windowEl}
     style="left:{x}px;top:{y}px;z-index:{zIndex}{stableWidth ? `;min-width:${stableWidth}px` : ''}"
     transition:windowTransition={{ duration: 120 }}
+    onfocusin={bringToFront}
     onpointerdown={bringToFront}
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -391,8 +397,8 @@
       </span>
       {#if headerExtra}{@render headerExtra()}{/if}
       <div class="window-controls">
-        <button class="window-collapse" class:collapsed title={collapsed ? 'Expand' : 'Collapse'} onclick={onTitleDblClick}>{@html ICON_CHEVRON}</button>
-        <button class="window-close" onclick={() => open = false}>{@html ICON_CLOSE}</button>
+        <button class="window-collapse" class:collapsed aria-expanded={!collapsed} title={collapsed ? 'Expand' : 'Collapse'} onclick={onTitleDblClick}>{@html ICON_CHEVRON}</button>
+        <button class="window-close" aria-label="Close {title}" onclick={() => open = false}>{@html ICON_CLOSE}</button>
       </div>
     </div>
     {#if !collapsed}
@@ -418,7 +424,20 @@
 {/if}
 
 <style>
-  .modal-overlay {
+  .modal-overlay::backdrop { background: transparent; }
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: none;
+  }
+  .modal-overlay[open] {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    max-height: none;
+    max-width: none;
+    color: inherit;
     position: fixed;
     top: 0; left: 0; width: 100%; height: 100%;
     z-index: 999;

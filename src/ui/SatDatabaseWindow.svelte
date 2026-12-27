@@ -222,68 +222,27 @@
   {/if}
 {/snippet}
 
-{#snippet listView()}
-  <div class="sdb">
-    <!-- Search -->
-    <div class="sdb-search-row">
-      <Input
-        class="sdb-search"
-        size="lg"
-        type="text"
-        placeholder="Search satellites..."
-        bind:value={searchQuery}
-        onkeydown={onSearchKeydown}
-        spellcheck="false"
-        autocomplete="off"
-      />
-    </div>
-
-    <!-- Filters -->
-    <div class="sdb-filters">
-      <div class="sdb-frow">
-        <span class="sdb-flabel">Status</span>
-        {#each STATUSES as status}
-          <Button size="xs" active={filterStatuses.has(status)} onclick={() => toggleStatus(status)}>{STATUS_LABELS[status]}</Button>
-        {/each}
-        <span class="sdb-flabel">Service</span>
-        <Button size="xs" active={filterService === 'Amateur'} onclick={() => toggleService('Amateur')}>Amateur</Button>
-        <Button size="xs" active={filterService === 'Meteorological'} onclick={() => toggleService('Meteorological')}>Meteo</Button>
-        <span class="sdb-flabel">Data</span>
-        <Button size="xs" active={filterTle} onclick={() => filterTle = !filterTle}>Loaded TLE</Button>
-      </div>
-      <div class="sdb-frow">
-        <span class="sdb-flabel">Frequency</span>
-        <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMin} placeholder="Min" />
-        <span class="sdb-fsep-dash">&mdash;</span>
-        <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMax} placeholder="Max" />
-        <span class="sdb-funit">MHz</span>
-        {#each FREQ_PRESETS as p}
-          <Button size="xs" active={freqMin === p.min && freqMax === p.max} onclick={() => applyFreqPreset(p)}>{p.label}</Button>
-        {/each}
-      </div>
-    </div>
-
-    <!-- Satellite list -->
+{#snippet resultsList()}
+  {#key searchResults}
     <div class="sdb-list">
-      <VirtualList items={searchResults} rowHeight={34} maxHeight={400} buffer={15}>
+      <VirtualList items={searchResults} rowHeight={44} maxHeight={400} buffer={15}>
         {#snippet row(sr)}
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <div class="sdb-list-item" class:active={sr.noradId === selectedId} onclick={() => selectItem(sr.noradId)}>
-            <div class="sdb-item-name">{sr.name}</div>
-            <div class="sdb-item-meta">
+          <button type="button" class="sdb-list-item" aria-pressed={sr.noradId === selectedId} class:active={sr.noradId === selectedId} onclick={() => selectItem(sr.noradId)}>
+            <span class="sdb-item-name">{sr.name}</span>
+            <span class="sdb-item-meta">
               <span class="sdb-item-norad">#{sr.noradId}</span>
               {#if sr.inTle}<span class="sdb-item-tle">TLE</span>{/if}
               {#if sr.status}<span class="sdb-item-status" class:alive={sr.status === 'alive'} class:dead={sr.status === 'dead'}>{sr.status}</span>{/if}
               {#each sr.bands as band}<span class="sdb-item-band">{band}</span>{/each}
-            </div>
-          </div>
+            </span>
+          </button>
         {/snippet}
         {#snippet footer()}
           <div class="sdb-count">{searchResults.length} results</div>
         {/snippet}
       </VirtualList>
     </div>
-  </div>
+  {/key}
 {/snippet}
 
 {#snippet detailActions()}
@@ -394,6 +353,7 @@
         class="sdb-search"
         size="lg"
         type="text"
+        aria-label="Search SatNOGS satellites"
         placeholder="Search satellites..."
         bind:value={searchQuery}
         onkeydown={onSearchKeydown}
@@ -417,9 +377,9 @@
       </div>
       <div class="sdb-frow">
         <span class="sdb-flabel">Frequency</span>
-        <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMin} placeholder="Min" />
+        <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMin} aria-label="Minimum frequency in MHz" placeholder="Min" />
         <span class="sdb-fsep-dash">&mdash;</span>
-        <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMax} placeholder="Max" />
+        <Input class="sdb-fnum" size="xs" type="number" min="0" max="50000" bind:value={freqMax} aria-label="Maximum frequency in MHz" placeholder="Max" />
         <span class="sdb-funit">MHz</span>
         {#each FREQ_PRESETS as p}
           <Button size="xs" active={freqMin === p.min && freqMax === p.max} onclick={() => applyFreqPreset(p)}>{p.label}</Button>
@@ -427,36 +387,20 @@
       </div>
     </div>
 
-    <!-- Split: list + detail -->
-    <div class="sdb-split">
-      <div class="sdb-list">
-        <VirtualList items={searchResults} rowHeight={34} maxHeight={400} buffer={15}>
-          {#snippet row(sr)}
-            <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-            <div class="sdb-list-item" class:active={sr.noradId === selectedId} onclick={() => selectItem(sr.noradId)}>
-              <div class="sdb-item-name">{sr.name}</div>
-              <div class="sdb-item-meta">
-                <span class="sdb-item-norad">#{sr.noradId}</span>
-                {#if sr.inTle}<span class="sdb-item-tle">TLE</span>{/if}
-                {#if sr.status}<span class="sdb-item-status" class:alive={sr.status === 'alive'} class:dead={sr.status === 'dead'}>{sr.status}</span>{/if}
-                {#each sr.bands as band}<span class="sdb-item-band">{band}</span>{/each}
-              </div>
-            </div>
-          {/snippet}
-          {#snippet footer()}
-            <div class="sdb-count">{searchResults.length} results</div>
-          {/snippet}
-        </VirtualList>
+    {#if uiStore.isMobile}
+      {@render resultsList()}
+    {:else}
+      <div class="sdb-split">
+        {@render resultsList()}
+        {@render detailView()}
       </div>
-
-      {@render detailView()}
-    </div>
+    {/if}
   </div>
 {/snippet}
 
 {#if uiStore.isMobile}
   <MobileSheet id="sat-database" title="SatNOGS Database" icon={dbIcon} {headerExtra}>
-    {@render listView()}
+    {@render windowContent()}
   </MobileSheet>
   <MobileSheet id="sat-database-detail" title={detailTitle} icon={dbIcon}>
     {@render detailView()}
@@ -500,7 +444,6 @@
     color: var(--text-ghost);
     margin: 0 2px;
   }
-  .sdb-fsep { width: 6px; }
   .sdb-fsep-dash { color: var(--text-ghost); font-size: 10px; }
   .sdb-funit { color: var(--text-ghost); font-size: 10px; margin: 0 4px 0 2px; }
 
@@ -524,6 +467,15 @@
     border-right: 1px solid var(--border);
   }
   .sdb-list-item {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    outline-offset: -2px;
     padding: 4px 6px;
     cursor: pointer;
   }
@@ -531,6 +483,7 @@
   .sdb-list-item.active { background: var(--row-highlight); }
 
   .sdb-item-name {
+    display: block;
     font-size: 11px;
     color: var(--text);
     overflow: hidden;
@@ -728,20 +681,18 @@
   @media (max-width: 767px) {
     .sdb {
       width: 100%;
-      height: 100%;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
     }
     .sdb-list {
+      min-height: 88px;
       width: 100%;
       border-right: none;
       flex: 1;
-      min-height: 0;
       overflow: hidden;
     }
     .sdb-list :global(.vl-viewport) {
-      max-height: none;
+      height: 100%;
     }
     .sdb-detail { max-height: none; padding-left: 0; }
     .sat-aliases { max-width: none; }

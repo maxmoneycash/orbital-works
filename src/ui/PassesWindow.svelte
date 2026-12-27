@@ -219,7 +219,7 @@
   // Render cap: only mount a limited number of pass rows, expand on scroll
   // Virtual window: only render rows visible in the viewport + buffer.
   // Spacers above and below keep the scrollbar proportional.
-  const ROW_HEIGHT = 27; // approximate px per pass row
+  const rowHeight = $derived(uiStore.isMobile ? 54 : 27);
   const BUFFER = 30;     // extra rows above/below viewport
   let tableScrollTop = $state(0);
 
@@ -233,7 +233,7 @@
 {#snippet filterBar()}
   <div class="filter-bar">
     <div class="filter-bar-row">
-      <Select value={uiStore.passVisibility}
+      <Select aria-label="Pass visibility" value={uiStore.passVisibility}
         onchange={(e) => uiStore.setPassVisibility((e.target as HTMLSelectElement).value as 'all' | 'observable' | 'visible')}>
         <option value="all">All Passes</option>
         <option value="observable">Observable</option>
@@ -248,10 +248,10 @@
 {/snippet}
 
 {#snippet passTable(passes: SatellitePass[])}
-  {@const winStart = Math.max(0, Math.floor(tableScrollTop / ROW_HEIGHT) - BUFFER)}
-  {@const winEnd = Math.min(passes.length, winStart + Math.ceil(370 / ROW_HEIGHT) + 2 * BUFFER)}
-  <div class="table-wrap" onscroll={onTableScroll}>
-    <div class="table-header" bind:this={headerEl}>
+  {@const winStart = Math.max(0, Math.floor(tableScrollTop / rowHeight) - BUFFER)}
+  {@const winEnd = Math.min(passes.length, winStart + Math.ceil(370 / rowHeight) + 2 * BUFFER)}
+  <div class="table-wrap" style:--pass-height="{rowHeight}px" onscroll={onTableScroll}>
+    <div class="table-header" bind:this={headerEl} hidden={uiStore.isMobile}>
       <span class="th th-sat">Satellite</span>
       <span class="th th-time">Time</span>
       <span class="th th-dur">Dur</span>
@@ -259,32 +259,40 @@
       <span class="th th-mag">Mag</span>
       <span class="th th-actions"></span>
     </div>
-    {#if winStart > 0}<div style="height:{winStart * ROW_HEIGHT}px"></div>{/if}
+    {#if winStart > 0}<div style="height:{winStart * rowHeight}px"></div>{/if}
     {#each passes.slice(winStart, winEnd) as pass, j (winStart + j)}
       {@const i = winStart + j}
+      {@const sourceIndex = uiStore.passHiddenSats.size ? uiStore.activePassList.indexOf(pass) : i}
+      {@const selected = uiStore.selectedPassIdx === sourceIndex}
+      {@const start = formatTime(pass.aosEpoch)}
       {#if j === 0 || dayKey(pass.aosEpoch) !== dayKey(passes[i - 1].aosEpoch)}
         <div class="day-header" style="top:{headerH}px">{dayLabel(pass.aosEpoch)}</div>
       {/if}
-      <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
-      <div class="pass-row" class:active={isActive(pass)} class:selected={uiStore.selectedPassIdx === i} onclick={() => openPolar(pass, i)}>
-        <span class="td td-sat">
-          <svg class="color-dot" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="{satColor(pass.satColorIndex)}"/></svg>
-          <span class="sat-name" title={pass.satName}>{pass.satName}</span>
-        </span>
-        <span class="td td-time">{formatTime(pass.aosEpoch)} <span class="arrow">&rarr;</span> {formatTime(pass.losEpoch)}</span>
-        <span class="td td-dur">{fmtDuration(pass.durationSec)}</span>
-        <span class="td td-el {elClass(pass.maxEl)}">{pass.maxEl.toFixed(1)}&deg;</span>
-        <span class="td td-mag {magClass(pass)}" title={magTooltip(pass)}>{#if pass.sunAlt > 0 && !pass.eclipsed}<span class="sun-icon">{@html ICON_SUN}</span>{/if}{#if pass.eclipsed}<span class="eclipse-icon">{@html ICON_ECLIPSE}</span>{:else if pass.peakMag !== null}{pass.peakMag.toFixed(1)}{:else}?{/if}</span>
+      <div class="pass-row" class:active={isActive(pass)} class:selected>
+        <button type="button" class="pass-plot" title="Show polar plot" aria-pressed={selected} onclick={() => openPolar(pass, sourceIndex)}>
+          <span class="td td-sat">
+            <svg class="color-dot" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="{satColor(pass.satColorIndex)}"/></svg>
+            <span class="sat-name" title={pass.satName}>{pass.satName}</span>
+          </span>
+          <span class="td td-time">{start} <span class="arrow">&rarr;</span> {formatTime(pass.losEpoch)}</span>
+          <span class="td td-dur">{fmtDuration(pass.durationSec)}</span>
+          <span class="td td-el {elClass(pass.maxEl)}">{#if uiStore.isMobile}Max&nbsp;{/if}{pass.maxEl.toFixed(1)}&deg;</span>
+          <span class="td td-mag {magClass(pass)}" title={magTooltip(pass)}>
+            {#if uiStore.isMobile}Mag&nbsp;{/if}
+            {#if pass.sunAlt > 0 && !pass.eclipsed}<span class="sun-icon">{@html ICON_SUN}</span>{/if}
+            {#if pass.eclipsed}<span class="eclipse-icon">{@html ICON_ECLIPSE}</span>{:else if pass.peakMag !== null}{pass.peakMag.toFixed(1)}{:else}?{/if}
+          </span>
+        </button>
         <span class="td td-actions">
-          <button class="action-icon" onclick={(e) => { e.stopPropagation(); openDoppler(pass, i); }} title="Doppler analysis">{@html ICON_DOPPLER}</button>
-          <button class="action-icon" onclick={(e) => { e.stopPropagation(); skipTo(pass, i); }} title="Skip to pass">&#9654;</button>
+          <button class="action-icon" onclick={() => openDoppler(pass, sourceIndex)} title="Doppler analysis" aria-label="Doppler analysis for {pass.satName} at {start}">{@html ICON_DOPPLER}</button>
+          <button class="action-icon" onclick={() => skipTo(pass, sourceIndex)} title="Skip to pass" aria-label="Skip to pass of {pass.satName} at {start}">&#9654;</button>
         </span>
         {#if isActive(pass)}
           <div class="pass-progress" style="width:{progress(pass) * 100}%"></div>
         {/if}
       </div>
     {/each}
-    {#if winEnd < passes.length}<div style="height:{(passes.length - winEnd) * ROW_HEIGHT}px"></div>{/if}
+    {#if winEnd < passes.length}<div style="height:{(passes.length - winEnd) * rowHeight}px"></div>{/if}
   </div>
 {/snippet}
 
@@ -527,6 +535,7 @@
     max-height: 370px;
     overflow-y: auto;
   }
+  .table-header[hidden] { display: none; }
   .table-header {
     display: flex;
     align-items: center;
@@ -568,14 +577,28 @@
 
   /* Rows */
   .pass-row {
+    min-height: var(--pass-height);
     display: flex;
     align-items: center;
-    padding: 5px 8px;
+    padding-right: 8px;
     font-size: 11px;
-    cursor: pointer;
     position: relative;
     border-bottom: 1px solid var(--row-border);
   }
+  .pass-plot {
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    padding: 5px 0 5px 8px;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .pass-plot:focus-visible { outline-offset: -2px; }
   .pass-row:last-child { border-bottom: none; }
   .pass-row:hover { background: var(--row-hover); }
   .pass-row.active { background: var(--row-active); }
@@ -636,6 +659,32 @@
   }
   .action-icon:hover { color: var(--text-dim); }
   .action-icon :global(svg) { width: 11px; height: 11px; }
+
+  @media (max-width: 767px) {
+    .pass-row { padding-right: 0; }
+    .pass-plot {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas: "sat time time" "dur el mag";
+      gap: 3px 8px;
+      padding: 8px;
+    }
+    .td-sat { grid-area: sat; }
+    .sat-name { font-size: 12px; color: var(--text); }
+    .td-time { grid-area: time; width: auto; text-align: right; }
+    .td-dur { grid-area: dur; width: auto; text-align: left; color: var(--text-ghost); }
+    .td-el { grid-area: el; width: auto; }
+    .td-mag { grid-area: mag; width: auto; }
+    .td-actions { width: 88px; gap: 0; }
+    .action-icon {
+      width: 44px;
+      height: 44px;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+    .action-icon :global(svg) { width: 16px; height: 16px; }
+  }
 
   .pass-progress {
     position: absolute;

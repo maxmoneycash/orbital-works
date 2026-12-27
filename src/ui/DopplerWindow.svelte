@@ -68,6 +68,24 @@
 
   // Export popover
   let exportOpen = $state(false);
+  let exportTrigger: HTMLButtonElement | undefined;
+
+  function toggleExport(event: MouseEvent) {
+    exportTrigger = event.currentTarget as HTMLButtonElement;
+    exportOpen = !exportOpen;
+  }
+
+  function closeExport() {
+    exportOpen = false;
+    exportTrigger?.focus();
+  }
+
+  function onExportKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && exportOpen) {
+      event.preventDefault();
+      closeExport();
+    }
+  }
   let csvResStr = $state('1');
 
   let canvasEl: HTMLCanvasElement | undefined = $state();
@@ -538,7 +556,7 @@
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 200);
-    exportOpen = false;
+    closeExport();
   }
 
   function initCanvas() {
@@ -651,7 +669,7 @@
       <div class="freq-row">
         <span class="lbl">Freq</span>
         {#if txList.length > 0}
-          <Select class="tx-select" value={String(selectedTxIdx ?? 'custom')} onchange={onTxSelect}>
+          <Select class="tx-select" aria-label="Transmitter" value={String(selectedTxIdx ?? 'custom')} onchange={onTxSelect}>
             {#each txList as tx, i}
               <option value={String(i)}>{formatFreqHz(tx.frequencyHz)} — {tx.description}{tx.mode ? ` (${tx.mode})` : ''}</option>
             {/each}
@@ -659,22 +677,21 @@
           </Select>
         {/if}
         {#if selectedTxIdx === null}
-          <Input class="dw-freq" type="text" bind:value={baseFreqMhzStr} />
+          <Input class="dw-freq" aria-label="Frequency in MHz" type="text" bind:value={baseFreqMhzStr} />
         {/if}
         <span class="unit">MHz</span>
       </div>
       <div class="export-wrap">
-        <Button onclick={() => exportOpen = !exportOpen}>Export CSV</Button>
+        <Button aria-expanded={exportOpen} onclick={toggleExport} onkeydown={onExportKey}>Export CSV</Button>
         {#if exportOpen}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="export-backdrop" onclick={() => exportOpen = false}></div>
+          <button type="button" tabindex="-1" class="export-backdrop" aria-label="Close export options" onclick={closeExport}></button>
           <div class="export-popover">
             <label>
               <span class="lbl">Resolution</span>
-              <Input class="dw-res" type="text" bind:value={csvResStr} />
+              <Input class="dw-res" type="text" bind:value={csvResStr} onkeydown={onExportKey} />
               <span class="unit">samples/s</span>
             </label>
-            <Button onclick={exportCSV}>Download</Button>
+            <Button onclick={exportCSV} onkeydown={onExportKey}>Download</Button>
           </div>
         {/if}
       </div>
@@ -844,7 +861,7 @@
         class:err={rigStore.status === 'error'}></span>
       <span class="rig-status-text">{rigStore.status}</span>
     </div>
-    <Select size="xs" class="rig-mode-sel" value={rigStore.radioMode}
+    <Select size="xs" aria-label="Radio mode" class="rig-mode-sel" value={rigStore.radioMode}
       onchange={(e) => {
         const v = (e.target as HTMLSelectElement).value;
         rigStore.setRadioMode(v);
@@ -922,7 +939,15 @@
     margin-left: auto;
     position: relative;
   }
+  @media (max-width: 767px) {
+    .controls { padding: 8px 0; gap: 6px; }
+    .freq-row { min-width: 0; }
+    .freq-row :global(.tx-select) { min-width: 0; }
+    .export-wrap { white-space: nowrap; }
+  }
   .export-backdrop {
+    background: none;
+    border: 0;
     position: fixed;
     inset: 0;
     z-index: 10;

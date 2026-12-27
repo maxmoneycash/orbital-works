@@ -99,9 +99,6 @@
   .locked .label {
     color: var(--beam-reticle-locked);
   }
-  .label-info {
-    /* positioned via inline style */
-  }
   .label-track {
     left: 50%;
     transform: translateX(-50%);

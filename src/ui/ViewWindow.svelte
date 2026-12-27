@@ -37,16 +37,14 @@
   <div class="view-content">
     <div class="section">
       <div class="section-header">Rendering</div>
-      <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-      <label
-        class="toggle-label"
-        class:disabled={isCustomized}
-        title={rtxTitle}
-        onclick={(e) => { if (isCustomized) { e.preventDefault(); uiStore.settingsOpen = true; } }}
-      >
-        <Checkbox checked={rtxChecked} disabled={isCustomized} onchange={toggleRtx} />
-        {isCustomized ? 'Customized' : 'RTX'}
-      </label>
+      {#if isCustomized}
+        <button type="button" class="toggle-label" title={rtxTitle} onclick={toggleRtx}>Customized…</button>
+      {:else}
+        <label class="toggle-label" title={rtxTitle}>
+          <Checkbox checked={rtxChecked} onchange={toggleRtx} />
+          RTX
+        </label>
+      {/if}
       <label class="toggle-label" title="Show star skybox background">
           <Checkbox bind:checked={uiStore.showSkybox}
             onchange={() => uiStore.setToggle('showSkybox', uiStore.showSkybox)} />
@@ -181,6 +179,6 @@
     line-height: 18px;
   }
   .toggle-label:hover { color: var(--text); }
-  .toggle-label.disabled { color: var(--text-dim); opacity: 0.6; cursor: default; }
+  button.toggle-label { padding: 0; border: 0; background: none; font-family: inherit; }
 
 </style>
