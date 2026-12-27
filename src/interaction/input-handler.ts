@@ -299,6 +299,9 @@ export class InputHandler {
 
       switch (e.key) {
         case ' ':
+          // Space activates a focused button on keyup. Let the browser do
+          // that without also pausing the satellite clock underneath it.
+          if (e.target instanceof HTMLButtonElement || e.defaultPrevented) return;
           e.preventDefault();
           timeStore.togglePause();
           break;

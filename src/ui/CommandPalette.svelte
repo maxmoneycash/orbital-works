@@ -236,26 +236,30 @@
     }
   });
 
+  function backToCommands() {
+    satMode = epochMode = false;
+    query = '';
+    selectedIndex = 0;
+    inputEl?.focus();
+  }
+
   function handleKeydown(e: KeyboardEvent) {
     if (!uiStore.commandPaletteOpen) return;
 
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (satMode || epochMode) {
-        satMode = false;
-        epochMode = false;
-        query = '';
-        selectedIndex = 0;
-      } else {
-        close();
-      }
+      if (satMode || epochMode) backToCommands();
+      else close();
       return;
     }
 
+    // Keep focus in the search field while the active result changes.
+    // Enter on the Back button must activate only that button.
+    if (e.target !== inputEl) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      selectedIndex = Math.min(selectedIndex + 1, totalResults - 1);
+      selectedIndex = Math.min(selectedIndex + 1, Math.max(0, totalResults - 1));
       scrollToSelected();
       return;
     }
@@ -319,12 +323,11 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if uiStore.commandPaletteOpen}
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="palette-overlay" onclick={onOverlayClick}>
+  <div class="palette-overlay" role="presentation" onclick={onOverlayClick}>
     <div class="palette">
       <div class="palette-input-row">
         {#if satMode || epochMode}
-          <button class="back-btn" onclick={() => { satMode = false; epochMode = false; query = ''; selectedIndex = 0; }}>&larr;</button>
+          <button class="back-btn" aria-label="Back to commands" onclick={backToCommands}>&larr;</button>
         {/if}
         <input
           bind:this={inputEl}
@@ -332,12 +335,19 @@
           oninput={onInput}
           class="palette-input"
           type="text"
-          placeholder={satMode ? 'Search satellites' : epochMode ? 'Unix timestamp' : 'Search'} aria-label="Search"
+          role={epochMode ? 'textbox' : 'combobox'}
+          aria-autocomplete={epochMode ? undefined : 'list'}
+          aria-expanded={epochMode ? undefined : true}
+          aria-controls={epochMode ? undefined : 'command-results'}
+          aria-activedescendant={!epochMode && totalResults ? `command-result-${selectedIndex}` : undefined}
+          placeholder={satMode ? 'Search satellites' : epochMode ? 'Unix timestamp' : 'Search'}
+          aria-label={satMode ? 'Search satellites' : epochMode ? 'Unix timestamp' : 'Search commands'}
           spellcheck="false"
           autocomplete="off"
         />
       </div>
-      <div class="palette-list" bind:this={listEl}>
+      <div class="palette-list" id="command-results" bind:this={listEl}
+        role={epochMode ? 'status' : 'listbox'} aria-label={epochMode ? undefined : satMode ? 'Satellites' : 'Commands'}>
         {#if epochMode}
           <div class="palette-empty">{query ? (isNaN(parseInt(query)) ? 'Enter a valid Unix timestamp' : `Jump to ${formatDatetimeTz(parseInt(query), settingsStore.timezone)} ${settingsStore.timezoneAbbr}`) : 'Enter a Unix timestamp and press Enter'}</div>
         {:else if satMode}
@@ -345,15 +355,16 @@
             <div class="palette-empty">{query ? 'No matching satellites' : 'No satellites loaded'}</div>
           {:else}
             {#each satResults as sr, i}
-              <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-              <div
+              <button type="button" tabindex="-1"
                 class="palette-item"
+                role="option" id="command-result-{i}" aria-selected={i === selectedIndex}
+                onmousedown={(e) => e.preventDefault()}
                 class:selected={i === selectedIndex}
                 onclick={() => { uiStore.onSelectSatellite?.(sr.noradId); close(); }}
                 onmouseenter={() => selectedIndex = i}
               >
                 <span class="item-label">{sr.name} <span style="color:var(--text-ghost);font-size:11px">{sr.noradId}</span></span>
-              </div>
+              </button>
             {/each}
           {/if}
         {:else}
@@ -361,9 +372,10 @@
             <div class="palette-empty">No matching actions</div>
           {:else}
             {#each filteredActions as action, i}
-              <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-              <div
+              <button type="button" tabindex="-1"
                 class="palette-item"
+                role="option" id="command-result-{i}" aria-selected={i === selectedIndex}
+                onmousedown={(e) => e.preventDefault()}
                 class:selected={i === selectedIndex}
                 onclick={() => action.execute()}
                 onmouseenter={() => selectedIndex = i}
@@ -373,7 +385,7 @@
                 {#if action.shortcut}
                   <span class="item-shortcut">{action.shortcut}</span>
                 {/if}
-              </div>
+              </button>
             {/each}
           {/if}
         {/if}
@@ -443,6 +455,11 @@
   }
 
   .palette-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    font: inherit;
+    text-align: left;
     display: flex;
     align-items: center;
     gap: 8px;

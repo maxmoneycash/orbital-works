@@ -181,21 +181,21 @@
     <!-- Location -->
     <h4 class="section-header">Location</h4>
     <div class="obs-name-row">
-      <label>Name</label>
-      <Input class="obs-input" type="text" bind:value={obsName} onblur={applyObserver} placeholder="Home" />
+      <label for="observer-name">Name</label>
+      <Input id="observer-name" class="obs-input" type="text" bind:value={obsName} onblur={applyObserver} placeholder="Home" />
     </div>
     <div class="obs-coord-row">
       <div class="obs-field">
-        <label>Lat</label>
-        <Input class="obs-input" type="number" min="-90" max="90" step="0.01" bind:value={obsLat} onblur={applyObserver} />
+        <label for="observer-latitude">Lat</label>
+        <Input id="observer-latitude" aria-label="Latitude" class="obs-input" type="number" min="-90" max="90" step="0.01" bind:value={obsLat} onblur={applyObserver} />
       </div>
       <div class="obs-field">
-        <label>Lon</label>
-        <Input class="obs-input" type="number" min="-180" max="180" step="0.01" bind:value={obsLon} onblur={applyObserver} />
+        <label for="observer-longitude">Lon</label>
+        <Input id="observer-longitude" aria-label="Longitude" class="obs-input" type="number" min="-180" max="180" step="0.01" bind:value={obsLon} onblur={applyObserver} />
       </div>
       <div class="obs-field">
-        <label class="alt-label">Alt (m) <button class="alt-auto" onclick={lookupAlt} title="Auto-detect from coordinates">&#8635;</button></label>
-        <Input class="obs-input" type="number" min="0" step="1" bind:value={obsAlt} onblur={applyObserver} />
+        <div class="alt-label"><label for="observer-altitude">Alt (m)</label> <button aria-label="Look up altitude from coordinates" class="alt-auto" onclick={lookupAlt} title="Auto-detect from coordinates">&#8635;</button></div>
+        <Input id="observer-altitude" aria-label="Altitude in metres" class="obs-input" type="number" min="0" step="1" bind:value={obsAlt} onblur={applyObserver} />
       </div>
     </div>
     <Button class="geo-btn" onclick={useMyLocation}>Use my location</Button>
@@ -203,8 +203,8 @@
     <!-- Antenna -->
     <h4 class="section-header">Antenna</h4>
     <div class="bw-row">
-      <label>Beam Width</label>
-      <Input class="bw-input" type="number" min="0" step="0.1"
+      <label for="observer-beam">Beam Width</label>
+      <Input id="observer-beam" class="bw-input" type="number" min="0" step="0.1"
         bind:value={inputBW}
         onfocus={() => editingBW = true}
         onblur={applyBW}
@@ -325,7 +325,7 @@
     color: var(--text-dim);
     flex-shrink: 0;
   }
-  .obs-name-row .obs-input {
+  .obs-name-row :global(.obs-input) {
     flex: 1;
   }
   :global(.geo-btn) { width: 100%; }

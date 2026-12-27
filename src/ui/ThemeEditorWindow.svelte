@@ -127,12 +127,12 @@
       <div class="editor-section">
         <div class="editor-meta">
           <div class="meta-row">
-            <label>Name</label>
-            <Input class="name-input" type="text" value={themeStore.activeTheme.name} onchange={onNameInput} />
+            <label for="theme-name">Name</label>
+            <Input id="theme-name" class="name-input" type="text" value={themeStore.activeTheme.name} onchange={onNameInput} />
           </div>
           <div class="meta-row">
-            <label>Scheme</label>
-            <Select value={themeStore.activeTheme.colorScheme} onchange={onSchemeChange}>
+            <label for="theme-scheme">Scheme</label>
+            <Select id="theme-scheme" value={themeStore.activeTheme.colorScheme} onchange={onSchemeChange}>
               <option value="dark">Dark</option>
               <option value="light">Light</option>
             </Select>

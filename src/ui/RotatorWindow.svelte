@@ -1040,22 +1040,22 @@
       </div>
     </div>
     <div class="radar-controls">
-      <label>Azimuth</label>
-      <input class="radar-input" type="number" min="0" max="360" step="0.01"
+      <label for="rotator-azimuth">Azimuth</label>
+      <input id="rotator-azimuth" class="radar-input" type="number" min="0" max="360" step="0.01"
         bind:value={inputAz}
         onfocus={() => editingAim = true}
         onblur={applyAim}
         onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
       <span class="radar-unit">°</span>
-      <label>Elevation</label>
-      <input class="radar-input" type="number" min="0" max="90" step="0.01"
+      <label for="rotator-elevation">Elevation</label>
+      <input id="rotator-elevation" class="radar-input" type="number" min="0" max="90" step="0.01"
         bind:value={inputEl}
         onfocus={() => editingAim = true}
         onblur={applyAim}
         onkeydown={(e: KeyboardEvent) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
       <span class="radar-unit">°</span>
-      <label>Beam Width</label>
-      <input class="radar-input" type="number" min="0" step="0.1"
+      <label for="rotator-beam">Beam Width</label>
+      <input id="rotator-beam" class="radar-input" type="number" min="0" step="0.1"
         bind:value={inputBW}
         onfocus={() => editingBW = true}
         onblur={applyBW}
@@ -1220,14 +1220,14 @@
       </div>
       {#if rotatorStore.parkPreset === 'custom'}
         <div class="row">
-          <label>Park Az / El</label>
-          <div class="park-custom">
-            <Input size="xs" type="number" min="0" max="360" step="0.1"
+          <span class="group-label" id="rotator-park">Park Az / El</span>
+          <div class="park-custom" role="group" aria-labelledby="rotator-park">
+            <Input aria-label="Park azimuth in degrees" size="xs" type="number" min="0" max="360" step="0.1"
               value={rotatorStore.parkAz}
               onblur={(e) => rotatorStore.setParkPosition(Number((e.currentTarget as HTMLInputElement).value), rotatorStore.parkEl)}
               onkeydown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
             <span class="unit">°</span>
-            <Input size="xs" type="number" min="0" max="90" step="0.1"
+            <Input aria-label="Park elevation in degrees" size="xs" type="number" min="0" max="90" step="0.1"
               value={rotatorStore.parkEl}
               onblur={(e) => rotatorStore.setParkPosition(rotatorStore.parkAz, Number((e.currentTarget as HTMLInputElement).value))}
               onkeydown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
@@ -1593,7 +1593,7 @@
     margin-bottom: 6px;
   }
   .row:last-child { margin-bottom: 0; }
-  .row label { color: var(--text-dim); font-size: 12px; }
+  .row label, .row .group-label { color: var(--text-dim); font-size: 12px; }
   @media (pointer: coarse) {
     .row { margin-bottom: 10px; min-height: 32px; }
     .section-header { margin: 14px 0 8px; }

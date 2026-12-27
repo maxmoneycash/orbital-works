@@ -693,11 +693,11 @@
     <div class="setup-panel">
       <h4 class="section-header">Connection</h4>
       <div class="row">
-        <label>Mode</label>
-        <div class="rig-mode-btns">
-          <Button size="xs" variant="ghost" active={rigStore.mode === 'serial'}
+        <span class="group-label" id="rig-mode">Mode</span>
+        <div class="rig-mode-btns" role="group" aria-labelledby="rig-mode">
+          <Button size="xs" variant="ghost" active={rigStore.mode === 'serial'} aria-pressed={rigStore.mode === 'serial'}
             disabled={rigLocked} onclick={() => rigStore.setMode('serial')}>serial</Button>
-          <Button size="xs" variant="ghost" active={rigStore.mode === 'network'}
+          <Button size="xs" variant="ghost" active={rigStore.mode === 'network'} aria-pressed={rigStore.mode === 'network'}
             disabled={rigLocked} onclick={() => rigStore.setMode('network')}>rigctld</Button>
         </div>
       </div>
@@ -721,8 +721,8 @@
           </Select>
         </div>
         <div class="row">
-          <label>Baud</label>
-          <Select size="xs" value={String(rigStore.baudRate)} disabled={rigLocked}
+          <label for="rig-baud">Baud</label>
+          <Select id="rig-baud" size="xs" value={String(rigStore.baudRate)} disabled={rigLocked}
             onchange={(e) => rigStore.setBaudRate(Number((e.target as HTMLSelectElement).value))}>
             {#each BAUD_RATES as rate}
               <option value={String(rate)}>{rate}</option>
@@ -1020,7 +1020,7 @@
     margin-bottom: 6px;
   }
   .row:last-child { margin-bottom: 0; }
-  .row label { color: var(--text-dim); font-size: 12px; }
+  .row label, .row .group-label { color: var(--text-dim); font-size: 12px; }
   @media (pointer: coarse) {
     .row { margin-bottom: 10px; min-height: 32px; }
     .section-header { margin: 14px 0 8px; }

@@ -183,8 +183,8 @@
     </div>
   {/if}
   <div class="row">
-    <label>Preset</label>
-    <Select size="xs" value={settingsStore.graphicsPreset ?? 'custom'} onchange={onGfxPresetChange}>
+    <label for="graphics-preset">Preset</label>
+    <Select id="graphics-preset" aria-label="Graphics preset" size="xs" value={settingsStore.graphicsPreset ?? 'custom'} onchange={onGfxPresetChange}>
       <option value="standard">Standard</option>
       <option value="rtx">RTX</option>
       <option value="custom" disabled hidden>Custom</option>
@@ -245,8 +245,8 @@
 
   <h4 class="section-header">Simulation</h4>
   <div class="row">
-    <label>Preset</label>
-    <Select size="xs" value={settingsStore.simulationPreset ?? 'custom'} onchange={onSimPresetChange}>
+    <label for="simulation-preset">Preset</label>
+    <Select id="simulation-preset" aria-label="Simulation preset" size="xs" value={settingsStore.simulationPreset ?? 'custom'} onchange={onSimPresetChange}>
       <option value="approximate">Approximate</option>
       <option value="accurate">Accurate</option>
       <option value="custom" disabled hidden>Custom</option>
@@ -330,8 +330,8 @@
 
   <h4 class="section-header">General</h4>
   <div class="row">
-    <label>Timezone</label>
-    <Select class="tz-select" size="xs" value={settingsStore.timezone} onchange={onTimezoneChange}>
+    <label for="settings-timezone">Timezone</label>
+    <Select id="settings-timezone" class="tz-select" size="xs" value={settingsStore.timezone} onchange={onTimezoneChange}>
       {#each allTimezones as tz}
         <option value={tz}>{tzLabel(tz)}</option>
       {/each}
@@ -345,13 +345,13 @@
     {#snippet tip()}<InfoTip>Camera vertical field of view. Lower values give a telephoto/zoomed-in effect, higher values give a wide-angle/fisheye look. Default is 45°.</InfoTip>{/snippet}
   </Slider>
   <div class="row">
-    <label>Theme</label>
-    <Button size="xs" onclick={() => { uiStore.themeEditorOpen = !uiStore.themeEditorOpen; if (uiStore.isMobile) uiStore.openMobileSheet('theme-editor'); }}>
+    <label for="settings-theme">Theme</label>
+    <Button id="settings-theme" size="xs" onclick={() => { uiStore.themeEditorOpen = !uiStore.themeEditorOpen; if (uiStore.isMobile) uiStore.openMobileSheet('theme-editor'); }}>
       {themeStore.activeTheme.name}
     </Button>
   </div>
   <div class="row">
-    <label>Layout</label>
+    <span class="layout-label">Layout</span>
     <Button size="xs" onclick={resetWindowLayout}>Reset Window Positions</Button>
   </div>
 {/snippet}
@@ -381,7 +381,7 @@
     justify-content: space-between;
     margin-bottom: 6px;
   }
-  .row label { color: var(--text-dim); font-size: 12px; }
+  .row label, .layout-label { color: var(--text-dim); font-size: 12px; }
   :global(.tz-select) {
     max-width: 180px;
     overflow: hidden;

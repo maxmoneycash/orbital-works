@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import Button from './shared/Button.svelte';
@@ -43,9 +44,17 @@
     }
   }
 
+  function finishWithKeyboard(e: KeyboardEvent, commit: () => void, cancel: () => void) {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const parent = (e.currentTarget as HTMLInputElement).parentElement;
+    if (e.key === 'Enter') commit(); else cancel();
+    void tick().then(() => parent?.querySelector<HTMLButtonElement>('.nv, .epoch-value')?.focus());
+  }
+
   function onEpochKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') commitEpochEdit();
-    else if (e.key === 'Escape') epochEditing = false;
+    finishWithKeyboard(e, commitEpochEdit, () => { epochEditing = false; });
   }
 
   $effect(() => {
@@ -113,11 +122,7 @@
   }
 
   function onEditKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
-      commitEdit();
-    } else if (e.key === 'Escape') {
-      editField = null;
-    }
+    finishWithKeyboard(e, commitEdit, () => { editField = null; });
   }
 
   const pad = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -192,12 +197,12 @@
 
 {#snippet nudgeGroup(field: string, value: number, label: string, wide?: boolean)}
   <div class="ng" class:wide>
-    <button class="nb" onclick={() => nudge(field, 1)}>
+    <button class="nb" aria-label="Increase {label.toLowerCase()}" onclick={() => nudge(field, 1)}>
       <svg viewBox="0 0 10 6" width="10" height="6" fill="currentColor"><polygon points="5,0 10,6 0,6"/></svg>
     </button>
     {#if editField === field}
       <input
-        class="nv-input"
+        class="nv-input" aria-label={label} inputmode="numeric"
         type="text"
         bind:value={editValue}
         onblur={commitEdit}
@@ -205,10 +210,9 @@
         maxlength={wide ? 4 : 2}
       >
     {:else}
-      <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-      <span class="nv" title={label} onclick={() => startEdit(field, value, wide ? 4 : 2)}>{pad(value, wide ? 4 : 2)}</span>
+      <button class="nv" title={label} aria-label="Edit {label.toLowerCase()}, {pad(value, wide ? 4 : 2)}" onclick={() => startEdit(field, value, wide ? 4 : 2)}>{pad(value, wide ? 4 : 2)}</button>
     {/if}
-    <button class="nb" onclick={() => nudge(field, -1)}>
+    <button class="nb" aria-label="Decrease {label.toLowerCase()}" onclick={() => nudge(field, -1)}>
       <svg viewBox="0 0 10 6" width="10" height="6" fill="currentColor"><polygon points="0,0 10,0 5,6"/></svg>
     </button>
   </div>
@@ -266,17 +270,16 @@
     {@render transportRow()}
 
     {#if uiStore.timeTab === 'datetime'}
-      <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-      <div class="mobile-datetime" onclick={openDatePicker}>
+      <button class="mobile-datetime" onclick={openDatePicker}>
         <span class="mobile-date">{year}-{pad(month)}-{pad(day)}</span>
         <span class="mobile-time">{pad(hour)}:{pad(min)}:{pad(sec)}</span>
         <span class="mobile-utc">{settingsStore.timezoneAbbr}</span>
-      </div>
+      </button>
       <input
         bind:this={datePickerEl}
         type="datetime-local"
         step="1"
-        class="date-picker-hidden"
+        class="date-picker-hidden" aria-label="Date and time" tabindex="-1"
         onchange={onDatePickerChange}
       >
     {:else}
@@ -284,7 +287,7 @@
         <span class="epoch-label">Unix Timestamp</span>
         {#if epochEditing}
           <input
-            class="epoch-input"
+            class="epoch-input" aria-label="Unix timestamp" inputmode="numeric"
             type="text"
             bind:this={epochInputEl}
             bind:value={epochInputValue}
@@ -292,8 +295,7 @@
             onkeydown={onEpochKeydown}
           >
         {:else}
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <span class="epoch-value" onclick={startEpochEdit}>{displayUnix}</span>
+          <button class="epoch-value" aria-label="Edit Unix timestamp, {displayUnix}" onclick={startEpochEdit}>{displayUnix}</button>
         {/if}
         <span class="epoch-hint">Tap to edit</span>
       </div>
@@ -334,7 +336,7 @@
         <span class="epoch-label">Unix Timestamp</span>
         {#if epochEditing}
           <input
-            class="epoch-input"
+            class="epoch-input" aria-label="Unix timestamp" inputmode="numeric"
             type="text"
             bind:this={epochInputEl}
             bind:value={epochInputValue}
@@ -342,8 +344,7 @@
             onkeydown={onEpochKeydown}
           >
         {:else}
-          <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-          <span class="epoch-value" onclick={startEpochEdit}>{displayUnix}</span>
+          <button class="epoch-value" aria-label="Edit Unix timestamp, {displayUnix}" onclick={startEpochEdit}>{displayUnix}</button>
         {/if}
         <span class="epoch-hint">Click to edit</span>
       </div>
@@ -532,7 +533,11 @@
   }
 
   /* ─── Mobile datetime display ─── */
+  .tc button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
   .mobile-datetime {
+    color: inherit;
+    font: inherit;
+    border: none;
     display: flex;
     align-items: baseline;
     justify-content: center;
