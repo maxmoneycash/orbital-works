@@ -102,7 +102,7 @@ For development: `npm run tauri dev`
 ## Submitting Changes
 
 1. Fork the repo and create a branch from `master`
-2. Make your changes and verify `npm run build` passes (TypeScript is the only automated quality gate)
+2. Make your changes and run `npm test` to build and check the production app.
 3. Open a pull request against `master`
 
 ---

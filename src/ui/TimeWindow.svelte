@@ -10,9 +10,10 @@
   import { settingsStore } from '../stores/settings.svelte';
   import { epochToUnix, unixToEpoch } from '../astro/epoch';
   import { getDateComponentsTz } from '../format';
+  import { nudgeClock, otherOccurrence, parseLocalInput, parseUnixInput, resolveClock, type ClockParts, type TimeChoice } from './shared/time-input';
   import { ICON_TIME } from './shared/icons';
 
-  // Parsed display values — synced from store at ~4Hz
+  // Hold the visible values steady during a field edit.
   let year = $state(0);
   let month = $state(0);
   let day = $state(0);
@@ -21,7 +22,8 @@
   let sec = $state(0);
 
   // Which field is being edited (null = none)
-  let editField = $state<string | null>(null);
+  let editField = $state<keyof ClockParts | null>(null);
+  let editUnix = 0;
   let editValue = $state('');
 
   // Epoch input
@@ -29,9 +31,33 @@
   let epochInputValue = $state('');
   let epochInputEl: HTMLInputElement | undefined = $state();
 
-  let displayUnix = $derived(Math.floor(epochToUnix(timeStore.epoch)));
+  const displayUnix = $derived(Math.floor(Math.round(epochToUnix(timeStore.epoch) * 1000) / 1000));
+  const zoneName = $derived(settingsStore.timezoneAbbrAt(displayUnix));
+  let error = $state('');
+  let repeated = $state<{ unix: number; alternate: number } | null>(null);
+
+  const alternate = $derived(repeated && !timeStore.warping
+    ? otherOccurrence(displayUnix, settingsStore.timezone, repeated) : null);
+
+  function clearFeedback() {
+    error = '';
+    repeated = null;
+  }
+
+  function applyTime(choice: TimeChoice, animate = false) {
+    clearFeedback();
+    if (!choice.ok) {
+      error = choice.error;
+      return;
+    }
+    const { unix, alternate } = choice;
+    if (alternate !== undefined) repeated = { unix, alternate };
+    if (animate) timeStore.warpToEpoch(unixToEpoch(unix));
+    else timeStore.snapToDate(new Date(unix * 1000));
+  }
 
   function startEpochEdit() {
+    clearFeedback();
     epochEditing = true;
     epochInputValue = String(displayUnix);
     requestAnimationFrame(() => epochInputEl?.select());
@@ -40,10 +66,7 @@
   function commitEpochEdit() {
     if (!epochEditing) return;
     epochEditing = false;
-    const val = parseInt(epochInputValue);
-    if (!isNaN(val)) {
-      timeStore.warpToEpoch(unixToEpoch(val));
-    }
+    applyTime(parseUnixInput(epochInputValue), true);
   }
 
   function finishWithKeyboard(e: KeyboardEvent, commit: () => void, cancel: () => void) {
@@ -61,9 +84,7 @@
 
   $effect(() => {
     if (!editField) {
-      // Re-derive when epoch or timezone changes
-      void timeStore.displayDatetime;
-      const c = getDateComponentsTz(epochToUnix(timeStore.epoch), settingsStore.timezone);
+      const c = getDateComponentsTz(displayUnix, settingsStore.timezone);
       year = c.year;
       month = c.month;
       day = c.day;
@@ -73,35 +94,13 @@
     }
   });
 
-  function nudge(field: string, delta: number) {
-    const date = tzToDate(year, month, day, hour, min, sec);
-    switch (field) {
-      case 'year':  date.setUTCFullYear(date.getUTCFullYear() + delta); break;
-      case 'month': date.setUTCMonth(date.getUTCMonth() + delta); break;
-      case 'day':   date.setUTCDate(date.getUTCDate() + delta); break;
-      case 'hour':  date.setUTCHours(date.getUTCHours() + delta); break;
-      case 'min':   date.setUTCMinutes(date.getUTCMinutes() + delta); break;
-      case 'sec':   date.setUTCSeconds(date.getUTCSeconds() + delta); break;
-    }
-    timeStore.snapToDate(date);
+  function nudge(field: keyof ClockParts, delta: number) {
+    applyTime(nudgeClock(displayUnix, settingsStore.timezone, field, delta));
   }
 
-  /** Convert displayed tz-local components back to a UTC Date for the engine. */
-  function tzToDate(y: number, mo: number, d: number, h: number, mi: number, s: number): Date {
-    const tz = settingsStore.timezone;
-    if (tz === 'UTC') return new Date(Date.UTC(y, mo - 1, d, h, mi, s));
-    // Build an ISO string and parse as if it were in the target timezone
-    // by computing the offset between UTC and the target tz at this approximate time
-    const approx = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
-    const utcStr = approx.toLocaleString('en-US', { timeZone: 'UTC' });
-    const tzStr = approx.toLocaleString('en-US', { timeZone: tz });
-    const utcMs = new Date(utcStr).getTime();
-    const tzMs = new Date(tzStr).getTime();
-    const offsetMs = utcMs - tzMs;
-    return new Date(approx.getTime() + offsetMs);
-  }
-
-  function startEdit(field: string, currentVal: number, w = 2) {
+  function startEdit(field: keyof ClockParts, currentVal: number, w = 2) {
+    clearFeedback();
+    editUnix = displayUnix;
     editField = field;
     editValue = String(currentVal).padStart(w, '0');
     // Focus the input after Svelte renders it
@@ -113,14 +112,11 @@
 
   function commitEdit() {
     if (!editField) return;
-    const val = parseInt(editValue) || 0;
     const field = editField;
     editField = null;
-
-    // Build date with the edited field replaced
-    const parts = { year, month, day, hour, min, sec, [field]: val };
-    const date = tzToDate(parts.year, parts.month, parts.day, parts.hour, parts.min, parts.sec);
-    timeStore.snapToDate(date);
+    const value = /^\d+$/.test(editValue) ? Number(editValue) : NaN;
+    const parts = { year, month, day, hour, minute: min, second: sec, [field]: value };
+    applyTime(resolveClock(parts, settingsStore.timezone, editUnix));
   }
 
   function onEditKeydown(e: KeyboardEvent) {
@@ -134,6 +130,15 @@
     (uiStore.isMobile ? uiStore.activeMobileSheet === 'time' : uiStore.timeWindowOpen)
       && !uiStore.covered && !uiStore.romanStoryActive && worldStore.stop === 'earth' && worldStore.scene !== 'out',
   );
+
+  $effect(() => {
+    // A previous edit's warning or alternate instant belongs to that view only.
+    void uiStore.timeTab;
+    void settingsStore.timezone;
+    void scrubEnabled;
+    void timeStore.scrubActive;
+    clearFeedback();
+  });
 
   function scrubSpeedLabel(offset: number): string {
     const mult = scrubMultiplierFromOffset(offset);
@@ -149,19 +154,13 @@
   }
 
   function onDatePickerChange(e: Event) {
-    const val = (e.target as HTMLInputElement).value;
-    if (!val) return;
-    // datetime-local gives YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS
-    // Parse the components and interpret in the configured timezone
-    const m = val.match(/(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
-    if (!m) return;
-    const date = tzToDate(+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0));
-    if (!isNaN(date.getTime())) {
-      timeStore.setEpochFromDate(date);
-    }
+    const value = (e.target as HTMLInputElement).value;
+    applyTime(parseLocalInput(value, settingsStore.timezone, editUnix), true);
   }
 
   function openDatePicker() {
+    clearFeedback();
+    editUnix = displayUnix;
     if (datePickerEl) {
       datePickerEl.value = datePickerValue();
       try { datePickerEl.showPicker(); } catch { datePickerEl.click(); }
@@ -169,7 +168,7 @@
   }
 </script>
 
-{#snippet nudgeGroup(field: string, value: number, label: string, wide?: boolean)}
+{#snippet nudgeGroup(field: keyof ClockParts, value: number, label: string, wide?: boolean)}
   <div class="ng" class:wide>
     <button class="nb" aria-label="Increase {label.toLowerCase()}" onclick={() => nudge(field, 1)}>
       <svg viewBox="0 0 10 6" width="10" height="6" fill="currentColor"><polygon points="5,0 10,6 0,6"/></svg>
@@ -238,6 +237,20 @@
   </div>
 {/snippet}
 
+{#snippet timeFeedback()}
+  {#if error}
+    <div class="warning" role="alert">{error}</div>
+  {:else if alternate !== null}
+    {@const other = alternate}
+    <div class="repeated-time" role="status">
+      <span>This time repeats. Using {zoneName}.</span>
+      <Button size="xs" variant="ghost" onclick={() => applyTime({ ok: true, unix: other })}>
+        Use {settingsStore.timezoneAbbrAt(other)}
+      </Button>
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet mobileContent()}
   <div class="tc tc-mobile">
     {@render transportRow()}
@@ -246,7 +259,7 @@
       <button class="mobile-datetime" onclick={openDatePicker}>
         <span class="mobile-date">{year}-{pad(month)}-{pad(day)}</span>
         <span class="mobile-time">{pad(hour)}:{pad(min)}:{pad(sec)}</span>
-        <span class="mobile-utc">{settingsStore.timezoneAbbr}</span>
+        <span class="mobile-utc">{zoneName}</span>
       </button>
       <input
         bind:this={datePickerEl}
@@ -274,6 +287,7 @@
       </div>
     {/if}
 
+    {@render timeFeedback()}
     {@render scrubStrip()}
 
     {#if timeStore.tleWarning}
@@ -300,9 +314,9 @@
         {@render nudgeGroup('day', day, 'Day')}
         <span class="sep"></span>
         {@render nudgeGroup('hour', hour, 'Hour')}
-        {@render nudgeGroup('min', min, 'Minute')}
-        {@render nudgeGroup('sec', sec, 'Second')}
-        <span class="utc-label">{settingsStore.timezoneAbbr}</span>
+        {@render nudgeGroup('minute', min, 'Minute')}
+        {@render nudgeGroup('second', sec, 'Second')}
+        <span class="utc-label">{zoneName}</span>
       </div>
     {:else}
       <div class="epoch-panel">
@@ -323,6 +337,7 @@
       </div>
     {/if}
 
+    {@render timeFeedback()}
     {@render scrubStrip()}
 
     {#if timeStore.tleWarning}
@@ -498,6 +513,14 @@
   .epoch-hint {
     font-size: 9px;
     color: var(--text-ghost);
+  }
+  .repeated-time {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
+    font-size: 11px;
   }
   .warning {
     font-size: 11px;

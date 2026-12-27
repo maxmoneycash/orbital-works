@@ -314,17 +314,28 @@ export class Voyage {
   /** One frame. `show` false moves everything on without drawing (for tests). */
   frame(dt: number, show = true) {
     if (!this.data || !this.place) { this.renderer.clear(); return; }
-    dt = Math.min(dt, 0.1); if (show) this.pace(dt); this.t += dt * (this.stage === 'picture' ? this.haste : 1); this.clock += dt; this.fade = Math.min(1, this.fade + dt / 0.9);
+    // A slow display still gets the full visible passage. Keep each turn,
+    // climb and camera correction small, and update terrain and draw once.
+    // Leave hand steering and timed laps on their original 100 ms budget.
+    const scripted = this.auto || this.stage === 'picture' || this.trip || this.folding;
+    dt = clamp(dt, 0, scripted ? 0.5 : 0.1);
+    if (show) this.pace(dt);
+    const steps = scripted ? Math.max(1, Math.ceil(dt / 0.05)) : 1;
+    for (let i = 0; i < steps; i++) this.advance(dt / steps);
+    this.survey(dt);
+    const f = ease(this.fade); this.u.uOpen.value = this.open; this.dim += (this.back - this.dim) * (1 - Math.exp(-dt * 1.6)); this.u.uFade.value = f * this.dim; if (this.lights) this.lights.fade.value = f * ease((this.open - 0.4) / 0.6) * (this.stage === 'fly' ? ease(this.hostK) : 1); if (show) this.ground?.update(dt, this.renderer, this.cam, this.h * this.renderer.getPixelRatio() / (2 * Math.tan(this.cam.fov * THREE.MathUtils.DEG2RAD / 2)), this.stage === 'fly' ? this.pos.clone().addScaledVector(this.dir(), 0.25 + this.speed * 1.6) : null, this.sheets && this.free > 0 ? this.copyOf : null);
+    this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); this.move.multiplyScalar(this.calm ? 0 : 0.035);
+    this.glare?.update(dt, this.stage === 'fly' && this.way ? 0 : clamp((this.found.size - 1) / Math.max(1, this.finds.length - 1), 0, 1), f);      // the city is flown through at its full height
+    this.lights?.update(dt, this.calm); this.marshal(dt); this.halo(dt, f); if (show) this.draw(); this.report();
+  }
+  private advance(dt: number) {
+    this.t += dt * (this.stage === 'picture' ? this.haste : 1); this.clock += dt; this.fade = Math.min(1, this.fade + dt / 0.9);
     if (this.stage === 'picture' && !this.held && this.t > (this.calm ? 1.6 : 2.8)) this.launch();
     // Back from flying, everything round about stays until the camera is nearly where it is going, and looks at the picture again.
     const T = this.coming ? this.trip : null; if (this.stage === 'fly' || !T) this.coming = false;
     this.free = this.stage === 'fly' ? Math.min(1, this.free + dt / 1.8) : T ? Math.min(this.free, 1 - ease((T.t / T.T - 0.60) / 0.4)) : Math.max(0, this.free - dt / (this.stage === 'leaving' ? 0.6 : 1.1)); if (!this.endless || (this.calm && this.free < 1)) this.free = this.stage === 'fly' && this.endless ? 1 : 0;
     if (this.stage === 'fly') { if (this.open < 1) { this.opening = Math.min(1, this.opening + dt / 1.9); this.open = Math.max(this.open, ease(this.opening)); } this.pilot(dt); } else { this.control = 'manual'; this.circle(dt); }
-    this.look(dt); this.survey(dt);
-    const f = ease(this.fade); this.u.uOpen.value = this.open; this.dim += (this.back - this.dim) * (1 - Math.exp(-dt * 1.6)); this.u.uFade.value = f * this.dim; if (this.lights) this.lights.fade.value = f * ease((this.open - 0.4) / 0.6) * (this.stage === 'fly' ? ease(this.hostK) : 1); if (show) this.ground?.update(dt, this.renderer, this.cam, this.h * this.renderer.getPixelRatio() / (2 * Math.tan(this.cam.fov * THREE.MathUtils.DEG2RAD / 2)), this.stage === 'fly' ? this.pos.clone().addScaledVector(this.dir(), 0.25 + this.speed * 1.6) : null, this.sheets && this.free > 0 ? this.copyOf : null);
-    this.move.subVectors(this.cam.position, this.last).divideScalar(Math.max(dt, 1e-3)); if (this.move.lengthSq() > 25) this.move.setScalar(0); this.last.copy(this.cam.position); this.move.multiplyScalar(this.calm ? 0 : 0.035);
-    this.glare?.update(dt, this.stage === 'fly' && this.way ? 0 : clamp((this.found.size - 1) / Math.max(1, this.finds.length - 1), 0, 1), f);      // the city is flown through at its full height
-    this.lights?.update(dt, this.calm); this.marshal(dt); this.halo(dt, f); if (show) this.draw(); this.report();
+    this.look(dt);
   }
   /** Which sheets and copies are in sight, once there are any. */
   private survey(dt: number) {

@@ -237,14 +237,16 @@
       <!-- Tonight -->
       <h4 class="section-header">Observation Window</h4>
       {#if obsWindow && obsWindow.start !== null && obsWindow.end !== null}
+        {@const startZone = settingsStore.timezoneAbbrAt(epochToUnix(obsWindow.start))}
+        {@const endZone = settingsStore.timezoneAbbrAt(epochToUnix(obsWindow.end))}
         <div class="window-row">
-          <span class="window-times">{formatTzTime(obsWindow.start)} — {formatTzTime(obsWindow.end)} {settingsStore.timezoneAbbr}</span>
+          <span class="window-times">{formatTzTime(obsWindow.start)}{startZone !== endZone ? ' ' + startZone : ''} — {formatTzTime(obsWindow.end)} {endZone}</span>
         </div>
         <div class="window-hint">Sun between &minus;6&deg; and &minus;18&deg;</div>
         <div class="window-hint">Satellites sunlit, sky dark enough to observe</div>
       {:else if obsWindow && obsWindow.start !== null}
         <div class="window-row">
-          <span class="window-times">From {formatTzTime(obsWindow.start)} {settingsStore.timezoneAbbr}</span>
+          <span class="window-times">From {formatTzTime(obsWindow.start)} {settingsStore.timezoneAbbrAt(epochToUnix(obsWindow.start))}</span>
         </div>
         <div class="window-hint">End not found in the next 24h</div>
       {:else if sunEl !== null && sunEl <= -18}

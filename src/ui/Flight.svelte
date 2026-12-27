@@ -1,6 +1,7 @@
 <!-- The same instruments follow Starship from Earth into the photographs.
      The tour runs unattended. The strip and controls return on input. -->
 <script lang="ts">
+  import { file } from '../voyage/load';
   import { fade } from 'svelte/transition';
   import { worldStore as w } from '../stores/world.svelte';
   import { ANGLE_NRAD, LIGHT, LIGHT_YEAR, unsure } from '../world/heavens';
@@ -26,7 +27,7 @@
   let target = $state(''), remaining = $state(0);
   const ahead = $derived(distance(remaining));
   const nextName = $derived(names[target] ?? PLACES.find(p => p.id === target)?.name);
-  const thumbnail = $derived(names[target] ? `/textures/${target}/thumb.webp` : `/voyage/${target}/card.webp`);
+  const thumbnail = $derived(names[target] ? `/textures/${target}/thumb.webp` : file(target + '/card.webp'));
   let angle = $state(ANGLE_NRAD);
   const reach = $derived(distance(km));
   const lateral = $derived(within(unsure(km, angle)));

@@ -16763,6 +16763,8 @@ const SYS = (() => {
   // waiting on the pad, in a low sun, with nothing of this page's own on screen; the page that framed it starts the count
   function embPad() {
     const de = document.documentElement; de.classList.add('pad'); G3.presetOvr = 2;
+    // Distinguish a slow first WebGL frame from an unreachable document.
+    embPhase('warming');
     window.addEventListener('message', (e) => {
       if (EMB.go || window.parent === window || e.source !== window.parent || e.origin !== location.origin || !e.data || e.data.src !== 'orbital-works' || e.data.say !== 'launch') return;
       EMB.go = true; EMB.away = !!e.data.away; EMB.still = false; de.classList.remove('pad'); measure();

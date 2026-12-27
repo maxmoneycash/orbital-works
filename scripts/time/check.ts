@@ -67,3 +67,12 @@ for (const days of [10 / 86400, 2, 35]) {
   assert.equal(t.multiplier, 1);
 }
 console.log('ok   Jump to now always resumes live speed, including instant jumps');
+
+const entered = new RealDate('2026-03-08T10:00:03Z');
+t.snapToDate(entered);
+assert.equal(t.displayUnix, entered.getTime() / 1000);
+assert.equal(t.displayDatetime, '2026-03-08 10:00:03');
+t.warpToEpoch(26360.5);
+assert.equal(t.displayUnix, fixed / 1000);
+assert.equal(t.displayDatetime, '2026-12-26 12:00:00');
+console.log('ok   the top clock and zone label have the same instant immediately after a jump');

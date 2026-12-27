@@ -44,22 +44,27 @@ export function letGo<T extends THREE.Texture>(t: T): T {
 /** A picture, decoded. By image tag, not as a blob: browsers keep big blobs in files of their own, and when those go missing nothing loads. */
 export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBitmap> {
   for (let n = 0; ; n++) {
-    signal?.throwIfAborted();
-    const i = new Image();
-    const cancel = () => i.removeAttribute('src');
-    signal?.addEventListener('abort', cancel, { once: true });
-    try {
-      i.src = n ? `${url}&try=${n}` : url;
-      await i.decode();
-      const image = await createImageBitmap(i, { imageOrientation: 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-      if (signal?.aborted) { image.close(); throw signal.reason; }
-      return image;
-    } catch (e) {
-      if (signal?.aborted || n > 1) throw e;
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-    }
+    try { return await decodeBitmap(url, signal, n); }
+    catch (e) { if (signal?.aborted || n > 1) throw e; }
     await new Promise((next) => setTimeout(next, 500 * (n + 1)));
+  }
+}
+
+/** One attempt. Terrain shares the decoder but schedules retries only
+ * while the picture is visible and the tile is still wanted. */
+export async function decodeBitmap(url: string, signal?: AbortSignal, attempt = 0): Promise<ImageBitmap> {
+  signal?.throwIfAborted();
+  const i = new Image();
+  const cancel = () => i.removeAttribute('src');
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    i.src = attempt ? `${url}&try=${attempt}` : url;
+    await i.decode();
+    const image = await createImageBitmap(i, { imageOrientation: 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (signal?.aborted) { image.close(); throw signal.reason; }
+    return image;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
 function pixels(b: ImageBitmap, w = b.width, h = b.height): Uint8ClampedArray {

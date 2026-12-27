@@ -153,11 +153,35 @@ export class Out {
 
   // ── Every frame ──
   frame(dt: number) {
-    if (this.w !== innerWidth || this.h !== innerHeight) this.size(innerWidth, innerHeight); dt = Math.min(dt, 0.05); this.time += dt; this.haste += ((this.hurry || (this.steer.boost ? 2.4 : 1)) - this.haste) * (1 - Math.exp(-dt * 3));
+    if (this.w !== innerWidth || this.h !== innerHeight) this.size(innerWidth, innerHeight);
+    dt = clamp(dt, 0, 0.5);
     if (this.homeView && !this.way) { this.draw(dt); return; }
-    if (this.way) { this.turnBack(dt); this.draw(dt); this.report(); return; }
-    if (!this.ended) { this.t += dt * this.haste; while (!this.ended && this.t >= this.lasts(this.leg)) { if (this.leg < this.legs.length - 1) { this.t -= this.lasts(this.leg); this.leg++; void this.fetch(); } else { this.t = this.lasts(this.leg); this.ended = true; this.done?.(); } } }
-    this.fly(dt); this.pose(dt); this.draw(dt); this.report();
+    if (this.way) { this.time += dt; this.turnBack(dt); this.draw(dt); this.report(); return; }
+    // On slow devices advance steering and the bank through each bend in
+    // small steps. Only the final pose needs textures or a rendered frame.
+    const first = this.leg, steps = Math.max(1, Math.ceil(dt / 0.05)), step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      this.time += step;
+      this.haste += ((this.hurry || (this.steer.boost ? 2.4 : 1)) - this.haste) * (1 - Math.exp(-step * 3));
+      if (!this.ended) {
+        this.t += step * this.haste;
+        while (this.t >= this.lasts(this.leg)) {
+          if (this.leg === this.legs.length - 1) {
+            this.t = this.lasts(this.leg);
+            this.ended = true;
+            this.done?.();
+            break;
+          }
+          this.t -= this.lasts(this.leg);
+          this.leg++;
+        }
+      }
+      this.fly(step);
+      this.pose(step, i + 1 === steps);
+    }
+    if (first !== this.leg) void this.fetch();
+    this.draw(dt);
+    this.report();
   }
   private turnBack(dt: number) {
     const H = this.way!; H.t = Math.min(1, H.t + dt / 1.7); const e = glide(H.t), a = Math.log(H.from.length()), b = Math.log(H.to.p.length()), d = V1.copy(H.from).normalize().lerp(V2.copy(H.to.p).normalize(), e).normalize(); this.pos.copy(d).multiplyScalar(Math.exp(lerp(a, b, e))); this.view.copy(H.view).slerp(H.to.q, glide(H.t * 1.5)); this.cam.fov = lerp(H.fov, H.to.fov, e); this.cam.quaternion.copy(this.view); this.cam.updateProjectionMatrix(); this.cam.updateMatrixWorld(); this.cam.matrixWorldInverse.copy(this.cam.matrixWorld).invert(); this.now.near = 0; this.now.at = null; this.lead.group.visible = false;
@@ -170,7 +194,7 @@ export class Out {
   }
   /** The place she is nearest to, for its size. */
   private nearest() { let best = this.stops[0], d = Infinity, k = Infinity; for (const s of this.stops) { if (s.id === 'on') continue; const e = s.c.distanceTo(this.pos), q = e / s.r; if (q < k) { k = q; best = s; d = e; } } return { s: best, d, k }; }
-  private pose(dt: number) {
+  private pose(dt: number, final: boolean) {
     const tall = this.cam.aspect < 1, near = this.nearest(), to = V1.copy(near.s.c).sub(this.pos).normalize(), cos = to.dot(this.dir), close = 1 - smoothstep(Math.log(near.k), Math.log(3.2), Math.log(26));
     // The view turns after what she passes, just as far as it takes to keep a good part of it on the screen; once it is well behind her, it lets go.
     const ang = Math.acos(clamp(cos, -1, 1)), size = Math.asin(Math.min(1, 1 / near.k)), g = clamp(ang - size - near.s.glance * (tall ? 0.45 : 1), 0, 1.25) * close * (1 - smoothstep(ang, 1.75, 2.75));
@@ -194,7 +218,7 @@ export class Out {
     S.position.set(x, y, -d - 0.12 * this.push).applyQuaternion(this.view);
     S.scale.setScalar(tall ? 5.6 * (1 + 1.65 * from) : 8.6 * (1 + 1.3 * from));
     if (from > 0) S.quaternion.multiply(Q.setFromAxisAngle(FORE, 2.5 * from)); S.visible = true; this.began = true;
-    const sun = V1.copy(this.sunAt).sub(this.pos).normalize(); if (near.k < 60 || !this.shone) { const l = LOOKS[near.s.id as BodyId]; if (l) { this.shone = true; this.lead.in(`out-${near.s.id}`, glow(l.shine, 0.9)); } } this.lead.update(dt, this.push, this.bank, sun, ZERO, 1.2);
+    const sun = V1.copy(this.sunAt).sub(this.pos).normalize(); if (final && (near.k < 60 || !this.shone)) { const l = LOOKS[near.s.id as BodyId]; if (l) { this.shone = true; this.lead.in(`out-${near.s.id}`, glow(l.shine, 0.9)); } } this.lead.update(dt, this.push, this.bank, sun, ZERO, 1.2);
     // Give acceleration some visible range all the way to the outer planets.
     const speed = clamp(Math.log1p(this.now.speed / 3000) / 13, 0, 1);
     const v = this.calm ? 0 : 0.4 + (2 + 8 * speed) * this.push;

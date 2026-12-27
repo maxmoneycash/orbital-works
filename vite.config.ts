@@ -144,6 +144,21 @@ const offlineCountries = {
   },
 };
 
+// All nine places together use 416 medium tiles, 69 scene files, 59
+// optional close-ups and star lists, plus the ship. Keep the existing cache
+// across upgrades. Old editions age out under the same entry limit.
+const voyageCache = {
+  cacheName: 'voyage-cache',
+  expiration: { maxEntries: 550, purgeOnQuotaError: true },
+  plugins: [{
+    // A missing asset may be rewritten to an HTML document by the host.
+    cacheWillUpdate: async ({ response }: { response: Response }) =>
+      response.status === 200 && !response.headers.get('content-type')?.includes('text/html') ? response : null,
+    cachedResponseWillBeUsed: async ({ cachedResponse }: { cachedResponse?: Response }) =>
+      cachedResponse?.headers.get('content-type')?.includes('text/html') ? undefined : cachedResponse,
+  }],
+};
+
 export default defineConfig({
   clearScreen: false,
   define: {
@@ -241,12 +256,12 @@ export default defineConfig({
         fs.writeFileSync(path.join(dir, 'catch.html'), [(html: string) => html.replace(/<title>[^<]*<\/title>/, '<title>Catch · Orbital Works</title>'), ...[['name', 'description'], ['property', 'og:description']].map(([a, k]) => meta(a, k, 'Super Heavy comes home at 200 metres a second, then Starship falls out of the sky on her belly. Bring them both back to the tower. Free, in your browser.')), meta('property', 'og:title', 'Catch'), meta('property', 'og:image', `${siteUrl}/catch-og.jpg`), meta('property', 'og:url', `${siteUrl}/catch`)].reduce((html, step) => step(html), index));
         // The Moon, and Roman.
         sky('moon.html', '/moon', 'Down to the Moon', 'Fly out to the Moon and down to NASA’s planned base at its south pole. Land Starship there by hand, or take a rover out. Free, in your browser. Fan-made, not affiliated with NASA.', '/moon/social-card.jpg', []);
-        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} ${p.whose ?? 'One of the Roman space telescope’s first pictures'}, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
+        for (const p of PLACES) sky(`sky-${p.id}.html`, `/sky/${p.id}`, `${p.name}, from the inside`, `${p.line} ${p.whose ?? 'One of the Roman space telescope’s first pictures'}, as a place to fly Starship through, against the clock. Free, in your browser.`, `/voyage/${p.id}/og.jpg?v=${EDITION}`, [`/voyage/${p.id}/picture.webp?v=${EDITION}`, `/voyage/${p.id}/${p.id === 'betacar' ? 'gas' : 'ground'}.webp?v=${EDITION}`]);
 
         // The same pictures with what people have found in them (/found, /found/lmc).
         const found = JSON.parse(fs.readFileSync(path.join(root, 'src/voyage/found.json'), 'utf8')) as { places: Record<string, { line: string; finds: { title: string }[] }> };
         sky('found.html', '/found', 'What people have found in Roman’s first pictures', 'Seventeen thousand stars caught changing in one night. Galaxies pulled out of shape. A star that became fourteen times brighter. All found by people, in the first pictures of NASA’s newest space telescope, and each at its own place in them. Go and look. Free, in your browser.', `/voyage/lmc/found/og.jpg?v=${EDITION}`, []);
-        for (const [id, f] of Object.entries(found.places)) { const p = PLACES.find((x) => x.id === id)!; sky(`found-${id}.html`, `/found/${id}`, `What people found in the ${p.name.replace(/^The /, '')}`, `${f.line} Each one is at its own place in the Roman space telescope’s picture, and Starship takes you there. Free, in your browser.`, `/voyage/${id}/found/og.jpg?v=${EDITION}`, [`/voyage/${id}/picture.webp`, `/voyage/${id}/ground.webp?v=${EDITION}`]); }
+        for (const [id, f] of Object.entries(found.places)) { const p = PLACES.find((x) => x.id === id)!; sky(`found-${id}.html`, `/found/${id}`, `What people found in the ${p.name.replace(/^The /, '')}`, `${f.line} Each one is at its own place in the Roman space telescope’s picture, and Starship takes you there. Free, in your browser.`, `/voyage/${id}/found/og.jpg?v=${EDITION}`, [`/voyage/${id}/picture.webp?v=${EDITION}`, `/voyage/${id}/ground.webp?v=${EDITION}`]); }
 
         // Precache separate copies so ordinary URLs never become cache-first.
         fs.mkdirSync(path.join(dir, 'offline'), { recursive: true });
@@ -370,13 +385,29 @@ export default defineConfig({
             }
           },
           {
-            // A picture flown once can be flown again with no connection: at half its sharpness, the full squares are too many to keep.
-            urlPattern: /\/voyage\/[a-z]+\/(?!hd\/)|\/models\/starship\.glb$/,
-            handler: 'StaleWhileRevalidate',
+            // The edition changes with the photographs and terrain. Reuse
+            // those exact files without re-fetching them on every trip.
+            urlPattern: /\/voyage\/[a-z]+\/(?!hd\/)[\w/-]+\.(?:webp|json|bin)\?v=\d+$/,
+            handler: 'CacheFirst',
+            options: voyageCache,
+          },
+          {
+            // Older tabs request unversioned files. A decode retry must also
+            // go to the network, but replaces the file for the same edition.
+            urlPattern: /\/voyage\/[a-z]+\/(?!hd\/)[\w/-]+\.(?:webp|json|bin)(?:\?v=\d+&try=\d+)?$/,
+            handler: 'NetworkFirst',
             options: {
-              cacheName: 'voyage-cache',
-              expiration: { maxEntries: 480, purgeOnQuotaError: true }
-            }
+              ...voyageCache,
+              networkTimeoutSeconds: 5,
+              plugins: [...voyageCache.plugins, {
+                cacheKeyWillBeUsed: async ({ request }: { request: Request }) => request.url.replace(/&try=\d+$/, ''),
+              }],
+            },
+          },
+          {
+            urlPattern: /\/models\/starship\.glb$/,
+            handler: 'StaleWhileRevalidate',
+            options: voyageCache,
           },
           {
             urlPattern: /\/textures\/.*\.webp$/,

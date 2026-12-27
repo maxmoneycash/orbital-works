@@ -271,6 +271,16 @@ npm run build
 No tokens, no registry configuration: a clean checkout builds. `/earth` opens on
 the globe.
 
+### Check a release
+
+The checks were tested with Node 22.23. Run `npm test` to build the site and run the
+flight, tracker, forecast, time and offline regression suites. If the current
+checkout has already been built, `npx tsx scripts/check.ts` reruns just the
+checks. The offline tests exercise the generated service worker in `dist/`.
+Run them again after changes to the build or worker configuration.
+
+### Flight and graphics
+
 Six 3D scenes draw the world. They cover the launch pad, the tracker, the planetary
 flight (`src/world/out.ts`), the line of pictures, the inside of a picture and the
 Moon base. `src/world/ways.ts` takes

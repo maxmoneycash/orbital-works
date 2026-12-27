@@ -410,7 +410,11 @@ export class Line implements LineScene {
   // ── Every frame ──
   frame(dt: number) {
     if (this.w !== innerWidth || this.h !== innerHeight) this.size(innerWidth, innerHeight);
-    dt = Math.min(dt, 0.05); this.clock += dt; const go = this.go_;
+    // Glides and dives sample a fixed path by time. Only dragging needs
+    // the smaller step that keeps a fresh input from moving too far.
+    const go = this.go_;
+    dt = clamp(dt, 0, go || this.inTo ? 0.5 : 0.05);
+    this.clock += dt;
     if (go) { go.t += dt; const u = clamp(go.t / go.T, 0, 1), e = go.sail === undefined ? glide(u) : lerp(glide(u), 1 - Math.pow(1 - u, 2.6), go.sail); this.s = this.want = lerp(go.from, go.to, e); if (go.t >= go.T) { this.s = this.want = go.to; go.done(); } }
     else if (this.loose) {
       // Pushed along by hand, it comes to rest at a picture.

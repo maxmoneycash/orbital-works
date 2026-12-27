@@ -6,7 +6,7 @@
   let compactDatetime = $derived(() => {
     const dt = timeStore.displayDatetime;
     // Strip seconds: "2026-02-22 15:57:05" → "2026-02-22 15:57 TZ"
-    return dt.replace(/:\d{2}$/, '') + ' ' + settingsStore.timezoneAbbr;
+    return dt.replace(/:\d{2}$/, '') + ' ' + settingsStore.timezoneAbbrAt(timeStore.displayUnix);
   });
 
   let speedText = $derived(() => {

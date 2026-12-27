@@ -1,10 +1,10 @@
 <script lang="ts">
   import { LINE } from '../world/stops';
   import { placeById } from '../voyage/places';
+  import { file } from '../voyage/load';
 
   let { initial, graphics }: { initial: string; graphics: boolean } = $props();
   const photos = LINE.map(({ id }) => placeById(id)!);
-  const base = import.meta.env.BASE_URL + 'voyage/';
   let at = $state(0);
   let source = $state<'picture' | 'card' | null>('picture');
   const photo = $derived(photos[at]);
@@ -29,7 +29,7 @@
 <main class="still-sky" aria-label="NASA photographs">
   {#key photo.id}
     {#if source}
-      <img src="{base}{photo.id}/{source}.webp" style:object-position={photo.middle}
+      <img src={file(photo.id + '/' + source + '.webp')} style:object-position={photo.middle}
         alt={photo.kind} onerror={() => source = source === 'picture' ? 'card' : null} />
     {/if}
   {/key}

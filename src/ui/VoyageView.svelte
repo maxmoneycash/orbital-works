@@ -20,6 +20,8 @@
   import type { Voyage, Thing, Stage, Steer, View, Readout } from '../voyage/engine';
   import { HeldControls, IdleTimer, Keys, drag, gamepadReader, lever, thumb, type Drag } from '../voyage/hands';
   import { loadDeadline } from '../voyage/deadline';
+  import { file } from '../voyage/load';
+  import { VisibleFrames } from '../world/visible-frames';
   import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
@@ -35,7 +37,6 @@
 
   const media = (q: string) => typeof matchMedia !== 'undefined' && matchMedia(q).matches;
   const still = media('(prefers-reduced-motion: reduce)'), touch = media('(pointer: coarse)');
-  const base = `${import.meta.env.BASE_URL}voyage/`;
 
   const mode = $derived(uiStore.voyage);
   /** What people have found, and not what NASA pointed out. Its list comes only when it is wanted. */
@@ -71,6 +72,8 @@
   let here = $state<string[]>([]);
   let pay = $state(0);
   let sheet = $state(false);
+  // A canvas can be reclaimed while its About dialog is still in use.
+  let restoreView: View | null = null;
   let copied = $state(false);
   /** Nobody has moved for a while: only the picture is left. */
   let quiet = $state(false);
@@ -115,7 +118,7 @@
 
   // ── Coming and going ──
   /** Another picture: nothing of the last one may still be on screen when it changes. */
-  function to(id: string | null) { finishPassage(false); quiet = false; savedMessage = ''; auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
+  function to(id: string | null) { restoreView = null; finishPassage(false); quiet = false; savedMessage = ''; auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
   function show(id: string) { if (id !== mode) worldStore.go({ stop: 'deep', at: id, people }); }
   /** The same picture with what people found in it, or back to NASA's. */
   function swap() { worldStore.go({ stop: 'deep', at: mode!, people: !people }); }
@@ -307,7 +310,8 @@
   // ── The place ──
   $effect(() => {
     const p = place, c = canvas; void again; if (!p || !c) return;
-    let dead = false, raf = 0, last = 0, v: Voyage | null = null;
+    let dead = false, raf = 0, v: Voyage | null = null;
+    let frames: VisibleFrames | null = null;
     releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
     const fit = () => v?.size(innerWidth, innerHeight, devicePixelRatio);
     const load = new AbortController();
@@ -334,6 +338,7 @@
       dispose();
       stage = 'loading';
       failed = reason;
+      sheet = false;
       auto = resume = false;
       finishPassage(false);
       tell(false);
@@ -355,7 +360,7 @@
       if (dead || load.signal.aborted) return;
       releaseControls();
       stir();
-      sheet = false;
+      if (sheet && v?.stage === 'explore') restoreView = v.view;
       stage = 'loading';
       // dispose also releases anyone waiting for the last frame of a fold.
       if (v?.stage === 'leaving') { dispose(); return; }
@@ -368,11 +373,10 @@
       else retry = window.setTimeout(recover, 250);
     };
     const loop = (now: number) => {
-      if (!v || load.signal.aborted || v.renderer.getContext().isContextLost()) return;
+      if (!v || !frames || document.hidden || load.signal.aborted || v.renderer.getContext().isContextLost()) return;
       raf = requestAnimationFrame(loop);
-      const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
-      last = now;
-      hands(v, dt);
+      const dt = frames.take();
+      hands(v, Math.min(dt, 0.1));
       v.frame(dt);
       if (resume && !auto && stage === 'fly' && !sheet && !sent && !won && !lapping) {
         const elapsed = idle.tick(now);
@@ -388,12 +392,18 @@
     // running animation, controls, and engine sound. Context recovery and
     // the ready signal remain independent of this pause.
     $effect(() => {
-      if (!ready || !visible || !worldStore.shown.place || away || sheet) return;
-      stirredAt = performance.now();
-      quiet = false;
-      last = 0;
-      raf = requestAnimationFrame(loop);
-      return () => { cancelAnimationFrame(raf); idle.pause(); soundStore.voyage(null); };
+      if (!ready || !worldStore.shown.place || away || sheet) return;
+      // Preserve fractions of a visible frame across short tab switches.
+      // A deliberate pause or a new scene gets a fresh clock.
+      frames = new VisibleFrames(document);
+      $effect(() => {
+        if (!visible) return;
+        stirredAt = performance.now();
+        quiet = false;
+        raf = requestAnimationFrame(loop);
+        return () => { cancelAnimationFrame(raf); idle.pause(); soundStore.voyage(null); };
+      });
+      return () => { frames?.dispose(); frames = null; };
     });
     c.addEventListener('webglcontextlost', lost);
     addEventListener('resize', fit);
@@ -411,12 +421,13 @@
       };
       v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
-      await v.enter(p, sent ? null : viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
+      await v.enter(p, sent ? null : restoreView ?? viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
       if (load.signal.aborted) return;
       deadline.stop();
       if (auto) startPilot(v);
       else if (!sent && !onto && !worldStore.riding) v.goOn();
-      if (seen) v.frame(1 / 60);
+      if (seen || restoreView) v.frame(1 / 60);
+      restoreView = null;
       held = !!sent;
       shape = v.aspect;
       if (!p.people) voyageStore.enter(p.id);
@@ -667,7 +678,7 @@
 {#if mode}
   <div class="deep" class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
     {#if !place}
-      <div class="behind" style="background-image: url('{base}{mode}/picture.webp')"></div>
+      <div class="behind" style="background-image: url('{file(mode + '/picture.webp')}')"></div>
       <div class="title">
         <h2>{placeById(mode)?.name ?? 'Deep space'}</h2>
         {#if failed === 'catalog'}
@@ -679,7 +690,7 @@
       </div>
     {:else}
       {#key `${home}${place.id}${again}`}
-        <div class="behind" class:gone={stage !== 'loading' && !failed} style="background-image: url('{base}{place.id}/picture.webp')"></div>
+        <div class="behind" class:gone={stage !== 'loading' && !failed} style="background-image: url('{file(place.id + '/picture.webp')}')"></div>
         <canvas bind:this={canvas} class:on={stage !== 'loading' && !failed}></canvas>
       {/key}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -753,27 +764,30 @@
             <button class="pilot" aria-pressed={auto} onclick={togglePilot}>Autopilot{#if resume && secondsLeft}<span aria-hidden="true">in {secondsLeft}s</span>{/if}</button>
           {/if}
         </div>
-        {#if stage === 'explore'}<div class="tr" transition:fade={{ duration: still ? 0 : 400 }}>{@render bit('Save a picture', I.camera, snap)}{@render bit('About', I.info, () => (sheet = !sheet))}</div>{/if}
-
-        {#if sheet}
-          <dialog class="sheet" aria-label="About {place.name}" use:showAbout onclose={() => sheet = false}
-            transition:fade={{ duration: still ? 0 : 200 }}>
-            <div>
-              <h2>{place.name}</h2>
-              {#if people && book}
-                <p>People found all of this in the first data from NASA’s Roman telescope and posted it on <a href="https://skydex.org" target="_blank" rel="noopener">Skydex</a>. {book.checked} of their {book.entries} reports have been checked by somebody else, so take none of it for certain.</p>
-                {#if place.finds.some((f) => f.line)}<p>{place.id === 'lmc' ? 'Every star keeps the beat that was measured for it, an hour to a second; where in it each begins is made up. ' : ''}The line over a name is the star’s own measurements. How far it swings is drawn larger than it is.</p>{/if}
-                {#if place.finds.some((f) => f.near)}<p>Each thing is at its own place in the picture. Up close it is the finder’s own.</p>{/if}
-              {:else}<p>{place.far}. {place.model}</p>{/if}
-              <p>{touch ? 'Drag to look round, pinch to go closer, tap anything to go there. Flying: drag to steer, hold the disc to boost. Tap Autopilot to let Starship fly. There is no edge: it goes on in copies of itself, and a steep dive or climb goes through the clouds.' : 'Drag to look round, scroll to go closer, click anything to go there. F flies: steer with the mouse, the arrow keys or a controller, hold the button or space to boost, R starts again. Z switches autopilot on or off. There is no edge: it goes on in copies of itself, and a steep dive or climb goes through the clouds.'}</p>
-              <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button>{#if placeById(place.id) && ROMANS.includes(place.id)}<button onclick={swap}>{@html I.next}{people ? 'What NASA points out here' : 'What people found here'}</button>{/if}</p>
-              <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. {people ? `Discoveries: Skydex contributors, CC BY 4.0, as of ${new Date(`${book?.asOf}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. How deep things are is modelled.` : ''} NASA does not endorse this game.</p>
-            </div>
-            {@render bit('Close', I.close, () => (sheet = false))}
-          </dialog>
-        {/if}
         {#if flash}<div class="flash" out:fade={{ duration: 500 }}></div>{/if}
         {#if savedMessage || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{savedMessage || 'Copied'}</p>{/if}
+      {/if}
+
+      <!-- Preserve the dialog, its scroll position and its focus target
+           while a replacement canvas loads for this same destination. -->
+      {#if stage === 'explore' || (sheet && stage === 'loading')}<div class="tr" transition:fade={{ duration: still ? 0 : 400 }}>{@render bit('Save a picture', I.camera, snap)}{@render bit('About', I.info, () => (sheet = !sheet))}</div>{/if}
+
+      {#if sheet}
+        <dialog class="sheet" aria-label="About {place.name}" use:showAbout onclose={() => sheet = false}
+          transition:fade={{ duration: still ? 0 : 200 }}>
+          <div>
+            <h2>{place.name}</h2>
+            {#if people && book}
+              <p>People found all of this in the first data from NASA’s Roman telescope and posted it on <a href="https://skydex.org" target="_blank" rel="noopener">Skydex</a>. {book.checked} of their {book.entries} reports have been checked by somebody else, so take none of it for certain.</p>
+              {#if place.finds.some((f) => f.line)}<p>{place.id === 'lmc' ? 'Every star keeps the beat that was measured for it, an hour to a second; where in it each begins is made up. ' : ''}The line over a name is the star’s own measurements. How far it swings is drawn larger than it is.</p>{/if}
+              {#if place.finds.some((f) => f.near)}<p>Each thing is at its own place in the picture. Up close it is the finder’s own.</p>{/if}
+            {:else}<p>{place.far}. {place.model}</p>{/if}
+            <p>{touch ? 'Drag to look round, pinch to go closer, tap anything to go there. Flying: drag to steer, hold the disc to boost. Tap Autopilot to let Starship fly. There is no edge: it goes on in copies of itself, and a steep dive or climb goes through the clouds.' : 'Drag to look round, scroll to go closer, click anything to go there. F flies: steer with the mouse, the arrow keys or a controller, hold the button or space to boost, R starts again. Z switches autopilot on or off. There is no edge: it goes on in copies of itself, and a steep dive or climb goes through the clouds.'}</p>
+            <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button>{#if placeById(place.id) && ROMANS.includes(place.id)}<button onclick={swap}>{@html I.next}{people ? 'What NASA points out here' : 'What people found here'}</button>{/if}</p>
+            <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. {people ? `Discoveries: Skydex contributors, CC BY 4.0, as of ${new Date(`${book?.asOf}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. How deep things are is modelled.` : ''} NASA does not endorse this game.</p>
+          </div>
+          {@render bit('Close', I.close, () => (sheet = false))}
+        </dialog>
       {/if}
     {/if}
     {#if !open}<div class="tl">{@render bit('Back out', I.back, leave)}</div>{/if}

@@ -4,6 +4,25 @@
 
 const dtfCache = new Map<string, Intl.DateTimeFormat>();
 
+// A two-digit orbital epoch can land a fraction of a microsecond short of
+// its original instant. Recover Date's millisecond precision before display.
+function displayDate(unixSec: number): Date {
+  return new Date(Math.round(unixSec * 1000));
+}
+
+const zoneCache = new Map<string, Intl.DateTimeFormat>();
+
+/** Short zone name at the displayed instant, including its daylight saving rules. */
+export function timezoneAbbrTz(unixSec: number, tz: string): string {
+  if (tz === 'UTC') return 'UTC';
+  let fmt = zoneCache.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' });
+    zoneCache.set(tz, fmt);
+  }
+  return fmt.formatToParts(displayDate(unixSec)).find(p => p.type === 'timeZoneName')?.value ?? tz;
+}
+
 function getDateParts(date: Date, tz: string) {
   const key = tz;
   let fmt = dtfCache.get(key);
@@ -30,28 +49,28 @@ function getDateParts(date: Date, tz: string) {
 
 /** Format epoch (unix seconds) as "YYYY-MM-DD HH:MM:SS" in the given timezone. */
 export function formatDatetimeTz(unixSec: number, tz: string): string {
-  const d = new Date(unixSec * 1000);
+  const d = displayDate(unixSec);
   const p = getDateParts(d, tz);
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
 }
 
 /** Format epoch (unix seconds) as "HH:MM:SS" in the given timezone. */
 export function formatTimeTz(unixSec: number, tz: string): string {
-  const d = new Date(unixSec * 1000);
+  const d = displayDate(unixSec);
   const p = getDateParts(d, tz);
   return `${p.hour}:${p.minute}:${p.second}`;
 }
 
 /** Format epoch (unix seconds) as "HH:MM" in the given timezone. */
 export function formatTimeShortTz(unixSec: number, tz: string): string {
-  const d = new Date(unixSec * 1000);
+  const d = displayDate(unixSec);
   const p = getDateParts(d, tz);
   return `${p.hour}:${p.minute}`;
 }
 
 /** Get date components { year, month, day, hour, minute, second } as numbers in the given timezone. */
 export function getDateComponentsTz(unixSec: number, tz: string): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
-  const d = new Date(unixSec * 1000);
+  const d = displayDate(unixSec);
   const p = getDateParts(d, tz);
   return {
     year: parseInt(p.year),
@@ -69,9 +88,15 @@ export function dayKeyTz(unixSec: number, tz: string): string {
   return `${c.year}-${c.month}-${c.day}`;
 }
 
+/** Tomorrow is a calendar date. A local day may be shorter or longer than 24 hours. */
+export function nextDayKeyTz(unixSec: number, tz: string): string {
+  const { year, month, day } = getDateComponentsTz(unixSec, tz);
+  return dayKeyTz(Date.UTC(year, month - 1, day + 1) / 1000, 'UTC');
+}
+
 /** Format epoch (unix seconds) as "YYYY-MM-DD_HHMM" for filenames, in the given timezone. */
 export function formatFileDateTz(unixSec: number, tz: string): { date: string; time: string } {
-  const d = new Date(unixSec * 1000);
+  const d = displayDate(unixSec);
   const p = getDateParts(d, tz);
   return {
     date: `${p.year}-${p.month}-${p.day}`,

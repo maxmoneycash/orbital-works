@@ -56,7 +56,10 @@
     const target = frame, current = mode, step = phase;
     if (!target || !current || current === 'free' || step === 'done' || step === 'fail') return;
     if (current === 'pad' && (failed || (live && !pressed))) return;
-    const delay = current === 'pad' && !step ? PATIENCE : LONGEST;
+    // A working pad can take longer than the initial deadline to upload
+    // its models. A deliberate Launch press keeps its own shorter limit.
+    const delay = current !== 'pad' ? LONGEST
+      : !step ? PATIENCE : step === 'warming' ? 2 * PATIENCE : LONGEST;
     return afterVisible(document, delay, () => {
       if (target !== frame || current !== mode || step !== phase) return;
       if (current === 'pad') onPad('fail');

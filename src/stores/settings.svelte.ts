@@ -1,3 +1,4 @@
+import { timezoneAbbrTz } from '../format';
 import { preferences, savedNumber } from '../data/preferences';
 import { type GraphicsSettings, getPresetSettings, DEFAULT_PRESET, findMatchingPreset } from '../graphics';
 import { type SimulationSettings, getSimPresetSettings, DEFAULT_SIM_PRESET, findMatchingSimPreset } from '../simulation';
@@ -103,16 +104,8 @@ class SettingsStore {
     return this.timezone === 'UTC';
   }
 
-  /** Short label for the current timezone, e.g. "EST", "UTC+2", or "UTC". */
-  get timezoneAbbr(): string {
-    if (this.timezone === 'UTC') return 'UTC';
-    try {
-      const fmt = new Intl.DateTimeFormat('en-US', { timeZone: this.timezone, timeZoneName: 'short' });
-      const parts = fmt.formatToParts(new Date());
-      return parts.find(p => p.type === 'timeZoneName')?.value ?? this.timezone;
-    } catch {
-      return this.timezone;
-    }
+  timezoneAbbrAt(unixSec: number): string {
+    return timezoneAbbrTz(unixSec, this.timezone);
   }
 }
 

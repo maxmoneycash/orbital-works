@@ -64,7 +64,8 @@ class TimeStore {
   paused = $state(false);
 
   // Display values — updated at ~4Hz
-  displayDatetime = $state('');
+  displayUnix = $state(epochToUnix(this.epoch));
+  displayDatetime = $derived(formatDatetimeTz(this.displayUnix, settingsStore.timezone));
   displaySpeed = $state('1x');
   isRealtime = $state(false);
 
@@ -95,7 +96,7 @@ class TimeStore {
     const now = performance.now();
     if (now - this.lastDisplayUpdate > 250) {
       this.lastDisplayUpdate = now;
-      this.displayDatetime = formatDatetimeTz(epochToUnix(epoch), settingsStore.timezone);
+      this.displayUnix = epochToUnix(epoch);
       this.displaySpeed = formatSpeed(multiplier);
 
       const wallEpoch = getCurrentRealTimeEpoch();
@@ -136,7 +137,7 @@ class TimeStore {
     // Interpolate in linear unix seconds, then convert back to TLE epoch
     const currentUnix = this.warpStartUnix + (this.warpTargetUnix - this.warpStartUnix) * progress;
     this.epoch = unixToEpoch(currentUnix);
-    this.displayDatetime = formatDatetimeTz(currentUnix, settingsStore.timezone);
+    this.displayUnix = currentUnix;
     this.displaySpeed = 'WARP';
     this.isRealtime = false;
 
@@ -146,7 +147,7 @@ class TimeStore {
       this.multiplier = this.preWarpMultiplier;
       this.paused = this.preWarpPaused;
       this.warping = false;
-      this.displayDatetime = formatDatetimeTz(epochToUnix(this.epoch), settingsStore.timezone);
+      this.displayUnix = epochToUnix(this.epoch);
       this.displaySpeed = formatSpeed(this.multiplier);
       feedbackStore.fire(FeedbackEvent.TimeWarpComplete);
     }
@@ -168,6 +169,7 @@ class TimeStore {
     // Tiny jumps (< 1 minute) or large jumps (> 30 days): snap
     if (deltaSec < 60 || absDays > (durationSec ? 60 : 30)) {
       this.epoch = target;
+      this.displayUnix = targetUnix;
       return;
     }
 
@@ -264,6 +266,7 @@ class TimeStore {
   snapToDate(date: Date) {
     this.cancelMotion();
     this.epoch = dateToEpoch(date);
+    this.displayUnix = date.getTime() / 1000;
   }
 
   private cancelWarp() {

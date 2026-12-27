@@ -371,7 +371,8 @@
     ctx.fillText(pass.satName, gx + 12, 3);
     ctx.fillStyle = palette.textGhost;
     ctx.font = `9px ${font}`;
-    ctx.fillText(formatDatetimeTz(epochToUnix(pass.aosEpoch), settingsStore.timezone) + ' ' + settingsStore.timezoneAbbr, gx + 12, 14);
+    const startUnix = epochToUnix(pass.aosEpoch);
+    ctx.fillText(formatDatetimeTz(startUnix, settingsStore.timezone) + ' ' + settingsStore.timezoneAbbrAt(startUnix), gx + 12, 14);
 
     // Max shift info in top-right
     if (cachedData.length > 0) {

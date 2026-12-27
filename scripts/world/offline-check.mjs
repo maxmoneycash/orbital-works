@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
+import { checkTravel } from './travel-cache.mjs';
 
 const dir = process.argv[2] || 'dist';
 const location = new URL('https://offline.test/sw.js');
@@ -160,3 +161,4 @@ worker.setTimeout = (callback, delay) => setTimeout(callback, delay === 5000 ? 1
 network = () => new Promise(resolve => setTimeout(() => resolve(new Response('late')), 40));
 assert.equal(await (await get('/command?slow')).text(), command);
 console.log('Passed offline startup, exclusions, assets, network, preload and timeout checks.');
+await checkTravel({ worker, get, stores, dir, file });

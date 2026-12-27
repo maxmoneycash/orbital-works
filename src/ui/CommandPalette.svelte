@@ -12,6 +12,7 @@
   import { defaultConfig } from '../config';
   import { observerStore } from '../stores/observer.svelte';
   import { getElevation, isElevationLoaded } from '../astro/elevation';
+  import { parseUnixInput } from './shared/time-input';
   import { unixToEpoch } from '../astro/epoch';
   import { formatDatetimeTz } from '../format';
   import { tick } from 'svelte';
@@ -30,6 +31,7 @@
   let selectedIndex = $state(0);
   let satMode = $state(false);
   let epochMode = $state(false);
+  const epochInput = $derived(parseUnixInput(query));
   let inputEl: HTMLInputElement | undefined = $state();
   let listEl: HTMLDivElement | undefined = $state();
 
@@ -274,9 +276,8 @@
     if (e.key === 'Enter') {
       e.preventDefault();
       if (epochMode) {
-        const val = parseInt(query);
-        if (!isNaN(val)) {
-          timeStore.warpToEpoch(unixToEpoch(val));
+        if (epochInput.ok) {
+          timeStore.warpToEpoch(unixToEpoch(epochInput.unix));
           close();
         }
       } else if (satMode) {
@@ -336,6 +337,7 @@
           class="palette-input"
           type="text"
           role={epochMode ? 'textbox' : 'combobox'}
+          aria-invalid={epochMode && query && !epochInput.ok ? true : undefined}
           aria-autocomplete={epochMode ? undefined : 'list'}
           aria-expanded={epochMode ? undefined : true}
           aria-controls={epochMode ? undefined : 'command-results'}
@@ -349,7 +351,15 @@
       <div class="palette-list" id="command-results" bind:this={listEl}
         role={epochMode ? 'status' : 'listbox'} aria-label={epochMode ? undefined : satMode ? 'Satellites' : 'Commands'}>
         {#if epochMode}
-          <div class="palette-empty">{query ? (isNaN(parseInt(query)) ? 'Enter a valid Unix timestamp' : `Jump to ${formatDatetimeTz(parseInt(query), settingsStore.timezone)} ${settingsStore.timezoneAbbr}`) : 'Enter a Unix timestamp and press Enter'}</div>
+          <div class="palette-empty">
+            {#if !query}
+              Enter Unix time in seconds and press Enter
+            {:else if epochInput.ok}
+              Jump to {formatDatetimeTz(epochInput.unix, settingsStore.timezone)} {settingsStore.timezoneAbbrAt(epochInput.unix)}
+            {:else}
+              {epochInput.error}
+            {/if}
+          </div>
         {:else if satMode}
           {#if satResults.length === 0}
             <div class="palette-empty">{query ? 'No matching satellites' : 'No satellites loaded'}</div>

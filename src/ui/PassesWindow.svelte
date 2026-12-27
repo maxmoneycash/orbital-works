@@ -7,7 +7,7 @@
   import { observerStore } from '../stores/observer.svelte';
   import { timeStore } from '../stores/time.svelte';
   import { ICON_PASSES, ICON_DOPPLER, ICON_ECLIPSE, ICON_SUN, ICON_FILTER } from './shared/icons';
-  import { formatMHz, formatMHzRange, fmtDuration, formatTimeTz, dayKeyTz, getDateComponentsTz } from '../format';
+  import { formatMHz, formatMHzRange, fmtDuration, formatTimeTz, dayKeyTz, nextDayKeyTz, getDateComponentsTz } from '../format';
   import { satColorCss } from '../constants';
   import { epochToUnix } from '../astro/epoch';
   import { passEpoch } from '../passes/pass-time';
@@ -27,11 +27,10 @@
     const unix = epochToUnix(epoch);
     const nowUnix = epochToUnix(uiStore.passListEpoch);
     const todayKey = dayKeyTz(nowUnix, tz);
-    const tomorrowKey = dayKeyTz(nowUnix + 86400, tz);
+    const tomorrowKey = nextDayKeyTz(nowUnix, tz);
     const key = dayKeyTz(unix, tz);
-    const d = new Date(unix * 1000);
-    const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(d);
     const c = getDateComponentsTz(unix, tz);
+    const weekday = WEEKDAYS[new Date(Date.UTC(c.year, c.month - 1, c.day)).getUTCDay()];
     const dateStr = `${c.day} ${MONTHS[c.month - 1]}`;
     if (key === todayKey) return `Today \u2014 ${weekday} ${dateStr}`;
     if (key === tomorrowKey) return `Tomorrow \u2014 ${weekday} ${dateStr}`;
