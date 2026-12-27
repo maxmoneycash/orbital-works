@@ -1,4 +1,6 @@
 <script lang="ts" generics="T">
+  import type { Snippet } from 'svelte';
+
   let {
     items,
     rowHeight = 30,
@@ -6,15 +8,15 @@
     buffer = 20,
     bottomAlign = false,
     row,
-    footer = undefined as any,
+    footer,
   }: {
     items: T[];
     rowHeight?: number;
     maxHeight?: number;
     buffer?: number;
     bottomAlign?: boolean;
-    row: any;
-    footer?: any;
+    row: Snippet<[T, number]>;
+    footer?: Snippet;
   } = $props();
 
   let scrollTop = $state(0);

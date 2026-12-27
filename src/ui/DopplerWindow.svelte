@@ -332,7 +332,8 @@
         if (hoverRR !== null) lines.push(`${hoverRR >= 0 ? '+' : ''}${hoverRR.toFixed(3)} km/s`);
 
         const lineH = 12;
-        const tipW = Math.max(...lines.map(l => ctx.measureText(l).width)) + 10;
+        let tipW = 0;
+        for (const line of lines) tipW = Math.max(tipW, ctx.measureText(line).width + 10);
         const tipH = lines.length * lineH + 6;
         // Position tooltip to avoid going off-graph
         let tipX = hoverX + 10;

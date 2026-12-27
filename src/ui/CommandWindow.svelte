@@ -219,11 +219,14 @@
   let settled = $state(true);
   $effect(() => { if (g.phase !== 'over') return; settled = false; const t = setTimeout(() => (settled = true), 1600); return () => { clearTimeout(t); settled = true; }; });
   const upNext = $derived(g.phase === 'over' && (g.isFlagship ? romanStore.snap?.outcome : s?.outcome) === 'won' ? MISSIONS.find((m) => g.wins[m.id] == null && !g.locked(m, c.level)) ?? null : null);
+  const finalTarget = $derived.by(() => {
+    const targets = g.scenario.targets;
+    return targets?.[targets.length - 1]?.name ?? 'the target';
+  });
   const verdict = $derived.by(() => {
     if (!s?.outcome) return null;
     if (s.rv || g.isRendezvous) {
-      const last = g.scenario.targets?.at(-1)?.name ?? 'the target';
-      if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `Alongside ${last} in ${span(s.elapsed / 60)}, with ${s.dv} m/s left.${medalLine(s.elapsed)}` };
+      if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `Alongside ${finalTarget} in ${span(s.elapsed / 60)}, with ${s.dv} m/s left.${medalLine(s.elapsed)}` };
       return { title: 'Out of time', body: `${R.hours} h ran out${s.rv ? ` ${Math.abs(s.rv.gapDeg).toFixed(1)}° from ${s.rv.name}` : ''}. Start further below it to close faster, and send the plan's burns at the contact it names.` };
     }
     if (s.outcome === 'won') return { title: `Mission complete · ${medalFor(g.scenario, s.elapsed)}`, body: `${R.goal} targets home in ${span(s.elapsed / 60)}, with ${s.dv} m/s left and ${R.sensorHits - s.hits} of ${R.sensorHits} camera lives.${R.chases < RULES.chases ? ` ${OBJECT_NAME} will be back with fuel for two chases.` : medalLine(s.elapsed)}` };
@@ -263,7 +266,7 @@
     const text = s.outcome !== 'won' && g.isRendezvous
       ? `${R.hours} hours weren't enough to catch ${s.rv?.name ?? 'the target'} on ${g.scenario.name}. Can you do it?`
       : s.outcome === 'won' && g.isRendezvous
-      ? `I won ${g.scenario.name} on Orbital Works: alongside ${g.scenario.targets?.at(-1)?.name} in ${span(s.elapsed / 60)}, steering only when a ground station could see me.`
+      ? `I won ${g.scenario.name} on Orbital Works: alongside ${finalTarget} in ${span(s.elapsed / 60)}, steering only when a ground station could see me.`
       : s.outcome === 'won'
       ? `I won ${g.scenario.name} on Orbital Works: ${R.goal} targets home in ${span(s.elapsed / 60)} with a hostile inspector on my tail.`
       : `${s.home} of ${R.goal} targets home before ${s.outcome === 'lost-sensor' ? 'a hostile inspector blinded my satellite' : 'time ran out'}. Can you do better?`;

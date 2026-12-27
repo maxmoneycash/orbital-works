@@ -23,8 +23,10 @@
   const observedTotal = $derived(Object.values(census).reduce((a, n) => a + n, 0));
   const licensedTotal = $derived(SHELLS.reduce((a, s) => a + (s.licensed || 0), 0));
   const maxCount = $derived(Math.max(1, ...SHELLS.map((s) => Math.max(s.licensed || 0, census[s.id] || 0))));
-  const gen1 = $derived(SHELLS.filter((s) => s.gen === 'Gen1'));
-  const gen2 = $derived(SHELLS.filter((s) => s.gen === 'Gen2'));
+  const groups = [
+    ['Gen1 — as licensed', SHELLS.filter(s => s.gen === 'Gen1')],
+    ['Gen2 — partial grant', SHELLS.filter(s => s.gen === 'Gen2')],
+  ] as const;
 
   const fmt = (n: number) => n.toLocaleString();
 </script>
@@ -48,7 +50,7 @@
       </div>
       <p class="asof">Snapshot {POPULATION.asOf} · {POPULATION.source}. These move by one or two a day.</p>
 
-      {#each [['Gen1 — as licensed', gen1], ['Gen2 — partial grant', gen2]] as [heading, list]}
+      {#each groups as [heading, list]}
         <div class="sec">{heading}</div>
         {#each list as s}
           <button class="shell" class:on={openShell === s.id} onclick={() => (openShell = openShell === s.id ? null : s.id)}>

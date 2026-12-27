@@ -1,14 +1,15 @@
 <script lang="ts">
+  import type { HTMLInputAttributes } from 'svelte/elements';
+
   let {
     value = $bindable(''),
     size = 'sm',
     class: extraClass = '',
     ...rest
-  }: {
+  }: Omit<HTMLInputAttributes, 'size' | 'value' | 'class'> & {
     value?: string | number;
     size?: 'xs' | 'sm' | 'md' | 'lg';
     class?: string;
-    [key: string]: unknown;
   } = $props();
 </script>
 

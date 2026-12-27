@@ -181,6 +181,7 @@
   }
 
   const staticActions = buildActions();
+  const lastSatIdx = staticActions.map(a => a.category).lastIndexOf('Satellite');
 
   // Build full action list (static + dynamic per-selected-sat deselect, grouped with Satellite category)
   let allActions = $derived.by(() => {
@@ -194,7 +195,6 @@
       execute: () => { uiStore.onDeselectSatellite?.(s.noradId); close(); },
     }));
     // Insert after last Satellite action so they're grouped together
-    const lastSatIdx = staticActions.findLastIndex(a => a.category === 'Satellite');
     const result = [...staticActions];
     result.splice(lastSatIdx + 1, 0, ...dynamicActions);
     return result;
