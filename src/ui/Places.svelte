@@ -60,7 +60,7 @@
 
   // ── Hands, among the pictures: a wheel, a finger or the arrow keys go along them; pointing at one leans round it ──
   let hands: HTMLDivElement | undefined = $state(), hot = $state(false);
-  const free = () => w.scene === 'line' && !w.going && !w.riding;
+  const free = () => w.scene === 'line' && !w.going && !w.riding && !w.graphicsLost;
   let from = { x: 0, y: 0, t: 0, far: 0, id: -1 }, lastY = 0, lastT = 0, speed = 0, spun = 0, spin = 0;
   const the = () => w.line as unknown as import('../world/line').Line | null;
   function wheel(e: WheelEvent) {
@@ -71,7 +71,25 @@
   }
   function home() { w.go({ stop: 'earth' }); }
   function step(by: 1 | -1) { const id = the()?.next(by); if (id) w.go({ stop: 'deep', near: id, people: w.people }); else if (by < 0) home(); }
-  function down(e: PointerEvent) { if (!free()) return; hands!.setPointerCapture(e.pointerId); from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId }; lastY = e.clientY; lastT = e.timeStamp; speed = 0; }
+  function cancelDrag() {
+    hot = false;
+    if (from.id < 0) return;
+    from.id = -1;
+    const l = the();
+    l?.look(0, 0);
+    // Settle at a picture. An interrupted drag is never a flick home.
+    if (from.far >= 8) l?.release(0);
+  }
+  $effect(() => { if (!free()) cancelDrag(); });
+
+  function down(e: PointerEvent) {
+    if (!free() || e.button !== 0 || from.id >= 0) return;
+    hands!.setPointerCapture(e.pointerId);
+    from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId };
+    lastY = e.clientY;
+    lastT = e.timeStamp;
+    speed = 0;
+  }
   function move(e: PointerEvent) {
     const l = the(); if (!l || w.scene !== 'line') return;
     if (e.pointerType === 'mouse' && from.id < 0) { l.look((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); const h = free() && !!l.pick(e.clientX, e.clientY); if (h !== hot) hot = h; return; }
@@ -80,26 +98,34 @@
     l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0); l.nudge(-dy / (innerHeight * 0.62), true); speed = speed * 0.5 + (-dy / Math.max(1, e.timeStamp - lastT)) * 0.5; lastY = e.clientY; lastT = e.timeStamp;
   }
   function up(e: PointerEvent) {
-    if (e.pointerId !== from.id) return; from.id = -1; const l = the(); if (!l || !free()) return; if (e.pointerType !== 'mouse') l.look(0, 0);
+    if (e.pointerId !== from.id) return;
+    if (e.type !== 'pointerup' || !free()) { cancelDrag(); return; }
+    from.id = -1;
+    const l = the();
+    if (!l) return;
+    if (e.pointerType !== 'mouse') l.look(0, 0);
     if (from.far >= 8) { if (l.release(e.timeStamp - lastT > 90 ? 0 : speed * 2.2)) home(); return; }
-    if (e.type !== 'pointerup' || e.timeStamp - from.t > 600) return; const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
+    if (e.timeStamp - from.t > 600) return; const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
   }
   function key(e: KeyboardEvent) {
-    if (e.metaKey || e.ctrlKey || e.altKey || w.riding || away || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (deep && w.scene === 'line') {
+    if (w.riding || w.scene !== 'line') return;
+    e.stopImmediatePropagation();
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || away || w.graphicsLost || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (deep) {
       if (e.code === 'KeyZ' && !w.people && !w.going) {
         if (!e.repeat) void w.ride();
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return;
-      }
-      if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1); else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1); else if (e.key === 'Escape') home(); else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) on(); else { if (e.key.length === 1) e.stopImmediatePropagation(); return; }
-      e.preventDefault(); e.stopImmediatePropagation();
+      } else if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1);
+      else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1);
+      else if (e.key === 'Escape') { if (!e.repeat) home(); }
+      else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) on();
+      else return;
+      e.preventDefault();
     }
   }
 </script>
 
-<svelte:window onkeydowncapture={key} />
+<svelte:document onvisibilitychange={() => { if (document.hidden) cancelDrag(); }} />
+<svelte:window onkeydowncapture={key} onblur={cancelDrag} />
 
 {#if w.scene === 'line' && !w.riding}
   {#if !w.going && !w.people && !away}
@@ -108,7 +134,7 @@
     </button>
   {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="hands" class:hot data-world bind:this={hands} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => the()?.look(0, 0)}></div>
+  <div class="hands" class:hot data-world bind:this={hands} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onpointerleave={() => the()?.look(0, 0)}></div>
 {/if}
 
 {#if deep && !away}

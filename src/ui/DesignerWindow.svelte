@@ -76,12 +76,12 @@
     const encoded = new URLSearchParams(location.search).get('d');
     if (!encoded) return;
     const incoming = await decodeDesign(encoded);
+    if (new URLSearchParams(location.search).get('d') !== encoded) return;
     // window.history explicitly: a local named `history` silently shadows the
     // global and turns this into a TypeError that kills every share link.
     window.history.replaceState(null, '', location.pathname);
     if (!incoming) {
       error = 'That share link is malformed or from an older version.';
-      uiStore.designerOpen = true;
       return;
     }
     design = incoming;
@@ -91,7 +91,6 @@
     fromShare = true;
     brief = incoming.missionClass;
     tab = 'summary';
-    uiStore.designerOpen = true;
     uiStore.designerFocus++;
   }
 
@@ -457,37 +456,9 @@
     S.grid.position.y = -size.y / 2 - 0.4;
   }
 
-  // Run once: a share link should open the designer even if the window is closed.
-  let urlChecked = false;
-  $effect(() => {
-    if (urlChecked) return;
-    urlChecked = true;
-    savedDesigns = loadHistory();
-
-    /**
-     * First visit opens the Designer. Landing on a fifteen-window tracking
-     * console gives a newcomer no hint that the thing they can actually make
-     * something with is behind a dock icon. This fires once ever — the flag is
-     * set immediately, so a returning visitor gets whatever layout they left,
-     * and anyone arriving on a share link is handled by loadFromUrl() below.
-     */
-    try {
-      if (!localStorage.getItem('orbital_seen')) {
-        localStorage.setItem('orbital_seen', '1');
-        if (!new URLSearchParams(location.search).get('d')) {
-          // On desktop a first visit flies out to Roman (see app.ts); the
-          // Designer stays one dock click away.
-          if (uiStore.isMobile) uiStore.openMobileSheet('designer');
-          track('first_run_designer_opened', { mobile: uiStore.isMobile });
-        }
-      }
-    } catch {
-      // Storage disabled — a visitor who can't be remembered simply gets the
-      // app's default layout, which is the pre-existing behaviour.
-    }
-
-    loadFromUrl();
-  });
+  // The overlay opens this tool for a shared URL. Decode it only on first use.
+  savedDesigns = loadHistory();
+  void loadFromUrl();
 
   $effect(() => { if (host && !S) init(host); });
   $effect(() => { const list = parts; if (S) rebuild(list); });

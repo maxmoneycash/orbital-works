@@ -1,6 +1,16 @@
 <script lang="ts" module>
   const WIN_PREFIX = 'orbital_win_';
 
+  // Deferred windows read their saved state before the component loads.
+  // Read each key only once, including after resizing across the sheet breakpoint.
+  const restored = new Set<string>();
+  export function restoreWindowOpen(id: string): boolean {
+    if (!id || restored.has(id)) return false;
+    restored.add(id);
+    try { return localStorage.getItem(WIN_PREFIX + id + '_open2') === 'true'; }
+    catch { return false; }
+  }
+
   // Shared z-index counter — must be in module scope so ALL instances share it
   let topZ = 100;
 
@@ -108,11 +118,7 @@
 
   // Restore visibility once. A title change must never reopen a dismissed window.
   untrack(() => {
-    if (modal || !rememberOpen) return;
-    const key = id || title;
-    if (!key) return;
-    const saved = localStorage.getItem(WIN_PREFIX + key + '_open2');
-    if (saved !== null) open = saved === 'true';
+    if (!modal && rememberOpen && restoreWindowOpen(id || title)) open = true;
   });
 
   function showModal(dialog: HTMLDialogElement) {

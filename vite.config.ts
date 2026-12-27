@@ -163,7 +163,7 @@ export default defineConfig({
       name: 'html-texture-quality',
       transformIndexHtml(html) {
         return html
-          .replace(/%VITE_TEXTURE_QUALITY%/g, process.env.VITE_TEXTURE_QUALITY || '')
+          .replace(/__OW_TEXTURE_QUALITY__/g, process.env.VITE_TEXTURE_QUALITY || '')
           .replace(/__SITE_URL__/g, siteUrl);
       },
     },

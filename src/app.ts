@@ -18,6 +18,7 @@ import { DRAW_SCALE, EARTH_RADIUS_KM, EARTH_RADIUS_EQ_KM, MOON_RADIUS_KM, DEG2RA
 import { classifyShell } from './data/constellation';
 import { TimeSystem } from './simulation/time-system';
 import { Earth } from './scene/earth';
+import { trackerTexture } from './scene/tracker-texture';
 import { CloudLayer } from './scene/cloud-layer';
 import { MoonScene } from './scene/moon-scene';
 import { SunScene } from './scene/sun-scene';
@@ -395,13 +396,14 @@ export class App {
     // On slow networks: ready in time for TLE parsing. On fast/localhost: readiness check falls back to sync.
     warmupTLEWorkers();
 
-    // Kick off catalog data loads (stdmag + satnogs) — cached in localStorage, fetched from mirror
-    const stdmagDone = loadStdmag();
-    loadSatnogs(); // fire-and-forget — satnogs data used on-demand
-    onStdmagRefresh(() => applyStdmag(this.satellites));
+    // The brightness catalogue is optional. Backfill whichever arrives last,
+    // the magnitude data or the orbital elements, without blocking the controls.
+    const updateMagnitudes = () => applyStdmag(this.satellites);
+    onStdmagRefresh(updateMagnitudes);
+    void loadStdmag().then(updateMagnitudes);
+    void loadSatnogs();
 
     // Start texture downloads first (network I/O, non-blocking)
-    this.setLoading(0.1, 'Loading textures (0/4)...');
     const texturesDone = this.loadTextures();
 
     // Parse cached TLE data while textures download (CPU-bound but hidden behind network wait)
@@ -436,10 +438,6 @@ export class App {
     await tleFetchDone;
     this.setLoading(0.8, 'Computing orbits...');
     await this.loadSources();
-
-    // Backfill stdmag on satellites parsed before catalog data arrived
-    await stdmagDone;
-    applyStdmag(this.satellites);
 
     this.setLoading(0.9, 'Wiring controls...');
     this.wireStores();
@@ -606,10 +604,14 @@ export class App {
     // North of the galaxy is at the foot of the picture. Its middle and its pole, in the Earth's own axes (J2000): x, z, -y.
     const mid = new THREE.Vector3(-0.0548756, -0.4838350, 0.8734371), pole = new THREE.Vector3(-0.8676661, 0.4559838, 0.1980764);
     this.skyTurn.setFromRotationMatrix(new THREE.Matrix4().makeBasis(mid, pole, new THREE.Vector3().crossVectors(mid, pole)));
-    return (this.stars ??= new Promise<THREE.Texture>((resolve) => {
-      const done = (t: THREE.Texture) => { t.flipY = false; t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; resolve(t); };
-      new THREE.TextureLoader().load(`/textures/stars${this.liteMode ? '.lite.webp' : '.webp'}`, done, undefined, () => done(new THREE.Texture()));
-    }));
+    const small = '/textures/stars.lite.webp';
+    return (this.stars ??= trackerTexture(this.liteMode ? small : '/textures/stars.webp', 'sky', this.liteMode ? undefined : small)
+      .then((texture) => {
+        texture.flipY = false;
+        texture.mapping = THREE.EquirectangularReflectionMapping;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        return texture;
+      }));
   }
 
   // ── From place to place (src/stores/world.svelte.ts says where, and in what order) ──
@@ -772,39 +774,33 @@ export class App {
   }
 
   private async loadTextures() {
-    const loader = new THREE.TextureLoader();
-    let texLoaded = 0;
     const lite = this.liteMode;
-    const ext = lite ? '.lite.webp' : '.webp';
-
-    const texUrls: string[] = [
-      `/textures/earth/color${ext}`,
-      `/textures/earth/night${ext}`,
-      '/textures/ui/sat_sprites.png',
-      `/textures/earth/clouds${ext}`,
-      `/textures/moon/color${ext}`,
+    const map = (path: string, kind: 'earth' | 'moon' | 'blank') => {
+      const small = '/textures/' + path + '.lite.webp';
+      const backup = kind === 'blank' ? undefined : '/textures/' + kind + '/thumb.lite.webp';
+      return lite ? trackerTexture(small, kind, backup) : trackerTexture('/textures/' + path + '.webp', kind, small);
+    };
+    const textures = [
+      map('earth/color', 'earth'),
+      map('earth/night', 'blank'),
+      trackerTexture('/textures/ui/sat_sprites.png', 'sprite', '/textures/ui/sat_icon.png'),
+      map('earth/clouds', 'blank'),
+      map('moon/color', 'moon'),
       ...(lite ? [] : [
-        '/textures/earth/normal.webp',
-        '/textures/earth/displacement.webp',
-        '/textures/moon/displacement.webp',
+        trackerTexture('/textures/earth/normal.webp', 'normal'),
+        trackerTexture('/textures/earth/displacement.webp', 'blank'),
+        trackerTexture('/textures/moon/displacement.webp', 'blank'),
       ]),
     ];
-    const texTotal = texUrls.length;
-
-    const load = (url: string) => new Promise<THREE.Texture>((resolve) => {
-      loader.load(url, (tex) => {
-        texLoaded++;
-        this.setLoading(0.1 + (texLoaded / texTotal) * 0.35, `Loading textures (${texLoaded}/${texTotal})...`);
-        resolve(tex);
-      }, undefined, () => {
-        texLoaded++;
-        this.setLoading(0.1 + (texLoaded / texTotal) * 0.35, `Loading textures (${texLoaded}/${texTotal})...`);
-        resolve(new THREE.Texture());
-      });
-    });
-
-    // Load ALL textures behind the loading screen — no deferred loads, no post-load stutter
-    const [starTex, ...results] = await Promise.all([this.loadStars(), ...texUrls.map(load)]);
+    let loaded = 0;
+    const total = textures.length;
+    this.setLoading(0.1, 'Loading textures (0/' + total + ')...');
+    const [starTex, ...results] = await Promise.all([this.loadStars(), ...textures.map(async (request) => {
+      const texture = await request;
+      loaded++;
+      this.setLoading(0.1 + (loaded / total) * 0.35, 'Loading textures (' + loaded + '/' + total + ')...');
+      return texture;
+    })]);
     const [dayTex, nightTex, satTex, cloudTex, moonTex] = results;
     const earthNormal = lite ? null : results[5];
     const earthDisp = lite ? null : results[6];
@@ -1066,10 +1062,14 @@ export class App {
       } else if (src.type === 'url') {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 10000);
-        const resp = await fetch(src.url!, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const text = await resp.text();
+        let text: string;
+        try {
+          const resp = await fetch(src.url!, { signal: controller.signal });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          text = await resp.text();
+        } finally {
+          clearTimeout(timeout);
+        }
         satellites = await parseSatelliteDataParallel(text);
         await cachePut('orbital_tle_custom_' + src.id, { ts: Date.now(), data: text, count: satellites.length });
         sourcesStore.setLoadState(src.id, { satCount: satellites.length, status: 'loaded', epochAge: this.computeEpochAge(satellites) });
@@ -1103,6 +1103,7 @@ export class App {
     // The game's satellites stay in the catalogue whatever sources are loaded.
     for (const s of this.gameSats) byNorad.set(s.noradId, s);
     const deduped = Array.from(byNorad.values());
+    applyStdmag(deduped);
     const dupsRemoved = total - (deduped.length - this.gameSats.length);
 
     // Preserve selection by NORAD ID
@@ -1123,15 +1124,7 @@ export class App {
     this.satByNorad = byNorad;
     this.orbitRenderer.precomputeOrbits(this.satellites, this.timeSystem.currentEpoch);
 
-    // Invalidate nearby passes when satellite data changes
-    uiStore.nearbyPasses = [];
-    uiStore.nearbyPhase = 'idle';
-    uiStore.nearbyComputing = false;
-    this.nearbyPredictor.dispose();
-    // Auto-recompute if nearby tab is active
-    if (uiStore.passesVisible && uiStore.passesTab === 'nearby') {
-      this.requestNearbyPasses();
-    }
+    this.refreshNearbyPasses();
 
     sourcesStore.totalSats = deduped.length;
     sourcesStore.dupsRemoved = dupsRemoved;
@@ -1540,6 +1533,11 @@ export class App {
       uiStore.passesComputeTime = performance.now() - this.passStartTime;
       feedbackStore.fire(FeedbackEvent.PassPredictionDone);
     };
+    this.passPredictor.onError = () => {
+      uiStore.passes = [];
+      uiStore.passesComputing = false;
+      uiStore.passesFailed = true;
+    };
     this.passPredictor.onProgress = (pct) => {
       uiStore.passesProgress = pct;
     };
@@ -1557,6 +1555,11 @@ export class App {
       uiStore.nearbyComputeTime = performance.now() - this.nearbyStartTime;
       feedbackStore.fire(FeedbackEvent.PassPredictionDone);
     };
+    this.nearbyPredictor.onError = () => {
+      uiStore.nearbyPasses = [];
+      uiStore.nearbyComputing = false;
+      uiStore.nearbyPhase = 'failed';
+    };
     this.nearbyPredictor.onProgress = (pct) => {
       uiStore.nearbyProgress = pct;
     };
@@ -1567,8 +1570,8 @@ export class App {
       filterDirty = false;
       if (filterDebounce) clearTimeout(filterDebounce);
       filterDebounce = null;
-      if (uiStore.passesTab === 'nearby') this.requestNearbyPasses();
-      else this.requestPasses();
+      this.requestPasses();
+      this.refreshNearbyPasses();
     };
     uiStore.onFiltersChanged = () => {
       if (!uiStore.passesVisible) return;
@@ -1596,8 +1599,8 @@ export class App {
       this.updateObserverMarker();
       if (observerPassDebounce) clearTimeout(observerPassDebounce);
       observerPassDebounce = setTimeout(() => {
-        if (uiStore.passesTab === 'selected' || this.selectedSats.size > 0) this.requestPasses();
-        if (uiStore.passesVisible && uiStore.passesTab === 'nearby') this.requestNearbyPasses();
+        this.requestPasses();
+        this.refreshNearbyPasses();
       }, 500);
     };
     // Load elevation grid in background (skip in lite mode — getElevation() returns 0m)
@@ -1664,7 +1667,11 @@ export class App {
   private nearbyStartTime = 0;
 
   private requestPasses() {
+    this.lastPassSatsVersion = this.selectedSatsVersion;
+    uiStore.passesFailed = false;
+    uiStore.passesProgress = 0;
     if (!observerStore.isSet || this.selectedSats.size === 0) {
+      this.passPredictor.dispose();
       uiStore.passes = [];
       uiStore.passesComputing = false;
       return;
@@ -1683,8 +1690,12 @@ export class App {
       );
       sats = sats.filter(s => freqSet.has(s.noradId));
     }
+    // Drop deselected satellites immediately while the new forecast runs.
+    if (uiStore.passes.length) {
+      const requested = new Set(sats.map(s => s.noradId));
+      uiStore.passes = uiStore.passes.filter(p => requested.has(p.satNoradId));
+    }
     uiStore.passesComputing = true;
-    uiStore.passesProgress = 0;
     this.passPredictor.compute({
       type: 'compute',
       satellites: sats,
@@ -1696,7 +1707,6 @@ export class App {
       minElevation: uiStore.passMinEl,
       ...this.passFilterParams(),
     });
-    this.lastPassSatsVersion = this.selectedSatsVersion;
   }
 
   private filterByInclination(sats: Satellite[], observerLatDeg: number): Satellite[] {
@@ -1709,11 +1719,26 @@ export class App {
     });
   }
 
+  // A filter, observer or catalogue change invalidates both tabs. Defer
+  // the full nearby scan until its results are actually on screen.
+  private refreshNearbyPasses() {
+    this.nearbyPredictor.dispose();
+    uiStore.nearbyPasses = [];
+    uiStore.nearbyComputing = false;
+    uiStore.nearbyProgress = 0;
+    uiStore.nearbyPhase = 'idle';
+    if (uiStore.passesTab === 'nearby' &&
+        (uiStore.passesVisible || uiStore.polarPlotOpen || uiStore.dopplerWindowOpen)) {
+      this.requestNearbyPasses();
+    }
+  }
+
   private requestNearbyPasses() {
     if (!observerStore.isSet || this.satellites.length === 0) {
+      this.nearbyPredictor.dispose();
       uiStore.nearbyPasses = [];
       uiStore.nearbyComputing = false;
-      uiStore.nearbyPhase = 'idle';
+      uiStore.nearbyPhase = 'done';
       return;
     }
     this.nearbyStartTime = performance.now();
@@ -1723,6 +1748,7 @@ export class App {
     uiStore.nearbyTotalCount = this.satellites.length;
 
     if (filtered.length === 0) {
+      this.nearbyPredictor.dispose();
       uiStore.nearbyPasses = [];
       uiStore.nearbyComputing = false;
       uiStore.nearbyPhase = 'done';
@@ -2612,10 +2638,8 @@ export class App {
 
     // Pass predictor: auto-trigger when selection changes (for AOS countdown in selection window)
     if (this.lastPassSatsVersion !== this.selectedSatsVersion) {
-      // Always allow clearing (0 sats); only gate recomputation on not-busy
-      if (this.selectedSats.size === 0 || !this.passPredictor.isComputing()) {
-        this.requestPasses();
-      }
+      // The predictor cancels work for the previous selection.
+      this.requestPasses();
     }
 
     // Throttle pass-list epoch updates using updateQuality setting

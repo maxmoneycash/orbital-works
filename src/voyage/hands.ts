@@ -15,6 +15,59 @@ const whole = (x: number, y: number): Push => { const l = Math.hypot(x, y); retu
 const soft = (v: number) => v * (0.55 + 0.45 * Math.abs(v));
 
 type Point = { x: number; y: number };
+
+/** Inputs can overlap. Release only the contact that ended. A key repeat
+ * arriving after blur or a change of pilot isn't a fresh press. */
+export class HeldControls {
+  readonly keys = new Set<string>();
+  readonly fingers = new Map<number, Point>();
+  private thrust = new Set<number>();
+
+  press({ code, repeat }: Pick<KeyboardEvent, 'code' | 'repeat'>) {
+    if (!repeat) this.keys.add(code);
+  }
+  boost(id: number) { this.thrust.add(id); }
+  get boosting() { return this.thrust.size > 0 || this.keys.has('Space') || this.fingers.size > 1; }
+  lift(id: number) {
+    this.thrust.delete(id);
+    return this.fingers.delete(id);
+  }
+  clear() {
+    this.keys.clear();
+    this.fingers.clear();
+    this.thrust.clear();
+  }
+}
+
+/** Elapsed time on screen since the last manual input. Don't count the
+ * gap between animation frames when a tab or a browser dialog hides it. */
+export class IdleTimer {
+  private last: number | null = null;
+  private elapsed = 0;
+  pause() { this.last = null; }
+  reset() { this.pause(); this.elapsed = 0; }
+  tick(now: number) {
+    if (this.last !== null) this.elapsed += Math.max(0, now - this.last);
+    this.last = now;
+    return this.elapsed;
+  }
+}
+
+/** Sandboxed browsers may expose the method but deny gamepad access. */
+export function gamepadReader(source: Pick<Navigator, 'getGamepads'>) {
+  let denied = false;
+  return (): Gamepad | null => {
+    if (denied) return null;
+    try {
+      return source.getGamepads?.().find(p => p?.connected && p.axes.length > 1) ?? null;
+    } catch {
+      // Don't throw the same permissions error on every frame.
+      denied = true;
+      return null;
+    }
+  };
+}
+
 export type Drag = Point & { id: number; dx: number; dy: number };
 
 /** The first contact steers, the second adds thrust. Lifting the steering

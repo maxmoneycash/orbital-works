@@ -46,7 +46,33 @@
   /** The booster is being brought home, on the same pad. */
   let catching = $state(false);
   /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
-  let failed = false;
+  let failed = $state(false);
+  let handedOff = false;
+  let phase = $state('');
+  // A blocked frame cannot send 'fail'. Bound visible waiting per phase,
+  // including a countdown or staging interrupted by graphics loss.
+  $effect(() => {
+    const target = frame, current = mode, step = phase;
+    if (!target || !current || current === 'free' || step === 'done' || step === 'fail') return;
+    if (current === 'pad' && (failed || (live && !pressed))) return;
+    const delay = current === 'pad' && !step ? PATIENCE : LONGEST;
+    let timer = 0;
+    function arm() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      timer = window.setTimeout(() => {
+        if (target !== frame || current !== mode || step !== phase) return;
+        if (current === 'pad') onPad('fail');
+        else leave();
+      }, delay);
+    }
+    arm();
+    document.addEventListener('visibilitychange', arm);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', arm);
+    };
+  });
   let late = 0, quiet = 0;
   /** A flight already begun cannot be taken back: the stack is brought in again. */
   let take = $state(0);
@@ -74,12 +100,23 @@
       ride = requestAnimationFrame(step);
     });
   }
-  let heard: ((ok: boolean) => void)[] = [];
-  const tell = (ok: boolean) => { for (const h of heard) h(ok); heard = []; };
+  const heard = new Set<(ok: boolean) => void>();
+  const tell = (ok: boolean) => { for (const h of heard) h(ok); };
 
   worldStore.pad = {
     load() { clearTimeout(gone); if (uiStore.starship !== 'pad') { fresh(); climb = 1; uiStore.starship = 'pad'; } else if (resting) { climb = 1; site()?.lift(1); } resting = false; },
-    ready() { if (live || failed) return Promise.resolve(live); return new Promise((done) => { heard.push(done); setTimeout(() => done(live), LONGEST); }); },
+    ready() {
+      if (live || failed) return Promise.resolve(live);
+      return new Promise<boolean>((done) => {
+        const finish = (ok: boolean) => {
+          clearTimeout(limit);
+          heard.delete(finish);
+          done(ok);
+        };
+        const limit = setTimeout(() => finish(live), LONGEST);
+        heard.add(finish);
+      });
+    },
     async up() {
       clearTimeout(quiet); clearTimeout(soon); worldStore.auto = false; if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
       door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
@@ -104,7 +141,7 @@
       door(live ? 'back' : 'open'); name(); settle();
     },
   };
-  function fresh() { live = pressed = flying = failed = catching = outward = false; clearTimeout(late); clearTimeout(quiet); clearTimeout(soon); }
+  function fresh() { phase = ''; live = pressed = flying = failed = catching = outward = handedOff = false; clearTimeout(late); clearTimeout(quiet); clearTimeout(soon); }
   function name(seconds = 0) {
     const label = document.getElementById('door-label');
     if (!label) return;
@@ -112,12 +149,12 @@
     else label.textContent = seconds ? `Launch in ${seconds}` : 'Launch';
   }
 
-  // Start only after the pad is visible. A returning visitor can still resume
+  // The still pad supports the same countdown if the frame fails. A returning visitor can still resume
   // Command, and keyboard users can explore the other destinations first.
   let soon = 0, outward = false;
   function byHerself(seconds = 3) {
     clearTimeout(soon);
-    if (still || !worldStore.auto || !live || pressed || catching || launchOff() ||
+    if (still || !worldStore.auto || (!live && !failed) || pressed || catching || launchOff() ||
         uiStore.starship !== 'pad' || worldStore.scene !== 'pad') return;
     if (document.hidden) { name(); return; }
     if (worldStore.going || document.querySelector('#front-door details[open], #front-door a:hover, #front-door :focus-visible, #strip :focus-visible')) {
@@ -146,7 +183,7 @@
     if (uiStore.starship !== 'pad' || pressed || catching || worldStore.going) return;
     // A mission already under way, and somebody who wants to go on with it: back to that. Otherwise she goes out, past the planets (src/world/out.ts). Back returns to the pad.
     const continuing = gameStore.phase === 'ops' && !outward;
-    outward ||= !continuing && !failed && !launchOff() && !still;
+    outward ||= !continuing && !launchOff() && !still;
     history.pushState({ world: true }, '', outward ? '/' : continuing ? '/command' : '/earth');
     pressed = true; clearTimeout(quiet); if (outward) { worldStore.toFly = true; uiStore.wakeRenderer(); } else uiStore.releaseTracker();
     // (Without a second launch; and someone who turned the launch off in the Command window gets none.)
@@ -156,14 +193,34 @@
   }
   function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
   /** In orbit: the globe comes up in the ship's place. */
-  function arrive(watched: boolean) { clearTimeout(late); clearTimeout(quiet); door('flying'); if (outward) { if (watched) careerStore.mark('starship'); void worldStore.ride(); return; } uiStore.flight = watched ? 'watched' : 'orbit'; uiStore.onOrbit?.(watched); void worldStore.orbit().then(() => (uiStore.flight = null)); }
+  function arrive(watched: boolean) {
+    if (handedOff) return;
+    handedOff = true;
+    clearTimeout(late);
+    clearTimeout(quiet);
+    door(live ? 'flying' : 'go');
+    if (outward) {
+      if (watched) careerStore.mark('starship');
+      void worldStore.ride();
+      return;
+    }
+    uiStore.flight = watched ? 'watched' : 'orbit';
+    uiStore.onOrbit?.(watched);
+    void worldStore.orbit().then(() => (uiStore.flight = null));
+  }
 
   function onPad(phase: string) {
+    if (handedOff) return;
     if (phase === 'fail') {
       failed = true; live = false; tell(false); if (catching) { worldStore.go({ stop: 'pad' }); return; }
-      if (pressed) arrive(false); else { door('open'); uiStore.releaseTracker(); }
+      if (pressed) arrive(false);
+      else if (worldStore.scene === 'pad') {
+        door('open');
+        settle();
+        if (!worldStore.auto || still || launchOff()) uiStore.releaseTracker();
+      }
     } else if (phase === 'pad') {
-      live = true; if (climb > 0) site()?.lift(climb); if (!worldStore.shown.pad) requestAnimationFrame(() => requestAnimationFrame(() => { if (!worldStore.shown.pad) site()?.pause(true); })); tell(true);
+      failed = false; live = true; if (climb > 0) site()?.lift(climb); if (!worldStore.shown.pad) requestAnimationFrame(() => requestAnimationFrame(() => { if (!worldStore.shown.pad) site()?.pause(true); })); tell(true);
       if (pressed) say('launch'); else if (!catching && worldStore.scene === 'pad') settle();
     } else if (phase === 'count') {
       clearTimeout(late); live = flying = true; door('flying'); if (!outward) { uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.(); }
@@ -212,6 +269,7 @@
     const m = uiStore.starship;
     if (m === 'pad') { arrive(false); return; }
     if (m === 'free') { worldStore.go({ stop: 'pad' }); return; }
+    if (m !== 'launch') return;
     if (frame) frame.style.visibility = 'hidden';
     uiStore.starship = null;
     if (flown) careerStore.mark('starship');
@@ -221,7 +279,9 @@
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
     // Looking inside the vehicle: that view has its own way out, so ours steps aside.
     if (typeof e.data.inside === 'boolean') { inside = e.data.inside; return; }
-    if (mode === 'pad') onPad(e.data.phase);
+    if (!mode || typeof e.data.phase !== 'string') return;
+    phase = e.data.phase;
+    if (mode === 'pad') onPad(phase);
     else if (e.data.phase === 'done') leave(true);
     // No 3D here: the satellite still launches.
     else if (e.data.phase === 'fail' && mode === 'launch') leave();
@@ -248,7 +308,7 @@
 
   // The words give way to the launch: the keyboard goes to the one control left.
   let inside = $state(false);
-  $effect(() => { if (!mode) inside = false; });
+  $effect(() => { if (!mode) inside = false; if (mode !== 'pad') phase = ''; });
   let skip: HTMLButtonElement | undefined = $state();
   $effect(() => { if (pressed && skip && !outward) untrack(() => skip?.focus({ preventScroll: true })); });
 </script>

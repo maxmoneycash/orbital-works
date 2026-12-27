@@ -18,7 +18,7 @@
   import { voyageStore } from '../stores/voyage.svelte';
   import { SHOWN, placeById, type Find } from '../voyage/places';
   import type { Voyage, Thing, Stage, Steer, View, Readout } from '../voyage/engine';
-  import { Keys, drag, lever, thumb, type Drag } from '../voyage/hands';
+  import { HeldControls, IdleTimer, Keys, drag, gamepadReader, lever, thumb, type Drag } from '../voyage/hands';
   import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
@@ -63,7 +63,7 @@
   /** Nobody has moved for a while: only the picture is left. */
   let quiet = $state(false);
   let stirredAt = 0;
-  const stir = () => { stirredAt = performance.now(); if (stage !== 'fly') touched = stirredAt; if (quiet) quiet = false; };
+  const stir = () => { stirredAt = performance.now(); if (quiet) quiet = false; };
   /** Shown to someone who has never been inside one, until they have moved. */
   const HINTED = 'orbital_sky_hinted';
   let hinted = $state((() => { try { return !!localStorage.getItem(HINTED); } catch { return true; } })());
@@ -128,7 +128,7 @@
     sail(forGood) {
       if (failed || !mode) return Promise.resolve(false);
       finishPassage(false);
-      sheet = false; won = null; held = false; touched = performance.now();
+      sheet = false; won = null; held = false; releaseControls();
       // The tour belongs to the picture. A replacement canvas can finish
       // the same passage, unless the pilot has already stopped or left.
       auto = true;
@@ -151,7 +151,8 @@
   // ── By herself ──
   /** Seconds in a picture on the way past; and how long nobody touches anything before she goes on. */
   const TOUR_SECONDS = 26, RESUME_AFTER = 9000;
-  let auto = $state(false), resume = $state(false), touched = 0;
+  let auto = $state(false), resume = $state(false);
+  const idle = new IdleTimer();
   let passage: { seconds: number; done: (ok: boolean) => void } | null = null;
   function finishPassage(ok: boolean) {
     passage?.done(ok);
@@ -171,7 +172,7 @@
     engine?.take(resume);
     moved = false;
     aimed_for = 0;
-    touched = performance.now();
+    idle.reset();
     if (engine && !resume) line(engine);
     worldStore.rest();
   }
@@ -179,7 +180,7 @@
     if (auto || !engine || failed || !open || won || worldStore.going || worldStore.scene !== 'place') return;
     tried();
     resume = false;
-    let_go();
+    releaseControls();
     if (people) { auto = true; startPilot(engine); return; }
     void worldStore.ride();
   }
@@ -224,7 +225,16 @@
     won = { t: n.t, medal: r.medal, pay: r.pay, gap: from == null ? null : n.t - from, missed: v.lap!.missed, code }; lapping = false; split = null; soundStore.lap(better || !!r.pay); buzz(40);
   }
   const buzz = (ms: number) => { try { if (touch) navigator.vibrate?.(ms); } catch { /* not on this one */ } };
-  function restart() { const v = engine; if (!v) return; take(false); resume = false; sheet = false; held = false; moved = false; aimed_for = 0; touched = performance.now(); line(v); v.race(); }
+  function restart() {
+    const v = engine;
+    if (!v?.way) return;
+    take(false);
+    resume = false;
+    sheet = held = false;
+    releaseControls();
+    line(v);
+    v.race();
+  }
   async function dare() {
     if (!won || !place) return; const url = `${location.origin}/sky/${place.id}?lap=${won.code}`, text = `I flew through the ${place.name.replace(/^The /, '')} in ${clock(won.t)}. My Starship is waiting for you there.`;
     try { if (touch && navigator.share) await navigator.share({ title: `Race me through the ${place.name.replace(/^The /, '')}`, text, url }); else { await navigator.clipboard.writeText(`${text} ${url}`); copied = true; setTimeout(() => (copied = false), 2200); } } catch { /* they changed their mind */ }
@@ -245,7 +255,7 @@
   $effect(() => {
     const p = place, c = canvas; void again; if (!p || !c) return;
     let dead = false, raf = 0, last = 0, v: Voyage | null = null;
-    let_go(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
+    releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
     const fit = () => v?.size(innerWidth, innerHeight, devicePixelRatio);
     const load = new AbortController();
     let timeout = 0;
@@ -274,6 +284,7 @@
       if (dead || load.signal.aborted) return;
       cancelAnimationFrame(raf);
       clearTimeout(timeout);
+      releaseControls();
       engine = null;
       stage = 'loading';
       soundStore.voyage(null);
@@ -288,13 +299,19 @@
       else timeout = window.setTimeout(recover, 250);
     };
     const loop = (now: number) => {
-      raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v || away || (sheet && stage === 'fly') || v.renderer.getContext().isContextLost()) return;
+      raf = requestAnimationFrame(loop);
+      const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
+      last = now;
+      if (document.hidden || !v || away || (sheet && stage === 'fly') || v.renderer.getContext().isContextLost()) {
+        idle.pause();
+        return;
+      }
       hands(v, dt);
       v.frame(dt);
       if (resume && !auto && stage === 'fly' && !sheet && !sent && !won && !lapping) {
-        const idle = now - touched;
-        secondsLeft = idle < 500 ? 0 : Math.max(0, Math.ceil((RESUME_AFTER - idle) / 1000));
-        if (idle >= RESUME_AFTER) give();
+        const elapsed = idle.tick(now);
+        secondsLeft = elapsed < 500 ? 0 : Math.max(0, Math.ceil((RESUME_AFTER - elapsed) / 1000));
+        if (elapsed >= RESUME_AFTER) give();
       }
       paint(v.readout, v.stage);
       remember(v, now);
@@ -305,7 +322,7 @@
     (async () => {
       const { Voyage: V } = await import('../voyage/engine'); if (load.signal.aborted) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
-      v.onStage = (s) => { stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
+      v.onStage = (s) => { releaseControls(); stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
       await v.enter(p, sent ? null : viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
       if (load.signal.aborted) return;
@@ -345,7 +362,14 @@
   /** The next picture; from the end of a lap or to begin one, straight to its first ring. */
   function forth(lap: boolean) { if (!following) return; const id = following.id; show(id); onto = lap; }
   function onward() { if (won?.medal === 'gold' && !sent) { forth(true); return; } if (won || held) { restart(); return; } if (stage === 'fly') fly(); if (nextFind) go(nextFind.id); else if (following) show(following.id); }
-  function fly() { const v = engine; if (!v) return; sheet = false; stir(); moved = false; aimed_for = 0; touched = performance.now(); if (stage === 'fly') { take(false); resume = false; let_go(); v.stop(); } else { line(v); v.fly(); } }
+  function fly() {
+    const v = engine;
+    if (!v) return;
+    sheet = false;
+    stir();
+    if (stage === 'fly') { take(false); resume = false; v.stop(); }
+    else { line(v); v.fly(); }
+  }
   /** A star's measurements as a line this wide and this tall, pixels. */
   const WIDE = 176, TALL = 36, rise = (v: number) => TALL - 4 - (v / 100) * (TALL - 8);
   // ── What is drawn over it, every frame: moved by hand, since it moves with the camera ──
@@ -365,7 +389,8 @@
   }
 
   // ── Hands ──
-  const keys = new Set<string>(), fingers = new Map<number, { x: number; y: number }>();
+  const input = new HeldControls();
+  const { keys, fingers } = input;
   /** When something was last chosen by a tap: the click that comes after it may land on a name that has only just appeared there. */
   let tapped = -Infinity;
   let from = { x: 0, y: 0, t: 0, far: 0, button: 0 }, lastMove = 0, /** Where the mouse is, once it has moved: she goes to what is under it. It takes hold gently, since it is usually still on the button that was pressed. */ aim: { x: number; y: number } | null = null, moved = false, was = false, aimed_for = 0; const steps = new Keys();
@@ -373,9 +398,18 @@
   const MOVES: Record<string, [number, number, number]> = { KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
   /** A game controller, where there is one: the left stick, A or the trigger to boost, Start to begin again, B to look around. */
   let pressed = 0;
+  const readGamepad = gamepadReader(navigator);
   function pad(): { x: number; y: number; boost: boolean } | null {
-    const g = [...(navigator.getGamepads?.() ?? [])].find((p) => p?.connected && p.axes.length > 1); if (!g) return null; const d = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86), on = (i: number) => !!g.buttons[i]?.pressed, now = (on(9) ? 1 : 0) | (on(1) ? 2 : 0) | (on(0) ? 4 : 0), fresh = now & ~pressed; pressed = now;
-    if (fresh & 1 || (won && fresh & 4)) restart(); else if (fresh & 2) fly(); return { x: d(g.axes[0]), y: -d(g.axes[1]), boost: !won && (on(0) || (g.buttons[7]?.value ?? 0) > 0.3) };
+    const g = document.hasFocus() ? readGamepad() : null;
+    if (!g) { pressed = 0; return null; }
+    const d = (v: number) => Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86;
+    const on = (i: number) => !!g.buttons[i]?.pressed;
+    const now = (on(9) ? 1 : 0) | (on(1) ? 2 : 0) | (on(0) ? 4 : 0);
+    const fresh = now & ~pressed;
+    pressed = now;
+    if (fresh & 1 || (won && fresh & 4)) restart();
+    else if (fresh & 2) fly();
+    return { x: d(g.axes[0]), y: -d(g.axes[1]), boost: !won && (on(0) || (g.buttons[7]?.value ?? 0) > 0.3) };
   }
   /** Keys held down, and the ship's stick, once a frame. */
   function hands(v: Voyage, dt: number) {
@@ -385,23 +419,40 @@
       const m = [0, 0, 0]; for (const k of keys) { const a = MOVES[k]; if (a) for (let i = 0; i < 3; i++) m[i] += a[i] * fast; } v.slide(m[0], m[1], m[2]);
       if (keys.has('Equal') || keys.has('NumpadAdd')) v.zoom(Math.exp(-dt * 1.5 * fast)); if (keys.has('Minus') || keys.has('NumpadSubtract')) v.zoom(Math.exp(dt * 1.5 * fast)); return;
     }
-    if (v.stage !== 'fly') return; const g = pad(); if (engine?.stage !== 'fly') return;
-    for (const k of keys) { const a = MOVES[k]; if (a) { x += a[0]; y += a[2]; } } const boost = !!g?.boost || keys.has('Space') || keys.has('button') || fingers.size > 1 || (!touch && fingers.size > 0); if (boost !== boosting) boosting = boost;
+    if (v.stage !== 'fly') return;
+    const g = pad();
+    if (engine?.stage !== 'fly') return;
+    for (const k of keys) { const a = MOVES[k]; if (a) { x += a[0]; y += a[2]; } }
+    const boost = !!g?.boost || input.boosting || keys.has('Enter') || keys.has('NumpadEnter');
+    if (boost !== boosting) boosting = boost;
     if (auto) { if (g && (Math.hypot(g.x, g.y) > 0.3 || g.boost)) take(); else return; }
     let push: Pick<Steer, 'x' | 'y' | 'to'> = steps.press(Math.sign(x), Math.sign(y), dt); if (stick) push = thumb(stick.dx, stick.dy, innerWidth, innerHeight); else if (g && (g.x || g.y)) push = lever(g.x, g.y);
-    const on = !!x || !!y || !!stick || !!(g && (g.x || g.y)); if (on || boost) touched = performance.now(); if (on) { moved = false; aimed_for = 0; } if (!on && moved && aim && Math.abs(push.x) < 0.02 && Math.abs(push.y) < 0.02) { v.steer = { x: 0, y: 0, to: aim, hold: Math.min(1, (aimed_for += dt) / 1.1), boost, active: true }; return; }
+    const on = !!x || !!y || !!stick || !!(g && (g.x || g.y)); if (on || boost) idle.reset(); if (on) { moved = false; aimed_for = 0; } if (!on && moved && aim && Math.abs(push.x) < 0.02 && Math.abs(push.y) < 0.02) { v.steer = { x: 0, y: 0, to: aim, hold: Math.min(1, (aimed_for += dt) / 1.1), boost, active: true }; return; }
     v.steer = { ...push, boost, active: on || boost || Math.abs(push.x) > 0.02 || Math.abs(push.y) > 0.02 };
   }
+  function startBoost(e: PointerEvent) {
+    if (e.button !== 0) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    input.boost(e.pointerId);
+    idle.reset();
+  }
   function down(e: PointerEvent) {
-    if (!engine) return; stir(); if (!open) { engine.hurry(); return; } if (sheet) { sheet = false; return; } (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!engine) return;
+    stir();
+    if (!open) { engine.hurry(); return; }
+    if (sheet) { sheet = false; return; }
+    if (stage === 'fly' && e.pointerType === 'mouse') {
+      if (e.button !== 0) return;
+      startBoost(e);
+      if (auto) { take(); aim = { x: e.clientX, y: e.clientY }; moved = true; }
+      return;
+    }
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (stage === 'fly') {
-      touched = performance.now();
-      if (e.pointerType === 'mouse') {
-        if (auto) { take(); aim = { x: e.clientX, y: e.clientY }; moved = true; }
-      } else {
-        stick = drag(fingers, stick);
-        if (auto && fingers.size > 1) take();
-      }
+      idle.reset();
+      stick = drag(fingers, stick);
+      if (auto && fingers.size > 1) take();
       return;
     }
     from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: fingers.size > 1 ? 99 : 0, button: e.button }; lastMove = e.timeStamp; engine.point(null);
@@ -414,7 +465,7 @@
         stick = drag(fingers, stick);
         if (auto && stick && Math.hypot(stick.dx, stick.dy) > 14) take();
       }
-      else if (e.pointerType === 'mouse') { const was = aim; aim = { x: e.clientX, y: e.clientY }; if (!auto && was && Math.hypot(aim.x - was.x, aim.y - was.y) > 1.5) { moved = true; touched = performance.now(); } }
+      else if (e.pointerType === 'mouse') { const was = aim; aim = { x: e.clientX, y: e.clientY }; if (!auto && was && Math.hypot(aim.x - was.x, aim.y - was.y) > 1.5) { moved = true; idle.reset(); } }
       return;
     }
     const f = fingers.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse') engine.point({ x: e.clientX, y: e.clientY }); return; }
@@ -426,10 +477,10 @@
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); lastMove = e.timeStamp;
   }
   function up(e: PointerEvent) {
-    if (!fingers.delete(e.pointerId)) return;
+    if (!input.lift(e.pointerId)) return;
     if (stick) stick = drag(fingers, stick);
     if (!engine || stage !== 'explore') return;
-    engine.release(e.timeStamp - lastMove > 90);
+    engine.release(e.type !== 'pointerup' || e.timeStamp - lastMove > 90);
     if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
   }
   /** Pulled back as far as it goes, and still pulling: out of the picture, to where it hangs. */
@@ -437,18 +488,71 @@
   function pull(by: number) { if (by <= 0 || stage !== 'explore' || !engine || engine.view.d < 7.3) { pulled = 0; return; } pulled += by; if (pulled > 0.5) { pulled = 0; leave(); } }
   function wheel(e: WheelEvent) { e.preventDefault(); stir(); const k = e.deltaMode === 1 ? 32 : 1; pull(e.deltaY * k * (e.ctrlKey ? 0.009 : 0.0016)); engine?.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009))); }
   function onKey(e: KeyboardEvent) {
-    if (!mode || worldStore.scene !== 'place' || worldStore.going) return;
-    // The globe's own shortcuts are under this screen, not on it.
-    e.stopImmediatePropagation(); stir(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === 'Escape') { e.preventDefault(); if (sheet) sheet = false; else if (stage === 'fly') fly(); else leave(); return; }
-    if (!place) return; const onButton = e.target instanceof HTMLButtonElement; if (!open && !onButton && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); engine?.hurry(); return; }
-    if (auto && (e.code in ARROWS || /^Key[WASD]$/.test(e.code) || (e.code === 'Space' && !onButton))) take();
-    if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || (e.code === 'Space' && !onButton)) { if (!e.code.startsWith('Shift')) e.preventDefault(); keys.add(e.code); return; }
-    if (e.repeat) return; const k = e.key.toLowerCase();
-    if (e.code === 'KeyZ' && !sheet && !lapping && !sent) { togglePilot(); return; }
-    if (k === 'r' && stage === 'fly') restart(); else if (k === 'n' || (k === 'enter' && !onButton)) onward(); else if (k === 'h') engine?.home(); else if (k === 'f') fly(); else if (k === 'p') void snap(); else if (k === 'm') soundStore.toggle(); else if ((k === 'i' || k === '?') && !auto) sheet = !sheet;
+    if (!mode || worldStore.scene !== 'place') return;
+    // Release before looking at modifiers, focus or changes of destination.
+    e.stopImmediatePropagation();
+    if (e.type === 'keyup') { keys.delete(e.code); return; }
+    if (worldStore.going || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    stir();
+    const k = e.key.toLowerCase();
+    if (sheet) {
+      // Let the browser scroll, activate links and dismiss the dialog with Escape.
+      if (!e.repeat && (k === 'i' || k === '?')) sheet = false;
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!e.repeat) { if (stage === 'fly') fly(); else leave(); }
+      return;
+    }
+    if (!place) return;
+    const button = e.target instanceof HTMLButtonElement;
+    const link = e.target instanceof HTMLAnchorElement;
+    const boostButton = button && (e.target as HTMLButtonElement).classList.contains('boost');
+    const boostKey = (e.code === 'Space' && !button && !link) ||
+      (boostButton && (e.code === 'Space' || e.key === 'Enter'));
+    if (!open) {
+      if (!button && !link && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        engine?.hurry();
+      }
+      return;
+    }
+    if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || boostKey) {
+      if (!e.code.startsWith('Shift')) e.preventDefault();
+      if (e.repeat) return;
+      if (auto && (e.code in ARROWS || /^Key[WASD]$/.test(e.code) || boostKey)) take();
+      input.press(e);
+      return;
+    }
+    if (e.repeat) return;
+    if (e.code === 'KeyZ' && !lapping && !sent) togglePilot();
+    else if (k === 'r' && stage === 'fly') restart();
+    else if (k === 'n' || (k === 'enter' && !button && !link)) onward();
+    else if (k === 'h') engine?.home();
+    else if (k === 'f') fly();
+    else if (k === 'p') void snap();
+    else if (k === 'm') soundStore.toggle();
+    else if ((k === 'i' || k === '?') && !auto) sheet = true;
   }
-  function let_go() { keys.clear(); fingers.clear(); stick = null; moved = false; aimed_for = 0; steps.x = steps.y = 0; }
+
+  function releaseControls() {
+    input.clear();
+    stick = aim = null;
+    was = moved = boosting = false;
+    pulled = aimed_for = steps.x = steps.y = 0;
+    idle.pause();
+    if (!engine) return;
+    engine.release(true);
+    engine.point(null);
+    engine.slide(0, 0, 0);
+    engine.steer = { x: 0, y: 0, boost: false, active: false };
+  }
+  function showAbout(dialog: HTMLDialogElement) {
+    releaseControls();
+    dialog.showModal();
+    return { destroy: () => dialog.close() };
+  }
 
   // Nothing under a full screen can be reached by the keyboard or a screen reader.
   $effect(() => {
@@ -460,8 +564,8 @@
   });
 </script>
 
-<svelte:document onvisibilitychange={() => { if (document.hidden) let_go(); }} />
-<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={let_go}  />
+<svelte:document onvisibilitychange={() => { if (document.hidden) releaseControls(); }} />
+<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={releaseControls} />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
@@ -519,7 +623,11 @@
           {#if passing}{#key passing.id}<p class="tell past" in:fade={{ duration: 400 }} out:fade={{ duration: 300 }}><b>{passing.title}</b>Found by {passing.by}</p>{/key}
           {:else if !resume && !best && !lapping && !(people && here.length > 1)}<p class="tell" out:fade={{ duration: 300 }}>{touch ? 'Drag to steer' : 'Mouse to steer, hold to boost'}</p>{/if}
           {#if stick}<FlightStick {stick} />{/if}
-          {#if touch}<button class="boost" class:on={boosting} aria-label="Boost" onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} onlostpointercapture={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
+          {#if touch}
+            <button class="boost" class:on={boosting} aria-label="Boost" aria-keyshortcuts="Space"
+              onpointerdown={startBoost} onpointerup={up} onpointercancel={up} onlostpointercapture={up}
+              oncontextmenu={(e) => e.preventDefault()}></button>
+          {/if}
         {/if}
 
         {#if won}
@@ -543,7 +651,8 @@
         {#if stage === 'explore'}<div class="tr" transition:fade={{ duration: still ? 0 : 400 }}>{@render bit('Save a picture', I.camera, snap)}{@render bit('About', I.info, () => (sheet = !sheet))}</div>{/if}
 
         {#if sheet}
-          <div class="sheet" transition:fade={{ duration: still ? 0 : 200 }}>
+          <dialog class="sheet" aria-label="About {place.name}" use:showAbout onclose={() => sheet = false}
+            transition:fade={{ duration: still ? 0 : 200 }}>
             <div>
               <h2>{place.name}</h2>
               {#if people && book}
@@ -556,7 +665,7 @@
               <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. {people ? `Discoveries: Skydex contributors, CC BY 4.0, as of ${new Date(`${book?.asOf}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. How deep things are is modelled.` : ''} NASA does not endorse this game.</p>
             </div>
             {@render bit('Close', I.close, () => (sheet = false))}
-          </div>
+          </dialog>
         {/if}
         {#if flash}<div class="flash" out:fade={{ duration: 500 }}></div>{/if}
         {#if kept || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{kept ? 'Saved' : 'Copied'}</p>{/if}
@@ -672,7 +781,10 @@
   .won b { font-size: clamp(84px, 11vw, 168px); font-weight: 600; line-height: 0.78; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; color: var(--m); text-shadow: 0 0 60px rgba(0, 0, 0, 0.35); }
   .won em { font-size: 20px; }
 
-  .sheet { position: absolute; inset: 0; display: grid; place-items: center; padding: 72px 28px; overflow-y: auto; background: rgba(0, 0, 0, 0.66); -webkit-backdrop-filter: blur(34px) saturate(1.3); backdrop-filter: blur(34px) saturate(1.3); }
+  .sheet::backdrop { background: transparent; }
+  .sheet[open] { display: grid; }
+  .sheet { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+    margin: 0; border: 0; color: inherit; font: inherit; place-items: center; padding: 72px 28px; overflow-y: auto; background: rgba(0, 0, 0, 0.66); -webkit-backdrop-filter: blur(34px) saturate(1.3); backdrop-filter: blur(34px) saturate(1.3); }
   .sheet > div { max-width: 520px; }
   .sheet p { margin-top: 18px; color: rgba(255, 255, 255, 0.78); text-wrap: pretty; }
   .sheet .small { font-size: 13px; color: rgba(255, 255, 255, 0.52); }

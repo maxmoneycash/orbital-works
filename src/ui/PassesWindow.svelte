@@ -64,7 +64,7 @@
     if (pass.sunAlt > 0) tip += '\nSky too bright for observation';
     else if (pass.eclipsed) tip += '\nSatellite in Earth\u2019s shadow';
     else if (pass.peakMag !== null) {
-      if (isActive(pass) && uiStore.livePassMag !== null) {
+      if (isActive(pass) && pass === uiStore.selectedPass && uiStore.livePassMag !== null) {
         tip += `\nMagnitude: ${uiStore.livePassMag.toFixed(1)} / ${pass.peakMag.toFixed(1)} peak`;
       } else {
         tip += `\nPeak magnitude: ${pass.peakMag.toFixed(1)}`;
@@ -132,7 +132,6 @@
 
   function switchTab(tab: 'selected' | 'nearby') {
     uiStore.setPassesTab(tab);
-    uiStore.selectedPassIdx = -1;
     tableScrollTop = 0;
     if (tab === 'nearby' && uiStore.nearbyPhase === 'idle') {
       uiStore.onRequestNearbyPasses?.();
@@ -148,14 +147,7 @@
   }
 
   // --- Are any filters non-default? ---
-  let filtersActive = $derived(
-    uiStore.passVisibility !== 'all' ||
-    uiStore.passMinEl > 0 || uiStore.passMaxEl < 90 ||
-    uiStore.passAzFrom !== 0 || uiStore.passAzTo !== 360 ||
-    uiStore.passHorizonMask.length > 0 ||
-    uiStore.passMinDuration > 0 ||
-    uiStore.passHiddenSats.size > 0
-  );
+  let filtersActive = $derived(uiStore.hasActivePassFilters);
 
   // --- Filter summary for inline bar ---
   let filterSummary = $derived.by(() => {
@@ -248,8 +240,9 @@
 {/snippet}
 
 {#snippet passTable(passes: SatellitePass[])}
-  {@const winStart = Math.max(0, Math.floor(tableScrollTop / rowHeight) - BUFFER)}
-  {@const winEnd = Math.min(passes.length, winStart + Math.ceil(370 / rowHeight) + 2 * BUFFER)}
+  {@const pageSize = Math.ceil(370 / rowHeight) + 2 * BUFFER}
+  {@const winStart = Math.max(0, Math.min(Math.floor(tableScrollTop / rowHeight) - BUFFER, passes.length - pageSize))}
+  {@const winEnd = Math.min(passes.length, winStart + pageSize)}
   <div class="table-wrap" style:--pass-height="{rowHeight}px" onscroll={onTableScroll}>
     <div class="table-header" bind:this={headerEl} hidden={uiStore.isMobile}>
       <span class="th th-sat">Satellite</span>
@@ -260,10 +253,10 @@
       <span class="th th-actions"></span>
     </div>
     {#if winStart > 0}<div style="height:{winStart * rowHeight}px"></div>{/if}
-    {#each passes.slice(winStart, winEnd) as pass, j (winStart + j)}
+    {#each passes.slice(winStart, winEnd) as pass, j (pass.satNoradId + '-' + pass.aosEpoch)}
       {@const i = winStart + j}
       {@const sourceIndex = uiStore.passHiddenSats.size ? uiStore.activePassList.indexOf(pass) : i}
-      {@const selected = uiStore.selectedPassIdx === sourceIndex}
+      {@const selected = uiStore.selectedPass === pass}
       {@const start = formatTime(pass.aosEpoch)}
       {#if j === 0 || dayKey(pass.aosEpoch) !== dayKey(passes[i - 1].aosEpoch)}
         <div class="day-header" style="top:{headerH}px">{dayLabel(pass.aosEpoch)}</div>
@@ -327,14 +320,16 @@
         <p>Set your observer location to predict satellite passes.</p>
         <Button onclick={openObserver}>Set Location</Button>
       </div>
+    {:else if isNearby ? uiStore.nearbyPhase === 'failed' : uiStore.passesFailed}
+      {@render filterBar()}
+      <div class="prompt" role="status">
+        <p>Pass prediction failed.</p>
+        <Button onclick={() => isNearby ? uiStore.onRequestNearbyPasses?.() : uiStore.onRequestPasses?.()}>Retry</Button>
+      </div>
     {:else if !isNearby}
         <!-- Selected tab -->
         {#if !hasSelectedSats}
           <div class="prompt"><p>Select satellites to predict passes.</p></div>
-        {:else if uiStore.passesComputing && rawPassCount === 0}
-          <div class="prompt"><p>Computing passes...</p></div>
-        {:else if rawPassCount === 0}
-          <div class="prompt"><p>No passes in the next 3 days.</p></div>
         {:else}
           <div class="top-bar">
             <span class="observer-loc">
@@ -346,8 +341,12 @@
           {@render filterBar()}
           {#if passCount > 0}
             {@render passTable(filteredSelectedPasses)}
+          {:else if computing}
+            <div class="prompt" role="status"><p>Computing passes...</p></div>
+          {:else if filtersActive}
+            <div class="prompt" role="status"><p>No passes match these filters.</p></div>
           {:else}
-            <div class="prompt"><p>All passes filtered out.</p></div>
+            <div class="prompt"><p>No passes in the next 3 days.</p></div>
           {/if}
         {/if}
 
@@ -366,8 +365,8 @@
           {@render filterBar()}
           {#if nearbyCount > 0}
             {@render passTable(filteredNearbyPasses)}
-          {:else if !uiStore.nearbyComputing && rawNearbyCount > 0}
-            <div class="prompt"><p>All passes filtered out.</p></div>
+          {:else if !uiStore.nearbyComputing && filtersActive}
+            <div class="prompt" role="status"><p>No passes match these filters.</p></div>
           {:else if !uiStore.nearbyComputing}
             <div class="prompt">
               <p>No nearby passes in the next 24 hours.</p>

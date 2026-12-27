@@ -4,6 +4,7 @@ import type { TelemetryObservation } from '../data/telemetry';
 import type { SatellitePass } from '../passes/pass-types';
 import { ViewMode } from '../types';
 import { MOBILE_BREAKPOINT } from '../constants';
+import { epochToUnix } from '../astro/epoch';
 import { spotOf } from '../world/stops';
 
 /** Roman's live numbers for the story's words (set by the app a few times a second). */
@@ -149,7 +150,8 @@ class UIStore {
   }
   /** True when passes UI is visible (desktop window or mobile sheet). */
   get passesVisible(): boolean {
-    return this._passesWindowOpen || this.activeMobileSheet === 'passes';
+    return this._passesWindowOpen || this.activeMobileSheet === 'passes' ||
+      this.activeMobileSheet === 'pass-filters';
   }
 
   polarPlotOpen = $state(false);
@@ -273,8 +275,8 @@ class UIStore {
   linkBudgetFocus = $state(0);
   passes = $state<SatellitePass[]>([]);
   passesComputing = $state(false);
+  passesFailed = $state(false);
   passesProgress = $state(0);
-  selectedPassIdx = $state(-1);
   livePassAzEl = $state<{ az: number; el: number } | null>(null);
   livePassMag = $state<number | null>(null);
 
@@ -286,7 +288,7 @@ class UIStore {
   nearbyPasses = $state<SatellitePass[]>([]);
   nearbyComputing = $state(false);
   nearbyProgress = $state(0);
-  nearbyPhase = $state<'idle' | 'computing' | 'done'>('idle');
+  nearbyPhase = $state<'idle' | 'computing' | 'done' | 'failed'>('idle');
   // Computation timing (ms)
   passesComputeTime = $state(0);
   nearbyComputeTime = $state(0);
@@ -311,6 +313,33 @@ class UIStore {
 
   get activePassList(): SatellitePass[] {
     return this.passesTab === 'selected' ? this.passes : this.nearbyPasses;
+  }
+
+  // A worker can insert earlier passes or refine the rise time on a new
+  // scan. Keep the satellite and its time window instead of a row number.
+  // Unix seconds also match a December forecast to a January recalculation.
+  private passChoice = $state.raw<{ noradId: number; rise: number; set: number } | null>(null);
+  private passIndex = $derived.by(() => {
+    const choice = this.passChoice;
+    if (!choice || this.passHiddenSats.has(choice.noradId)) return -1;
+    return this.activePassList.findIndex(pass => pass.satNoradId === choice.noradId &&
+      epochToUnix(pass.aosEpoch) < choice.set && epochToUnix(pass.losEpoch) > choice.rise);
+  });
+
+  get selectedPassIdx() { return this.passIndex; }
+  set selectedPassIdx(index: number) {
+    const pass = this.activePassList[index];
+    this.passChoice = pass ? {
+      noradId: pass.satNoradId,
+      rise: epochToUnix(pass.aosEpoch),
+      set: epochToUnix(pass.losEpoch),
+    } : null;
+    this.livePassAzEl = null;
+    this.livePassMag = null;
+  }
+
+  get selectedPass(): SatellitePass | null {
+    return this.activePassList[this.passIndex] ?? null;
   }
 
   // Hover tooltip — content set via store, position set via direct DOM
@@ -458,6 +487,7 @@ class UIStore {
   }
 
   setPassesTab(tab: 'selected' | 'nearby') {
+    if (this.passesTab !== tab) this.selectedPassIdx = -1;
     this.passesTab = tab;
     localStorage.setItem('orbital_passes_tab', tab);
   }

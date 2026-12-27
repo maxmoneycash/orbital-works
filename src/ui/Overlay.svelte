@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { track } from '@vercel/analytics';
+  import { gameStore } from '../stores/game.svelte';
+  import DeferredPanel from './shared/DeferredPanel.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import TopPanel from './TopPanel.svelte';
   import StatsPanel from './StatsPanel.svelte';
@@ -9,42 +12,38 @@
   import SceneLabels from './SceneLabels.svelte';
   import BottomPanel from './BottomPanel.svelte';
   import InfoModal from './InfoModal.svelte';
-  import SettingsWindow from './SettingsWindow.svelte';
-  import TimeWindow from './TimeWindow.svelte';
-  import ViewWindow from './ViewWindow.svelte';
   import SelectionWindow from './SelectionWindow.svelte';
   import CommandPalette from './CommandPalette.svelte';
-  import PassesWindow from './PassesWindow.svelte';
-  import PolarPlot from './PolarPlot.svelte';
-  import DopplerWindow from './DopplerWindow.svelte';
-  import AnatomyWindow from './AnatomyWindow.svelte';
   import RomanStory from './roman/RomanStory.svelte';
-  import CensusPanel from './census/CensusPanel.svelte';
-  import TelemetryPanel from './telemetry/TelemetryPanel.svelte';
-  import CommandWindow from './CommandWindow.svelte';
   import GuideRing from './GuideRing.svelte';
   import StarshipFilm from './StarshipFilm.svelte';
   import VoyageView from './VoyageView.svelte';
   import MoonBase from './MoonBase.svelte';
   import Flight from './Flight.svelte';
   import { worldStore } from '../stores/world.svelte';
-  import DesignerWindow from './DesignerWindow.svelte';
-  import PhasedArrayWindow from './PhasedArrayWindow.svelte';
-  import WaveformWindow from './WaveformWindow.svelte';
-  import ConstellationWindow from './ConstellationWindow.svelte';
-  import LinkBudgetWindow from './LinkBudgetWindow.svelte';
-  import DataSourcesWindow from './DataSourcesWindow.svelte';
-  import ObserverWindow from './ObserverWindow.svelte';
-  import PassFilterWindow from './PassFilterWindow.svelte';
-  import ThemeEditorWindow from './ThemeEditorWindow.svelte';
-  import SatDatabaseWindow from './SatDatabaseWindow.svelte';
-  import RotatorWindow from './RotatorWindow.svelte';
-  import FeedbackWindow from './FeedbackWindow.svelte';
   import SkyReticle from './SkyReticle.svelte';
   import SkyRotator from './SkyRotator.svelte';
 
   onMount(() => {
     uiStore.updateMobileState();
+
+    // Decide whether to show the Designer before loading its 3D editor. A
+    // shared design opens on either form factor, even on a returning visit.
+    const shared = !!new URLSearchParams(location.search).get('d');
+    if (shared) {
+      uiStore.designerOpen = true;
+      if (uiStore.isMobile) uiStore.openMobileSheet('designer');
+    }
+    try {
+      if (!localStorage.getItem('orbital_seen')) {
+        localStorage.setItem('orbital_seen', '1');
+        if (!shared) {
+          if (uiStore.isMobile) uiStore.openMobileSheet('designer');
+          track('first_run_designer_opened', { mobile: uiStore.isMobile });
+        }
+      }
+    } catch { /* Private browsing need not remember a first visit. */ }
+
     const onResize = () => uiStore.updateMobileState();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -66,34 +65,56 @@
   {/if}
   <SceneLabels />
   <InfoModal />
-  <SettingsWindow />
-  <ObserverWindow />
-  <TimeWindow />
-  <ViewWindow />
+  <DeferredPanel label="Settings" id="settings" bind:open={uiStore.settingsOpen}
+    load={() => import('./SettingsWindow.svelte')} />
+  <DeferredPanel label="Observer" id="observer" bind:open={uiStore.observerWindowOpen}
+    load={() => import('./ObserverWindow.svelte')} />
+  <DeferredPanel label="Time" id="time-control" sheet="time" bind:open={uiStore.timeWindowOpen}
+    load={() => import('./TimeWindow.svelte')} />
+  <DeferredPanel label="View" id="view" bind:open={uiStore.viewWindowOpen}
+    load={() => import('./ViewWindow.svelte')} />
   <SelectionWindow />
-  <CommandWindow />
+  <DeferredPanel label="Command" sheet="command" open={gameStore.windowOpen} needed={gameStore.phase !== 'off'}
+    load={() => import('./CommandWindow.svelte')} />
   <GuideRing />
-  <DataSourcesWindow />
-  <PassesWindow />
-  <PolarPlot />
-  <DopplerWindow />
-  <AnatomyWindow />
-  <DesignerWindow />
-  <PhasedArrayWindow />
-  <WaveformWindow />
-  <ConstellationWindow />
-  <LinkBudgetWindow />
+  <DeferredPanel label="Data sources" id="data-sources" sheet="sources" bind:open={uiStore.dataSourcesOpen}
+    load={() => import('./DataSourcesWindow.svelte')} />
+  <DeferredPanel label="Passes" id="passes" bind:open={uiStore.passesWindowOpen}
+    load={() => import('./PassesWindow.svelte')} />
+  <DeferredPanel label="Polar Plot" id="polar-plot" bind:open={uiStore.polarPlotOpen}
+    load={() => import('./PolarPlot.svelte')} />
+  <DeferredPanel label="Doppler Shift" id="doppler" bind:open={uiStore.dopplerWindowOpen} needed={uiStore.dopplerPrefillHz > 0}
+    load={() => import('./DopplerWindow.svelte')} />
+  <DeferredPanel label="Anatomy" open={uiStore.anatomyOpen}
+    load={() => import('./AnatomyWindow.svelte')} />
+  <DeferredPanel label="Designer" sheet="designer" open={uiStore.designerOpen}
+    load={() => import('./DesignerWindow.svelte')} />
+  <DeferredPanel label="Phased array" open={uiStore.phasedArrayOpen}
+    load={() => import('./PhasedArrayWindow.svelte')} />
+  <DeferredPanel label="Waveform" open={uiStore.waveformOpen}
+    load={() => import('./WaveformWindow.svelte')} />
+  <DeferredPanel label="Constellation" open={uiStore.constellationOpen}
+    load={() => import('./ConstellationWindow.svelte')} />
+  <DeferredPanel label="Link budget" open={uiStore.linkBudgetOpen}
+    load={() => import('./LinkBudgetWindow.svelte')} />
   <CommandPalette />
-  <PassFilterWindow />
-  <ThemeEditorWindow />
-  <SatDatabaseWindow />
-  <RotatorWindow />
-  <FeedbackWindow />
+  <DeferredPanel label="Pass filters" id="pass-filters" bind:open={uiStore.passFilterWindowOpen}
+    load={() => import('./PassFilterWindow.svelte')} />
+  <DeferredPanel label="Theme editor" id="theme-editor" bind:open={uiStore.themeEditorOpen}
+    load={() => import('./ThemeEditorWindow.svelte')} />
+  <DeferredPanel label="SatNOGS database" id="sat-database" bind:open={uiStore.satDatabaseOpen} needed={uiStore.activeMobileSheet === 'sat-database-detail'}
+    load={() => import('./SatDatabaseWindow.svelte')} />
+  <DeferredPanel label="Rotator" id="rotator" bind:open={uiStore.rotatorOpen}
+    load={() => import('./RotatorWindow.svelte')} />
+  <DeferredPanel label="Feedback" id="feedback" bind:open={uiStore.feedbackWindowOpen}
+    load={() => import('./FeedbackWindow.svelte')} />
   <SkyReticle />
   <SkyRotator />
   <RomanStory />
-  <CensusPanel />
-  <TelemetryPanel />
+  <DeferredPanel label="Orbital census" sheet="census" open={uiStore.censusOpen}
+    load={() => import('./census/CensusPanel.svelte')} />
+  <DeferredPanel label="Live telemetry" sheet="telemetry" open={uiStore.telemetryOpen}
+    load={() => import('./telemetry/TelemetryPanel.svelte')} />
   <Flight />
   <MoonBase />
   <VoyageView />

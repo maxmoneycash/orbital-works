@@ -1,7 +1,7 @@
 /** Is every one of Roman's pictures whole? Files, sizes, the same things in the same order in the app and in the scripts; and is there a lap in it that can be flown, timed and sent?   npx tsx scripts/voyage/check.ts */
 import fs from 'node:fs';
 import * as THREE from 'three';
-import { Keys, drag, lever, thumb } from '../../src/voyage/hands';
+import { HeldControls, IdleTimer, Keys, drag, gamepadReader, lever, thumb } from '../../src/voyage/hands';
 import { PLACES, type PlaceDef } from '../../src/voyage/places';
 import { Lap, MISSED, WIDE, Way, clock, mark, medalFor, silver, timeOf, unpack, type News } from '../../src/voyage/lap';
 
@@ -33,6 +33,54 @@ let bad = 0; const is = (ok: boolean, what: string) => { if (!ok) { bad++; conso
   for (let i = 0; i < 10; i++) keys.press(0, 0, 1 / 60);
   is(keys.x === 0 && keys.y === 0, 'the controls centre after release');
 }
+{
+  const before = bad, input = new HeldControls();
+  input.fingers.set(3, { x: 44, y: 60 });
+  is(!input.boosting, 'a single steering thumb never boosts, including on a hybrid laptop');
+  input.fingers.set(4, { x: 164, y: 220 });
+  is(input.boosting, 'a second contact adds thrust');
+  input.boost(5);
+  input.boost(6);
+  input.lift(3);
+  input.lift(6);
+  input.lift(6); // lostpointercapture after pointerup
+  is(input.boosting && input.fingers.has(4), 'independent boost contacts survive an unrelated release');
+  input.press({ code: 'Space', repeat: false });
+  input.lift(5);
+  is(input.boosting, 'releasing the disc leaves held Space alone');
+  input.keys.delete('Space');
+  is(!input.boosting, 'releasing the last source ends thrust');
+  input.press({ code: 'ArrowUp', repeat: false });
+  input.boost(7);
+  input.clear();
+  input.press({ code: 'ArrowUp', repeat: true });
+  input.press({ code: 'Space', repeat: true });
+  is(!input.boosting && !input.keys.size && !input.fingers.size, 'blur or switching pilots releases every source, including repeats');
+  input.press({ code: 'Space', repeat: false });
+  is(input.boosting, 'a fresh key press works after taking control again');
+
+  const idle = new IdleTimer();
+  idle.tick(100);
+  is(idle.tick(3100) === 3000, 'count visible time after steering');
+  idle.pause();
+  idle.pause();
+  is(idle.tick(903100) === 3000, 'a hidden quarter hour cannot finish a nine-second countdown');
+  is(idle.tick(909100) === 9000, 'resume with the remaining time');
+  idle.reset();
+  is(idle.tick(909200) === 0, 'new input starts a fresh countdown');
+
+  let attempts = 0;
+  const blocked = gamepadReader({ getGamepads() { attempts++; throw new Error('denied'); } });
+  is(!blocked() && !blocked() && attempts === 1, 'denied gamepad access cannot break flight or throw every frame');
+  const controller = { connected: true, axes: [0, 0] } as Gamepad;
+  let connected = false;
+  const read = gamepadReader({ getGamepads: () => [null, connected ? controller : null] });
+  is(!read(), 'a controller is optional');
+  connected = true;
+  is(read() === controller, 'detect a controller connected during flight');
+  console.log(bad === before ? 'ok   interrupted controls, autopilot countdown and gamepads' : 'BAD  flight controls');
+}
+
 const size = (f: string) => (fs.existsSync(`${dir}/${f}`) ? fs.statSync(`${dir}/${f}`).size : 0);
 is(size('strip.webp') > 0 && size('og.jpg') > 0, 'the strip and the shared card');
 for (const p of PLACES) {

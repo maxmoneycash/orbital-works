@@ -61,7 +61,6 @@
       const idx = Number(val);
       selectedTxIdx = idx;
       baseFreqMhzStr = freqToMhzStr(txList[idx].frequencyHz);
-      cacheKey = '';
       applyTxMode(txList[idx].mode);
     }
   }
@@ -93,26 +92,29 @@
   let animFrameId = 0;
 
   // Cache to avoid recomputing every frame
-  let cacheKey = '';
   let cachedData: { tSec: number; freq: number; rangeRate: number }[] = [];
   let cachedMinF = 0;
   let cachedMaxF = 0;
 
-  // Hover crosshair
-  let hoverX = -1; // CSS-pixel x relative to canvas, -1 = not hovering
+  // Hover crosshair in logical canvas coordinates.
+  let hoverX = -1;
 
-  let selectedPass = $derived(
-    uiStore.selectedPassIdx >= 0 && uiStore.selectedPassIdx < uiStore.activePassList.length
-      ? uiStore.activePassList[uiStore.selectedPassIdx]
-      : null
-  );
+  const selectedPass = $derived(uiStore.selectedPass);
 
-  // Auto-select next upcoming pass when window opens with none selected
+  // A result at the same row can have new elements, location or times.
+  const curveInputs = $derived({ pass: selectedPass, observer: observerStore.location, frequency: baseFreqHz });
+  let cachedInputs: typeof curveInputs | null = null;
+
+  // Only pick a default when opening. A filter or a fresh worker batch must
+  // never retune the chart to a different satellite while it stays open.
+  let pickOnOpen = true;
   $effect(() => {
-    if (!uiStore.dopplerWindowOpen) return;
-    if (uiStore.selectedPassIdx >= 0) return;
+    if (!uiStore.dopplerWindowOpen) { pickOnOpen = true; return; }
+    if (!pickOnOpen) return;
+    if (selectedPass) { pickOnOpen = false; return; }
     const passes = uiStore.activePassList;
     if (passes.length === 0) return;
+    pickOnOpen = false;
     const epoch = timeStore.epoch;
     // Prefer active pass, then next upcoming
     for (let i = 0; i < passes.length; i++) {
@@ -132,17 +134,13 @@
   });
 
   function recomputeCurve() {
-    const pass = selectedPass;
-    if (!pass || !baseFreqHz || baseFreqHz <= 0) { cachedData = []; cacheKey = ''; return; }
-
-    const key = `${uiStore.selectedPassIdx}:${pass.satNoradId}:${baseFreqHz}`;
-    if (key === cacheKey) return;
-
+    if (cachedInputs === curveInputs) return;
+    const { pass, observer: obs, frequency } = curveInputs;
+    if (!pass || !Number.isFinite(frequency) || frequency <= 0) { cachedData = []; return; }
     const tle = uiStore.getSatTLE?.(pass.satNoradId);
-    if (!tle) { cachedData = []; cacheKey = ''; return; }
+    if (!tle) { cachedData = []; return; }
 
     const satrec = createSatrec(tle.line1, tle.line2, tle.omm);
-    const obs = observerStore.location;
     const durSec = (pass.losEpoch - pass.aosEpoch) * 86400;
     const graphW = CANVAS_W - G_LEFT - G_RIGHT;
     const n = Math.max(10, graphW);
@@ -153,7 +151,7 @@
     for (let k = 0; k <= n; k++) {
       const tSec = (k / n) * durSec;
       const ep = pass.aosEpoch + tSec / 86400;
-      const r = calculateDopplerShift(satrec, ep, obs.lat, obs.lon, obs.alt, baseFreqHz);
+      const r = calculateDopplerShift(satrec, ep, obs.lat, obs.lon, obs.alt, frequency);
       if (r) {
         data.push({ tSec, freq: r.frequency, rangeRate: r.rangeRateKmS });
         if (r.frequency < minF) minF = r.frequency;
@@ -165,7 +163,7 @@
     cachedData = data;
     cachedMinF = minF - pad;
     cachedMaxF = maxF + pad;
-    cacheKey = key;
+    cachedInputs = curveInputs;
   }
 
   function drawFrame() {
@@ -445,66 +443,40 @@
 
   // ── Time scrubbing via pointer interaction on the chart ──
 
-  let scrubbing = false;
+  let scrubPointer: number | null = null;
 
-  function xToEpoch(cssX: number): number | null {
+  function chartX(e: PointerEvent) {
+    const rect = canvasEl!.getBoundingClientRect();
+    return (e.clientX - rect.left) * CANVAS_W / rect.width;
+  }
+
+  function scrubTo(x: number) {
     const pass = selectedPass;
-    if (!pass) return null;
-    const gx = G_LEFT;
-    const gw = CANVAS_W - G_LEFT - G_RIGHT;
-    const scaleX = CANVAS_W / (canvasEl?.getBoundingClientRect().width ?? CANVAS_W);
-    const lx = cssX * scaleX;
-    const t = Math.max(0, Math.min(1, (lx - gx) / gw));
-    return pass.aosEpoch + t * (pass.losEpoch - pass.aosEpoch);
-  }
-
-  function scrubFromEvent(e: PointerEvent) {
-    if (!canvasEl) return;
-    const rect = canvasEl.getBoundingClientRect();
-    const cssX = e.clientX - rect.left;
-    const ep = xToEpoch(cssX);
-    if (ep !== null) timeStore.epoch = ep;
-  }
-
-  function onWindowPointerMove(e: PointerEvent) {
-    e.preventDefault();
-    scrubFromEvent(e);
-  }
-
-  function onWindowPointerUp() {
-    scrubbing = false;
-    window.removeEventListener('pointermove', onWindowPointerMove);
-    window.removeEventListener('pointerup', onWindowPointerUp);
+    if (!pass) return;
+    const t = Math.max(0, Math.min(1, (x - G_LEFT) / (CANVAS_W - G_LEFT - G_RIGHT)));
+    timeStore.snapToDate(epochToDate(pass.aosEpoch + t * (pass.losEpoch - pass.aosEpoch)));
+    timeStore.paused = true;
   }
 
   function onCanvasPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || !selectedPass || cachedData.length === 0) return;
-    const rect = canvasEl!.getBoundingClientRect();
-    const cssX = e.clientX - rect.left;
-    const scaleX = CANVAS_W / rect.width;
-    const lx = cssX * scaleX;
-    // Only start scrubbing if clicking within the graph area
-    if (lx < G_LEFT || lx > CANVAS_W - G_RIGHT) return;
-    scrubbing = true;
-    window.addEventListener('pointermove', onWindowPointerMove);
-    window.addEventListener('pointerup', onWindowPointerUp);
-    const ep = xToEpoch(cssX);
-    if (ep !== null) {
-      timeStore.epoch = ep;
-      timeStore.paused = true;
-    }
+    if (!e.isPrimary || e.button !== 0 || !selectedPass || !cachedData.length) return;
+    const x = chartX(e);
+    if (x < G_LEFT || x > CANVAS_W - G_RIGHT) return;
+    canvasEl!.setPointerCapture(e.pointerId);
+    scrubPointer = e.pointerId;
+    scrubTo(x);
     e.preventDefault();
   }
 
   function onCanvasPointerMove(e: PointerEvent) {
-    if (!canvasEl || scrubbing) return;
-    const rect = canvasEl.getBoundingClientRect();
-    const cssX = e.clientX - rect.left;
-    hoverX = cssX;
-    // Cursor feedback
-    const scaleX = CANVAS_W / rect.width;
-    const lx = cssX * scaleX;
-    canvasEl.style.cursor = (selectedPass && cachedData.length > 0 && lx >= G_LEFT && lx <= CANVAS_W - G_RIGHT) ? 'grab' : '';
+    if (!canvasEl || !e.isPrimary) return;
+    const x = chartX(e);
+    if (scrubPointer === e.pointerId) {
+      scrubTo(x);
+      return;
+    }
+    hoverX = x;
+    canvasEl.style.cursor = (selectedPass && cachedData.length > 0 && x >= G_LEFT && x <= CANVAS_W - G_RIGHT) ? 'grab' : '';
   }
 
   function onCanvasPointerLeave() {
@@ -562,31 +534,16 @@
   function initCanvas() {
     if (!canvasEl) return;
     ctx = initHiDPICanvas(canvasEl, CANVAS_W, CANVAS_H);
+    canvasEl.style.height = 'auto';
   }
 
-  // Invalidate cache when frequency input changes
-  $effect(() => {
-    void baseFreqMhzStr;
-    cacheKey = '';
-  });
-
-  // Reset prefill + cache when window opens/focuses so pass is always re-evaluated
-  $effect(() => {
-    void uiStore.dopplerWindowFocus;
-    if (uiStore.dopplerWindowOpen) {
-      prevPrefillKey = '';
-      cacheKey = '';
-    }
-  });
-
-  // Auto-prefill frequency from bundled SatNOGS data when pass changes
-  let prevPrefillKey = '';
+  // Preserve custom tuning across refinements and subsequent passes
+  // of this satellite. Only a new satellite needs a different transmitter.
+  let tuningNoradId: number | null = null;
   $effect(() => {
     const pass = selectedPass;
-    if (!pass) return;
-    const key = `${pass.satNoradId}:${pass.aosEpoch}`;
-    if (key === prevPrefillKey) return;
-    prevPrefillKey = key;
+    if (!pass || pass.satNoradId === tuningNoradId) return;
+    tuningNoradId = pass.satNoradId;
 
     const transmitters = getTransmitters(pass.satNoradId);
     txList = transmitters;
@@ -594,11 +551,9 @@
       selectedTxIdx = 0;
       baseFreqMhzStr = freqToMhzStr(transmitters[0].frequencyHz);
       applyTxMode(transmitters[0].mode);
-      cacheKey = '';
     } else {
       selectedTxIdx = null;
       baseFreqMhzStr = '';
-      cacheKey = '';
     }
   });
 
@@ -611,7 +566,6 @@
       const matchIdx = txList.findIndex(tx => tx.frequencyHz === hz);
       selectedTxIdx = matchIdx >= 0 ? matchIdx : null;
       if (matchIdx >= 0) applyTxMode(txList[matchIdx].mode);
-      cacheKey = '';
       uiStore.dopplerPrefillHz = 0;
     }
   });
@@ -620,7 +574,10 @@
     if (canvasEl) {
       initCanvas();
       animFrameId = requestAnimationFrame(drawFrame);
-      return () => cancelAnimationFrame(animFrameId);
+      return () => {
+        scrubPointer = null;
+        cancelAnimationFrame(animFrameId);
+      };
     }
   });
 
@@ -702,6 +659,7 @@
       style="touch-action:none"
       onpointerdown={onCanvasPointerDown}
       onpointermove={onCanvasPointerMove}
+      onlostpointercapture={(e) => { if (scrubPointer === e.pointerId) scrubPointer = null; }}
       onpointerleave={onCanvasPointerLeave}
     ></canvas>
   </div>
@@ -906,7 +864,7 @@
 <style>
   .dw { min-width: 400px; }
   @media (max-width: 767px) { .dw { min-width: unset; width: 100%; } }
-  .dw canvas { display: block; }
+  .dw canvas { display: block; max-width: 100%; }
   .controls {
     display: flex;
     align-items: center;

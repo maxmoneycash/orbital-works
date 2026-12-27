@@ -11,7 +11,7 @@
   import { moonPositionECI } from '../astro/moon-observer';
   import { sunDirectionECI } from '../astro/sun-core';
   import { getAzEl } from '../astro/az-el';
-  import { epochToGmst } from '../astro/epoch';
+  import { epochToDate, epochToGmst } from '../astro/epoch';
   import { observerStore } from '../stores/observer.svelte';
 
   const SIZE = 280;
@@ -23,11 +23,7 @@
   let ctx: CanvasRenderingContext2D | null = null;
   let animFrameId = 0;
 
-  let selectedPass = $derived(
-    uiStore.selectedPassIdx >= 0 && uiStore.selectedPassIdx < uiStore.activePassList.length
-      ? uiStore.activePassList[uiStore.selectedPassIdx]
-      : null
-  );
+  const selectedPass = $derived(uiStore.selectedPass);
 
   function azElToXY(az: number, el: number): { x: number; y: number } {
     const r = R_MAX * (90 - Math.max(0, el)) / 90;
@@ -49,7 +45,7 @@
 
   // ── Time scrubbing via pointer interaction on the track ──
 
-  let scrubbing = false;
+  let scrubPointer: number | null = null;
 
   function canvasToLogical(clientX: number, clientY: number): { lx: number; ly: number } {
     const rect = canvasEl!.getBoundingClientRect();
@@ -75,35 +71,27 @@
     const hit = findNearestSkyPoint(lx, ly);
     if (!hit) return;
     const pass = selectedPass!;
-    timeStore.epoch = pass.skyPath[hit.idx].t;
+    timeStore.snapToDate(epochToDate(pass.skyPath[hit.idx].t));
     timeStore.paused = true;
   }
 
-  function onWindowPointerMove(e: PointerEvent) {
-    e.preventDefault();
-    scrubToPoint(e.clientX, e.clientY);
-  }
-
-  function onWindowPointerUp() {
-    scrubbing = false;
-    window.removeEventListener('pointermove', onWindowPointerMove);
-    window.removeEventListener('pointerup', onWindowPointerUp);
-  }
-
   function onCanvasPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || !selectedPass || selectedPass.skyPath.length === 0) return;
+    if (!e.isPrimary || e.button !== 0 || !selectedPass?.skyPath.length) return;
     const { lx, ly } = canvasToLogical(e.clientX, e.clientY);
     const hit = findNearestSkyPoint(lx, ly);
     if (!hit || hit.dist > pointerHitRadius(e)) return;
-    scrubbing = true;
-    window.addEventListener('pointermove', onWindowPointerMove);
-    window.addEventListener('pointerup', onWindowPointerUp);
+    canvasEl!.setPointerCapture(e.pointerId);
+    scrubPointer = e.pointerId;
     scrubToPoint(e.clientX, e.clientY);
     e.preventDefault();
   }
 
   function onCanvasPointerMove(e: PointerEvent) {
-    if (!canvasEl || scrubbing) return;
+    if (!canvasEl || !e.isPrimary) return;
+    if (scrubPointer === e.pointerId) {
+      scrubToPoint(e.clientX, e.clientY);
+      return;
+    }
     if (selectedPass && selectedPass.skyPath.length > 0) {
       const { lx, ly } = canvasToLogical(e.clientX, e.clientY);
       const hit = findNearestSkyPoint(lx, ly);
@@ -367,20 +355,20 @@
         }
         // Row 3: range + magnitude at current time
         const row3Y = row2Y + 14;
-        const nearest = pass.skyPath.reduce((best, p) =>
+        const nearest = pass.skyPath.length ? pass.skyPath.reduce((best, p) =>
           Math.abs(p.t - epoch) < Math.abs(best.t - epoch) ? p : best
-        );
+        ) : null;
         ctx.textAlign = 'left';
-        if (nearest.rangeKm !== undefined) {
+        if (nearest?.rangeKm !== undefined) {
           ctx.fillStyle = palette.textFaint;
           ctx.fillText(`Range ${Math.round(nearest.rangeKm)} km`, 8, row3Y);
         }
         ctx.textAlign = 'right';
-        if (nearest.mag !== undefined) {
+        if (nearest?.mag !== undefined) {
           ctx.fillStyle = palette.textMuted;
           const peakStr = pass.peakMag !== null ? ` / ${pass.peakMag.toFixed(1)} peak` : '';
           ctx.fillText(`mag ${nearest.mag.toFixed(1)}${peakStr}`, SIZE - 8, row3Y);
-        } else if ((nearest.shadowFactor ?? 1) < 1) {
+        } else if ((nearest?.shadowFactor ?? 1) < 1) {
           ctx.fillStyle = palette.textGhost;
           ctx.fillText('eclipsed', SIZE - 8, row3Y);
         }
@@ -419,7 +407,10 @@
     if (canvasEl) {
       initCanvas();
       animFrameId = requestAnimationFrame(drawFrame);
-      return () => cancelAnimationFrame(animFrameId);
+      return () => {
+        scrubPointer = null;
+        cancelAnimationFrame(animFrameId);
+      };
     }
   });
 </script>
@@ -433,6 +424,7 @@
       style="touch-action:none"
       onpointerdown={onCanvasPointerDown}
       onpointermove={onCanvasPointerMove}
+      onlostpointercapture={(e) => { if (scrubPointer === e.pointerId) scrubPointer = null; }}
     ></canvas>
   </div>
 {/snippet}

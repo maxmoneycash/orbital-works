@@ -7,7 +7,7 @@
   import { LINE } from '../world/stops';
   import { delay, distance, lineDistance, speed, within } from '../world/say';
   import { PLACES } from '../voyage/places';
-  import { drag, thumb, type Drag } from '../voyage/hands';
+  import { HeldControls, drag, thumb, type Drag } from '../voyage/hands';
   import FlightStick from './FlightStick.svelte';
   import { ICON_CLOSE, ICON_HELP } from './shared/icons';
   import Places from './Places.svelte';
@@ -78,12 +78,13 @@
     calm = window.setTimeout(() => stirred = false, 3600);
   }
   const controls = $derived(stirred || details || steering);
-  const keys = new Set<string>();
+  const input = new HeldControls();
+  const { keys, fingers } = input;
+  let detailButton = $state<HTMLButtonElement>();
   const directions: Record<string, [number, number]> = {
     ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
     KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, 1], KeyS: [0, -1],
   };
-  const fingers = new Map<number, { x: number; y: number }>();
   let stick = $state.raw<Drag | null>(null);
   let boosted = $state(false), touch = $state(false);
   function steer() {
@@ -93,14 +94,13 @@
       if (d) { x += d[0]; y += d[1]; }
     }
     const magnitude = Math.max(1, Math.hypot(x, y));
-    const boost = fingers.size > 1 || keys.has('Space');
+    const boost = input.boosting;
     boosted = boost;
     steering = !!(x || y || boost);
     if (w.out) w.out.steer = { x: x / magnitude, y: y / magnitude, boost };
   }
   function release() {
-    keys.clear();
-    fingers.clear();
+    input.clear();
     stick = null;
     steer();
     w.out?.lean(0, 0);
@@ -111,11 +111,11 @@
       return () => { clearTimeout(calm); stirred = details = false; angle = ANGLE_NRAD; release(); };
     }
   });
-  $effect(() => { if (!out) release(); });
+  $effect(() => { if (!out || w.graphicsLost) release(); });
 
   function down(e: PointerEvent) {
     details = false;
-    if (!out || e.button !== 0) return;
+    if (!out || w.graphicsLost || e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     touch = e.pointerType !== 'mouse';
     w.out?.lean(0, 0);
@@ -127,19 +127,20 @@
     steer();
   }
   function move(e: PointerEvent) {
-    if (!out) return;
+    if (!out || w.graphicsLost) return;
     if (fingers.has(e.pointerId)) track(e);
     else if (!fingers.size && e.pointerType === 'mouse') {
       w.out?.lean(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1);
     }
   }
   function end(e: PointerEvent) {
-    if (!fingers.delete(e.pointerId)) return;
+    if (!input.lift(e.pointerId)) return;
     stick = drag(fingers, stick);
     steer();
   }
   function toggleDetails(e: MouseEvent) {
     details = !details;
+    if (details) release();
     // A pointer click leaves focus on a button even after the controls fade.
     // Keep keyboard activation accessible and give Space back to the pilot.
     if (e.detail > 0 && e.currentTarget instanceof HTMLButtonElement) e.currentTarget.blur();
@@ -152,10 +153,14 @@
     if (!up) return;
     // Releasing a direction while a modifier is held must still centre the ship.
     if (e.type === 'keyup' && keys.delete(e.code)) { steer(); e.stopImmediatePropagation(); return; }
-    if (e.type !== 'keydown' || e.metaKey || e.altKey || e.ctrlKey) return;
+    if (e.type !== 'keydown') return;
     stir();
     if (e.key === 'Escape' && details) {
-      e.preventDefault(); e.stopImmediatePropagation(); details = false; return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      details = false;
+      detailButton?.focus({ preventScroll: true });
+      return;
     }
     if (details && e.target instanceof HTMLInputElement) {
       // Native slider keys must not turn the ship or change the destination.
@@ -163,25 +168,19 @@
       return;
     }
     if (w.scene === 'place') return;
-    if (w.scene === 'line' && e.code === 'KeyZ') {
+    // During a tour the underlying tracker must not see even modified
+    // shortcuts or Space between photographs. Keep native button activation.
+    e.stopImmediatePropagation();
+    if (e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return;
+    if (e.key === 'Escape' || (w.scene === 'line' && e.code === 'KeyZ')) {
       e.preventDefault();
-      e.stopImmediatePropagation();
       if (!e.repeat) exit();
       return;
     }
-    // The hidden tracker must not receive its keyboard shortcuts during flight.
-    if (e.key.length === 1 && e.code !== 'Space' && !(e.code in directions)) {
-      e.stopImmediatePropagation();
-      return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault(); e.stopImmediatePropagation(); exit(); return;
-    }
-    if (!out || (!(e.code in directions) && e.code !== 'Space')) return;
-    if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
-    keys.add(e.code);
+    if (!out || w.graphicsLost || (!(e.code in directions) && e.code !== 'Space')) return;
+    if (e.code === 'Space' && (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) return;
     e.preventDefault();
-    e.stopImmediatePropagation();
+    input.press(e);
     steer();
   }
 </script>
@@ -225,7 +224,7 @@
           {/if}
         </span>
       {/if}
-      <button aria-label="Navigation details" title="Navigation details" aria-expanded={details}
+      <button bind:this={detailButton} aria-label="Navigation details" title="Navigation details" aria-expanded={details}
         onclick={toggleDetails}>{@html ICON_HELP}</button>
     </div>
     {#if details}
