@@ -68,6 +68,7 @@ import { themeStore } from './stores/theme.svelte';
 import { UIUpdater } from './ui/ui-updater';
 import { GeoOverlay } from './scene/geo-overlay';
 import { PassPredictor } from './passes/pass-predictor';
+import { ForecastClock, passEpoch } from './passes/pass-time';
 import { getAzEl, renderToEci } from './astro/az-el';
 import { propagate } from 'satellite.js';
 import { getCurrentRealTimeEpoch, epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
@@ -262,6 +263,8 @@ export class App {
   private passPredictor = new PassPredictor();
   private nearbyPredictor = new PassPredictor();
   private lastPassSatsVersion = -1;
+  private selectedForecast = new ForecastClock(3);
+  private nearbyForecast = new ForecastClock(1);
   private overlayEl!: HTMLElement;
 
   // Reusable temp objects (avoid per-frame allocations)
@@ -372,12 +375,18 @@ export class App {
     // From here on there is something to draw with: NASA's pictures can be up before the globe is.
     this.mcChannel.port1.onmessage = () => this.animate();
     this.clock.start();
-    worldStore.space = { ready, put: (where) => this.put(where), fly: (to) => this.fly(to), prepare: (where) => this.prepare(where), halt: () => { const t = this.trip; this.trip = null; t?.done(); } };
     worldStore.wantLine = () => {
       if (!this.line) worldStore.line = this.line = this.makeLine();
       else this.line.restorePictures();
     };
     worldStore.wantOut = () => { if (!this.out) worldStore.out = this.out = this.makeOut(); };
+    worldStore.attach({
+      ready,
+      put: (where) => this.put(where),
+      fly: (to) => this.fly(to),
+      prepare: (where) => this.prepare(where),
+      halt: () => { const t = this.trip; this.trip = null; t?.done(); },
+    });
     this.animate();
     // She is about to fly past the planets: the globe can wait until somebody wants it.
     if (worldStore.toFly) { this.loadingScreen.style.visibility = 'hidden'; worldStore.wantOut(); await uiStore.trackerReleased; }
@@ -1316,7 +1325,7 @@ export class App {
       if (this.bloomDefault >= 0) this.postProcessing.bloomStrength = this.bloomDefault;
       this.postProcessing.setAO(false);
       this.renderer.toneMappingExposure = 1.0;
-      this.camera.setViewOffsetX(0);
+      this.camera.setViewOffset(0, 0);
       const p = this.storyPose;
       if (!p) return;
       const { x, y } = RomanStory.anglesOf(p.dir);
@@ -1431,6 +1440,7 @@ export class App {
       feedbackStore.fire(FeedbackEvent.PassPredictionDone);
     };
     this.passPredictor.onError = () => {
+      this.selectedForecast.clear();
       uiStore.passes = [];
       uiStore.passesComputing = false;
       uiStore.passesFailed = true;
@@ -1453,6 +1463,7 @@ export class App {
       feedbackStore.fire(FeedbackEvent.PassPredictionDone);
     };
     this.nearbyPredictor.onError = () => {
+      this.nearbyForecast.clear();
       uiStore.nearbyPasses = [];
       uiStore.nearbyComputing = false;
       uiStore.nearbyPhase = 'failed';
@@ -1563,12 +1574,26 @@ export class App {
   private passStartTime = 0;
   private nearbyStartTime = 0;
 
+  private updatePassForecasts() {
+    const { epoch, paused, multiplier, warping, scrubActive } = timeStore;
+    const speed = paused ? 0 : multiplier;
+    const settled = !warping && !scrubActive;
+    if (this.lastPassSatsVersion !== this.selectedSatsVersion ||
+        (settled && this.selectedForecast.due(epoch, speed, uiStore.passesComputing))) {
+      this.requestPasses();
+    }
+    if (settled && this.nearbyForecast.due(epoch, speed, uiStore.nearbyComputing)) {
+      this.refreshNearbyPasses();
+    }
+  }
+
   private requestPasses() {
     this.lastPassSatsVersion = this.selectedSatsVersion;
     uiStore.passesFailed = false;
     uiStore.passesProgress = 0;
     if (!observerStore.isSet || this.selectedSats.size === 0) {
       this.passPredictor.dispose();
+      this.selectedForecast.clear();
       uiStore.passes = [];
       uiStore.passesComputing = false;
       return;
@@ -1588,7 +1613,9 @@ export class App {
       sats = sats.filter(s => freqSet.has(s.noradId));
     }
     // Drop deselected satellites immediately while the new forecast runs.
-    if (uiStore.passes.length) {
+    if (!this.selectedForecast.covers(timeStore.epoch)) {
+      uiStore.passes = [];
+    } else if (uiStore.passes.length) {
       const requested = new Set(sats.map(s => s.noradId));
       uiStore.passes = uiStore.passes.filter(p => requested.has(p.satNoradId));
     }
@@ -1599,8 +1626,8 @@ export class App {
       observerLat: observerStore.location.lat,
       observerLon: observerStore.location.lon,
       observerAlt: observerStore.location.alt,
-      startEpoch: timeStore.epoch,
-      durationDays: 3,
+      startEpoch: this.selectedForecast.begin(timeStore.epoch),
+      durationDays: this.selectedForecast.days,
       minElevation: uiStore.passMinEl,
       ...this.passFilterParams(),
     });
@@ -1619,6 +1646,7 @@ export class App {
   // A filter, observer or catalogue change invalidates both tabs. Defer
   // the full nearby scan until its results are actually on screen.
   private refreshNearbyPasses() {
+    this.nearbyForecast.clear();
     this.nearbyPredictor.dispose();
     uiStore.nearbyPasses = [];
     uiStore.nearbyComputing = false;
@@ -1631,6 +1659,8 @@ export class App {
   }
 
   private requestNearbyPasses() {
+    if (!this.nearbyForecast.covers(timeStore.epoch)) uiStore.nearbyPasses = [];
+    this.nearbyForecast.clear();
     if (!observerStore.isSet || this.satellites.length === 0) {
       this.nearbyPredictor.dispose();
       uiStore.nearbyPasses = [];
@@ -1675,8 +1705,8 @@ export class App {
       observerLat: observerStore.location.lat,
       observerLon: observerStore.location.lon,
       observerAlt: observerStore.location.alt,
-      startEpoch: timeStore.epoch,
-      durationDays: 1,
+      startEpoch: this.nearbyForecast.begin(timeStore.epoch),
+      durationDays: this.nearbyForecast.days,
       minElevation: uiStore.passMinEl,
       stepMinutes: 3,
       ...this.passFilterParams(),
@@ -1898,10 +1928,14 @@ export class App {
     this.orbitRenderer.precomputeOrbits(this.satellites, this.timeSystem.currentEpoch);
     sourcesStore.totalSats = this.satellites.length;
     uiStore.satCount = this.satellites.length;
-    if (uiStore.passesWindowOpen) uiStore.onRequestPasses?.();
+    // A burn can change the orbit without changing its catalogue number.
+    // Remove old tracks now, even when the Nearby tab is in the background.
+    if (changed) uiStore.passes = uiStore.passes.filter(pass => !GAME_NORADS.has(pass.satNoradId));
+    this.refreshNearbyPasses();
   }
 
   private animate() {
+    if (worldStore.startupFailed) return;
     // Gate: skip if fired too early (MessageChannel precision phase)
     if (this.fpsLimit > 0) {
       const target = this.lastFrameTime + (1000 / this.fpsLimit);
@@ -2033,11 +2067,11 @@ export class App {
         ? (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : 0.35) + 66) / 2
         : 0;
       // In the story the words sit low: frame the scene above them.
-      this.camera.setViewOffsetY(uiStore.romanStoryActive || worldStore.stop === 'roman' ? window.innerHeight * 0.16 : worldStore.stop === 'earth' ? sheetOffset : 0);
+      this.camera.setViewOffset(0, uiStore.romanStoryActive || worldStore.stop === 'roman' ? window.innerHeight * 0.16 : worldStore.stop === 'earth' ? sheetOffset : 0);
     } else {
       // On a wide screen the story's words sit left: frame the scene right of
       // centre. The census window sits right: frame it left of centre.
-      this.camera.setViewOffsetX(uiStore.romanStoryActive || worldStore.stop === 'roman' ? -window.innerWidth * 0.11 : this.census.group.visible ? 175 : 0);
+      this.camera.setViewOffset(uiStore.romanStoryActive || worldStore.stop === 'roman' ? -window.innerWidth * 0.11 : this.census.group.visible ? 175 : 0, 0);
     }
 
     // Update sky-view camera origin + ground disc + grid
@@ -2534,11 +2568,7 @@ export class App {
     // Keep reactive sat count in sync for UI components (view-independent)
     uiStore.selectedSatCount = this.selectedSats.size;
 
-    // Pass predictor: auto-trigger when selection changes (for AOS countdown in selection window)
-    if (this.lastPassSatsVersion !== this.selectedSatsVersion) {
-      // The predictor cancels work for the previous selection.
-      this.requestPasses();
-    }
+    this.updatePassForecasts();
 
     // Throttle pass-list epoch updates using updateQuality setting
     if (this.passListFrame++ % Math.max(1, this.maxBatch) === 0) {
@@ -2594,7 +2624,8 @@ export class App {
           }
         }
       }
-      if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch) {
+      const plotEpoch = passEpoch(epoch, pass.aosEpoch);
+      if (plotEpoch >= pass.aosEpoch && plotEpoch <= pass.losEpoch) {
         const sat = this.satByNorad.get(pass.satNoradId);
         if (sat) {
           const date = new Date(epochToUnix(epoch) * 1000);

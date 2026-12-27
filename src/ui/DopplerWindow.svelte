@@ -12,6 +12,7 @@
   import { settingsStore } from '../stores/settings.svelte';
   import { calculateDopplerShift, createSatrec } from '../astro/doppler';
   import { epochToUnix, epochToDate } from '../astro/epoch';
+  import { nextPassIndex, passEpoch } from '../passes/pass-time';
   import { satColorCss } from '../constants';
   import { palette } from './shared/theme';
   import { getTransmitters, type SatnogsTransmitter } from '../data/satnogs';
@@ -115,22 +116,7 @@
     const passes = uiStore.activePassList;
     if (passes.length === 0) return;
     pickOnOpen = false;
-    const epoch = timeStore.epoch;
-    // Prefer active pass, then next upcoming
-    for (let i = 0; i < passes.length; i++) {
-      if (epoch >= passes[i].aosEpoch && epoch <= passes[i].losEpoch) {
-        uiStore.selectedPassIdx = i;
-        return;
-      }
-    }
-    for (let i = 0; i < passes.length; i++) {
-      if (passes[i].aosEpoch > epoch) {
-        uiStore.selectedPassIdx = i;
-        return;
-      }
-    }
-    // Fallback: first pass
-    uiStore.selectedPassIdx = 0;
+    uiStore.selectedPassIdx = Math.max(0, nextPassIndex(passes, timeStore.epoch));
   });
 
   function recomputeCurve() {
@@ -281,7 +267,7 @@
     ctx.stroke();
 
     // Live time marker during active pass (pulsating)
-    const epoch = timeStore.epoch;
+    const epoch = passEpoch(timeStore.epoch, pass.aosEpoch);
     const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 250);
     if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch) {
       const liveTSec = (epoch - pass.aosEpoch) * 86400;

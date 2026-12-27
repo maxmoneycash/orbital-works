@@ -1,8 +1,10 @@
 import './styles/global.css';
-import { mount } from 'svelte';
+import { mount, unmount } from 'svelte';
 import { inject } from '@vercel/analytics';
 import { injectSpeedInsights } from '@vercel/speed-insights';
 import Overlay from './ui/Overlay.svelte';
+import StillSky from './ui/StillSky.svelte';
+import { worldStore } from './stores/world.svelte';
 import { App } from './app';
 import { initTheme } from './ui/shared/theme';
 
@@ -19,11 +21,22 @@ injectSpeedInsights();
 initTheme();
 
 // Mount Svelte UI overlay
-mount(Overlay, { target: document.getElementById('svelte-ui')! });
+const target = document.getElementById('svelte-ui')!;
+const overlay = mount(Overlay, { target });
 
 // Start Three.js engine
 const app = new App();
-app.init();
+void app.init().catch(async (error) => {
+  // Keep the requested URL intact, including shared missions. A reload
+  // retries it. The still pictures need neither WebGL nor a new JS chunk.
+  console.error('Could not start the 3D view', error);
+  worldStore.startupFailed = true;
+  await unmount(overlay);
+  for (const node of document.querySelectorAll<HTMLElement>(
+    '#loading-screen, #front-door, #strip, #door-wait, #pad-still, body > canvas'
+  )) node.style.setProperty('display', 'none', 'important');
+  mount(StillSky, { target, props: { initial: worldStore.near, graphics: !worldStore.space } });
+});
 // Dev only: the running app, for poking at from the console.
 if (import.meta.env.DEV) (window as unknown as { __app: App }).__app = app;
 if (import.meta.env.DEV) import('./stores/game.svelte').then((m) => { (window as unknown as { __game: unknown }).__game = m.gameStore; });

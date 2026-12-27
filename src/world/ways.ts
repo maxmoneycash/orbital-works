@@ -137,7 +137,17 @@ export abstract class Ways {
   wantOut: (() => void) | null = null;
   pad: Guest | null = null;
   base: Guest | null = null;
-  space: SpaceScene | null = null;
+  // Space, the planets and the picture line share one renderer. A user can
+  // choose any of them while it is still starting, even on a device where
+  // WebGL never starts. Waiting here must not spin a retry timer forever.
+  private signal!: () => void;
+  private readonly attached = new Promise<void>((resolve) => { this.signal = resolve; });
+  private tracker: SpaceScene | null = null;
+  get space() { return this.tracker; }
+  attach(space: SpaceScene) {
+    this.tracker = space;
+    this.signal();
+  }
   line: LineScene | null = null;
   out: OutScene | null = null;
   place: PlaceScene | null = null;
@@ -477,7 +487,7 @@ export abstract class Ways {
     return false;
   }
   /** The tracker, once it is there at all. */
-  private async spaceUp() { while (!this.space) await wait(60); await this.space.ready; }
-  private async lineUp() { while (!this.wantLine) await wait(60); this.wantLine(); await this.line!.ready; }
-  private async outUp() { while (!this.wantOut) await wait(60); this.wantOut(); await this.out!.ready; }
+  private async spaceUp() { if (!this.space) await this.attached; await this.space!.ready; }
+  private async lineUp() { if (!this.wantLine) await this.attached; this.wantLine!(); await this.line!.ready; }
+  private async outUp() { if (!this.wantOut) await this.attached; this.wantOut!(); await this.out!.ready; }
 }

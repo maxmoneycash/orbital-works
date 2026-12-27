@@ -87,24 +87,29 @@ function moonPage(): Plugin {
   };
 }
 
-// First install happens after the landing page loaded. There may be no
-// pages-cache entry at all, or an older one pointing at expired JS/CSS.
-// On a network failure or timeout, use HTML from this worker's installation.
-// Successful network and navigation preload responses never enter this hook.
+// Match only app documents. Embedded pages, API calls and missing assets
+// must never get the app shell as a substitute.
+const appNavigation = ({ request, url }: { request: Request; url: URL }) => {
+  if (request.mode !== 'navigate' || url.origin !== location.origin) return false;
+  const { pathname, searchParams } = url;
+  // /s normally redirects to the app. Offline the same design can be decoded in place.
+  if (pathname === '/s') return !!searchParams.get('d');
+  return /^\/(index\.html|command(?:\.html|\/)?|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/.test(pathname)
+    || /^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname);
+};
+
 const offlinePages = {
+  // A unique design or mission link otherwise stores yet another copy of
+  // the same HTML. Keep the installed shells as the only offline app pages.
+  cacheWillUpdate: async ({ response }: { response: Response }) =>
+    response.status === 200 && !response.headers.get('content-type')?.includes('text/html') ? response : null,
+  // On first install there is no pages-cache entry. On an update an older
+  // one can reference deleted assets. Prefer the current shell in either case.
   cachedResponseWillBeUsed: async ({ request, cachedResponse }: {
     request: Request; cachedResponse?: Response;
   }) => {
     if (cachedResponse && !cachedResponse.headers.get('content-type')?.includes('text/html')) return cachedResponse;
-    const { origin, pathname, searchParams } = new URL(request.url);
-    if (origin !== location.origin) return cachedResponse;
-    const command = pathname === '/command' || pathname === '/command/' || pathname === '/command.html';
-    // /s normally serves share metadata and redirects to the app. Offline,
-    // the app can decode that same payload directly from the address.
-    const design = pathname === '/s' && searchParams.get('d');
-    const world = /^\/(index\.html|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/.test(pathname);
-    const deep = /^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname);
-    if (!command && !design && !world && !deep) return cachedResponse;
+    const command = new URL(request.url).pathname.startsWith('/command');
     // Limit ignoreSearch to this worker's precache. Workbox stores the
     // revision in the query and removes old revisions on activation.
     const scope = new URL('./', location.href).href;
@@ -113,6 +118,29 @@ const offlinePages = {
     if (!cacheName) return;
     const shell = command ? '/offline/command.html' : '/offline/index.html';
     return caches.match(shell, { cacheName, ignoreSearch: true });
+  },
+};
+
+// Automatic quality installs the full country outlines. A phone still asks
+// for the smaller grid. Only on a cache and network miss, simplify the
+// installed copy here so the renderer receives its usual lite geometry.
+const offlineCountries = {
+  handlerDidError: async ({ request }: { request: Request }) => {
+    if (request.url !== location.origin + '/data/countries-110m.lite.json') return;
+    // Workbox emits each plugin function separately, without module helpers.
+    const scope = new URL('./', location.href).href;
+    const cacheName = (await caches.keys()).find(name =>
+      name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
+    if (!cacheName) return;
+    const full = await caches.match('/data/countries-110m.json', { cacheName, ignoreSearch: true });
+    if (!full) return;
+    const grid = await full.json();
+    for (const { geometry } of grid.features) {
+      // The shipped lite file keeps every third vertex and every endpoint.
+      geometry.coordinates = geometry.coordinates.map((arc: number[][]) =>
+        arc.filter((_, i) => i % 3 === 0 || i === arc.length - 1));
+    }
+    return new Response(JSON.stringify(grid), { headers: { 'Content-Type': 'application/json' } });
   },
 };
 
@@ -279,9 +307,12 @@ export default defineConfig({
           // The tracker tries these small maps when the full images fail.
           'textures/earth/{color,clouds,night}.lite.webp', 'textures/moon/color.lite.webp', 'textures/stars.lite.webp',
         ],
-        // Match the versioned sprite in index.html without ignoring query
-        // strings on other assets or app URLs.
-        modifyURLPrefix: { 'places.webp': 'places.webp?v=2' },
+        // Use the exact versioned URLs requested in index.html and roman/ephem.ts.
+        // Other queries (including design links and missions) stay distinct.
+        modifyURLPrefix: {
+          'places.webp': 'places.webp?v=2',
+          'data/deep-space.json': 'data/deep-space.json?v=20261225b',
+        },
         globIgnores: [
           '**/textures/icons/**',
           // Only for link previews
@@ -311,9 +342,8 @@ export default defineConfig({
             handler: 'NetworkOnly',
           },
           {
-            // Navigation requests: always try network first so deploys are picked up immediately.
-            // Falls back to cache when offline or after the timeout.
-            urlPattern: ({ request }) => request.mode === 'navigate',
+            // Prefer the network and its preload so deploys take effect immediately.
+            urlPattern: appNavigation,
             handler: 'NetworkFirst',
             options: {
               cacheName: 'pages-cache',
@@ -321,7 +351,13 @@ export default defineConfig({
               // the cache after a deploy asks for code that no longer exists.
               networkTimeoutSeconds: 5,
               plugins: [offlinePages],
-            }
+            },
+          },
+          {
+            // Preserve the existing navigation policy for other documents.
+            urlPattern: ({ request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: { cacheName: 'pages-cache', networkTimeoutSeconds: 5 },
           },
           // The TLE loader tracks satellite data age in IndexedDB. A second
           // CelesTrak cache would pass old data back as a fresh network result.
@@ -330,6 +366,7 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'data-cache',
+              plugins: [offlineCountries],
             }
           },
           {

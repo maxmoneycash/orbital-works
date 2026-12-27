@@ -33,6 +33,7 @@ class WorldStore extends Ways {
   set going(on: boolean) { this.onWay = on; if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-going', on); }
   slow = $state(false);
   graphicsLost = $state(false);
+  startupFailed = false;
   near = $state(here.at && here.stop === 'deep' ? here.at : firstInLine(here.people));
   people = $state(!!here.people);
   shown = $state({ pad: here.stop === 'pad', base: here.stop === 'moon', place: here.stop === 'deep' && !!here.at });
@@ -70,7 +71,10 @@ class WorldStore extends Ways {
     this.scene = this.up;
     if (typeof window === 'undefined') return;
     history.replaceState({ ...history.state, world: true }, '');
-    addEventListener('popstate', () => this.go(spotOf(location.pathname, location.search), false));
+    addEventListener('popstate', () => {
+      if (this.startupFailed) location.reload();
+      else this.go(spotOf(location.pathname, location.search), false);
+    });
   }
 }
 export const worldStore = new WorldStore();

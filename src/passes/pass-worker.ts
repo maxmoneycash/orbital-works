@@ -3,10 +3,10 @@
  * Runs SGP4 propagation and az/el computation off the main thread.
  */
 import { twoline2satrec, json2satrec, propagate } from 'satellite.js';
-import { normalizeEpoch, epochToUnix, epochToGmst } from '../astro/epoch';
+import { epochToUnix, epochToGmst } from '../astro/epoch';
 import { getAzEl } from '../astro/az-el';
 import { sunDirectionECI } from '../astro/sun-core';
-import { isEclipsed, earthShadowFactor, isSolarEclipsed, solarEclipsePossible, sunAltitude, solarElongation } from '../astro/eclipse';
+import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible, sunAltitude, solarElongation } from '../astro/eclipse';
 import { moonPositionECI } from '../astro/moon-observer';
 import { computePhaseAngle, observerEci, slantRange, estimateVisualMagnitude } from '../astro/magnitude';
 import type { PassRequest, PassResponse, PassPartial, SatellitePass, PassProgress } from './pass-types';
@@ -81,6 +81,29 @@ function interpolateHorizonMask(az: number, mask: { az: number; minEl: number }[
   return 0;
 }
 
+/** Test the same elevation band, azimuth sector and local horizon shown
+ * on the filter plot. Interpolate elevation where a segment crosses a limit,
+ * so even a narrow band between two 10-second samples can be counted. */
+function inViewingWindow(
+  path: { az: number; el: number; t: number }[], minEl: number, filters: PassFilters,
+): boolean {
+  const { azFrom, azTo, horizonMask, maxElevation, minDuration } = filters;
+  let seconds = 0;
+  for (let i = 1; i < path.length; i++) {
+    const p = path[i - 1], q = path[i];
+    const inAz = azFrom <= azTo ? p.az >= azFrom && p.az <= azTo : p.az >= azFrom || p.az <= azTo;
+    if (!inAz) continue;
+    const low = Math.min(p.el, q.el), high = Math.max(p.el, q.el);
+    const floor = Math.max(low, minEl, interpolateHorizonMask(p.az, horizonMask));
+    const ceiling = Math.min(high, maxElevation);
+    if (floor > ceiling) continue;
+    const fraction = high > low ? (ceiling - floor) / (high - low) : 1;
+    seconds += (q.t - p.t) * 86400 * fraction;
+    if (seconds + 1e-5 >= minDuration) return true;
+  }
+  return false;
+}
+
 function computePassesForSat(
   noradId: number, name: string, colorIndex: number,
   stdMag: number | null,
@@ -95,7 +118,7 @@ function computePassesForSat(
   const satrec = omm ? json2satrec(omm as any) : twoline2satrec(line1!, line2!);
   const passes: SatellitePass[] = [];
   const minuteStep = stepMinutes / 1440.0;
-  const totalSteps = Math.round(durationDays * 1440 / stepMinutes);
+  const endEpoch = startEpoch + durationDays;
 
   let t = startEpoch;
 
@@ -123,9 +146,11 @@ function computePassesForSat(
   let currentMaxElAz = 0;
   let currentAosEpoch = 0;
   let currentAosAz = 0;
-  let currentSkyPath: { az: number; el: number; t: number }[] = [];
 
-  for (let i = 0; i < totalSteps; i++) {
+
+  // Backing up for an active pass must not shorten the requested forecast.
+  // Finish a rise near the end, with a bound for continuously visible objects.
+  while (t < endEpoch || (inPass && t < endEpoch + 30 * minuteStep)) {
     const pos = propagateAtEpoch(satrec, t);
     if (!pos) { t += minuteStep; continue; }
 
@@ -141,9 +166,6 @@ function computePassesForSat(
         currentMaxElEpoch = t;
         currentMaxElAz = az;
         currentAosAz = az;
-        currentSkyPath = [{ az, el, t }];
-      } else {
-        currentSkyPath.push({ az, el, t });
       }
       if (el > currentMaxEl) {
         currentMaxEl = el;
@@ -154,6 +176,23 @@ function computePassesForSat(
       if (inPass) {
         inPass = false;
         const losEpoch = refineCrossing(satrec, t - minuteStep, t, obsLat, obsLon, obsAlt, false);
+
+        // A three-minute sample can miss the peak by tens of degrees. Locate
+        // it within a second before deciding whether the pass clears the mask.
+        for (let delta = minuteStep / 2; delta >= 0.5 / 86400; delta /= 2) {
+          const center = currentMaxElEpoch;
+          for (const test of [center - delta, center + delta]) {
+            if (test <= currentAosEpoch || test >= losEpoch) continue;
+            const p = propagateAtEpoch(satrec, test);
+            if (!p) continue;
+            const ae = getAzEl(p.x, p.y, p.z, epochToGmst(test) * DEG2RAD, obsLat, obsLon, obsAlt);
+            if (ae.el > currentMaxEl) {
+              currentMaxEl = ae.el;
+              currentMaxElEpoch = test;
+              currentMaxElAz = ae.az;
+            }
+          }
+        }
 
         if (currentMaxEl >= minEl) {
           // Re-sample sky path at ~10s intervals for accurate filtering
@@ -166,157 +205,78 @@ function computePassesForSat(
           // We track the best (brightest = lowest) magnitude across the pass.
           let bestMag = Infinity;
           let anySunlit = false;
-          {
-            const subStep = 10 / 86400; // 10 seconds in days
-            const refined: { az: number; el: number; t: number; shadowFactor?: number }[] = [];
-            for (let st = currentAosEpoch; st <= losEpoch; st += subStep) {
-              const sp = propagateAtEpoch(satrec, st);
-              if (sp) {
-                const sg = epochToGmst(st) * DEG2RAD;
-                const sae = getAzEl(sp.x, sp.y, sp.z, sg, obsLat, obsLon, obsAlt);
-                let sf = earthShadowFactor(sp.x, sp.y, sp.z, passSunDir);
-                if (sf >= 1.0 && passSolarEcl && isSolarEclipsed(sp.x, sp.y, sp.z, passMoonPos, passSunDir)) sf = 0.0;
-                refined.push({ az: sae.az, el: sae.el, t: st, shadowFactor: sf });
-                // Magnitude at this point (only if sunlit and stdMag known)
-                if (sf > 0) {
-                  anySunlit = true;
-                  if (stdMag !== null) {
-                    const obs = observerEci(obsLat, obsLon, obsAlt, sg);
-                    const range = slantRange(sp, obs);
-                    const phase = computePhaseAngle(sp, passSunDir, obs);
-                    const mag = estimateVisualMagnitude(stdMag, range, phase, sae.el);
-                    if (mag < bestMag) bestMag = mag;
-                  }
-                }
-              }
-            }
-            // Add exact LOS point
-            const lp = propagateAtEpoch(satrec, losEpoch);
-            if (lp) {
-              const lg = epochToGmst(losEpoch) * DEG2RAD;
-              const lae = getAzEl(lp.x, lp.y, lp.z, lg, obsLat, obsLon, obsAlt);
-              let sf = earthShadowFactor(lp.x, lp.y, lp.z, passSunDir);
-              if (sf >= 1.0 && passSolarEcl && isSolarEclipsed(lp.x, lp.y, lp.z, passMoonPos, passSunDir)) sf = 0.0;
-              refined.push({ az: lae.az, el: lae.el, t: losEpoch, shadowFactor: sf });
+          const subStep = 10 / 86400;
+          const currentSkyPath: SatellitePass['skyPath'] = [];
+          // Include the refined peak and exact horizon crossings.
+          for (let st = currentAosEpoch; ; ) {
+            const sp = propagateAtEpoch(satrec, st);
+            if (sp) {
+              const sg = epochToGmst(st) * DEG2RAD;
+              const sae = getAzEl(sp.x, sp.y, sp.z, sg, obsLat, obsLon, obsAlt);
+              let sf = earthShadowFactor(sp.x, sp.y, sp.z, passSunDir);
+              if (sf >= 1.0 && passSolarEcl && isSolarEclipsed(sp.x, sp.y, sp.z, passMoonPos, passSunDir)) sf = 0.0;
+              currentSkyPath.push({ az: sae.az, el: sae.el, t: st, shadowFactor: sf });
+              // Magnitude at this point (only if sunlit and stdMag known)
               if (sf > 0) {
                 anySunlit = true;
                 if (stdMag !== null) {
-                  const obs = observerEci(obsLat, obsLon, obsAlt, lg);
-                  const range = slantRange(lp, obs);
-                  const phase = computePhaseAngle(lp, passSunDir, obs);
-                  const mag = estimateVisualMagnitude(stdMag, range, phase, lae.el);
+                  const obs = observerEci(obsLat, obsLon, obsAlt, sg);
+                  const range = slantRange(sp, obs);
+                  const phase = computePhaseAngle(sp, passSunDir, obs);
+                  const mag = estimateVisualMagnitude(stdMag, range, phase, sae.el);
                   if (mag < bestMag) bestMag = mag;
                 }
               }
             }
-            currentSkyPath = refined;
+            if (st >= losEpoch) break;
+            const next = Math.min(st + subStep, losEpoch);
+            st = st < currentMaxElEpoch && currentMaxElEpoch < next ? currentMaxElEpoch : next;
           }
-          let eclipsed = !anySunlit;
-          let peakMag: number | null = bestMag < Infinity ? Math.round(bestMag * 100) / 100 : null;
+          currentAosAz = currentSkyPath[0]?.az ?? currentAosAz;
+          const losAz = currentSkyPath[currentSkyPath.length - 1]?.az ?? az;
+          const eclipsed = !anySunlit;
+          const peakMag = bestMag < Infinity ? Math.round(bestMag * 100) / 100 : null;
 
-          // Max elevation filter (discard low-peak passes early, before expensive sun calcs)
-          if (filters && filters.maxElevation < 90 && currentMaxEl < filters.maxElevation) {
-            // pass doesn't reach the required peak — skip
-          } else {
-
-          // Azimuth/horizon spatial filter: does any skyPath point fall in the observable window?
-          let spatialOk = true;
-          if (filters) {
-            const hasAz = !(filters.azFrom === 0 && filters.azTo === 360);
-            const hasMask = filters.horizonMask.length > 0;
-            if (hasAz || hasMask) {
-              spatialOk = false;
-              for (const p of currentSkyPath) {
-                if (p.el < minEl) continue;
-                if (hasMask && p.el < interpolateHorizonMask(p.az, filters.horizonMask)) continue;
-                if (hasAz) {
-                  const inAz = filters.azFrom <= filters.azTo
-                    ? p.az >= filters.azFrom && p.az <= filters.azTo
-                    : p.az >= filters.azFrom || p.az <= filters.azTo;
-                  if (!inAz) continue;
-                }
-                spatialOk = true;
-                break;
-              }
+          if (!filters || inViewingWindow(currentSkyPath, minEl, filters)) {
+            // Sun context at max elevation (sunAlt/elongation barely change during a pass)
+            let sunAlt = 0;
+            let elongation = 180;
+            const maxElPos = propagateAtEpoch(satrec, currentMaxElEpoch);
+            if (maxElPos) {
+              const gmstMaxEl = epochToGmst(currentMaxElEpoch) * DEG2RAD;
+              sunAlt = sunAltitude(currentMaxElEpoch, obsLat, obsLon, obsAlt, gmstMaxEl);
+              const sunDirMaxEl = sunDirectionECI(currentMaxElEpoch);
+              const obsMaxEl = observerEci(obsLat, obsLon, obsAlt, gmstMaxEl);
+              elongation = solarElongation(maxElPos, sunDirMaxEl, obsMaxEl);
             }
-          }
 
-          if (spatialOk) {
-
-          // Get LOS azimuth
-          const losPos = propagateAtEpoch(satrec, losEpoch);
-          let losAz = az;
-          if (losPos) {
-            const losGmst = epochToGmst(losEpoch) * DEG2RAD;
-            losAz = getAzEl(losPos.x, losPos.y, losPos.z, losGmst, obsLat, obsLon, obsAlt).az;
-          }
-
-          // Sun context at max elevation (sunAlt/elongation barely change during a pass)
-          let sunAlt = 0;
-          let elongation = 180;
-          const maxElPos = propagateAtEpoch(satrec, currentMaxElEpoch);
-          if (maxElPos) {
-            const gmstMaxEl = epochToGmst(currentMaxElEpoch) * DEG2RAD;
-            sunAlt = sunAltitude(currentMaxElEpoch, obsLat, obsLon, obsAlt, gmstMaxEl);
-            const sunDirMaxEl = sunDirectionECI(currentMaxElEpoch);
-            const obsMaxEl = observerEci(obsLat, obsLon, obsAlt, gmstMaxEl);
-            elongation = solarElongation(maxElPos, sunDirMaxEl, obsMaxEl);
-          }
-
-          // Visibility filter (after sun/eclipse are computed)
-          let visOk = true;
-          if (filters && filters.visibility !== 'all') {
-            const observable = sunAlt < -6 && !eclipsed;
-            if (filters.visibility === 'observable') visOk = observable;
-            else visOk = observable && peakMag !== null && peakMag <= 5;
-          }
-
-          // Duration filter
-          let durOk = true;
-          if (filters && filters.minDuration > 0) {
-            // Count time within spatial constraints
-            let inViewSec = 0;
-            const hasAz = !(filters.azFrom === 0 && filters.azTo === 360);
-            const hasMask = filters.horizonMask.length > 0;
-            for (let si = 0; si < currentSkyPath.length - 1; si++) {
-              const p = currentSkyPath[si];
-              const pNext = currentSkyPath[si + 1];
-              if (p.el < minEl) continue;
-              if (hasMask && p.el < interpolateHorizonMask(p.az, filters.horizonMask)) continue;
-              if (hasAz) {
-                const inAz = filters.azFrom <= filters.azTo
-                  ? p.az >= filters.azFrom && p.az <= filters.azTo
-                  : p.az >= filters.azFrom || p.az <= filters.azTo;
-                if (!inAz) continue;
-              }
-              inViewSec += (pNext.t - p.t) * 86400;
+            // Visibility filter (after sun/eclipse are computed)
+            let visOk = true;
+            if (filters && filters.visibility !== 'all') {
+              const observable = sunAlt < -6 && !eclipsed;
+              if (filters.visibility === 'observable') visOk = observable;
+              else visOk = observable && peakMag !== null && peakMag <= 5;
             }
-            durOk = inViewSec >= filters.minDuration;
-          }
 
-          if (visOk && durOk) {
-          passes.push({
-            satNoradId: noradId,
-            satName: name,
-            satColorIndex: colorIndex,
-            aosEpoch: currentAosEpoch,
-            losEpoch,
-            maxElEpoch: currentMaxElEpoch,
-            maxEl: currentMaxEl,
-            aosAz: currentAosAz,
-            losAz,
-            maxElAz: currentMaxElAz,
-            durationSec: (losEpoch - currentAosEpoch) * 86400,
-            skyPath: currentSkyPath,
-            eclipsed,
-            peakMag,
-            sunAlt,
-            elongation,
-          });
+            if (visOk) passes.push({
+              satNoradId: noradId,
+              satName: name,
+              satColorIndex: colorIndex,
+              aosEpoch: currentAosEpoch,
+              losEpoch,
+              maxElEpoch: currentMaxElEpoch,
+              maxEl: currentMaxEl,
+              aosAz: currentAosAz,
+              losAz,
+              maxElAz: currentMaxElAz,
+              durationSec: (losEpoch - currentAosEpoch) * 86400,
+              skyPath: currentSkyPath,
+              eclipsed,
+              peakMag,
+              sunAlt,
+              elongation,
+            });
           }
-
-          } // spatialOk
-          } // maxElevation
         }
       }
     }

@@ -1,4 +1,4 @@
-import { getCurrentRealTimeEpoch, epochToUnix, unixToEpoch } from '../astro/epoch';
+import { getCurrentRealTimeEpoch, epochToUnix, normalizeEpoch, unixToEpoch } from '../astro/epoch';
 import { formatDatetimeTz } from '../format';
 import { settingsStore } from './settings.svelte';
 import { feedbackStore } from './feedback.svelte';
@@ -156,6 +156,10 @@ class TimeStore {
    *  Animates for jumps up to 30 days, snaps instantly beyond that;
    *  `durationSec` asks for a slower, watchable warp (up to 60 days). */
   warpToEpoch(target: number, durationSec?: number) {
+    // A snap supersedes an unfinished warp too. Otherwise the next frame
+    // resumes interpolation towards the old destination.
+    this.cancelWarp();
+    target = normalizeEpoch(target);
     const startUnix = epochToUnix(this.epoch);
     const targetUnix = epochToUnix(target);
     const deltaSec = Math.abs(targetUnix - startUnix);
@@ -252,9 +256,13 @@ class TimeStore {
 
   jumpToNow() {
     this.warpToEpoch(getCurrentRealTimeEpoch());
-    // After warp, restore to 1x unpaused
-    this.preWarpMultiplier = 1;
-    this.preWarpPaused = false;
+    if (this.warping) {
+      this.preWarpMultiplier = 1;
+      this.preWarpPaused = false;
+    } else {
+      this.multiplier = 1;
+      this.paused = false;
+    }
   }
 
   setEpochFromDate(date: Date) {

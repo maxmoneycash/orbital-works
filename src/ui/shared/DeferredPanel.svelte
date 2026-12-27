@@ -31,20 +31,20 @@
   const requested = $derived(needed || (visible && worldStore.stop === 'earth' && worldStore.scene !== 'out'));
   let Panel = $state.raw<Component>();
   let pending = $state(false);
-  let failed = $state(false);
+  let failed = $state<'module' | 'style' | null>(null);
   let slow = $state(false);
 
   async function start() {
     pending = true;
-    failed = false;
+    failed = null;
     const timer = setTimeout(() => slow = true, 450);
     try {
-      // Vite can resolve with no module if stale-chunk recovery handled the error.
       const module = await load();
-      if (module?.default) Panel = module.default;
-      else failed = true;
-    } catch {
-      failed = true;
+      Panel = module.default;
+    } catch (error) {
+      // Vite remembers a requested stylesheet even after a failed transfer.
+      // Retrying that import alone would mount the panel with missing styles.
+      failed = error instanceof Error && error.message.startsWith('Unable to preload CSS') ? 'style' : 'module';
     } finally {
       clearTimeout(timer);
       pending = false;
@@ -65,7 +65,7 @@
   <div class="panel-state" role="status">
     {#if failed}
       <span>Couldn’t load {label}.</span>
-      <button type="button" onclick={start}>Try again</button>
+      {#if failed === 'module'}<button type="button" onclick={start}>Try again</button>{/if}
       <button type="button" onclick={() => location.reload()}>Reload</button>
     {:else}
       <span>Loading {label}…</span>

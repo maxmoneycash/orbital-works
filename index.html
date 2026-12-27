@@ -5,8 +5,52 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Orbital Works: launch a satellite and fly it among the real ones</title>
   <link rel="icon" type="image/png" href="/textures/ui/sat_icon.png">
-  <!-- A page left over from an older deploy asks for code that is gone: drop the stale page and load once more from the network. -->
-  <script>(function(){var k='ow-recovered';function recover(){try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');}catch(e){}var go=function(){location.reload();};if(window.caches)caches.keys().then(function(n){return Promise.all(n.filter(function(x){return x.indexOf('pages')===0;}).map(function(x){return caches.delete(x);}));}).then(go,go);else go();}addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='SCRIPT'&&/\/assets\//.test(t.src||''))recover();},true);addEventListener('vite:preloadError',function(e){e.preventDefault();recover();});addEventListener('unhandledrejection',function(e){var m=String(e.reason&&e.reason.message||e.reason||'');if(/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(m))recover();});addEventListener('load',function(){setTimeout(function(){try{sessionStorage.removeItem(k);}catch(e){}},15000);});})();</script>
+  <!-- A fresh deployment can retire assets used by an open tab. Only a
+       broken entry script needs an automatic reload. Let optional tools
+       catch their own import errors and keep work in progress intact. -->
+  <script id="asset-recovery">
+    (function () {
+      var marker = 'orbitalEntryRetry', failed = false;
+      function offerReload() {
+        var notice = document.getElementById('load-retry');
+        if (!notice) {
+          addEventListener('DOMContentLoaded', offerReload, { once: true });
+          return;
+        }
+        notice.hidden = false;
+        notice.querySelector('button').onclick = function () { location.reload(); };
+      }
+      addEventListener('error', function (event) {
+        var script = event.target;
+        if (failed || !script || script.tagName !== 'SCRIPT' || script.type !== 'module' || !/\/assets\//.test(script.src)) return;
+        failed = true;
+        // One attempt per navigation, even with browser storage blocked.
+        // Updating only this history entry keeps the address and other tabs intact.
+        try {
+          var state = history.state || {};
+          if (navigator.onLine !== false && !state[marker]) {
+            history.replaceState(Object.assign({}, state, { [marker]: true }), '');
+            location.reload();
+            return;
+          }
+        } catch (_) {}
+        offerReload();
+      }, true);
+      addEventListener('load', function () {
+        if (failed) return;
+        try {
+          if (!history.state || !history.state[marker]) return;
+          var state = Object.assign({}, history.state);
+          delete state[marker];
+          history.replaceState(state, '');
+        } catch (_) {}
+      });
+      addEventListener('unhandledrejection', function (event) {
+        var message = String(event.reason && event.reason.message || event.reason || '');
+        if (/dynamically imported module|Importing a module script failed|error loading dynamically|Unable to preload CSS/i.test(message)) offerReload();
+      });
+    })();
+  </script>
   <!-- One world, opened wherever the address says (src/world/stops.ts reads it the same way). At the bare address that is Starship standing
        on the pad: it is drawn from this file, so it is there (and its button works) before any code or 3D has loaded; StarshipFilm.svelte
        takes it over. The strip of places down the side is here too, for the same reason. -->
@@ -39,6 +83,14 @@
       font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
       color: var(--text, #fff);
     }
+    #load-retry:not([hidden]) {
+      position: fixed; z-index: 3500; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 32px);
+      margin: 0; padding: 0 14px; border-radius: 16px; background: var(--modal-bg, #0a0a0a); color: var(--text, white);
+      font: 400 14px/1.4 'Geist', ui-sans-serif, system-ui, sans-serif;
+    }
+    #load-retry button { min-height: 44px; padding: 0 4px; border: none; background: none; color: inherit; text-decoration: underline; text-underline-offset: 3px; font: inherit; cursor: pointer; }
+
     #loading-screen {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -257,6 +309,7 @@
   </script>
 </head>
 <body>
+  <p id="load-retry" role="alert" hidden>Part of Orbital Works couldn’t load. <button type="button">Reload</button></p>
   <div id="pad-still" aria-hidden="true"></div>
   <p id="door-wait" role="status">Getting Starship ready</p>
   <main id="front-door" class="pl">

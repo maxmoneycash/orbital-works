@@ -10,6 +10,7 @@
   import { formatMHz, formatMHzRange, fmtDuration, formatTimeTz, dayKeyTz, getDateComponentsTz } from '../format';
   import { satColorCss } from '../constants';
   import { epochToUnix } from '../astro/epoch';
+  import { passEpoch } from '../passes/pass-time';
   import { settingsStore } from '../stores/settings.svelte';
   import { sunLabel } from '../astro/eclipse';
   import type { SatellitePass } from '../passes/pass-types';
@@ -75,13 +76,15 @@
   }
 
   function isActive(pass: SatellitePass): boolean {
-    return uiStore.passListEpoch >= pass.aosEpoch && uiStore.passListEpoch <= pass.losEpoch;
+    const epoch = passEpoch(uiStore.passListEpoch, pass.aosEpoch);
+    return epoch >= pass.aosEpoch && epoch <= pass.losEpoch;
   }
 
   function progress(pass: SatellitePass): number {
-    if (uiStore.passListEpoch < pass.aosEpoch) return 0;
-    if (uiStore.passListEpoch > pass.losEpoch) return 1;
-    return (uiStore.passListEpoch - pass.aosEpoch) / (pass.losEpoch - pass.aosEpoch);
+    const epoch = passEpoch(uiStore.passListEpoch, pass.aosEpoch);
+    if (epoch < pass.aosEpoch) return 0;
+    if (epoch > pass.losEpoch) return 1;
+    return (epoch - pass.aosEpoch) / (pass.losEpoch - pass.aosEpoch);
   }
 
   function autoSelect(pass: SatellitePass) {

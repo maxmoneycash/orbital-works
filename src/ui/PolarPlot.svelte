@@ -12,6 +12,7 @@
   import { sunDirectionECI } from '../astro/sun-core';
   import { getAzEl } from '../astro/az-el';
   import { epochToDate, epochToGmst } from '../astro/epoch';
+  import { passEpoch } from '../passes/pass-time';
   import { observerStore } from '../stores/observer.svelte';
 
   const SIZE = 280;
@@ -208,7 +209,7 @@
       }
 
       // Live dot during active pass (pulsating)
-      const epoch = timeStore.epoch;
+      const epoch = passEpoch(timeStore.epoch, pass.aosEpoch);
       const live = uiStore.livePassAzEl;
       const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 250);
       if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch && live) {

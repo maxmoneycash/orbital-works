@@ -36,6 +36,7 @@ export class CameraController {
   // ---- Horizontal view offset (center the globe beside a docked pane) ----
   private _viewOffsetX = 0;
   private _targetViewOffsetX = 0;
+  private shifted = false;
 
   // ---- Sky view (first-person ground camera) ----
   private _skyView = false;
@@ -326,11 +327,12 @@ export class CameraController {
     this._pan2dVelY = 0;
   }
 
-  /** Set vertical view offset in pixels (shifts projection to center in available space). */
-  setViewOffsetY(pixels: number): void { this._targetViewOffsetY = pixels; }
-
-  /** Horizontal view offset in pixels; positive moves the scene left. */
-  setViewOffsetX(pixels: number): void { this._targetViewOffsetX = pixels; }
+  /** Positive pixels move the scene left and up. Set both axes together so a
+   * breakpoint change never retains an offset for a panel that disappeared. */
+  setViewOffset(x: number, y: number): void {
+    this._targetViewOffsetX = x;
+    this._targetViewOffsetY = y;
+  }
 
   /** Clamp 2D target Y to map bounds. */
   clamp2dBounds(): void {
@@ -444,23 +446,18 @@ export class CameraController {
         this.camera3d.projectionMatrix.elements[9] -= ndcOffset;
         this.camera3d.projectionMatrix.elements[8] += this._viewOffsetX * 2 / window.innerWidth;
         this.camera3d.projectionMatrixInverse.copy(this.camera3d.projectionMatrix).invert();
+        this.shifted = true;
+      } else if (this.shifted) {
+        // Clear the last projection even after a single slow frame.
+        this.camera3d.updateProjectionMatrix();
+        this.shifted = false;
       }
     }
 
     // Clamp 2D target Y to map bounds
     this.clamp2dBounds();
 
-    // Update 2D camera
-    const aspect = window.innerWidth / window.innerHeight;
-    const halfH = MAP_H / 2 / this._cam2dZoom;
-    const halfW = halfH * aspect;
-    // Apply 2D view offset: shift orthographic bounds to center map above sheet
-    const worldOffsetY = this._viewOffsetY * (halfH * 2) / window.innerHeight;
-    this.camera2d.left = this._cam2dTarget.x - halfW;
-    this.camera2d.right = this._cam2dTarget.x + halfW;
-    this.camera2d.top = this._cam2dTarget.y + halfH + worldOffsetY;
-    this.camera2d.bottom = this._cam2dTarget.y - halfH + worldOffsetY;
-    this.camera2d.updateProjectionMatrix();
+    this.updateCamera2dProjection();
   }
 
   /**
@@ -471,10 +468,14 @@ export class CameraController {
     const aspect = window.innerWidth / window.innerHeight;
     const halfH = MAP_H / 2 / this._cam2dZoom;
     const halfW = halfH * aspect;
-    this.camera2d.left = this._cam2dTarget.x - halfW;
-    this.camera2d.right = this._cam2dTarget.x + halfW;
-    this.camera2d.top = this._cam2dTarget.y + halfH;
-    this.camera2d.bottom = this._cam2dTarget.y - halfH;
+    // Same screen position in both views, also on the first frame of a resize.
+    const perPixel = 2 * halfH / window.innerHeight;
+    const x = this._cam2dTarget.x + this._viewOffsetX * perPixel;
+    const y = this._cam2dTarget.y - this._viewOffsetY * perPixel;
+    this.camera2d.left = x - halfW;
+    this.camera2d.right = x + halfW;
+    this.camera2d.top = y + halfH;
+    this.camera2d.bottom = y - halfH;
     this.camera2d.updateProjectionMatrix();
   }
 

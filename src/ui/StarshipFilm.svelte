@@ -14,6 +14,7 @@
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { afterVisible } from '../world/visible-time';
   import { fade } from 'svelte/transition';
   import { uiStore, type DoorWay } from '../stores/ui.svelte';
   import { worldStore, BLEND } from '../stores/world.svelte';
@@ -56,22 +57,11 @@
     if (!target || !current || current === 'free' || step === 'done' || step === 'fail') return;
     if (current === 'pad' && (failed || (live && !pressed))) return;
     const delay = current === 'pad' && !step ? PATIENCE : LONGEST;
-    let timer = 0;
-    function arm() {
-      clearTimeout(timer);
-      if (document.hidden) return;
-      timer = window.setTimeout(() => {
-        if (target !== frame || current !== mode || step !== phase) return;
-        if (current === 'pad') onPad('fail');
-        else leave();
-      }, delay);
-    }
-    arm();
-    document.addEventListener('visibilitychange', arm);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', arm);
-    };
+    return afterVisible(document, delay, () => {
+      if (target !== frame || current !== mode || step !== phase) return;
+      if (current === 'pad') onPad('fail');
+      else leave();
+    });
   });
   let late = 0, quiet = 0;
   /** A flight already begun cannot be taken back: the stack is brought in again. */

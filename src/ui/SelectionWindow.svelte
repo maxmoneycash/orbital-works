@@ -13,27 +13,15 @@
   import { beamStore } from '../stores/beam.svelte';
   import { satColorCss } from '../constants';
   import type { SelectedSatInfo } from '../types';
-  import type { SatellitePass } from '../passes/pass-types';
+  import { nextPassIndex, passEpoch } from '../passes/pass-time';
   import { fmtCountdownCompact } from '../format';
 
-  /** Find the next upcoming (or active) pass for a satellite */
-  function nextPass(noradId: number, passes: SatellitePass[], epoch: number): SatellitePass | null {
-    // Active pass first
-    for (const p of passes) {
-      if (p.satNoradId === noradId && epoch >= p.aosEpoch && epoch <= p.losEpoch) return p;
-    }
-    // Next upcoming
-    for (const p of passes) {
-      if (p.satNoradId === noradId && p.aosEpoch > epoch) return p;
-    }
-    return null;
-  }
-
   function aosLabel(noradId: number): string | null {
-    const epoch = uiStore.passListEpoch;
-    if (!epoch) return null;
-    const pass = nextPass(noradId, uiStore.passes, epoch);
+    const now = uiStore.passListEpoch;
+    if (!now) return null;
+    const pass = uiStore.passes[nextPassIndex(uiStore.passes, now, noradId)];
     if (!pass) return null;
+    const epoch = passEpoch(now, pass.aosEpoch);
     if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch) return 'LIVE';
     const sec = (pass.aosEpoch - epoch) * 86400;
     return fmtCountdownCompact(sec);

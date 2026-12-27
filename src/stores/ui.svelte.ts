@@ -298,7 +298,7 @@ class UIStore {
 
   // Pass filters (persisted to localStorage)
   passMinEl = $state(0);         // degrees, sent to worker on change
-  passMaxEl = $state(90);        // degrees, client-side
+  passMaxEl = $state(90);        // upper limit of the viewing window, degrees
   passAzFrom = $state(0);       // degrees 0-360, supports wrap-around
   passAzTo = $state(360);       // degrees 0-360
   passVisibility = $state<'all' | 'observable' | 'visible'>('all');

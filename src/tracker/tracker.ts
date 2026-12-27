@@ -5,7 +5,7 @@
  */
 
 import type { Satellite } from '../types';
-import type { SatellitePass } from '../passes/pass-types';
+import { nextPassIndex, passEpoch } from '../passes/pass-time';
 import type { SatRec } from 'satellite.js';
 import { propagate } from 'satellite.js';
 import { getAzEl, renderToEci } from '../astro/az-el';
@@ -79,24 +79,6 @@ function computeSkyPath(
 }
 
 /**
- * Find the best pass for a satellite in a list: active pass first, then next upcoming.
- * Returns the index or -1.
- */
-function findPass(list: SatellitePass[], noradId: number, epoch: number): number {
-  // Active pass (epoch falls within AOS-LOS)
-  for (let i = 0; i < list.length; i++) {
-    const p = list[i];
-    if (p.satNoradId === noradId && epoch >= p.aosEpoch && epoch <= p.losEpoch) return i;
-  }
-  // Next upcoming pass
-  for (let i = 0; i < list.length; i++) {
-    const p = list[i];
-    if (p.satNoradId === noradId && p.aosEpoch > epoch) return i;
-  }
-  return -1;
-}
-
-/**
  * Find and select the pass matching a locked satellite at the current epoch.
  * Searches both pass lists, switching tabs if needed.
  * Returns the LOS epoch of the selected pass, or 0 if none found.
@@ -104,7 +86,7 @@ function findPass(list: SatellitePass[], noradId: number, epoch: number): number
 function autoSelectPass(noradId: number, epoch: number): number {
   // Try active tab first
   const activeList = uiStore.activePassList;
-  const activeIdx = findPass(activeList, noradId, epoch);
+  const activeIdx = nextPassIndex(activeList, epoch, noradId);
   if (activeIdx >= 0) {
     uiStore.selectedPassIdx = activeIdx;
     uiStore.polarPlotOpen = true;
@@ -113,7 +95,7 @@ function autoSelectPass(noradId: number, epoch: number): number {
   // Try the other tab
   const otherTab = uiStore.passesTab === 'selected' ? 'nearby' : 'selected';
   const otherList = otherTab === 'selected' ? uiStore.passes : uiStore.nearbyPasses;
-  const otherIdx = findPass(otherList, noradId, epoch);
+  const otherIdx = nextPassIndex(otherList, epoch, noradId);
   if (otherIdx >= 0) {
     uiStore.setPassesTab(otherTab);
     uiStore.selectedPassIdx = otherIdx;
@@ -246,7 +228,7 @@ export class Tracker {
                 beamStore.lockPath = computeSkyPath(sat.satrec, epoch, obsLat, obsLon, obsAlt);
               }
 
-              const needsReselect = epoch > this._passSelectedLos || this._passSelectedLos === 0;
+              const needsReselect = this._passSelectedLos === 0 || passEpoch(epoch, this._passSelectedLos) > this._passSelectedLos;
               if (needsReselect && uiStore.activePassList.length > 0 && now >= this._passAutoSelectNext) {
                 this._passAutoSelectNext = now + 1000;
                 const los = autoSelectPass(sat.noradId, epoch);

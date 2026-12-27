@@ -111,17 +111,48 @@ for (const path of [...assets.map(path => 'assets/' + path), 'starship-pad.webp'
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), file(path), path);
 }
 
+// Match what the compiled tracker actually requests, even after a version bump.
+const ephemeris = assets.filter(path => path.endsWith('.js'))
+  .map(path => file('assets/' + path).toString().match(/\/data\/deep-space\.json\?v=[\w.-]+/)?.[0])
+  .find(Boolean);
+assert(ephemeris, 'No Roman ephemeris URL in application code');
+assert.deepEqual(await (await get(ephemeris, false)).json(), JSON.parse(file(ephemeris)));
+
+const lite = '/data/countries-110m.lite.json';
+const full = '/data/countries-110m.json';
+const keys = new Set([...installed.keys()].map(key => url(key).pathname));
+assert.notEqual(keys.has(lite), keys.has(full), 'Install just one copy of the grid');
+assert.deepEqual(await (await get(lite, false)).json(), JSON.parse(file(lite)), 'Offline grid matches mobile geometry');
+await assert.rejects(get('/data/missing.json', false), error => error.name === 'no-response');
+if (keys.has(full)) {
+  // Generating a fallback must not populate the runtime cache or shadow
+  // the actual mobile response once the connection is back.
+  network = () => new Response('mobile response');
+  assert.equal(await (await get(lite, false)).text(), 'mobile response');
+  network = offline;
+  assert.equal(await (await get(lite, false)).text(), 'mobile response');
+}
+
 // A deployment should take precedence over installed copies. A later offline
 // launch must use HTML matching the active worker, even with old HTML cached.
-network = () => new Response('remote', { headers: { 'Content-Type': 'text/html' } });
-for (const path of ['/', '/s?d=encoded-design', '/command']) {
-  assert.equal(await (await get(path)).text(), 'remote', path);
-}
+const pages = await caches.open('pages-cache');
+const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+await pages.put('/', html('old build'));
+await pages.put('/command', html('old build'));
+network = request => html(url(request).pathname + url(request).search);
+const routes = ['/', '/s?d=encoded-design', '/command', '/earth', '/?story=0', '/sky/orion', '/found/lmc'];
+for (let i = 0; i < 12; i++) routes.push('/command?m=mission&t=' + i, '/?d=design-' + i);
+for (const path of routes) assert.equal(await (await get(path)).text(), path, path);
+assert.equal((await pages.keys()).length, 2, 'Do not store an HTML copy for every share or mission');
+assert.equal(await (await pages.match('/')).text(), 'old build', 'Earlier entries are left intact');
+assert.equal(await (await get('/starship-evolution/index.html')).text(), '/starship-evolution/index.html');
 assert.equal(await (await get('/earth', true, new Response('preload'))).text(), 'preload');
 network = offline;
 assert.equal(await (await get('/')).text(), app);
 assert.equal(await (await get('/command')).text(), command);
 assert.equal(await (await get('/s?d=encoded-design')).text(), app);
+assert.equal(await (await get('/command?m=mission&t=1')).text(), command);
+assert.equal(await (await get('/starship-evolution/index.html')).text(), '/starship-evolution/index.html');
 assert.equal(await (await get('/earth')).text(), 'preload', 'Preserve cached non-HTML responses');
 
 // Compress the five-second navigation timeout without changing timer order.
