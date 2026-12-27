@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { worldStore } from '../stores/world.svelte';
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
-  import { ICON_SEARCH, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+  import { ICON_SEARCH, ICON_STARSHIP, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { ViewMode } from '../types';
 
@@ -64,6 +65,7 @@
 <div class="toolbar">
   <div class="dock" role="toolbar" aria-label="Tools">
     <button class="feature" class:active={uiStore.orreryMode} data-tip={uiStore.orreryMode ? 'Back to Earth' : 'Solar system'} aria-label="Solar System" onclick={() => uiStore.onPlanetButtonClick?.()}>{@html ICON_PLANET}</button>
+    <button class="feature" data-tip="Fly Starship on autopilot" aria-label="Fly Starship" disabled={worldStore.riding} onclick={() => void worldStore.ride()}>{@html ICON_STARSHIP}</button>
     <!-- Command: the career and the mission, in one window over this tracker. -->
     <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
       {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>

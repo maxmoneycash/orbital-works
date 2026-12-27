@@ -97,6 +97,7 @@
     } });
 
     // Navigation
+    actions.push({ id: 'nav-flight', category: 'Navigate', label: 'Fly Starship', keywords: 'autopilot planets space tour', execute: () => { close(); void worldStore.ride(); } });
     actions.push({ id: 'nav-earth', category: 'Navigate', label: 'Earth', execute: () => { uiStore.onNavigateTo?.('earth'); close(); } });
     actions.push({ id: 'nav-pad', category: 'Navigate', label: 'Launch pad', keywords: 'starship starbase launch texas', execute: () => { close(); worldStore.go({ stop: 'pad' }); } });
     actions.push({ id: 'nav-catch', category: 'Navigate', label: 'Catch', keywords: 'booster super heavy starship tower chopsticks game', execute: () => { close(); worldStore.go({ stop: 'pad', at: 'catch' }); } });

@@ -78,6 +78,12 @@
   function key(e: KeyboardEvent) {
     if (e.metaKey || e.ctrlKey || e.altKey || w.riding || away || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (deep && w.scene === 'line') {
+      if (e.code === 'KeyZ' && !w.people && !w.going) {
+        if (!e.repeat) void w.ride();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1); else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1); else if (e.key === 'Escape') home(); else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) on(); else { if (e.key.length === 1) e.stopImmediatePropagation(); return; }
       e.preventDefault(); e.stopImmediatePropagation();
     }
@@ -87,6 +93,11 @@
 <svelte:window onkeydowncapture={key} />
 
 {#if w.scene === 'line' && !w.riding}
+  {#if !w.going && !w.people && !away}
+    <button class="pilot" data-world aria-keyshortcuts="Z" title="Fly on autopilot (Z)" onclick={() => void w.ride()}>
+      {@html svg('<path d="M4 2.5 13 8 4 13.5Z" fill="currentColor" stroke="none"/>')}Autopilot
+    </button>
+  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="hands" class:hot data-world bind:this={hands} onwheel={wheel} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onpointerleave={() => the()?.look(0, 0)}></div>
 {/if}
@@ -126,6 +137,16 @@
 <style>
   .hands { position: fixed; inset: 0; z-index: 2; touch-action: none; }
   .hands.hot { cursor: pointer; }
+  .pilot {
+    position: fixed; z-index: 3001; top: calc(clamp(12px, 1.6vw, 24px) + env(safe-area-inset-top));
+    left: calc(clamp(22px, 2.8vw, 40px) - 8px + env(safe-area-inset-left));
+    display: flex; gap: 6px; align-items: center; min-height: 44px; padding: 0 8px;
+    color: #fff; font: 500 14px/1.4 'Geist', ui-sans-serif, system-ui, sans-serif;
+    border: none; background: transparent; text-shadow: 0 1px 6px #000; pointer-events: auto; cursor: pointer;
+  }
+  .pilot :global(svg) { width: 16px; height: 16px; filter: drop-shadow(0 1px 3px #000); }
+  .pilot:focus-visible { outline: 2px solid currentColor; border-radius: 12px; }
+  .pilot:hover { text-decoration: underline; text-underline-offset: 3px; }
   .words {
     --side: clamp(22px, 2.8vw, 40px);
     position: fixed; inset: auto 0 0 0; z-index: 3001; pointer-events: none !important; color: #fff; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none;

@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { worldStore } from '../stores/world.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import {
-    ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
+    ICON_STARSHIP, ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
     ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_CENSUS, ICON_TELEMETRY, ICON_PLANET } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { careerStore } from '../stores/career.svelte';
@@ -65,6 +66,10 @@
 
 <MobileSheet id="more" title="More">
   <div class="more-menu">
+    <button class="more-item" disabled={worldStore.riding} onclick={() => { uiStore.closeMobileSheet(); void worldStore.ride(); }}>
+      <span class="more-icon">{@html ICON_STARSHIP}</span>
+      <span class="more-label">Fly Starship</span>
+    </button>
     {#each moreItems as item}
       <button class="more-item" onclick={() => onMoreItem(item.id)}>
         <span class="more-icon">{@html item.icon}</span>

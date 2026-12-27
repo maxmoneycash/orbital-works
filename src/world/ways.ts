@@ -143,6 +143,8 @@ export abstract class Ways {
   place: PlaceScene | null = null;
   protected goal: Spot | null = null;
   private running = false;
+  /** Start when this particular trip to Earth finishes. A newer choice supersedes it. */
+  private flyAt: Spot | null = null;
 
   constructor(protected readonly host: Host, /** Where the page opened. */ readonly start: Spot, /** How long one scene takes to come up over another, ms. */ protected readonly blend: number, public at: Spot = start) {}
 
@@ -171,7 +173,15 @@ export abstract class Ways {
   private behind: string | null = null;
   /** Starship goes on by herself from wherever this is, outward: off the Earth, past the planets, and through one picture after another. Until somebody goes anywhere. */
   async ride() {
-    if (this.running || this.riding) return;
+    if (this.riding) return;
+    if (this.running) {
+      // The dock is live while the camera is still settling over Earth.
+      if (this.scene === 'space' && this.goal?.stop === 'earth') {
+        this.flyAt = this.goal;
+        this.space?.halt();
+      }
+      return;
+    }
     this.running = this.riding = true;
     this.behind = null;
     try { for (let n = 0; this.riding && !this.goal && n < 400; n++) if (!(await this.stretch())) break; } catch (e) { console.warn('world', e); }
@@ -189,7 +199,7 @@ export abstract class Ways {
       const from = s === 'space' ? this.at.stop : s === 'pad' ? 'earth' : 'moon';
       this.host.wake();
       if (s === 'base') await this.base!.up();
-      await this.outUp();
+      await this.patient(this.outUp());
       if (!on()) { if (s === 'base') await this.base!.down(); return false; }
       this.out!.enter(from);
       this.scene = 'out';
@@ -279,8 +289,10 @@ export abstract class Ways {
         if (there && this.goal === g) { this.at = g; this.goal = null; this.onArrive?.(g); }
       }
     } finally { this.running = false; this.going = this.slow = false; this.tidy(); }
-    // (Something chosen in the very last moment.)
+    const launch = this.at === this.flyAt;
+    this.flyAt = null;
     if (this.goal) void this.run();
+    else if (launch) void this.ride();
   }
 
   /** Says so when it takes long. */
@@ -414,7 +426,11 @@ export abstract class Ways {
       if (story && this.host.storyOn()) return there();
       if (this.host.storyOn()) this.host.closeStory();
       // Turned back halfway, it is nowhere in particular: as good as at Earth.
-      if (!story) { this.at = { stop: 'earth' }; await space.fly(g.stop); return there(); }
+      if (!story) {
+        this.at = { stop: 'earth' };
+        if (g !== this.flyAt) await space.fly(g.stop);
+        return there();
+      }
       if (a.stop !== 'roman' && a.stop !== 'earth') { this.at = { stop: 'earth' }; await space.fly('earth'); }
       if (there()) this.host.openStory(a.stop === 'roman' ? ROMAN_AT : 0);
       return there();

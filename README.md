@@ -22,7 +22,14 @@ flybys you can see the next planet and how far away it is. Release the controls
 to let the ship follow its course. In deep space, steering pauses autopilot for
 nine seconds after your last input. Press Z or tap Autopilot to switch it off
 or on. Switch it off to race through the rings. Move the pointer or tap to see
-the controls and choose a destination. Reduced motion and the saved preference to skip launches both
+the controls and choose a destination.
+
+Start from orbit with **Fly Starship** in Earth’s toolbar, or **More → Fly
+Starship** on a phone. From the deep-space gallery, select a picture and
+press **Autopilot** or Z to start the tour there. If one 3D view fails to load,
+the tour continues past the photograph. Open it directly to retry.
+
+Reduced motion and the saved preference to skip launches both
 disable automatic liftoff.
 
 **Why navigation gets harder.** Watch the one-way signal delay and the lateral

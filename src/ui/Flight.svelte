@@ -163,6 +163,12 @@
       return;
     }
     if (w.scene === 'place') return;
+    if (w.scene === 'line' && e.code === 'KeyZ') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) exit();
+      return;
+    }
     // The hidden tracker must not receive its keyboard shortcuts during flight.
     if (e.key.length === 1 && e.code !== 'Space' && !(e.code in directions)) {
       e.stopImmediatePropagation();

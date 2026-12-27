@@ -110,6 +110,48 @@ class Fake extends Ways {
   need(ok: boolean, what: string) { if (!ok) this.said.push(what); }
   get resting() { return !this.going && !this.goal; }
 }
+{
+  const was = bad, w = new Fake({ stop: 'earth' }, () => 0.1, false);
+  const first = w.ride();
+  await Promise.all([first, w.ride()]);
+  is(w.steps.filter(s => s === 'out earth').length === 1 && !w.steps.includes('pad load'), 'one direct start from Earth, even after a double tap');
+  is(w.steps.includes('past planets') && w.addr.now === '/sky/abell' && !w.said.length, 'from orbit through deep space');
+  part('fly directly from the Earth tracker', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'deep', near: 'carina' }, () => 0.1, false);
+  w.near = 'carina';
+  w.wantLine!();
+  await w.line!.go('carina');
+  await w.ride();
+  const target = LINE.slice(LINE.findIndex(p => p.id === 'carina'));
+  is(w.steps.filter(s => s.startsWith('tour ')).join() === target.map(p => 'tour ' + p.id).join(), 'start with the photograph in front');
+  is(!w.steps.includes('out earth') && !w.said.length && w.addr.now === '/sky/abell', 'no detour from the gallery');
+  part('start autopilot from a selected photograph', was);
+}
+{
+  const was = bad;
+  for (const redirect of [false, true]) {
+    const w = new Fake({ stop: 'earth' }, () => 0.1, false);
+    const moving = new Promise<void>(ready => {
+      const fly = w.space!.fly;
+      w.space!.fly = to => to !== 'earth' ? fly(to) : new Promise(done => { w.space!.halt = done; ready(); });
+    });
+    const done = new Promise<string>(finish => {
+      w.onArrive = at => { if (at.stop === 'roman') finish('roman'); };
+      w.wantOut!();
+      w.out!.sail = async () => { finish('out'); return false; };
+    });
+    w.begin();
+    await moving;
+    void w.ride();
+    if (redirect) w.go({ stop: 'roman' });
+    const next = await Promise.race([done, new Promise<string>(resolve => setTimeout(() => resolve('timeout'), 1000))]);
+    is(next === (redirect ? 'roman' : 'out'), 'launch while Earth is settling unless redirected');
+    is(w.steps.includes('out earth') === !redirect && !w.said.length, 'the latest choice wins');
+  }
+  part('launch during the approach to Earth', was);
+}
 // The last picture normally keeps flying. Fake.sail ends it so we can inspect the whole route.
 {
   const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);

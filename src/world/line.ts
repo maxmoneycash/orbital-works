@@ -87,7 +87,7 @@ interface Card {
   fine: 'no' | 'asked' | 'in' | 'missed';
 }
 interface Pose { p: THREE.Vector3; q: THREE.Quaternion; fov: number }
-interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number }
+interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number; offset?: THREE.Vector3 }
 
 const DIR = new THREE.Vector3(0, 0, -1), UP = new THREE.Vector3(0, 1, 0), TINY = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 TINY.needsUpdate = true;
@@ -285,8 +285,28 @@ export class Line implements LineScene {
   private start(push: number) { this.lastS = this.s; const at = this.poseAt(this.s); this.eye.copy(at.p); this.cam.position.copy(at.p); this.cam.quaternion.copy(at.q); this.push = push; this.shipK = 1; this.yaw = this.bank = 0; this.lead.group.visible = true; this.shipAt.copy(this.berth(at.q)); this.big = 1; }
   /** Up to a picture, off at the speed she has and slower as it comes near. */
   async sail(id: string): Promise<boolean> {
-    if (!this.on) return false; const to = this.card(id).i, from = this.s; this.go_?.done(); this.riding = true; this.loose = false; const T = this.calm ? 0.01 : from < 0 ? 5.2 : 4.6; let all = false; this.sharpen(this.card(id));
-    await new Promise<void>((done) => { this.go_ = { from, to, t: 0, T, sail: from < 0 ? 1 : 0.35, done: () => { all = !!this.go_ && this.go_.t >= this.go_.T; this.go_ = null; done(); } }; }); return all;
+    if (!this.on) return false;
+    const card = this.card(id), from = this.s, to = card.i;
+    this.go_?.done();
+    // Starting at the gallery, the photograph is already in front of us.
+    // Bring the ship in from its resting position, then dive straight in.
+    const here = !this.riding && Math.abs(from - to) < 0.05;
+    const offset = here && !this.calm && this.shipK > 0.5
+      ? this.shipAt.clone().sub(this.berth(this.cam.quaternion)) : undefined;
+    this.riding = true;
+    this.loose = false;
+    this.sharpen(card);
+    const T = this.calm ? 0.01 : here ? 1.1 : from < 0 ? 5.2 : 4.6;
+    return new Promise<boolean>(done => {
+      this.go_ = {
+        from, to, t: 0, T, offset, sail: from < 0 ? 1 : 0.35,
+        done: () => {
+          const arrived = !!this.go_ && this.go_.t >= T;
+          this.go_ = null;
+          done(arrived);
+        },
+      };
+    });
   }
   leave() {
     this.on = this.riding = false;
@@ -412,6 +432,8 @@ export class Line implements LineScene {
       // Follow the camera even at peak speed. Easing the world position separately
       // let the camera catch the ship on the fast approach to the first photo.
       this.shipAt.copy(this.berth(this.cam.quaternion));
+      const go = this.go_;
+      if (go?.offset) this.shipAt.addScaledVector(go.offset, 1 - glide(go.t / go.T));
       if (this.in > 0) this.shipAt.lerp(this.dock, glide(this.in));
     } else {
       const x = (tall ? 0.30 : 0.42) * t * this.cam.aspect + 0.03 * bob * Math.sin(this.clock * 0.5), y = (tall ? -0.08 : -0.44) * t + 0.02 * bob * Math.sin(this.clock * 0.7), ahead = d + 0.9 * this.push + this.in * 2.6, to = new THREE.Vector3(x * (1 - this.in * 0.7), y, -ahead).applyQuaternion(this.cam.quaternion).add(this.eye);
