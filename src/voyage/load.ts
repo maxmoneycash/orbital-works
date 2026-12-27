@@ -41,6 +41,20 @@ export function letGo<T extends THREE.Texture>(t: T): T {
   t.addEventListener('dispose', close);
   return t;
 }
+/** A staged texture is not owned by its scene until initTexture returns.
+ * A failed or cancelled upload must release both its bitmap (letGo) and
+ * any storage the renderer already allocated. */
+export function uploadTexture(renderer: THREE.WebGLRenderer, t: THREE.Texture, signal: AbortSignal) {
+  try {
+    signal.throwIfAborted();
+    renderer.initTexture(t);
+    signal.throwIfAborted();
+    return t;
+  } catch (error) {
+    t.dispose();
+    throw error;
+  }
+}
 /** A picture, decoded. By image tag, not as a blob: browsers keep big blobs in files of their own, and when those go missing nothing loads. */
 export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBitmap> {
   for (let n = 0; ; n++) {
@@ -60,6 +74,7 @@ export async function decodeBitmap(url: string, signal?: AbortSignal, attempt = 
   try {
     i.src = attempt ? `${url}&try=${attempt}` : url;
     await i.decode();
+    signal?.throwIfAborted();
     const image = await createImageBitmap(i, { imageOrientation: 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     if (signal?.aborted) { image.close(); throw signal.reason; }
     return image;
@@ -96,7 +111,9 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
   const request = (name: string) => get(file(`${id}/${name}`), signal);
   const bytes = (name: string) => request(name).then(r => r.arrayBuffer());
   const meta: Meta = await (await request('place.json')).json(), G = meta.ground;
-  const total = 2 + Number(!!G) + (G?.lift ? 2 : 0) + Number(crowds) + Number(!!meta.free) + Number(!!meta.glare);
+  // Include preparing the decoded maps. Their CPU work can be substantial
+  // on a phone while the ship is still downloading in parallel.
+  const total = 3 + Number(!!G) + (G?.lift ? 2 : 0) + Number(crowds) + Number(!!meta.free) + Number(!!meta.glare);
   let done = 1;
   onProgress(done / total);
   const step = async <T>(task: Promise<T>) => {
@@ -135,6 +152,7 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
     }
     const glare = meta.glare && cells ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(cells) } : undefined;
     const data: PlaceData = { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more && meta.free ? freeMap(more, meta.free) : meta.glare ? bare(meta.aspect) : null };
+    onProgress(1);
     // Only these two images have been handed to the renderer. letGo owns them now.
     pending.delete(all);
     if (cuts) pending.delete(cuts);

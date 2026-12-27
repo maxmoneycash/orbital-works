@@ -10,6 +10,7 @@
    * control ships are marker groups (View, Markers), the clock is Time Control.
    */
   import DraggableWindow from './shared/DraggableWindow.svelte';
+  import { createCommandTabs } from './command-panel.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import Button from './shared/Button.svelte';
   import Checkbox from './shared/Checkbox.svelte';
@@ -35,26 +36,12 @@
   const s = $derived(g.snap);
   const f = $derived(g.forecast);
 
-  // Closing the window (or the phone's sheet) ends a build or a finished mission; one under way keeps flying.
-  let wasOpen = false;
-  $effect(() => {
-    const open = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen;
-    if (wasOpen && !open) g.windowClosed();
-    wasOpen = open;
-  });
   // Whether the window is open is remembered between visits; it starts open.
   $effect(() => { const open = g.windowOpen; try { localStorage.setItem('orbital_command_open', String(open)); } catch { /* private window */ } });
   $effect(() => { if (uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen) c.unseen = false; });
 
-  // Career or Mission. A mission being planned or flown brings its view forward.
-  let view = $state<'career' | 'mission'>(g.phase === 'off' ? 'career' : 'mission');
-  let lastPhase = g.phase;
-  $effect(() => {
-    const phase = g.phase;
-    if (phase !== lastPhase && lastPhase === 'off') view = 'mission';
-    lastPhase = phase;
-  });
-  function toMission() { view = 'mission'; }
+  const tabs = createCommandTabs();
+  const view = $derived(tabs.view);
   let tall = $state(typeof innerHeight === 'number' ? innerHeight : 0);
   /** Too little height for the whole plan: it would cover the clock. */
   /** The readouts, the targets and the log: a press away, and as they were left. */
@@ -65,14 +52,6 @@
   /** Where there is little room the build starts folded: the suggested one can launch as it is. */
   let buildOpen = $state(false);
   $effect(() => { void g.scenario.id; if (g.phase !== 'build') buildOpen = false; });
-  // A first visit: the tour starts by itself, pointing at the first step's control.
-  let toured = false;
-  $effect(() => {
-    const shown = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen;
-    if (toured || !shown || view !== 'career' || c.done.length || c.guiding) return;
-    toured = true;
-    setTimeout(() => { if (!c.done.length && !c.guiding && view === 'career') c.guide('find-iss', false); }, 900);
-  });
   /** The satellite's section, folded with it. */
   let craftOpen = $state(false);
   $effect(() => { if (g.phase !== 'build') craftOpen = false; });
@@ -323,8 +302,8 @@
   <div class="views">
     {#if g.isFlagship && g.phase === 'ops' && romanStore.snap}<span class="hdr" title="Days since launch">Day {romanStore.snap.day}</span>
     {:else if s && g.phase === 'ops'}<span class="hdr" title="Mission time left">{clock(s.left)}</span>{/if}
-    <Button size="xs" variant="ghost" active={view === 'career'} onclick={() => (view = 'career')}>Career</Button>
-    <Button size="xs" variant="ghost" active={view === 'mission'} onclick={toMission}>Mission</Button>
+    <Button size="xs" variant="ghost" active={view === 'career'} onclick={tabs.showCareer}>Career</Button>
+    <Button size="xs" variant="ghost" active={view === 'mission'} onclick={tabs.showMission}>Mission</Button>
     <button class="snd" class:off={!soundStore.on} aria-pressed={soundStore.on} aria-label="Sound" title={soundStore.on ? 'Sound on' : 'Sound off'} onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}</button>
   </div>
 {/snippet}
@@ -760,7 +739,7 @@
     {@render content()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="command" title="Command" {icon} {headerExtra} {footer} bind:open={g.windowOpen} rememberOpen={false} initialX={10} initialY={252}>
+  <DraggableWindow id="command" title="Command" {icon} {headerExtra} {footer} bind:open={g.windowOpen} focus={tabs.focus} expandOnFocus rememberOpen={false} initialX={10} initialY={252}>
     {@render content()}
   </DraggableWindow>
 {/if}

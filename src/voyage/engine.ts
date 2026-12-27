@@ -101,9 +101,13 @@ export class Voyage {
   // ── Arriving ──
   async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false, /** The picture is on the screen already, drawn by somebody else (src/world/line.ts): go on from there. */ seen = false, signal?: AbortSignal) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
+    // Map preparation and the model loader advance independently. Leave
+    // the last tenth for scene construction and the initial shader draws.
+    let maps = 0, model = this.ship.ready ? 1 : 0;
+    const progress = () => onProgress(0.8 * maps + 0.1 * model);
     const [d] = await Promise.all([
-      loadPlace(place.id, this.renderer, onProgress, place.people?.stars, signal),
-      this.ship.ready ? null : this.ship.load(signal).catch((e) => { if (!signal?.aborted) console.warn('starship', e); }),
+      loadPlace(place.id, this.renderer, k => { maps = k; progress(); }, place.people?.stars, signal),
+      this.ship.ready ? null : this.ship.load(signal, k => { model = k; progress(); }).catch((e) => { if (!signal?.aborted) console.warn('starship', e); }),
     ]);
     if (signal?.aborted || this.place !== place) { d.picture.dispose(); d.cuts?.sheet.dispose(); return; }
     this.clear(); this.data = d; if (d.glare) { this.glare = new Glare(d.glare, this.u); this.scene.add(this.glare.mesh); } else { this.ground = new Ground(d, this.u, this.lite); if (d.cuts) this.standing = new Standing(d, d.cuts, this.u); }
@@ -112,10 +116,14 @@ export class Voyage {
     this.finds = place.finds.map((f, i) => { const deep = f.z ?? (place.people ? deepAt(d.relief, f.x, f.y) : d.finds[i] - (f.before ?? 0.02)); return { kind: 'find' as const, id: f.id, n: i, p: this.spot(f.x, f.y, deep), deep, u: f.x, v: f.y, color: this.colorAt(f.x, f.y), from: f.from ?? clamp(3.9 * f.w * A * (EYE + deep) / EYE, place.people ? 0.006 : 0.055, place.look.near ?? 1.05), flat: !!place.people && !!f.near }; }); for (const f of this.finds) (f as Thing).q = this.endless ? this.endless.laid(f.p) : f.p;
     if (place.people) this.lights = new Lights(d, this.u, place, (u, v) => this.colorAt(u, v), EYE, this.lite, this.endless);
     if (place.lap) { const E = this.endless; this.way = new Way(place.lap.way.map(([x, y, z]) => this.spot(x, y, z))); this.round = E ? this.way.moved((p) => E.laid(p, p)) : this.way; this.lap = new Lap(this.round, null, E ? (p) => E.taken(p, p) : undefined); this.rings = new Rings(this.round); this.ghost = new Ghost(this.ship); this.scene.add(this.ghost.group, this.ghost.tail); }
+    onProgress(0.95);
     this.ring.setFrame(A, place.look.rule ?? 0.5); this.env?.dispose(); this.env = this.ship.surround(d, this.renderer); this.scene.environment = this.env.texture;
     // Everything drawn once while the title is still up: the graphics chip gets its programs ready now, not in the first second of the flight.
     const u = this.u; this.ship.group.visible = true; u.uOpen.value = 1; u.uFade.value = 1; this.look(0); if (this.way) { this.rings!.update(1, 0, 0, 99, 1, this.hue); this.ghost!.update(1, (t, o) => this.round!.point(20 + t * 20, o), 1, this.cam.position, this.cam.position); this.ringsK = 0.02; } this.draw(); this.ringsK = 0; if (this.endless) { this.free = 1; this.survey(0); this.draw(); this.free = 0; this.survey(0); } this.ghost?.update(0, (_, o) => o, 0, this.pos, this.pos); u.uOpen.value = 0; u.uFade.value = 0;
-    if (view) this.restore(view); else this.begin(); this.held = hold; if (seen && !view) { this.fade = 1; this.t = 1.7; }
+    if (view) this.restore(view); else this.begin();
+    this.held = hold;
+    if (seen) { this.fade = 1; if (!view) this.t = 1.7; }
+    onProgress(1);
   }
   private held = false;
   /** On with the way in. */

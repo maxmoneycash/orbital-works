@@ -7,6 +7,7 @@ import { compileModule } from 'svelte/compiler';
 
 const { outputFiles } = await build({
   stdin: { contents: `
+    export { getEpochAgeInfo } from './ui/shared/source-age';
     export { SourceLoader } from './data/source-loader';
     export { sourcesStore } from './stores/sources.svelte';
     export { evictExpiredTLECaches } from './data/tle-loader';
@@ -31,7 +32,7 @@ const { outputFiles } = await build({
     ` }));
   } }],
 });
-const { SourceLoader, sourcesStore: store, evictExpiredTLECaches, cache } =
+const { getEpochAgeInfo, SourceLoader, sourcesStore: store, evictExpiredTLECaches, cache } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 let now = Date.UTC(2026, 11, 26, 12);
@@ -89,7 +90,53 @@ requested('mirror.test');
 console.log('ok   normal load uses a fresh cache and explicit refresh revalidates');
 
 const saved = now;
-now += 25 * HOUR;
+const visualAge = () => getEpochAgeInfo({ id: visual });
+const initial = store.loadStates.get(visual);
+const initialMetrics = initial.epochAge;
+const initialLabel = visualAge().label;
+assert.equal(store.sampleAge(), true);
+for (let i = 1; i < 120; i++) {
+  now = saved + i * 500;
+  assert.equal(store.sampleAge(), false);
+}
+now = saved + 60_000;
+assert.equal(store.sampleAge(), true);
+assert.match(visualAge().tooltip, />1m<\/span> ago/);
+now = saved + HOUR;
+assert.equal(store.sampleAge(), true);
+assert.equal(store.loadState, 'fresh');
+now += 1;
+assert.equal(store.sampleAge(), true);
+assert.equal(store.loadState, 'stale');
+assert.equal(store.oldestStaleAt, saved);
+assert.equal(visualAge().label, 'Stale 1h');
+assert.match(visualAge().tooltip, /check for newer data/);
+assert.doesNotMatch(visualAge().tooltip, /Refresh failed/);
+now = saved - 10_000;
+assert.equal(store.sampleAge(), true);
+assert.equal(visualAge().label, 'Check clock');
+now = saved;
+assert.equal(store.sampleAge(), true);
+assert.equal(store.loadState, 'fresh');
+assert.equal(visualAge().label, initialLabel);
+console.log('ok   idle samples are skipped, cache bounds match disk and a reversed clock recovers');
+
+now = saved + 25 * HOUR;
+browser.onLine = false;
+assert.equal(store.sampleAge(), true);
+assert.equal(await firstName(visual), 'Updated');
+assert.equal(store.loadState, 'stale');
+assert.equal(store.oldestStaleAt, saved);
+assert.equal(visualAge().label, 'Stale 1d');
+const expectedDays = Math.floor((initialMetrics.avgMs + 25 * HOUR) / (24 * HOUR));
+assert.match(visualAge().tooltip, new RegExp('Average.*>' + expectedDays + 'd<'));
+assert.equal(store.loadStates.get(visual).epochAge, initialMetrics);
+assert.equal(store.loadStates.get(visual), initial);
+browser.onLine = true;
+assert.equal(await firstName(visual), 'Updated');
+requested();
+console.log('ok   after 25 hours offline, in-memory ages advance without rebuilding metrics or fetching');
+
 cache.set('orbital_tle_inactive', cache.get(key));
 await evictExpiredTLECaches(store.enabledSources);
 assert.equal(cache.has('orbital_tle_inactive'), false);
@@ -98,7 +145,8 @@ respond = () => new Response('<html>Service unavailable</html>');
 loader = new SourceLoader(store);
 assert.equal(await firstName(visual), 'Updated');
 assert.equal(store.loadState, 'stale');
-assert.equal(store.oldestFallbackAt, saved);
+assert.equal(store.oldestStaleAt, saved);
+assert.match(visualAge().tooltip, /Refresh failed/);
 assert.equal(cache.get(key).ts, saved);
 requested('mirror.test', 'direct.test');
 browser.onLine = false;
@@ -108,17 +156,18 @@ requested();
 browser.onLine = true;
 respond = () => new Response(tle('Recovered'));
 assert.equal(await firstName(visual, true), 'Recovered');
-assert.equal(store.oldestFallbackAt, null);
+assert.equal(visualAge().stale, false);
+assert.equal(store.oldestStaleAt, null);
 assert.equal(store.loadState, 'fresh');
 requested('mirror.test');
 cache.delete(key);
 respond = fail;
 assert.equal(await firstName(visual, true), 'Recovered');
 assert.equal(store.loadState, 'stale');
-assert.equal(store.oldestFallbackAt, now);
+assert.equal(store.oldestStaleAt, now);
 cache.set(key, { data: tle('Older on disk'), ts: saved });
 assert.equal(await firstName(visual, true), 'Recovered');
-assert.equal(store.oldestFallbackAt, now);
+assert.equal(store.oldestStaleAt, now);
 requested('mirror.test', 'direct.test', 'mirror.test', 'direct.test');
 console.log('ok   active stale fallback survives eviction, invalid responses, offline and missing storage');
 
@@ -151,6 +200,10 @@ store.disableAllSources();
 const id = store.addCustomUrl('Station', 'https://custom.test/feed');
 respond = () => new Response(tle('Custom'));
 assert.equal(await firstName(id), 'Custom');
+now += 2 * HOUR;
+store.sampleAge();
+assert.equal(store.oldestStaleAt, null);
+assert.equal(getEpochAgeInfo({ id }).stale, false);
 respond = fail;
 loader = new SourceLoader(store);
 assert.equal(await firstName(id), 'Custom');
@@ -159,8 +212,11 @@ await store.convertToText(id, tle('Converted'));
 assert.equal(await firstName(id), 'Converted');
 await store.updateCustomText(id, tle('Edited'));
 assert.equal(await firstName(id), 'Edited');
+now += 2 * HOUR;
+store.sampleAge();
+assert.equal(getEpochAgeInfo({ id }).stale, false);
 assert.equal(store.loadState, 'fresh');
-assert.equal(store.oldestFallbackAt, null);
+assert.equal(store.oldestStaleAt, null);
 requested('custom.test', 'custom.test');
 console.log('ok   custom URL fallback, conversion and text edits take effect on the next load');
 
@@ -169,6 +225,7 @@ const limited = (after: string) => new Response('', { status: 429, headers: { 'R
 respond = host => host === 'mirror.test' ? fail() : limited('120');
 assert.equal(await firstName(visual, true), 'Current');
 assert.equal(store.loadStates.get(visual).rateLimited, true);
+assert.match(visualAge().tooltip, /Rate limited/);
 requested('mirror.test', 'direct.test');
 respond = () => new Response(tle('Mirror'));
 assert.equal(await firstName(visual, true), 'Mirror');
@@ -186,7 +243,7 @@ now += 60_000;
 assert.equal(await firstName(visual, true), 'Direct');
 requested('mirror.test', 'direct.test');
 assert.equal(store.loadState, 'fresh');
-assert.equal(store.oldestFallbackAt, null);
+assert.equal(store.oldestStaleAt, null);
 console.log('ok   429 cooldowns respect seconds and HTTP dates independently, even on manual refresh');
 
 respond = host => host === 'mirror.test' ? fail() : new Response('', { status: 403 });

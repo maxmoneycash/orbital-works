@@ -2,13 +2,12 @@ import { Vector3 } from 'three';
 import type { Satellite } from '../types';
 import type { TLESourceConfig } from '../stores/sources.svelte';
 import { parseTLE, parseOMM } from '../astro/propagator';
-import { getMirrorUrl, getCelestrakUrl, getSourceByGroup } from './tle-sources';
+import { getMirrorUrl, getCelestrakUrl, getSourceByGroup, tleCacheMaxAgeMs } from './tle-sources';
 import { applyStdmag } from './catalog';
 import { detectFormat, normalizeToOMM } from './omm-formats';
 import { cacheGet, cacheGetRaw, cachePut, cacheDelete, cacheKeys } from './cache-db';
 
 const CACHE_KEY_PREFIX = 'orbital_tle_';
-const CACHE_MAX_AGE_MS = __TLE_CACHE_MAX_AGE_H__ * 60 * 60 * 1000;
 const CACHE_EVICT_AGE_MS = __TLE_CACHE_EVICT_AGE_H__ * 60 * 60 * 1000;
 type Provider = 'mirror' | 'network' | 'url';
 export interface FetchResult {
@@ -301,7 +300,7 @@ async function loadFromCache(key: string, stale = false): Promise<FetchResult | 
   const entry = await cacheGet(key);
   if (!entry || !Number.isFinite(entry.ts) || typeof entry.data !== 'string') return null;
   const age = Date.now() - entry.ts;
-  if (!stale && (age < 0 || age > CACHE_MAX_AGE_MS)) return null;
+  if (!stale && (age < 0 || age > tleCacheMaxAgeMs())) return null;
   try {
     const satellites = await parseSatelliteGroup(entry.data);
     return { satellites, fetchedAt: entry.ts, cacheAge: age, source: stale ? 'stale-cache' : 'cache' };

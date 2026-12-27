@@ -81,12 +81,13 @@ export async function decodeDesign(s: string): Promise<Design | null> {
   try {
     const json = new TextDecoder().decode(await gunzip(fromBase64Url(s)));
     const w = JSON.parse(json) as Wire;
-    if (w.v !== VERSION) return null;
+    if (w.v !== VERSION || !Array.isArray(w.l) || !Array.isArray(w.c)) return null;
+    if (!w.l.length && !w.c.length) return null;
     return {
       name: w.n, operator: w.o, missionClass: w.m,
       altKm: w.a, incDeg: w.i, blurb: w.b, rationale: w.r,
-      libraryParts: Array.isArray(w.l) ? w.l : [],
-      customParts: (Array.isArray(w.c) ? w.c : []) as Design['customParts'],
+      libraryParts: w.l,
+      customParts: w.c as Design['customParts'],
     };
   } catch {
     return null;

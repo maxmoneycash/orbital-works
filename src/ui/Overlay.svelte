@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { track } from '@vercel/analytics';
   import { gameStore } from '../stores/game.svelte';
+  import { watchCommandVisibility } from './command-panel.svelte';
   import DeferredPanel from './shared/DeferredPanel.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import TopPanel from './TopPanel.svelte';
@@ -24,6 +24,7 @@
   import SkyReticle from './SkyReticle.svelte';
   import SkyRotator from './SkyRotator.svelte';
 
+  watchCommandVisibility();
   onMount(() => {
     uiStore.updateMobileState();
 
@@ -34,16 +35,6 @@
       uiStore.designerOpen = true;
       if (uiStore.isMobile) uiStore.openMobileSheet('designer');
     }
-    try {
-      if (!localStorage.getItem('orbital_seen')) {
-        localStorage.setItem('orbital_seen', '1');
-        if (!shared) {
-          if (uiStore.isMobile) uiStore.openMobileSheet('designer');
-          track('first_run_designer_opened', { mobile: uiStore.isMobile });
-        }
-      }
-    } catch { /* Private browsing need not remember a first visit. */ }
-
     const onResize = () => uiStore.updateMobileState();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);

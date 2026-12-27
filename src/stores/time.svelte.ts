@@ -1,4 +1,4 @@
-import { getCurrentRealTimeEpoch, epochToUnix, normalizeEpoch, unixToEpoch } from '../astro/epoch';
+import { dateToEpoch, getCurrentRealTimeEpoch, epochToUnix, normalizeEpoch, unixToEpoch } from '../astro/epoch';
 import { formatDatetimeTz } from '../format';
 import { settingsStore } from './settings.svelte';
 import { feedbackStore } from './feedback.svelte';
@@ -48,15 +48,6 @@ function formatSpeed(m: number): string {
   return `${sign}${abs}x`;
 }
 
-/** Convert a Date to TLE epoch (yyddd.fraction) */
-function dateToEpoch(date: Date): number {
-  const year = date.getUTCFullYear();
-  const yy = year % 100;
-  const startOfYear = Date.UTC(year, 0, 1);
-  const dayOfYear = (date.getTime() - startOfYear) / 86400000 + 1;
-  return yy * 1000 + dayOfYear;
-}
-
 class TimeStore {
   // Raw values — written every frame by App
   epoch = $state(getCurrentRealTimeEpoch());
@@ -65,7 +56,7 @@ class TimeStore {
 
   // Display values — updated at ~4Hz
   displayUnix = $state(epochToUnix(this.epoch));
-  displayDatetime = $derived(formatDatetimeTz(this.displayUnix, settingsStore.timezone));
+  get displayDatetime() { return formatDatetimeTz(this.displayUnix, settingsStore.timezone); }
   displaySpeed = $state('1x');
   isRealtime = $state(false);
 

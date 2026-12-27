@@ -7,6 +7,7 @@
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore, type TLESourceConfig, type SourceType } from '../stores/sources.svelte';
   import { ICON_DATA_SOURCES, ICON_DOWNLOAD, ICON_EDIT, ICON_CLOSE } from './shared/icons';
+  import { getEpochAgeInfo } from './shared/source-age';
   import { tooltip } from './shared/tooltip';
   import VirtualList from './shared/VirtualList.svelte';
   import { textToRecords, ommToJson, type DataFormat } from '../data/omm-formats';
@@ -141,44 +142,6 @@
     if (state.status === 'error') return 'Unavailable';
     if (state.status === 'loaded') return `${state.satCount}`;
     return '';
-  }
-
-  function formatAge(ms: number): string {
-    const min = Math.floor(ms / 60_000);
-    if (min < 1) return '<1m';
-    if (min < 60) return `${min}m`;
-    const hrs = Math.floor(min / 60);
-    if (hrs < 24) return `${hrs}h`;
-    const days = Math.floor(hrs / 24);
-    return `${days}d`;
-  }
-
-  function epochRow(label: string, ms: number): string {
-    return `  ${label}  <span class="val">${formatAge(ms)}</span>`;
-  }
-
-  function getEpochAgeInfo(src: { id: string }): { label: string; stale: boolean; tooltip: string } | null {
-    const state = sourcesStore.loadStates.get(src.id);
-    if (state?.status !== 'loaded' || !state.epochAge) return null;
-    const ea = state.epochAge;
-    const stale = state.source === 'stale-cache';
-    const cacheAge = state.fetchedAt == null ? null : Date.now() - state.fetchedAt;
-    const label = stale && cacheAge != null ? 'Stale ' + formatAge(cacheAge) : formatAge(ea.avgMs);
-    const lines = [
-      `<b>Epoch age</b> <span class="dim">(TLE freshness)</span>`,
-      epochRow('Newest ', ea.newestMs),
-      epochRow('P25    ', ea.p25Ms),
-      epochRow('Median ', ea.p50Ms),
-      epochRow('Average', ea.avgMs),
-      epochRow('P75    ', ea.p75Ms),
-      epochRow('Oldest ', ea.oldestMs),
-    ];
-    let html = lines.join('\n');
-    if (cacheAge != null) {
-      html += `<div class="sep"></div>Fetched <span class="val">${formatAge(cacheAge)}</span> ago`;
-      if (stale) html += state.rateLimited ? '\nRate limited. Using cached data.' : '\nRefresh failed. Using cached data.';
-    }
-    return { label, stale, tooltip: html };
   }
 
   function openPasteModal() {

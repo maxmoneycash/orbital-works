@@ -12,8 +12,9 @@
 
   let showButton = $derived(sourcesStore.enabledSources.some(src => src.type !== 'text'));
   let buttonTitle = $derived(uiStore.tleLoadState === 'failed' ? 'Retry TLE fetch' : 'Refresh TLE data');
-  let fallbackAt = $derived(sourcesStore.oldestFallbackAt);
-  let cachedTime = $derived(fallbackAt == null ? '' : new Date(fallbackAt).toLocaleString(undefined, {
+  let staleAt = $derived(sourcesStore.oldestStaleAt);
+  const futureTimestamp = $derived(staleAt != null && sourcesStore.ageSince(staleAt) < 0);
+  let cachedTime = $derived(staleAt == null ? '' : new Date(staleAt).toLocaleString(undefined, {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
   }));
   let cursorElev = $derived(
@@ -29,7 +30,7 @@
       {#if sourcesStore.loading}
         Loading
       {:else if cachedTime}
-        <span class="warning" title={'Oldest fallback fetched ' + cachedTime}>Stale data<span class="timestamp"> · {cachedTime}</span></span>
+        <span class="warning" title={'Data fetched ' + cachedTime}>{futureTimestamp ? 'Check clock' : 'Stale data'}<span class="timestamp"> · {cachedTime}</span></span>
       {:else if uiStore.tleLoadState === 'failed'}
         <span class="warning">Source unavailable</span>
       {/if}

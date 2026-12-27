@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { build, transform } from 'esbuild';
 import { compileModule } from 'svelte/compiler';
+import { defaultDopplerPassIndex } from '../../src/passes/pass-time';
 import { PassPredictor } from '../../src/passes/pass-predictor';
 import type { PassRequest, PassResponse, PassPartial, PassProgress, SatellitePass } from '../../src/passes/pass-types';
 
@@ -94,6 +95,23 @@ assert.equal(ui.selectedPass?.aosEpoch, next.aosEpoch);
 ui.passes = [];
 assert.equal(ui.selectedPassIdx, -1);
 console.log('ok   recalculation, filtering, empty lists and switching prediction tabs');
+
+ui.passes = [early, iss, next];
+const openingIndex = (epoch: number) => defaultDopplerPassIndex(ui.activePassList, epoch, ui.passHiddenSats);
+assert.equal(openingIndex(26365.48), 0);
+ui.passHiddenSats = new Set([early.satNoradId]);
+assert.equal(openingIndex(26365.48), 1);
+assert.equal(openingIndex(26365.603), 1);
+assert.equal(openingIndex(26365.68), 2);
+assert.equal(openingIndex(26365.9), 1, 'even the fallback must be visible');
+ui.passes = [early];
+assert.equal(openingIndex(26365.48), -1, 'wait when the whole worker prefix is hidden');
+ui.passes = [early, iss];
+ui.selectedPassIdx = openingIndex(26365.48);
+assert.equal(ui.selectedPass?.satNoradId, iss.satNoradId, 'the selected index belongs to the unfiltered list');
+ui.passHiddenSats = new Set();
+assert.equal(ui.selectedPass?.satNoradId, iss.satNoradId);
+console.log('ok   Doppler defaults skip hidden passes and wait for the first visible batch');
 
 ui.passes = [pass(25544, 26366.001)];
 ui.selectedPassIdx = 0;

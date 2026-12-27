@@ -1,70 +1,75 @@
 import { DELTA_T_S } from '../constants';
 
-// Epoch format: YY * 1000 + day_of_year.fraction (e.g. 26051.5 = 2026 day 51 noon)
+// Keep YYDDD.fraction for the TLE century (57 = 1957, 56 = 2056).
+// Calculated dates can cross either edge. Only those use YYYYDDD.fraction,
+// so an unambiguous 2057 never becomes the historical TLE year 57.
+function encodeEpoch(year: number, day: number): number {
+  const code = year >= 1957 && year <= 2056 ? year % 100 : year;
+  return code * 1000 + day;
+}
+
+function epochYear(epoch: number): number {
+  const code = Math.trunc(epoch / 1000);
+  if (code >= 100) return code;
+  return code < 57 ? 2000 + code : 1900 + code;
+}
+
+/** satellite.js retains only two year digits in epochyr, even for an OMM. */
+export function elementEpoch(yy: number, day: number, ommEpoch?: unknown): number {
+  if (typeof ommEpoch === 'string') {
+    const year = Number(ommEpoch.slice(0, 4));
+    if (year >= 1000) return encodeEpoch(year, day);
+  }
+  return yy * 1000 + day;
+}
+
+export function dateToEpoch(date: Date): number {
+  const year = date.getUTCFullYear();
+  const day = (date.getTime() - Date.UTC(year, 0, 1)) / 86400000 + 1;
+  return encodeEpoch(year, day);
+}
 
 export function getCurrentRealTimeEpoch(): number {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const yy = year % 100;
-
-  // Day of year (1-based)
-  const startOfYear = Date.UTC(year, 0, 1);
-  const dayOfYear = (now.getTime() - startOfYear) / 86400000 + 1;
-
-  return yy * 1000.0 + dayOfYear;
+  return dateToEpoch(new Date());
 }
 
-export function normalizeEpoch(epoch: number): number {
-  let yy = Math.floor(epoch / 1000.0);
-  let dayOfYear = epoch % 1000.0;
-  let year = yy < 57 ? 2000 + yy : 1900 + yy;
-
-  while (true) {
-    const daysInYear = isLeapYear(year) ? 366 : 365;
-    if (dayOfYear >= daysInYear + 1.0) {
-      dayOfYear -= daysInYear;
-      year++;
-      yy = year % 100;
-    } else if (dayOfYear < 1.0) {
-      year--;
-      yy = year % 100;
-      const prevDays = isLeapYear(year) ? 366 : 365;
-      dayOfYear += prevDays;
-    } else {
-      break;
-    }
+/** Apply a signed day offset before re-encoding the year. A reverse step
+ * longer than one day must not borrow from the packed year digits. */
+export function normalizeEpoch(epoch: number, deltaDays = 0): number {
+  let year = epochYear(epoch);
+  // Subtract the original year prefix after addition. This keeps exact
+  // whole-second steps onto midnight at the precision of the packed value.
+  let day = (epoch + deltaDays) - Math.trunc(epoch / 1000) * 1000;
+  if (!Number.isFinite(day)) return NaN;
+  if (Math.abs(deltaDays) > 366) return unixToEpoch(epochToUnix(epoch) + deltaDays * 86400);
+  while (day < 1) {
+    year--;
+    day += daysInYear(year);
   }
-
-  return yy * 1000.0 + dayOfYear;
+  while (day >= daysInYear(year) + 1) {
+    day -= daysInYear(year);
+    year++;
+  }
+  return encodeEpoch(year, day);
 }
 
-function isLeapYear(y: number): boolean {
-  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+function daysInYear(y: number): number {
+  return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 366 : 365;
 }
 
 export function epochToUnix(epoch: number): number {
-  epoch = normalizeEpoch(epoch);
-  const yy = Math.floor(epoch / 1000.0);
-  const day = epoch % 1000.0;
-  const year = yy < 57 ? 2000 + yy : 1900 + yy;
-
-  // Jan 1 of that year in ms
-  const jan1 = Date.UTC(year, 0, 1);
-  // day is 1-based, so day 1.0 = start of Jan 1
-  return jan1 / 1000 + (day - 1.0) * 86400.0;
+  // A forecast keeps counting days from its starting January, even when
+  // the live time has already been normalized to the following year.
+  const jan1 = Date.UTC(epochYear(epoch), 0, 1);
+  return jan1 / 1000 + (epoch % 1000 - 1) * 86400;
 }
 
 export function epochToDate(epoch: number): Date {
-  return new Date(epochToUnix(epoch) * 1000);
+  return new Date(Math.round(epochToUnix(epoch) * 1000));
 }
 
 export function unixToEpoch(unixSeconds: number): number {
-  const date = new Date(unixSeconds * 1000);
-  const year = date.getUTCFullYear();
-  const yy = year % 100;
-  const startOfYear = Date.UTC(year, 0, 1);
-  const dayOfYear = (date.getTime() - startOfYear) / 86400000 + 1;
-  return yy * 1000.0 + dayOfYear;
+  return dateToEpoch(new Date(Math.round(unixSeconds * 1000)));
 }
 
 export function epochToJulianDate(epoch: number): number {
@@ -86,31 +91,5 @@ export function epochToGmst(epoch: number): number {
 }
 
 export function epochToDatetimeStr(epoch: number): string {
-  epoch = normalizeEpoch(epoch);
-  const yy = Math.floor(epoch / 1000.0);
-  let dayOfYear = epoch % 1000.0;
-  const year = yy < 57 ? 2000 + yy : 1900 + yy;
-
-  const daysInMonth = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
-  let day = Math.floor(dayOfYear);
-  const frac = dayOfYear - day;
-
-  let month = 0;
-  for (let i = 0; i < 12; i++) {
-    if (day <= daysInMonth[i]) {
-      month = i + 1;
-      break;
-    }
-    day -= daysInMonth[i];
-  }
-
-  const hours = frac * 24.0;
-  const h = Math.floor(hours);
-  const minutes = (hours - h) * 60.0;
-  const m = Math.floor(minutes);
-  const seconds = Math.floor((minutes - m) * 60.0);
-
-  const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-  return `${pad(year, 4)}-${pad(month)}-${pad(day)} ${pad(h)}:${pad(m)}:${pad(seconds)} UTC`;
+  return epochToDate(epoch).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
 }

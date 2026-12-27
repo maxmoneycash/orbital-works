@@ -1,13 +1,18 @@
 /** Local decoders and a synthetic clock. No browser, GPU or network needed.
  * npx tsx scripts/voyage/lifecycle-check.ts */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setImmediate as turn } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
+import { transformSync } from 'esbuild';
 import { mock } from 'node:test';
 import * as THREE from 'three';
 import { loadDeadline } from '../../src/voyage/deadline';
 import { Voyage } from '../../src/voyage/engine';
 import { Ground } from '../../src/voyage/ground';
+import { IdleTimer } from '../../src/voyage/hands';
 import { loadPlace, type PlaceData } from '../../src/voyage/load';
+import type { PlaceDef } from '../../src/voyage/places';
 
 // Both the discovery catalog and the 3D assets get a progress deadline.
 const page = Object.assign(new EventTarget(), { hidden: false });
@@ -46,6 +51,37 @@ try {
   mock.timers.reset();
 }
 console.log('ok   foreground deadlines, failed imports and stale results');
+
+// Exercise the viewer's actual loss and recovery handlers without a canvas.
+const viewer = readFileSync('src/ui/VoyageView.svelte', 'utf8');
+const handlers = viewer.slice(viewer.indexOf('const recover ='), viewer.indexOf('const loop ='));
+const loss = transformSync(handlers + '\nlost(event);', { loader: 'ts', target: 'es2022' }).code;
+for (const auto of [false, true]) {
+  const tab = Object.assign(new EventTarget(), { hidden: true });
+  const idle = new IdleTimer();
+  idle.tick(0);
+  idle.tick(1200);
+  const passage = auto ? { seconds: 26 } : null;
+  const state = {
+    document: tab, performance, event: new Event('webglcontextlost', { cancelable: true }),
+    v: { stage: 'fly' }, stage: 'fly', load: new AbortController(), dead: false,
+    lostAt: -Infinity, lostTimes: 0, again: 0,
+    auto, passage, resume: !auto, secondsLeft: auto ? 0 : 8, idle,
+    releaseControls() { idle.pause(); }, stir() {}, dispose() {},
+  };
+  runInNewContext(loss, state);
+  assert(state.event.defaultPrevented);
+  assert.equal(state.again, 0, 'no fresh renderer while hidden');
+  assert.equal(state.resume, false, 'the interrupted manual flight cannot resume itself');
+  assert.equal(state.secondsLeft, 0, 'no stale countdown over exploration');
+  assert.equal(idle.tick(60_000), 0, 'the next flight gets a fresh idle budget');
+  assert.equal(state.auto, auto);
+  assert.equal(state.passage, passage, 'an active tour still owns its passage');
+  tab.hidden = false;
+  tab.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(state.again, 1);
+}
+console.log('ok   graphics recovery clears a borrowed flight timer and preserves a tour');
 
 const decoded = new Map<string, number>();
 const waiting = new Map<Picture, { done: () => void; fail: (e: Error) => void }>();
@@ -119,6 +155,54 @@ place.picture.dispose();
 place.cuts!.sheet.dispose(); // dismounted before the first upload
 allClosed(4);
 console.log('ok   map ownership before and after GPU upload');
+
+// Slow first visit. The maps finish quickly, then the model loader makes
+// real progress across three windows before the shader's first draw.
+const readPlace = globalThis.fetch;
+Object.assign(globalThis, { fetch: async () => ({
+  ok: true, json: async () => ({ aspect: 1, finds: [] }),
+}) });
+mock.timers.enable({ apis: ['setTimeout'] });
+try {
+  let failures = 0, drawn = false;
+  const deadline = loadDeadline(page, () => failures++);
+  const steps: number[] = [];
+  const sky: Voyage = Object.create(Voyage.prototype);
+  Object.assign(sky, {
+    found: new Set(), sun: new THREE.Vector3(), renderer, scene: {}, onStage() {}, clear() {},
+    u: { uOpen: {}, uFade: {} }, ring: { setFrame() {} }, look() {},
+    ship: {
+      group: {}, surround: () => ({}),
+      async load(_: AbortSignal, progress: (fraction: number) => void) {
+        await turn();
+        for (const k of [1 / 3, 2 / 3, 1]) {
+          mock.timers.tick(14_500);
+          progress(k);
+        }
+      },
+    },
+    draw() { assert(steps[steps.length - 1]! < 1); drawn = true; },
+    restore() { sky['fade'] = 0; },
+  });
+  const demo = { id: 'test', look: { sun: [0, 1, 0] }, finds: [] } as unknown as PlaceDef;
+  const view = { at: [0, 0, 0] as [number, number, number], d: 1, az: 0, el: 0, on: null };
+  await sky.enter(demo, view, k => {
+    assert(k >= (steps[steps.length - 1] ?? 0) && (k < 1 || drawn));
+    steps.push(k);
+    deadline.reset();
+  }, false, true);
+  assert.equal(steps[steps.length - 1], 1);
+  assert.equal(sky['fade'], 1, 'a restored camera behind About is visible immediately');
+  assert(deadline.stop());
+  assert.equal(failures, 0);
+  sky['ground']!.dispose();
+  sky['data']!.picture.dispose();
+  allClosed(1);
+} finally {
+  mock.timers.reset();
+  globalThis.fetch = readPlace;
+}
+console.log('ok   model progress extends a slow visit and the first draw completes it');
 
 function tiles(p: PlaceData) {
   const g = new Ground(p, {}, false);

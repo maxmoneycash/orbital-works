@@ -12,13 +12,20 @@ export function passEpoch(epoch: number, reference: number): number {
 }
 
 /** The worker sorts by rise time. Prefer an active pass over the next one. */
-export function nextPassIndex(list: SatellitePass[], epoch: number, noradId?: number) {
+export function nextPassIndex(list: SatellitePass[], epoch: number, noradId?: number, hidden?: ReadonlySet<number>) {
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
     if (noradId != null && noradId !== p.satNoradId) continue;
+    if (hidden?.has(p.satNoradId)) continue;
     if (passEpoch(epoch, p.aosEpoch) <= p.losEpoch) return i;
   }
   return -1;
+}
+
+/** Doppler opens on a visible pass. Retain its index in the original worker list. */
+export function defaultDopplerPassIndex(list: SatellitePass[], epoch: number, hidden: ReadonlySet<number>) {
+  const next = nextPassIndex(list, epoch, undefined, hidden);
+  return next >= 0 ? next : list.findIndex(pass => !hidden.has(pass.satNoradId));
 }
 
 /** Keep a rolling forecast without submitting a new job on every scrub frame. */

@@ -1001,7 +1001,7 @@ export class App {
       for (const sat of sats) {
         total++;
         const existing = byNorad.get(sat.noradId);
-        if (!existing || sat.epochDays > existing.epochDays) {
+        if (!existing || epochToUnix(sat.epochDays) > epochToUnix(existing.epochDays)) {
           byNorad.set(sat.noradId, sat);
         }
       }
@@ -1870,7 +1870,15 @@ export class App {
   private mcChannel = new MessageChannel();
   private lastFrameTime = 0;
   private frames = new VisibleFrames(document);
-  private readonly resumeFrame = () => this.animate();
+  private readonly resumeFrame = () => {
+    this.sampleSourceAge();
+    this.animate();
+  };
+
+  private sampleSourceAge() {
+    if (sourcesStore.sampleAge()) uiStore.tleLoadState = sourcesStore.loadState;
+  }
+
   /** Nothing has been drawn since the page loaded, or Starship has the screen: the clock stands still. */
   private covered = true;
   /** The clock was showing the present when it last ran. */
@@ -1957,20 +1965,24 @@ export class App {
     }
     this.scheduleNextFrame();
 
+    const fixedStep = this.forcedDt !== null;
     const elapsed = this.forcedDt ?? this.clock.getDelta();
     const visible = this.frames.take();
-    const dt = this.forcedDt ?? (rotatorStore.status === 'connected' ? elapsed : visible);
+    const flightSeconds = this.forcedDt ?? visible;
+    const dt = rotatorStore.status === 'connected' ? elapsed : flightSeconds;
     this.forcedDt = null;
     // The GL context can be gone one frame before the DOM event arrives.
     if (worldStore.graphicsLost || this.renderer.getContext().isContextLost()) return;
     if (uiStore.covered && !this.warming) { this.covered = true; return; }
     // Out among NASA's pictures the globe is not there to be drawn.
-    if (this.out?.on) { this.covered = true; this.out.frame(dt); return; }
-    if (this.line?.on) { this.covered = true; this.line.frame(dt); return; }
+    if (this.out?.on) { this.covered = true; this.out.frame(flightSeconds); return; }
+    if (this.line?.on) { this.covered = true; this.line.frame(flightSeconds); return; }
     if (!this.loaded) return;
     // A covered tracker already catches up below. In an ordinary tab,
     // satellite positions advance by wall time, even across a sleeping tab.
     const orbitSeconds = this.covered ? dt : elapsed;
+    const liveEarth = this.wasNow && !fixedStep && !this.covered && worldStore.stop === 'earth'
+      && gameStore.phase === 'off' && !uiStore.romanStoryActive && !timeStore.scrubActive;
     if (this.covered) { this.covered = false; this.catchUp(); }
 
     if (timeStore.warping) {
@@ -1982,7 +1994,7 @@ export class App {
       this.timeSystem.timeMultiplier = timeStore.multiplier;
       this.timeSystem.paused = timeStore.paused;
       this.timeSystem.currentEpoch = timeStore.epoch;
-      this.timeSystem.update(orbitSeconds);
+      this.timeSystem.update(orbitSeconds, liveEarth);
       timeStore.syncFromEngine(
         this.timeSystem.currentEpoch,
         this.timeSystem.timeMultiplier,
@@ -1995,6 +2007,7 @@ export class App {
     this.fpsFrames++;
     this.fpsTime += dt;
     if (this.fpsTime >= 0.5) {
+      this.sampleSourceAge();
       this.fpsDisplay = Math.round(this.fpsFrames / this.fpsTime);
       this.fpsFrames = 0;
       this.fpsTime = 0;

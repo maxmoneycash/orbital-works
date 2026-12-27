@@ -313,7 +313,12 @@
     let dead = false, raf = 0, v: Voyage | null = null;
     let frames: VisibleFrames | null = null;
     releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
-    const fit = () => v?.size(innerWidth, innerHeight, devicePixelRatio);
+    const fit = () => {
+      const width = innerWidth;
+      // Halfway between the label margins (12px left, 64px by the rail).
+      labelMiddle = width / 2 - 26;
+      v?.size(width, innerHeight, devicePixelRatio);
+    };
     const load = new AbortController();
     const deadline = loadDeadline(document, () => fail('load'));
     let ready = $state(false), retry = 0, firstFrame = 0;
@@ -360,7 +365,12 @@
       if (dead || load.signal.aborted) return;
       releaseControls();
       stir();
-      if (sheet && v?.stage === 'explore') restoreView = v.view;
+      // A temporary takeover ends with this canvas. Its replacement
+      // returns to exploration unless a real tour still owns the flight.
+      resume = false;
+      secondsLeft = 0;
+      idle.reset();
+      if (v?.stage === 'explore') restoreView = v.view;
       stage = 'loading';
       // dispose also releases anyone waiting for the last frame of a fold.
       if (v?.stage === 'leaving') { dispose(); return; }
@@ -409,7 +419,11 @@
     addEventListener('resize', fit);
     (async () => {
       const { Voyage: V } = await import('../voyage/engine'); if (load.signal.aborted) return;
+      deadline.reset();
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
+      // A cold WebGL context can consume the import's entire window.
+      // Give the files their own chance to make progress.
+      deadline.reset();
       v.onStage = (s) => {
         // Home and a name can also leave flight, without using Stop flying.
         if (stage === 'fly' && s === 'explore') { take(false); resume = false; }
@@ -421,7 +435,7 @@
       };
       v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
-      await v.enter(p, sent ? null : restoreView ?? viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
+      await v.enter(p, sent ? null : restoreView ?? viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen || !!restoreView, load.signal);
       if (load.signal.aborted) return;
       deadline.stop();
       if (auto) startPilot(v);
@@ -466,12 +480,24 @@
   const WIDE = 176, TALL = 36, rise = (v: number) => TALL - 4 - (v / 100) * (TALL - 8);
   // ── What is drawn over it, every frame: moved by hand, since it moves with the camera ──
   let names = $state<HTMLButtonElement[]>([]);
+  let labelMiddle = 0;
   let dot: HTMLElement | undefined = $state(), edge: HTMLElement | undefined = $state(), time: HTMLElement | undefined = $state(), pin: SVGCircleElement | undefined = $state(), cross: HTMLElement | undefined = $state(), bead: SVGCircleElement | undefined = $state();
   let hot = $state(false), aimed = $state(false);
   const put = (e: HTMLElement | undefined, x: number, y: number) => { if (e) e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; };
   function paint(o: Readout, now: Stage) {
     const c = o.d < 2.1; if (c !== close) close = c;
-    for (let i = 0; i < o.labels.length; i++) { const l = o.labels[i], e = names[i]; if (!e) continue; const on = (now === 'explore' || (people && now === 'fly')) && l.on && (o.travelling || chosen?.id !== l.id); e.style.visibility = on ? 'visible' : 'hidden'; if (on) put(e, l.x, l.y); }
+    for (let i = 0; i < o.labels.length; i++) {
+      const l = o.labels[i], e = names[i];
+      if (!e) continue;
+      const on = (now === 'explore' || (people && now === 'fly')) && l.on && (o.travelling || chosen?.id !== l.id);
+      e.style.visibility = on ? 'visible' : 'hidden';
+      if (!on) continue;
+      put(e, l.x, l.y);
+      if (now === 'explore') {
+        e.classList.toggle('left', l.x > labelMiddle);
+        e.style.setProperty('--star-x', Math.round(l.x) + 'px');
+      }
+    }
     // The star does what the line says, and a bead on the line says where it is.
     if (bead && about?.line && o.along >= 0) { const y = about.line.y, q = o.along * (y.length - 1), j = Math.min(y.length - 2, Math.floor(q)); bead.setAttribute('cx', (o.along * WIDE).toFixed(1)); bead.setAttribute('cy', rise(y[j] + (y[j + 1] - y[j]) * (q - j)).toFixed(1)); }
     if (pin) { pin.setAttribute('cx', (o.u * shape).toFixed(3)); pin.setAttribute('cy', o.v.toFixed(3)); }
@@ -485,6 +511,17 @@
   const { keys, fingers } = input;
   /** When something was last chosen by a tap: the click that comes after it may land on a name that has only just appeared there. */
   let tapped = -Infinity;
+  // A tap that reveals the labels must neither pick through the canvas
+  // nor activate a link that appears under the finger before click.
+  let wakeTap = false;
+  function beginTap(e: PointerEvent) {
+    wakeTap = quiet && stage === 'explore' && (e.target as Element).classList.contains('hands');
+  }
+  function guardClick(e: MouseEvent) {
+    if (!wakeTap || !e.detail) return; // Keyboard and assistive activation.
+    e.preventDefault();
+    e.stopPropagation();
+  }
   let from = { x: 0, y: 0, t: 0, far: 0, button: 0 }, lastMove = 0, /** Where the mouse is, once it has moved: she goes to what is under it. It takes hold gently, since it is usually still on the button that was pressed. */ aim: { x: number; y: number } | null = null, moved = false, was = false, aimed_for = 0; const steps = new Keys();
   const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
   const MOVES: Record<string, [number, number, number]> = { KeyA: [-1, 0, 0], KeyD: [1, 0, 0], KeyW: [0, 0, 1], KeyS: [0, 0, -1], KeyE: [0, 1, 0], KeyQ: [0, -1, 0] };
@@ -573,7 +610,7 @@
     if (stick) stick = drag(fingers, stick);
     if (!engine || stage !== 'explore') return;
     engine.release(e.type !== 'pointerup' || e.timeStamp - lastMove > 90);
-    if (e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
+    if (!wakeTap && e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
   }
   /** Pulled back as far as it goes, and still pulling: out of the picture, to where it hangs. */
   let pulled = 0;
@@ -676,7 +713,9 @@
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
-  <div class="deep" class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
+  <div class="deep" class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root}
+    onpointerdowncapture={beginTap} onclickcapture={guardClick} onfocusin={stir}
+    role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
     {#if !place}
       <div class="behind" style="background-image: url('{file(mode + '/picture.webp')}')"></div>
       <div class="title">
@@ -704,12 +743,14 @@
           {#if held}<button class="go" onclick={restart}>{@html ICON_STARSHIP}Race</button>{:else}<i class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i>{/if}
         </div>
       {:else if (stage === 'loading' || stage === 'picture') && worldStore.scene === 'place' && !worldStore.going && !worldStore.riding}
-        <div class="title" out:fade={{ duration: still ? 0 : 1100 }}><h2>{place.name}</h2>{#if people}<p class="lead">{place.line}</p>{/if}<i class="load" class:done={stage !== 'loading'} role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>
+        <!-- A restored camera goes straight to its caption. Only a normal
+             arrival leaves time for the full title to fade away. -->
+        <div class="title" out:fade={{ duration: still || open || failed ? 0 : 1100 }}><h2>{place.name}</h2>{#if people}<p class="lead">{place.line}</p>{/if}<i class="load" class:done={stage !== 'loading'} role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>
       {/if}
 
       {#if open && !failed}
-        <div class="over" class:aloft={stage === 'fly'}>
-          {#each place.finds as f, i (f.id)}<button class="name" class:got={here.includes(f.id)} aria-label={f.title} bind:this={names[i]} style="visibility: hidden" onclick={(e) => { if (e.timeStamp - tapped > 350) go(f.id); }}><i></i><span>{f.title}</span></button>{/each}
+        <div class="over" class:aloft={stage === 'fly'} inert={stage === 'fly'}>
+          {#each place.finds as f, i (f.id)}<button class="name" class:got={here.includes(f.id)} aria-label={f.title} bind:this={names[i]} style="visibility: hidden" onclick={(e) => { if (!e.detail || e.timeStamp - tapped > 350) go(f.id); }}><i></i><span>{f.title}</span></button>{/each}
           <div class="dot" class:on={hot && stage === 'explore'} bind:this={dot}><i></i></div>
           {#if stage === 'fly' && !won && !auto}{#if aimed}<div class="edge" bind:this={edge}><i>{@html I.next}</i></div>{/if}{#if !touch}<div class="cross" bind:this={cross}><i></i></div>{/if}{/if}
         </div>
@@ -815,7 +856,7 @@
   .hands:active { cursor: grabbing; }
   .hands.hot { cursor: pointer; }
   .hands.fly { cursor: none; }
-  .over { pointer-events: none; }
+  .over { pointer-events: none; isolation: isolate; }
   .shade { position: absolute; inset: auto 0 0; height: 48%; background: linear-gradient(0deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.22) 45%, transparent); pointer-events: none; }
   .title { position: absolute; left: 0; right: 0; bottom: 0; padding: 200px var(--edge) calc(var(--low) + 10px); background: linear-gradient(0deg, rgba(0, 0, 0, 0.7), transparent); pointer-events: none; }
   .title h2 { font-size: clamp(60px, 10.5vw, 168px); line-height: 0.9; }
@@ -840,6 +881,12 @@
   }
   .tl, .tr { position: absolute; top: calc(18px + env(safe-area-inset-top)); display: flex; }
   .tl { left: calc(var(--edge) - 16px + env(safe-area-inset-left)); } .tr { right: calc(var(--edge) - 14px + env(safe-area-inset-right)); }
+
+  /* Below 641px the extra destinations disappear. Above 1024px all
+     nine fit below this row. In between, keep their 44px column clear. */
+  @media (min-height: 641px) and (max-height: 1024px) {
+    .tr { right: calc(68px + env(safe-area-inset-right)); }
+  }
 
   /* One name, one line */
   .say { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); bottom: var(--low); max-width: min(560px, 46vw); pointer-events: none; }
@@ -867,8 +914,27 @@
   .name::before { content: ''; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; }
   .name i { position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.2), 0 0 14px rgba(0, 0, 0, 0.5); transition: transform 0.3s; }
   .name.got i { transform: scale(0.6); opacity: 0.6; }
-  .name span { position: absolute; left: 16px; top: -12px; font-size: 15px; white-space: nowrap; text-shadow: 0 0 10px rgba(0, 0, 0, 0.8); opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  /* The star and its focus ring stay at the projected point, even when
+     that point drifts under the strip. Only the label takes the inset. */
+  .name:is(:focus-visible, :hover) { z-index: 1; }
+  .name span {
+    --start: calc(12px + env(safe-area-inset-left));
+    --end: calc(100vw - 64px - env(safe-area-inset-right));
+    --gap: max(24px, var(--start) - var(--star-x));
+    /* The lowest visible point has just 20px of space below it. */
+    position: absolute; top: 0; transform: translateY(min(-50%, 20px - 100%)); left: var(--gap);
+    width: max-content; max-width: calc(var(--end) - var(--star-x) - var(--gap));
+    font-size: 15px; line-height: 1.25; text-align: left; text-wrap: balance; overflow-wrap: anywhere;
+    text-shadow: 0 1px 3px #000, 0 0 10px rgba(0, 0, 0, 0.8); opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  .name:global(.left) span {
+    --gap: max(24px, var(--star-x) - var(--end));
+    left: auto; right: var(--gap); max-width: calc(var(--star-x) - var(--gap) - var(--start)); text-align: right;
+  }
   @media (hover: hover) { .name:hover i { transform: scale(1.4); opacity: 1; } .name:hover span { opacity: 1; } }
+  .name:focus-visible { outline: none; }
+  .name:focus-visible::before { outline: 2px solid #fff; outline-offset: -4px; border-radius: 50%; }
+  .name:focus-visible span { opacity: 1; }
   .aloft .name { pointer-events: none; opacity: 0.8; }
   .dot { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.15s; }
   .dot.on { opacity: 1; }
@@ -896,7 +962,7 @@
   /* What it came to */
   .won { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); right: calc(var(--edge) + env(safe-area-inset-right)); bottom: var(--low); display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; pointer-events: none; }
   .won button { pointer-events: auto; }
-  .won p { display: flex; align-items: baseline; gap: 20px; }
+  .won p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px 20px; }
   .won b { font-size: clamp(84px, 11vw, 168px); font-weight: 600; line-height: 0.78; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; color: var(--m); text-shadow: 0 0 60px rgba(0, 0, 0, 0.35); }
   .won em { font-size: 20px; }
 
@@ -917,7 +983,9 @@
   .ui, .tl, .tr, .shade, .over { transition: opacity 0.5s; }
   .quiet .ui, .quiet .tl, .quiet .tr, .quiet .shade, .quiet .over { opacity: 0; transition-duration: 1.6s; }
   .quiet .hands { cursor: none; }
-  .quiet :is(.tl, .tr, .ui) { pointer-events: none; }
+  .quiet :is(.tl, .tr, .ui, .who, .name) { pointer-events: none; }
+  .quiet .over:has(:focus-visible) { opacity: 1; }
+  :is(.tl, .tr, .ui, .over):has(:focus-visible) { transition-duration: 0s; }
   .quiet :is(.tl, .tr, .ui):has(:focus-visible) { opacity: 1; pointer-events: auto; }
   .pilot { min-height: 44px; padding: 0 8px; font-size: 14px; font-weight: 500; text-shadow: 0 1px 6px #000; }
   .pilot span { margin-left: 0.28em; font-variant-numeric: tabular-nums; opacity: 0.8; }
@@ -931,7 +999,9 @@
     .say h2 { font-size: 44px; } .say p { margin-top: 8px; font-size: 16px; }
     .ui > .act { left: 14px; right: 22px; } .dots { margin-right: auto; }
     .title h2 { font-size: 66px; }
-    .clock b { font-size: 42px; }
+    .tell.past { top: calc(76px + env(safe-area-inset-top)); padding-inline: 16px; overflow-wrap: anywhere; }
+    .tell.past b { font-size: 28px; }
+    .clock b { font-size: min(42px, 10vw); }
     .track { top: calc(22px + env(safe-area-inset-top)); width: 78px; height: 58px; }
     .won { display: block; } .won b { font-size: 92px; } .won .act { margin-top: 30px; } .won .go { margin-left: auto; } .won .bit { margin-left: -8px; }
   }
@@ -941,6 +1011,17 @@
     .deep { --edge: 30px; --low: calc(18px + env(safe-area-inset-bottom)); }
     .say h2 { font-size: 36px; } .say p { margin-top: 6px; font-size: 15px; } .theirs { max-width: 33vw; } .theirs .who { margin-top: 4px; font-size: 13px; }
     .clock b { font-size: 38px; } .track { width: 90px; height: 60px; } .won b { font-size: 84px; }
+  }
+  /* The time and both bonuses can be wider than a phone. */
+  @media (max-width: 500px) {
+    .won b { flex-basis: 100%; font-size: min(92px, 23vw); }
+  }
+  @media (max-width: 374px) {
+    /* Center the target between Autopilot and the map. Once the lap
+       starts, Autopilot leaves and the running clock stays centered. */
+    .clock span { margin-left: 36px; font-size: 20px; }
+    .track { width: 20vw; }
+    .tell:not(.past):has(~ .boost) { right: calc(104px + env(safe-area-inset-right)); }
   }
   @media (prefers-reduced-motion: reduce) { .deep, canvas, .behind, .go, .round, .bit { transition: none; } }
 </style>

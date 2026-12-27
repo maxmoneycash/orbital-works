@@ -29,12 +29,12 @@ Object.assign(globalThis, {
   document: state,
   addEventListener: page.addEventListener.bind(page),
   Image: Picture,
-  createImageBitmap: async () => {
+  createImageBitmap: async (picture: Picture) => {
     active++;
-    return { width: 1024, height: 1024, close() { active--; } };
+    return { width: 1024, height: 1024, sharp: picture.src.includes('/hd/'), close() { active--; } };
   },
 });
-function scene(cols: number) {
+function scene(cols: number, upload: (t: THREE.Texture) => void = t => t.onUpdate()) {
   frame = peak = 0;
   requests.length = 0;
   const nx = cols * 2, n = (nx + 1) * 3;
@@ -43,7 +43,7 @@ function scene(cols: number) {
     relief: { nx, ny: 2, edge: new Float32Array(n).fill(1), deep: new Float32Array(n) },
   } as PlaceData;
   const ground = new Ground(data, {}, true);
-  const renderer = { initTexture(t: THREE.Texture) { t.onUpdate(); } } as THREE.WebGLRenderer;
+  const renderer = { initTexture: upload } as THREE.WebGLRenderer;
   const camera = new THREE.PerspectiveCamera();
   async function draw(count: number, seen = true, d = 0.25) {
     for (let i = 0; i < count; i++) {
@@ -115,3 +115,21 @@ await moving.draw(12);
 assert(moving.ground.pieces[0].full);
 moving.leave();
 console.log('ok   retries follow the camera');
+
+// A successful decode does not imply that a renderer accepted the image.
+// Exhaust the same budget as a failed fetch and keep the preview intact.
+let faults = 0, discarded = 0;
+const denied = scene(1, t => {
+  if (!t.image.sharp) { t.onUpdate(); return; }
+  t.addEventListener('dispose', () => discarded++);
+  if (++faults === 2) t.onUpdate();
+  throw Error('GPU refused the full texture');
+});
+await denied.draw(1200);
+assert.equal(faults, 3);
+assert.equal(discarded, 3);
+assert.equal(active, 0);
+assert(denied.ground.pieces[0].half && !denied.ground.pieces[0].full);
+assert(denied.ground.settled);
+denied.leave();
+console.log('ok   rejected uploads are released, bounded and fall back to medium detail');

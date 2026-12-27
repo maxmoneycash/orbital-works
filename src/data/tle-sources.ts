@@ -15,6 +15,11 @@ export interface TLESource {
   special?: boolean; // uses SPECIAL= instead of GROUP= for CelesTrak
 }
 
+// Use the same freshness window for data on disk and data still on screen.
+export function tleCacheMaxAgeMs(): number {
+  return __TLE_CACHE_MAX_AGE_H__ * 60 * 60 * 1000;
+}
+
 export const TLE_SOURCES: TLESource[] = [
   { name: 'None (Globe only)', group: 'none' },
 

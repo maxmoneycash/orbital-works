@@ -9,7 +9,7 @@
  * sharp, for the ones the camera is close to.
  */
 import * as THREE from 'three';
-import { decodeBitmap, file, letGo, type PlaceData } from './load';
+import { decodeBitmap, file, letGo, uploadTexture, type PlaceData } from './load';
 
 const VERT = /* glsl */ `precision highp float; in vec4 position; uniform mat4 viewMatrix, projectionMatrix; uniform float uEye, uAspect, uOpen, uLift; uniform vec4 uAt; out vec2 vAll, vOwn; out float vEdge;
   void main() {
@@ -92,18 +92,19 @@ export class Ground {
       t.magFilter = THREE.LinearFilter;
       t.anisotropy = this.lite ? 4 : 8;
       t.needsUpdate = true;
-      item.failures = item.after = 0;
       this.ready.push({ q, t: letGo(t), sharp });
-    }).catch(() => {
-      item.pending = false;
-      // Three attempts per resolution and connection. Backoff costs no
-      // timer or download slot and stops whenever the picture is paused.
-      item.failures++;
-      item.after = this.t + ([1, 4][item.failures - 1] ?? Infinity);
-    }).finally(() => {
+    }).catch(() => this.miss(item)).finally(() => {
       this.loading--;
       if (attempt) this.retrying--;
     });
+  }
+  private miss(item: TileRequest) {
+    item.pending = false;
+    if (this.requests.signal.aborted) return;
+    // Decoding and uploading share the three attempts per resolution.
+    // Backoff costs no timer or download slot while the scene is paused.
+    item.failures++;
+    item.after = this.t + ([1, 4][item.failures - 1] ?? Infinity);
   }
   private get sharpLimit() { return this.lite ? 12 : 40; }
   // Keep a few extra full-size squares for turns. A fast flight can bring
@@ -138,7 +139,10 @@ export class Ground {
     } else if (got) {
       const { q, t, sharp } = got, u = q.mesh.material.uniforms;
       if (sharp && !q.soft && !q.full) this.makeRoom(1);
-      r.initTexture(t);
+      const item = sharp ? q.hd : q.md;
+      try { uploadTexture(r, t, this.requests.signal); }
+      catch { this.miss(item); return; }
+      item.failures = item.after = 0;
       if (sharp) {
         q.full?.dispose();
         q.full = t;

@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three';
 import { PLACES } from '../voyage/places';
-import { bitmap, file, get, letGo } from '../voyage/load';
+import { bitmap, file, get, letGo, uploadTexture } from '../voyage/load';
 import type { Lead } from './lead';
 import { glide, turnTo } from './arc';
 import { LINE, line as along } from './stops';
@@ -86,6 +86,7 @@ interface Card {
   tint: { w: number; h: number; rgb: Float32Array } | null;
   fine: 'no' | 'asked' | 'in' | 'missed';
   request?: AbortController;
+  missing?: boolean;
 }
 interface Pose { p: THREE.Vector3; q: THREE.Quaternion; fov: number }
 interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number; offset?: THREE.Vector3 }
@@ -111,6 +112,8 @@ export class Line implements LineScene {
   private scene = new THREE.Scene();
   private cards: Card[] = [];
   private pictures = new AbortController();
+  private reconnected = false;
+  private releaseAfter: ReturnType<typeof setTimeout> | undefined;
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private dust: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private earth: THREE.Sprite;
@@ -175,12 +178,17 @@ export class Line implements LineScene {
   // ── Pictures ──
   private loadPictures(first: Card) {
     const { signal } = this.pictures;
+    // A reconnect can happen under a picture or in a hidden tab. Wait
+    // for the gallery's own next visible frame before starting any work.
+    this.reconnected = false;
+    globalThis.addEventListener?.('online', () => { this.reconnected = true; }, { signal });
     const loaded = this.load(first, signal);
     for (const c of this.cards) if (c !== first) void this.load(c, signal);
     return Promise.race([loaded, new Promise<void>(done => setTimeout(done, 2500))]);
   }
-  /** Discard uploads for the old context without disturbing a trip or a dive. */
+  /** Discard idle or lost uploads without disturbing a trip or a dive. */
   releasePictures() {
+    clearTimeout(this.releaseAfter);
     this.pictures.abort();
     for (const c of this.cards) {
       this.dropFine(c);
@@ -197,6 +205,7 @@ export class Line implements LineScene {
     }
   }
   restorePictures() {
+    clearTimeout(this.releaseAfter);
     if (!this.pictures.signal.aborted || this.renderer.getContext().isContextLost()) return;
     this.pictures = new AbortController();
     const first = this.cards[this.nearest(this.go_?.to ?? this.s)];
@@ -204,17 +213,19 @@ export class Line implements LineScene {
     if (this.on && (this.riding || this.in > 0 || Math.abs(first.i - this.s) < 0.6)) this.sharpen(first);
   }
   private async load(c: Card, signal: AbortSignal) {
+    c.missing = false;
     const u = c.mesh.material.uniforms;
     // The thumbnail is a complete picture. It also supplies the framing
     // if the metadata or depth map is unavailable.
     try {
       const card = await bitmap(file(`${c.id}/card.webp`), signal);
-      c.aspect = u.uAspect.value = card.width / card.height;
-      c.tint = tintOf(card, c.aspect);
-      u.tMap.value = this.texture(card);
+      const aspect = card.width / card.height, tint = tintOf(card, aspect);
+      u.tMap.value = this.texture(card, signal);
+      c.aspect = u.uAspect.value = aspect;
+      c.tint = tint;
       c.mesh.visible = true;
     } catch (e) {
-      if (!signal.aborted) console.warn('picture', c.id, e);
+      if (!signal.aborted) { c.missing = true; console.warn('picture', c.id, e); }
       return;
     }
     void this.depth(c, signal).catch(e => { if (!signal.aborted) console.warn('depth', c.id, e); });
@@ -226,12 +237,14 @@ export class Line implements LineScene {
     c.aspect = u.uAspect.value = meta.aspect;
     if (!meta.ground) return;
     const shape = await bitmap(file(`${c.id}/relief.webp`), signal);
+    const rows = shape.height;
+    u.tShape.value = this.texture(shape, signal, false);
     u.uDeep.value.set(meta.ground.lo, meta.ground.hi);
-    u.uRows.value = shape.height;
-    u.tShape.value = this.texture(shape, false);
+    u.uRows.value = rows;
   }
-  private texture(b: ImageBitmap, mips = true) {
-    const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; this.renderer.initTexture(letGo(t)); return t;
+  private texture(b: ImageBitmap, signal: AbortSignal, mips = true) {
+    const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
+    return uploadTexture(this.renderer, letGo(t), signal);
   }
   /** The picture in front, sharper, once it is stopped at. The one before gives its own back. */
   private sharpen(c: Card) {
@@ -239,20 +252,24 @@ export class Line implements LineScene {
     c.fine = 'asked';
     const request = c.request = new AbortController();
     bitmap(file(`${c.id}/picture.webp`), request.signal).then((b) => {
+      if (request.signal.aborted) { b.close(); return; }
       if (!this.on || (Math.abs(c.i - this.s) > 0.6 && this.go_?.to !== c.i)) {
         b.close();
         c.fine = 'no';
         return;
       }
-      // A larger copy can stand in for a missing thumbnail.
+      // A larger copy can stand in for a missing thumbnail, but only
+      // publish its framing after the upload has succeeded.
+      const aspect = b.width / b.height, tint = c.mesh.visible ? null : tintOf(b, aspect);
+      const fine = this.texture(b, request.signal);
       if (!c.mesh.visible) {
-        c.aspect = c.mesh.material.uniforms.uAspect.value = b.width / b.height;
-        c.tint = tintOf(b, c.aspect);
+        c.aspect = c.mesh.material.uniforms.uAspect.value = aspect;
+        c.tint = tint;
         c.mesh.material.uniforms.uFine.value = 1;
         c.mesh.visible = true;
       }
       for (const o of this.cards) if (o !== c && Math.abs(o.i - this.s) > 0.6) this.dropFine(o);
-      c.mesh.material.uniforms.tFine.value = this.texture(b); c.fine = 'in';
+      c.mesh.material.uniforms.tFine.value = fine; c.fine = 'in';
     }).catch(() => { if (!request.signal.aborted) c.fine = 'missed'; })
       .finally(() => { if (c.request === request) c.request = undefined; });
   }
@@ -347,8 +364,17 @@ export class Line implements LineScene {
   }
   leave() {
     this.on = this.riding = false;
+    // Direct jumps inside the photographs no longer move this camera.
+    // Its last reading would mask every subsequent destination.
+    this.events.onNear(null);
     if (this.in < 1) this.lead.group.visible = false;
     for (const c of this.cards) this.dropFine(c);
+    // Keep all nine previews between photographs and on a quick return
+    // from Earth. A new approach cancels this during preloading.
+    if (this.s === HOME && !this.in) {
+      clearTimeout(this.releaseAfter);
+      this.releaseAfter = setTimeout(() => this.releasePictures(), 60_000);
+    }
   }
   go(id: string): Promise<void> {
     // The page opened here: a little way off, and on to it.
@@ -410,6 +436,13 @@ export class Line implements LineScene {
   // ── Every frame ──
   frame(dt: number) {
     if (this.w !== innerWidth || this.h !== innerHeight) this.size(innerWidth, innerHeight);
+    if (this.reconnected && this.on && !globalThis.document?.hidden && !this.pictures.signal.aborted) {
+      this.reconnected = false;
+      for (const c of this.cards) {
+        if (c.missing) void this.load(c, this.pictures.signal);
+        if (c.fine === 'missed') c.fine = 'no';
+      }
+    }
     // Glides and dives sample a fixed path by time. Only dragging needs
     // the smaller step that keeps a fresh input from moving too far.
     const go = this.go_;
@@ -496,7 +529,17 @@ export class Line implements LineScene {
 
 /** A picture's own light, 48 pixels across: what the steel of the ship is to reflect. */
 function tintOf(b: ImageBitmap, aspect: number) {
-  const w = 48, h = Math.max(8, Math.round(48 / aspect)), c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(b, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data, rgb = new Float32Array(w * h * 3); for (let i = 0; i < w * h; i++) for (let k = 0; k < 3; k++) rgb[i * 3 + k] = (d[i * 4 + k] / 255) ** 2; return { w, h, rgb };
+  // The ship can keep its current reflection if canvas readback is
+  // unavailable. The photograph itself can still be uploaded to WebGL.
+  const w = 48, h = Math.max(8, Math.round(48 / aspect)), c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  try {
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (!g) return null;
+    g.drawImage(b, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h).data, rgb = new Float32Array(w * h * 3); for (let i = 0; i < w * h; i++) for (let k = 0; k < 3; k++) rgb[i * 3 + k] = (d[i * 4 + k] / 255) ** 2; return { w, h, rgb };
+  } catch { return null; }
+  finally { c.width = c.height = 0; }
 }
 /** Everything the line says about a picture. */
 export const told = (id: string) => PLACES.find((p) => p.id === id)!;

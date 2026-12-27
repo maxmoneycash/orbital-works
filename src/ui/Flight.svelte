@@ -216,7 +216,7 @@
         <div><dt>{stat.label}</dt><dd><b>{stat.value.n}</b> <span>{stat.value.u}</span></dd></div>
       {/each}
     </dl>
-    <div class="tools" class:shown={controls}>
+    <div class="tools" class:shown={controls} class:deep={w.stop === 'deep'}>
       {#if w.scene !== 'place'}
         <button aria-label="End flight" title="End flight" onclick={exit}>{@html ICON_CLOSE}</button>
         <span>{boosted ? 'Boost' : steering ? 'Steering' : 'Autopilot'}
@@ -344,6 +344,10 @@
     .diagram svg { height: 52px; }
     aside label { grid-area: label; align-self: end; }
     aside input { grid-area: control; margin: 0; }
+  }
+  /* Leave room for the deep-space stops on phones with a top inset. */
+  @media (min-height: 725px) and (max-height: 1024px) {
+    .tools.deep { right: calc(68px + env(safe-area-inset-right, 0px)); }
   }
   @media (prefers-reduced-motion: reduce) { .tools { transition: none; } }
 </style>

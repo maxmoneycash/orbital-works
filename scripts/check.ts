@@ -10,7 +10,7 @@ if (!existsSync('dist/sw.js')) {
 }
 
 let count = 0;
-for (const area of ['world', 'voyage', 'sources', 'passes', 'time']) {
+for (const area of ['world', 'voyage', 'found', 'sources', 'passes', 'time']) {
   const dir = join('scripts', area);
   const suites = readdirSync(dir).filter(file => /(^|-)check\.(ts|mjs)$/.test(file)).sort();
   if (!suites.length) throw new Error('No checks found in ' + dir);

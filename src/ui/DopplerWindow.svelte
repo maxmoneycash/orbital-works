@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import Select from './shared/Select.svelte';
@@ -12,7 +13,7 @@
   import { settingsStore } from '../stores/settings.svelte';
   import { calculateDopplerShift, createSatrec } from '../astro/doppler';
   import { epochToUnix, epochToDate } from '../astro/epoch';
-  import { nextPassIndex, passEpoch } from '../passes/pass-time';
+  import { defaultDopplerPassIndex, passEpoch } from '../passes/pass-time';
   import { satColorCss } from '../constants';
   import { palette } from './shared/theme';
   import { getTransmitters, type SatnogsTransmitter } from '../data/satnogs';
@@ -115,8 +116,10 @@
     if (selectedPass) { pickOnOpen = false; return; }
     const passes = uiStore.activePassList;
     if (passes.length === 0) return;
+    const index = defaultDopplerPassIndex(passes, untrack(() => timeStore.epoch), uiStore.passHiddenSats);
+    if (index < 0) return; // A later worker batch may have the first visible pass.
     pickOnOpen = false;
-    uiStore.selectedPassIdx = Math.max(0, nextPassIndex(passes, timeStore.epoch));
+    uiStore.selectedPassIdx = index;
   });
 
   function recomputeCurve() {

@@ -9,23 +9,21 @@
    * The checks panel is the app disagreeing with the design where the physics
    * does not close.
    */
-  import { onDestroy } from 'svelte';
-  import * as THREE from 'three';
+  import { onDestroy, tick } from 'svelte';
+  import SpacecraftPreview from './shared/SpacecraftPreview.svelte';
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import Slider from './shared/Slider.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { PART_BY_ID, CATS, analyze, validate, type Part } from '../data/spacecraft';
-  import { buildPart, assemble } from '../data/spacecraft-geometry';
-  import { makeSpaceEnvironment, configureRenderer, addSpacecraftLighting, makeGlintComposer } from '../scene/spacecraft-render';
   import { customToPart, SENTINEL, type Design } from '../data/design-parts';
-  import { encodeDesign, decodeDesign } from '../data/design-share';
-  import { loadHistory, saveDesign, removeDesign, type HistoryEntry } from '../data/design-history';
+  import { encodeDesign } from '../data/design-share';
+  import { openDesignLink } from '../data/design-link';
+  import { isDesign, loadHistory, saveDesign, removeDesign, type HistoryEntry } from '../data/design-history';
   import { track } from '@vercel/analytics';
   import { careerStore } from '../stores/career.svelte';
   import { gameStore } from '../stores/game.svelte';
-  import { programStore } from '../stores/program.svelte';
-  import { ownId } from '../game/program';
+  import { flyDesign } from './command-panel.svelte';
   import Button from './shared/Button.svelte';
 
   const EXAMPLES = [
@@ -54,6 +52,17 @@
   let dims = $state<[number, number, number] | null>(null);
   let shareLabel = $state('Share');
   let savedDesigns = $state<HistoryEntry[]>([]);
+  let entryId = $state<string>();
+  let disposed = false;
+  let request: AbortController | undefined;
+  let panel: HTMLDivElement | undefined = $state();
+  async function showResult() {
+    await tick();
+    // Let a newly selected spacecraft occupy the top of the current sheet.
+    if (!panel?.isConnected) return;
+    const scroller = panel.closest('.sheet-body') ?? panel;
+    scroller.scrollTop = 0;
+  }
   /**
    * True while the on-screen design came from someone else's share link. A
    * visitor arriving that way is at the single highest-intent moment this app
@@ -66,30 +75,18 @@
   let timer: ReturnType<typeof setInterval> | null = null;
   let shareTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /**
-   * A shared design arrives encoded in the URL, so opening a link reconstructs
-   * the same spacecraft with no account and no database — the link is the
-   * storage. Runs once at startup, then strips the parameter so a later reload
-   * doesn't fight whatever the visitor has since designed.
-   */
   async function loadFromUrl() {
-    const encoded = new URLSearchParams(location.search).get('d');
-    if (!encoded) return;
-    const incoming = await decodeDesign(encoded);
-    const url = new URL(location.href);
-    if (url.searchParams.get('d') !== encoded) return;
-    // An offline /s link skips the usual redirect. Both
-    // forms opened Earth, so stay there on reload after consuming the link.
-    url.searchParams.delete('d');
-    if (url.pathname === '/s' || url.pathname === '/') url.pathname = '/earth';
-    window.history.replaceState(window.history.state, '', url);
-    if (!incoming) {
+    const entry = await openDesignLink(() => !disposed && !design && !busy);
+    if (disposed || entry === undefined) return;
+    if (!entry) {
       error = 'That share link is malformed or from an older version.';
       return;
     }
+    const incoming = entry.design;
     design = incoming;
+    entryId = entry.id;
     dropped = 0;
-    savedDesigns = saveDesign(incoming);
+    savedDesigns = loadHistory();
     track('design_opened_from_link', { mission: incoming.missionClass });
     fromShare = true;
     brief = incoming.missionClass;
@@ -99,18 +96,19 @@
 
   /** Take this design to Command as LOOKOUT-1. */
   function fly() {
-    if (!design) return;
-    // One opened from the list is already saved; one just made was saved as it arrived.
-    programStore.refreshDesigns();
-    gameStore.chooseCraft(ownId(design.name));
-    if (gameStore.phase === 'over') gameStore.restart();
-    gameStore.open();
+    if (!design || busy) return;
+    if (!flyDesign(entryId)) {
+      error = 'This spacecraft is no longer available in Command. Use Share to keep a copy.';
+    }
   }
   /** Not while a mission is up, nor inside a daily or a challenge, which fly the standard bus. */
   const flying = $derived(gameStore.phase === 'ops' || (gameStore.phase !== 'off' && gameStore.fair));
 
   function openFromHistory(entry: HistoryEntry) {
+    if (busy) return;
+    refine = '';
     design = entry.design;
+    entryId = entry.id;
     dropped = 0;
     fromShare = false;
     error = null;
@@ -119,6 +117,7 @@
     explode = 0;
     tab = 'summary';
     brief = `${entry.design.missionClass} — saved design`;
+    void showResult();
     track('design_reopened', { mission: entry.design.missionClass });
   }
 
@@ -155,21 +154,25 @@
 
   async function share() {
     if (!design) return;
-    const url = `${location.origin}/s?d=${encodeURIComponent(await encodeDesign(design))}`;
+    const craft = design;
     // navigator.share is the right affordance on a phone; clipboard is the
     // right one on a desktop. Both can reject (no permission, user dismissal),
     // so neither is allowed to throw into the UI.
     try {
+      const url = `${location.origin}/s?d=${encodeURIComponent(await encodeDesign(craft))}`;
+      if (disposed || design !== craft) return;
       if (navigator.share && uiStore.isMobile) {
         await navigator.share({ title: `${design.name} — Orbital Works`, url });
         track('design_shared', { mission: design.missionClass, via: 'native' });
         return;
       }
       await navigator.clipboard.writeText(url);
+      if (disposed || design !== craft) return;
       shareLabel = 'Link copied';
       track('design_shared', { mission: design.missionClass, via: 'clipboard' });
-    } catch {
-      shareLabel = 'Copy failed';
+    } catch (cause) {
+      if (disposed || design !== craft || (cause instanceof DOMException && cause.name === 'AbortError')) return;
+      shareLabel = 'Share failed';
     }
     if (shareTimer) clearTimeout(shareTimer);
     shareTimer = setTimeout(() => (shareLabel = 'Share'), 2200);
@@ -221,9 +224,13 @@
     const base = brief.trim();
     if (!base || busy) return;
     busy = true;
+    request = new AbortController();
+    void showResult();
     error = null;
     streamLog = '';
+    const revision = instruction ? entryId : undefined;
     if (!instruction) {
+      entryId = undefined;
       design = null;
       dims = null;
     }
@@ -236,6 +243,7 @@
     try {
       const res = await fetch('/api/design', {
         method: 'POST',
+        signal: request.signal,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           prompt: base,
@@ -267,17 +275,21 @@
       }
       const i = buf.indexOf(SENTINEL);
       if (i === -1) throw new Error('The stream ended before the design was verified.');
+      if (disposed) return;
       const data = JSON.parse(buf.slice(i + SENTINEL.length));
       if (data.error) throw new Error(data.error);
-      design = data.design as Design;
+      const result: unknown = data.design;
+      if (!isDesign(result)) throw new Error('The design was incomplete. Please try again.');
+      design = result;
       careerStore.mark('designer');
       dropped = data.dropped || 0;
       refine = '';
       tab = 'summary';
       fromShare = false;
-      savedDesigns = saveDesign(design);
+      entryId = saveDesign(result, { revision }).id;
+      savedDesigns = loadHistory();
       track('design_generated', {
-        mission: design.missionClass,
+        mission: result.missionClass,
         revision: Boolean(instruction),
         seconds: Math.round((Date.now() - t0) / 1000),
       });
@@ -286,215 +298,22 @@
     } finally {
       if (timer) clearInterval(timer);
       timer = null;
+      request = undefined;
       busy = false;
+      if (!disposed) void showResult();
       streamLog = '';
     }
-  }
-
-  /* ---------------- three.js viewport ---------------- */
-  let host = $state<HTMLDivElement | null>(null);
-  let S: any = null;
-
-  function init(el: HTMLDivElement) {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 3000);
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    configureRenderer(renderer);
-    // Without an environment the metals in these materials have nothing to
-    // reflect and resolve to flat grey — this is what makes the hardware read
-    // as metal rather than as painted plastic.
-    scene.environment = makeSpaceEnvironment(renderer);
-    el.appendChild(renderer.domElement);
-    renderer.domElement.style.display = 'block';
-    // setSize(w, h, false) updates the drawing buffer but NOT the CSS size, so
-    // without this the canvas lays out at buffer size — devicePixelRatio times
-    // too large on any retina display, spilling out of the window.
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.cursor = 'grab';
-
-    addSpacecraftLighting(scene);
-    const glint = makeGlintComposer(renderer, scene, camera);
-
-    // One-metre reference grid, so the vehicle has a sense of scale.
-    const grid = new THREE.GridHelper(20, 20, 0x2b4256, 0x1b2b38);
-    (grid.material as any).transparent = true;
-    (grid.material as any).opacity = 0.4;
-    scene.add(grid);
-
-    const model = new THREE.Group();
-    scene.add(model);
-
-    S = {
-      scene, camera, renderer, model, el, grid,
-      theta: 0.75, phi: 1.12, dist: 10, fit: 10, scaleRef: 1,
-      explode: 0, explodeTarget: 0, deploy: 1, deployTarget: 1, dragging: false, moved: false,
-      autorot: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-      ray: new THREE.Raycaster(), ptr: new THREE.Vector2(),
-    };
-
-    const resize = () => {
-      const w = el.clientWidth, h = el.clientHeight;
-      if (!w || !h) return;
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      glint?.setSize(w, h);
-    };
-    resize();
-    S.ro = new ResizeObserver(resize);
-    S.ro.observe(el);
-
-    const pick = (e: PointerEvent): string | null => {
-      const r = renderer.domElement.getBoundingClientRect();
-      S.ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      S.ray.setFromCamera(S.ptr, camera);
-      const hit = S.ray.intersectObjects(model.children, true)[0];
-      if (!hit) return null;
-      let o: any = hit.object;
-      while (o && !o.userData?.partId) o = o.parent;
-      return o?.userData?.partId ?? null;
-    };
-
-    let lx = 0, ly = 0;
-    const down = (e: PointerEvent) => {
-      S.dragging = true; S.moved = false; S.autorot = false; lx = e.clientX; ly = e.clientY;
-      renderer.domElement.style.cursor = 'grabbing';
-    };
-    const move = (e: PointerEvent) => {
-      if (!S.dragging) {
-        if (e.target === renderer.domElement) hovered = pick(e);
-        return;
-      }
-      if (Math.abs(e.clientX - lx) + Math.abs(e.clientY - ly) > 3) S.moved = true;
-      S.theta -= (e.clientX - lx) * 0.006;
-      S.phi = Math.max(0.12, Math.min(3.0, S.phi - (e.clientY - ly) * 0.006));
-      lx = e.clientX; ly = e.clientY;
-    };
-    const up = (e: PointerEvent) => {
-      // A click that never moved is a selection, not a camera drag.
-      if (S.dragging && !S.moved && e.target === renderer.domElement) {
-        const id = pick(e);
-        selected = id && selected !== id ? id : null;
-      }
-      S.dragging = false;
-      renderer.domElement.style.cursor = 'grab';
-    };
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      S.dist = Math.max(S.fit * 0.25, Math.min(S.fit * 3.2, S.dist * (1 + e.deltaY * 0.0012)));
-    };
-    const leave = () => (hovered = null);
-    renderer.domElement.addEventListener('pointerdown', down);
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    renderer.domElement.addEventListener('wheel', wheel, { passive: false });
-    renderer.domElement.addEventListener('pointerleave', leave);
-    S.cleanup = () => {
-      renderer.domElement.removeEventListener('pointerdown', down);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      renderer.domElement.removeEventListener('wheel', wheel);
-      renderer.domElement.removeEventListener('pointerleave', leave);
-    };
-
-    const clock = new THREE.Clock();
-    const tick = () => {
-      S.raf = requestAnimationFrame(tick);
-      const dt = clock.getDelta();
-      if (S.autorot) S.theta += dt * 0.14;
-      S.explode += ((S.explodeTarget || 0) - S.explode) * Math.min(1, dt * 7);
-      S.deploy += ((S.deployTarget ?? 1) - S.deploy) * Math.min(1, dt * 3.5);
-      if (!Number.isFinite(S.explode)) S.explode = S.explodeTarget || 0;
-      if (!Number.isFinite(S.deploy)) S.deploy = S.deployTarget ?? 1;
-      for (const p of model.children) {
-        const u: any = p.userData;
-        if (!u.base) continue;
-        const k = S.explode * (0.55 + u.rank * 0.42) * S.scaleRef;
-        p.position.set(u.base.x + u.dir.x * k, u.base.y + u.dir.y * k, u.base.z + u.dir.z * k);
-        // Deployables retract along their long axis when stowed.
-        if (u.deployable) p.scale.x = 0.05 + 0.95 * S.deploy;
-      }
-      camera.position.set(
-        S.dist * Math.sin(S.phi) * Math.sin(S.theta),
-        S.dist * Math.cos(S.phi),
-        S.dist * Math.sin(S.phi) * Math.cos(S.theta),
-      );
-      camera.lookAt(0, 0, 0);
-      if (glint) glint.composer.render(); else renderer.render(scene, camera);
-    };
-    tick();
-  }
-
-  function rebuild(list: Part[]) {
-    if (!S) return;
-    while (S.model.children.length) {
-      const c = S.model.children.pop();
-      c.traverse((o: any) => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m: any) => m.dispose());
-      });
-    }
-    if (!list.length) { dims = null; return; }
-    const { placed, bg } = assemble(list);
-    for (const pl of placed) {
-      const g = buildPart(pl.part, bg);
-      g.position.copy(pl.pos);
-      g.userData = {
-        partId: pl.part.id, base: pl.pos.clone(),
-        dir: new THREE.Vector3(pl.dir[0], pl.dir[1], pl.dir[2]), rank: pl.rank,
-        deployable: (pl.part.geom as any)?.kind === 'wing',
-      };
-      S.model.add(g);
-    }
-    const box = new THREE.Box3().setFromObject(S.model);
-    const size = box.getSize(new THREE.Vector3());
-    dims = [size.x, size.y, size.z];
-    const span = Math.max(size.x, size.y, size.z) || 3;
-    S.scaleRef = Math.max(0.9, span * 0.16);
-    S.fit = span * 1.6;
-    S.dist = S.fit;
-    S.grid.scale.setScalar(Math.max(0.25, span / 20));
-    S.grid.position.y = -size.y / 2 - 0.4;
   }
 
   // The overlay opens this tool for a shared URL. Decode it only on first use.
   savedDesigns = loadHistory();
   void loadFromUrl();
 
-  $effect(() => { if (host && !S) init(host); });
-  $effect(() => { const list = parts; if (S) rebuild(list); });
-  // Read the reactive value BEFORE the S guard. $effect only tracks state it
-  // actually reads, and on the first run S is null because the viewport lives
-  // inside {#if design} and has not mounted — so a guard-first version never
-  // reads `explode`, never registers the dependency, and stays inert forever.
-  $effect(() => { const v = explode; if (S) S.explodeTarget = v; });
-  $effect(() => { const v = deploy; if (S) S.deployTarget = v; });
-  $effect(() => {
-    const id = selected ?? hovered;
-    if (!S) return;
-    for (const g of S.model.children) {
-      const on = !id || g.userData.partId === id;
-      g.traverse((o: any) => {
-        if (!o.material) return;
-        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          if (m.userData.origOp === undefined) m.userData.origOp = m.opacity;
-          m.opacity = on ? m.userData.origOp : m.userData.origOp * 0.18;
-          m.transparent = m.opacity < 1;
-        }
-      });
-    }
-  });
-
   onDestroy(() => {
+    disposed = true;
+    request?.abort();
     if (timer) clearInterval(timer);
     if (shareTimer) clearTimeout(shareTimer);
-    if (!S) return;
-    cancelAnimationFrame(S.raf);
-    S.ro?.disconnect();
-    S.cleanup?.();
-    S.renderer.dispose();
   });
 
   const fmt = (n: number, d = 0) =>
@@ -502,53 +321,12 @@
 </script>
 
 {#snippet designerContent()}
-    <div class="dz">
-      <div class="brief">
-        <textarea
-          bind:value={brief}
-          placeholder="What should this satellite do?"
-          rows="2"
-          maxlength="600"
-          disabled={busy}
-          onkeydown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) generate(); }}
-        ></textarea>
-        <div class="row">
-          <button class="go" onclick={() => generate()} disabled={busy || !brief.trim()}>
-            {busy ? `Designing ${elapsed.toFixed(1)}s` : design ? 'Redesign' : 'Design it'}
-          </button>
-          <span class="hint">{brief.length}/600 · ⌘↵</span>
-        </div>
-        {#if !design && !busy}
-          <div class="chips">
-            {#each EXAMPLES as ex}
-              <button class="chip" onclick={() => { brief = ex; generate(); }}>{ex}</button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-
-      {#if savedDesigns.length}
-        <div class="recent">
-          <span class="rlbl">Your designs</span>
-          <div class="rlist">
-            {#each savedDesigns as h (h.id)}
-              <div class="ritem" class:on={design?.name === h.design.name}>
-                <button class="ropen" onclick={() => openFromHistory(h)} title={h.design.blurb}>
-                  <span class="rname">{h.design.name}</span>
-                  <span class="rwhen">{relTime(h.savedAt)}</span>
-                </button>
-                <button class="rdel" title="Remove" onclick={() => (savedDesigns = removeDesign(h.id))}>×</button>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-
-      {#if error}<p class="err">{error}</p>{/if}
+    <div class="dz" bind:this={panel}>
+      {#if error}<p class="err" role="alert">{error}</p>{/if}
 
       {#if busy}
         <div class="stream">
-          <div class="sh">
+          <div class="sh" role="status">
             <span class="pulse"></span>
             <span>Selecting hardware and closing the budgets…</span>
           </div>
@@ -557,23 +335,9 @@
       {/if}
 
       {#if design}
-        {#if fromShare}
-          <div class="shared">
-            <div class="shead">Someone shared this spacecraft with you</div>
-            <p class="sbody">Change anything and it becomes yours — the physics is re-checked either way.</p>
-            <div class="sideas">
-              {#each REMIX_IDEAS as idea}
-                <button class="sidea" onclick={() => remix(idea)} disabled={busy}>{idea}</button>
-              {/each}
-              <button class="sidea own" onclick={() => remix()} disabled={busy}>Something else…</button>
-            </div>
-          </div>
-        {/if}
-
         <div class="head">
-          <b>{design.name}</b>
-          <span class="op">{design.operator}</span>
-          <span class="fly"><Button size="sm" disabled={flying} title={flying ? 'Finish or leave the mission under way first' : 'Launch this satellite as LOOKOUT-1'} onclick={fly}>Fly it in Command</Button></span>
+          <div class="identity"><b>{design.name}</b><span class="op">{design.operator}</span></div>
+          <span class="fly"><Button size="sm" disabled={flying || busy} title={flying ? 'Finish or leave the mission under way first' : 'Launch this satellite as LOOKOUT-1'} onclick={fly}>Fly it in Command</Button></span>
         </div>
         <div class="sub">
           <span>{design.missionClass}</span>
@@ -582,14 +346,18 @@
           {#if dims}<span>{fmt(dims[0], 1)} × {fmt(dims[1], 1)} × {fmt(dims[2], 1)} m</span>{/if}
         </div>
 
-        <div class="viewport" bind:this={host}>
-          {#if hov || sel}
-            <div class="tip">
-              <b>{(hov || sel)?.name}</b>
-              <span>{(hov || sel)?.spec}</span>
+        <div class="viewport">
+          <SpacecraftPreview designer {parts} {explode} {deploy} bind:selected bind:hovered bind:dims>
+            {#if hov || sel}
+              <div class="tip">
+                <b>{(hov || sel)?.name}</b>
+                <span>{(hov || sel)?.spec}</span>
+              </div>
+            {/if}
+            <div class="vhint">
+              {uiStore.isMobile ? 'Swipe sideways to rotate · Tap a part' : 'Drag to rotate · Scroll to zoom · Click a part'}
             </div>
-          {/if}
-          <div class="vhint">drag to orbit · scroll to zoom · click a part</div>
+          </SpacecraftPreview>
         </div>
 
         <div class="ctrl">
@@ -695,17 +463,70 @@
           </div>
         {/if}
 
+        {#if fromShare}
+          <div class="shared">
+            <div class="shead">Adapt this spacecraft</div>
+            <div class="sideas">
+              {#each REMIX_IDEAS as idea}
+                <button class="sidea" onclick={() => remix(idea)} disabled={busy}>{idea}</button>
+              {/each}
+              <button class="sidea own" onclick={() => remix()} disabled={busy}>Something else…</button>
+            </div>
+          </div>
+        {/if}
+
         <div class="refine">
           <input
             bind:this={refineEl}
             bind:value={refine}
-            placeholder="Revise it — “halve the mass”, “add laser crosslinks”"
+            aria-label="Describe a revision" placeholder="Change this craft…"
             maxlength="200"
             disabled={busy}
             onkeydown={(e) => { if (e.key === 'Enter' && refine.trim()) generate(refine.trim()); }}
           />
           <button class="rgo" disabled={busy || !refine.trim()} onclick={() => generate(refine.trim())}>Revise</button>
           <button class="rgo share" onclick={share} title="Copy a link that rebuilds this design">{shareLabel}</button>
+        </div>
+      {/if}
+
+      <div class="brief">
+        <textarea
+          bind:value={brief}
+          aria-label="Satellite mission" placeholder="What should this satellite do?"
+          rows="2"
+          maxlength="600"
+          disabled={busy}
+          onkeydown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) generate(); }}
+        ></textarea>
+        <div class="row">
+          <button class="go" onclick={() => generate()} disabled={busy || !brief.trim()}>
+            {busy ? `Designing ${elapsed.toFixed(1)}s` : design ? 'Redesign' : 'Design it'}
+          </button>
+          {#if brief.length > 500}<span class="hint">{brief.length}/600</span>{/if}
+        </div>
+        {#if !design && !busy}
+          <div class="chips">
+            {#each EXAMPLES as ex}
+              <button class="chip" onclick={() => { brief = ex; generate(); }}>{ex}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      {#if savedDesigns.length}
+        <div class="recent">
+          <span class="rlbl">Your designs</span>
+          <div class="rlist">
+            {#each savedDesigns as h (h.id)}
+              <div class="ritem" class:on={entryId === h.id}>
+                <button class="ropen" disabled={busy} aria-pressed={entryId === h.id} onclick={() => openFromHistory(h)} title={h.design.blurb}>
+                  <span class="rname">{h.design.name}</span>
+                  <span class="rwhen">{h.temporary ? 'This tab only' : relTime(h.savedAt)}</span>
+                </button>
+                <button class="rdel" disabled={busy} aria-label={"Remove " + h.design.name} title="Remove" onclick={() => (savedDesigns = removeDesign(h.id))}>×</button>
+              </div>
+            {/each}
+          </div>
         </div>
       {/if}
     </div>
@@ -718,7 +539,7 @@
   behaves like every other panel rather than being a special case.
 -->
 {#if uiStore.isMobile}
-  <MobileSheet id="designer" title="Designer">
+  <MobileSheet id="designer" title="Designer" tall>
     {@render designerContent()}
   </MobileSheet>
 {:else if uiStore.designerOpen}
@@ -741,11 +562,8 @@
     /* The sheet owns the scroll container and the width; a fixed width and a
        second scroller inside it would fight the swipe-to-dismiss gesture. */
     .dz { width: 100%; max-height: none; overflow-y: visible; }
-    .viewport { height: 46vh; }
-    textarea { font-size: 16px; }  /* iOS zooms the page below 16px */
-    .refine input { font-size: 16px; }
   }
-  .brief { padding: 8px; border-bottom: 1px solid var(--border); }
+  .brief { padding: 12px 16px; border-bottom: 1px solid var(--border); }
   textarea {
     width: 100%; resize: vertical; background: var(--card-bg); color: var(--text);
     border: 1px solid var(--border); font: inherit; font-size: 11px; padding: 6px; line-height: 1.45;
@@ -806,8 +624,7 @@
     border-bottom: 1px solid var(--border);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
   }
-  .shead { font-size: 10.5px; color: var(--accent); letter-spacing: .02em; }
-  .sbody { font-size: 10px; line-height: 1.5; color: var(--text-dim); margin: 3px 0 7px; }
+  .shead { font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
   .sideas { display: flex; flex-wrap: wrap; gap: 4px; }
   .sidea {
     background: var(--card-bg); border: 1px solid var(--border); border-radius: 7px;
@@ -817,12 +634,14 @@
   .sidea:disabled { opacity: .45; cursor: default; }
   .sidea.own { color: var(--text-ghost); }
 
-  .head { display: flex; align-items: baseline; gap: 8px; padding: 8px 16px 2px; }
-  .head b { font-size: 14px; }
-  .op { font-size: 10px; color: var(--text-dim); }
+  .head { display: flex; align-items: center; gap: 12px; padding: 10px 16px 6px; }
+  .identity { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+  .identity b, .op { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head b { font-size: 16px; font-weight: 550; }
+  .op { font-size: 12px; color: var(--text-dim); }
   .fly { margin-left: auto; flex-shrink: 0; }
   @media (max-width: 767px) { .fly :global(button) { min-height: 44px; } }
-  .sub { display: flex; gap: 10px; flex-wrap: wrap; padding: 0 8px 8px; font-size: 11.5px; color: var(--text-ghost); }
+  .sub { display: flex; gap: 4px 10px; flex-wrap: wrap; padding: 0 16px 10px; font-size: 11.5px; color: var(--text-ghost); }
 
   .viewport {
     height: 300px; position: relative; overflow: hidden;
@@ -836,7 +655,7 @@
   }
   .tip b { display: block; font-size: 10.5px; }
   .tip span { font-size: 9px; color: var(--text-dim); }
-  .vhint { position: absolute; bottom: 5px; right: 7px; z-index: 2; pointer-events: none; font-size: 8.5px; color: var(--text-ghost); }
+  .vhint { position: absolute; bottom: 6px; right: 8px; z-index: 2; pointer-events: none; font-size: 10.5px; color: var(--text-dim); }
   .ctrl { padding: 6px 16px; display: flex; flex-direction: column; gap: 2px; }
 
   .tabs { display: flex; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
@@ -916,4 +735,13 @@
   .rgo:disabled { opacity: .4; cursor: default; }
   .rgo.share { border-color: var(--live); color: var(--live); white-space: nowrap; }
   .rgo.share:hover { background: var(--card-bg); }
+  @media (max-width: 768px) {
+    .viewport { height: clamp(154px, 28dvh, 300px); }
+    .ropen, .rdel, .part, .tab, .go, .rgo, .chip, .sidea { min-height: 44px; font-size: 12px; }
+    .ropen { align-items: center; }
+    .rdel { width: 44px; font-size: 18px; }
+    .rwhen { font-size: 11px; }
+    .blurb { font-size: 13px; padding: 12px 16px; }
+    textarea, .refine input { font-size: 16px; } /* Prevent iOS zoom on focus. */
+  }
 </style>

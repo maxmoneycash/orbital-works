@@ -3,6 +3,7 @@
  * Supports both TLE text (twoline2satrec) and OMM JSON (json2satrec).
  */
 import { twoline2satrec, json2satrec } from 'satellite.js';
+import { elementEpoch } from '../astro/epoch';
 import { J2, EARTH_RADIUS_EQ_KM } from '../constants';
 
 const TWO_PI = 2.0 * Math.PI;
@@ -34,7 +35,7 @@ function satrecToResult(satrec: any, name: string, extra?: { tleLine1?: string; 
   return {
     noradId,
     name: name.trim(),
-    epochDays: sr.epochyr * 1000 + sr.epochdays,
+    epochDays: elementEpoch(sr.epochyr, sr.epochdays, extra?.omm?.EPOCH),
     inclination,
     raan: sr.nodeo,
     eccentricity,

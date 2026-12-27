@@ -5,6 +5,7 @@
 import { twoline2satrec, json2satrec, propagate } from 'satellite.js';
 import { epochToUnix, epochToGmst } from '../astro/epoch';
 import { getAzEl } from '../astro/az-el';
+import { geodeticToEcef } from '../astro/geodetic';
 import { sunDirectionECI } from '../astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible, sunAltitude, solarElongation } from '../astro/eclipse';
 import { moonPositionECI } from '../astro/moon-observer';
@@ -13,18 +14,14 @@ import type { PassRequest, PassResponse, PassPartial, SatellitePass, PassProgres
 
 const DEG2RAD = Math.PI / 180;
 
-/**
- * Propagate satellite to a given TLE epoch and return standard ECI position (km).
- * Returns null on propagation error.
- */
-function propagateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number): { x: number; y: number; z: number } | null {
-  const unix = epochToUnix(epoch);
-  const date = new Date(unix * 1000);
-  const result = propagate(satrec, date);
-  if (!result) return null;
-  const p = result.position;
-  // satellite.js returns standard ECI (x, y, z) in km — no coord swap needed
-  return p;
+const EARTH_RATE = 360.98564736629 * DEG2RAD / 86400; // derivative of GMST in rad/s
+
+function stateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {
+  return propagate(satrec, new Date(epochToUnix(epoch) * 1000));
+}
+
+function propagateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {
+  return stateAtEpoch(satrec, epoch)?.position ?? null;
 }
 
 /**
@@ -147,35 +144,67 @@ function computePassesForSat(
   let currentAosEpoch = 0;
   let currentAosAz = 0;
 
+  function beginPass(below: number, above: number, sample: { az: number; el: number }) {
+    inPass = true;
+    currentAosEpoch = refineCrossing(satrec, below, above, obsLat, obsLon, obsAlt, true);
+    currentAosAz = currentMaxElAz = sample.az;
+    currentMaxEl = sample.el;
+    currentMaxElEpoch = above;
+  }
 
-  // Backing up for an active pass must not shorten the requested forecast.
-  // Finish a rise near the end, with a bound for continuously visible objects.
-  while (t < endEpoch || (inPass && t < endEpoch + 30 * minuteStep)) {
-    const pos = propagateAtEpoch(satrec, t);
-    if (!pos) { t += minuteStep; continue; }
+  // Project onto the observer's geodetic vertical. Its sign gives the same
+  // horizon as getAzEl, without computing angles for every point below it.
+  const observer = geodeticToEcef(obsLat, obsLon, obsAlt);
+  const lon = obsLon * DEG2RAD;
+  const cosLat = Math.cos(obsLat * DEG2RAD), sinLat = Math.sin(obsLat * DEG2RAD);
+  const observerUp = cosLat * (observer.x * Math.cos(lon) + observer.y * Math.sin(lon)) + sinLat * observer.z;
+  let previousRate = 0;
+  let previousEpoch = t - minuteStep;
 
+  // Include the last partial interval. Finish an active pass past the end,
+  // with a bound for objects that remain continuously visible.
+  while (previousEpoch < endEpoch || (inPass && t < endEpoch + 30 * minuteStep)) {
+    if (!inPass && t > endEpoch) t = endEpoch;
+    const before = previousEpoch;
+    previousEpoch = t;
+    const state = stateAtEpoch(satrec, t);
+    if (!state) { previousRate = 0; t += minuteStep; continue; }
+    const { position: pos, velocity } = state;
     const gmstRad = epochToGmst(t) * DEG2RAD;
-    const { az, el } = getAzEl(pos.x, pos.y, pos.z, gmstRad, obsLat, obsLon, obsAlt);
+    const nx = cosLat * Math.cos(gmstRad + lon), ny = cosLat * Math.sin(gmstRad + lon);
+    const up = nx * pos.x + ny * pos.y + sinLat * pos.z - observerUp;
+    const sample = up >= 0 ? getAzEl(pos.x, pos.y, pos.z, gmstRad, obsLat, obsLon, obsAlt) : null;
 
-    if (el >= 0) {
-      if (!inPass) {
-        inPass = true;
-        const aosEpoch = refineCrossing(satrec, t - minuteStep, t, obsLat, obsLon, obsAlt, true);
-        currentAosEpoch = aosEpoch;
-        currentMaxEl = el;
+    if (sample && sample.el >= 0) {
+      previousRate = 0;
+      if (!inPass) beginPass(before, t, sample);
+      if (sample.el > currentMaxEl) {
+        currentMaxEl = sample.el;
         currentMaxElEpoch = t;
-        currentMaxElAz = az;
-        currentAosAz = az;
-      }
-      if (el > currentMaxEl) {
-        currentMaxEl = el;
-        currentMaxElEpoch = t;
-        currentMaxElAz = az;
+        currentMaxElAz = sample.az;
       }
     } else {
+      // A short pass can rise and set between two negative samples. Include
+      // Earth's rotation in the vertical speed, then probe its zero crossing.
+      // Only an actual SGP4 position above the horizon starts a pass.
+      const rate = nx * velocity.x + ny * velocity.y + sinLat * velocity.z
+        + EARTH_RATE * (nx * pos.y - ny * pos.x);
+      let lastAbove = before;
+      if (!inPass && previousRate > 0 && rate <= 0) {
+        const probe = before + (t - before) * previousRate / (previousRate - rate);
+        const p = propagateAtEpoch(satrec, probe);
+        if (p) {
+          const candidate = getAzEl(p.x, p.y, p.z, epochToGmst(probe) * DEG2RAD, obsLat, obsLon, obsAlt);
+          if (candidate.el > 0) {
+            beginPass(before, probe, candidate);
+            lastAbove = probe;
+          }
+        }
+      }
+      previousRate = rate;
       if (inPass) {
         inPass = false;
-        const losEpoch = refineCrossing(satrec, t - minuteStep, t, obsLat, obsLon, obsAlt, false);
+        const losEpoch = refineCrossing(satrec, lastAbove, t, obsLat, obsLon, obsAlt, false);
 
         // A three-minute sample can miss the peak by tens of degrees. Locate
         // it within a second before deciding whether the pass clears the mask.
@@ -194,7 +223,7 @@ function computePassesForSat(
           }
         }
 
-        if (currentMaxEl >= minEl) {
+        if (currentAosEpoch < endEpoch && currentMaxEl >= minEl) {
           // Re-sample sky path at ~10s intervals for accurate filtering
           // Sun/Moon barely move during a pass — compute once at midpoint
           const midEpoch = (currentAosEpoch + losEpoch) / 2;
@@ -233,7 +262,8 @@ function computePassesForSat(
             st = st < currentMaxElEpoch && currentMaxElEpoch < next ? currentMaxElEpoch : next;
           }
           currentAosAz = currentSkyPath[0]?.az ?? currentAosAz;
-          const losAz = currentSkyPath[currentSkyPath.length - 1]?.az ?? az;
+          const losAz = currentSkyPath[currentSkyPath.length - 1]?.az
+            ?? getAzEl(pos.x, pos.y, pos.z, gmstRad, obsLat, obsLon, obsAlt).az;
           const eclipsed = !anySunlit;
           const peakMag = bestMag < Infinity ? Math.round(bestMag * 100) / 100 : null;
 

@@ -1,5 +1,5 @@
 import type { FetchResult } from '../data/tle-loader';
-import { TLE_SOURCES } from '../data/tle-sources';
+import { TLE_SOURCES, tleCacheMaxAgeMs } from '../data/tle-sources';
 import { cacheGetRaw, cachePutRaw, cacheGet, cacheDelete } from '../data/cache-db';
 
 export type SourceType = 'celestrak' | 'url' | 'text';
@@ -14,6 +14,7 @@ export interface TLESourceConfig {
 }
 
 export interface EpochAgeStats {
+  measuredAt: number;  // wall time in ms when the distribution was computed
   avgMs: number;       // average epoch age in ms
   oldestMs: number;    // oldest (max age) epoch in ms
   newestMs: number;    // newest (min age) epoch in ms
@@ -58,19 +59,53 @@ class SourcesStore {
     return this.sources.filter(s => this.enabledIds.has(s.id));
   }
 
+  // The tracker samples wall time at its existing stats cadence and on resume.
+  // Publish only minute changes, exact cache boundaries, or a clock reversal.
+  private sampledAt = $state(Date.now());
+  private nextSampleAt = 0;
+
+  sampleAge(): boolean {
+    const now = Date.now();
+    if (!this.loadStates.size || (now >= this.sampledAt && now < this.nextSampleAt)) return false;
+    this.sampledAt = now;
+    this.nextSampleAt = now + 60_000;
+    for (const { fetchedAt, source } of this.loadStates.values()) {
+      if (fetchedAt == null) continue;
+      if (fetchedAt > now) this.nextSampleAt = Math.min(this.nextSampleAt, fetchedAt);
+      else if (source !== 'url' && source !== 'stale-cache') {
+        const expires = fetchedAt + tleCacheMaxAgeMs() + 1;
+        if (expires > now) this.nextSampleAt = Math.min(this.nextSampleAt, expires);
+      }
+    }
+    return true;
+  }
+
+  staleReason(state: SourceLoadState): 'clock' | 'fallback' | 'expired' | null {
+    if (state.status !== 'loaded' || state.fetchedAt == null) return null;
+    const age = this.sampledAt - state.fetchedAt;
+    if (age < 0) return 'clock';
+    if (state.source === 'stale-cache') return 'fallback';
+    // User-supplied feeds have no fixed expiry. Text imports have no fetch time.
+    return state.source !== 'url' && age > tleCacheMaxAgeMs() ? 'expired' : null;
+  }
+
+  ageSince(timestamp: number): number {
+    return this.sampledAt - timestamp;
+  }
+
   get loadState() {
     const states = this.enabledSources.map(src => this.loadStates.get(src.id));
-    if (states.some(s => s?.source === 'stale-cache')) return 'stale';
+    if (states.some(s => s && this.staleReason(s))) return 'stale';
     if (states.some(s => s?.status === 'error')) return 'failed';
     if (states.some(s => s?.source === 'cache')) return 'cached';
     return states.some(s => s?.status === 'loaded') ? 'fresh' : 'none';
   }
 
-  get oldestFallbackAt(): number | null {
+  get oldestStaleAt(): number | null {
     let oldest: number | null = null;
     for (const src of this.enabledSources) {
       const state = this.loadStates.get(src.id);
-      if (state?.source !== 'stale-cache' || state.fetchedAt == null) continue;
+      if (state?.fetchedAt == null || !this.staleReason(state)) continue;
       oldest = Math.min(oldest ?? Infinity, state.fetchedAt);
     }
     return oldest;
@@ -210,6 +245,10 @@ class SourcesStore {
     const next = new Map(this.loadStates);
     next.set(id, state);
     this.loadStates = next;
+    if (state.status === 'loaded') {
+      this.sampledAt = Date.now();
+      this.nextSampleAt = 0;
+    }
   }
 
   /** Get raw TLE text for a text-type custom source */

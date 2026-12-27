@@ -81,6 +81,7 @@
     footer = undefined as any,
     open = $bindable(true),
     focus = 0,
+    expandOnFocus = false,
     initialX = 10,
     initialY = 50,
     modal = false,
@@ -96,6 +97,8 @@
     footer?: any;
     open?: boolean;
     focus?: number;
+    /** External actions that need the contents, even after a collapsed session. */
+    expandOnFocus?: boolean;
     initialX?: number;
     initialY?: number;
     modal?: boolean;
@@ -291,11 +294,15 @@
   });
 
   // External bring-to-front trigger — track focus value change
-  let prevFocus = untrack(() => focus);
+  let prevFocus = untrack(() => expandOnFocus ? 0 : focus);
   $effect(() => {
     if (focus !== prevFocus) {
       prevFocus = focus;
-      zIndex = ++topZ;
+      bringToFront();
+      if (expandOnFocus) {
+        collapsed = false;
+        if (winKey) preferences.setItem(sKey('collapsed'), 'false');
+      }
     }
   });
 

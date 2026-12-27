@@ -28,7 +28,6 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
  */
 export function makeSpaceEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const env = new THREE.Scene();
 
@@ -68,13 +67,23 @@ export function makeSpaceEnvironment(renderer: THREE.WebGLRenderer): THREE.Textu
   bounce.position.set(-26, -6, -20);
   env.add(bounce);
 
-  const texture = pmrem.fromScene(env, 0.03).texture;
-  pmrem.dispose();
-  sky.geometry.dispose();
-  earth.geometry.dispose();
-  sun.geometry.dispose();
-  bounce.geometry.dispose();
-  return texture;
+  try {
+    const target = pmrem.fromScene(env, 0.03);
+    // Three frees framebuffer attachments on render-target disposal. Preserve
+    // the public texture API and let its owner release the target with it.
+    const release = () => {
+      target.texture.removeEventListener('dispose', release);
+      target.dispose();
+    };
+    target.texture.addEventListener('dispose', release);
+    return target.texture;
+  } finally {
+    pmrem.dispose();
+    for (const mesh of [sky, earth, sun, bounce]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  }
 }
 
 /** Filmic tone mapping and soft shadows — the difference between a render and a screenshot. */
@@ -128,6 +137,41 @@ let _solarMap: THREE.Texture | null = null;
 let _hullNormal: THREE.Texture | null = null;
 let _hullRough: THREE.Texture | null = null;
 let _foilNormal: THREE.Texture | null = null;
+
+/**
+ * A short-lived renderer registers disposal listeners on every texture it
+ * uploads. Give that renderer its own textures while sharing the canvas pixels
+ * with the long-lived tracker. Reuse them across rebuilds of the same preview.
+ */
+export function makePreviewTextures() {
+  const copies = new Map<THREE.Texture, THREE.Texture>();
+  return {
+    apply(model: THREE.Object3D) {
+      const shared = new Set([_solarMap, _hullNormal, _hullRough, _foilNormal]);
+      model.traverse(object => {
+        const material = (object as THREE.Mesh).material;
+        if (!material) return;
+        for (const m of Array.isArray(material) ? material : [material]) {
+          if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+          for (const slot of ['map', 'normalMap', 'roughnessMap'] as const) {
+            const source = m[slot];
+            if (!source || !shared.has(source)) continue;
+            let copy = copies.get(source);
+            if (!copy) {
+              copy = source.clone();
+              copies.set(source, copy);
+            }
+            m[slot] = copy;
+          }
+        }
+      });
+    },
+    dispose() {
+      for (const texture of copies.values()) texture.dispose();
+      copies.clear();
+    },
+  };
+}
 
 /**
  * Solar array cells. A photovoltaic panel is not a blue rectangle — it is a

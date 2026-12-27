@@ -89,12 +89,13 @@ export class SourceLoader {
 
   private computeEpochAge(satellites: Satellite[]): EpochAgeStats | undefined {
     if (satellites.length === 0) return undefined;
-    const nowUnix = Date.now() / 1000;
-    const ages = satellites.map(s => (nowUnix - epochToUnix(s.epochDays)) * 1000);
+    const measuredAt = Date.now();
+    const ages = satellites.map(s => measuredAt - epochToUnix(s.epochDays) * 1000);
     ages.sort((a, b) => a - b);
     const sum = ages.reduce((a, b) => a + b, 0);
     const p = (frac: number) => ages[Math.min(Math.floor(frac * ages.length), ages.length - 1)];
     return {
+      measuredAt,
       avgMs: sum / ages.length,
       newestMs: ages[0],
       oldestMs: ages[ages.length - 1],

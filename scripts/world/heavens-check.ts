@@ -17,7 +17,14 @@ eq(say(speed(7.8)), '28,100 km/h'); eq(say(speed(2000)), '2,000 km/s'); eq(say(s
 eq(say(delay(0.02)), '0.02 s'); eq(say(delay(1.282)), '1.3 s'); eq(say(delay(479)), '8 min'); eq(say(delay(4638)), '1 h 17 min'); eq(say(delay(14924)), '4 h 9 min'); eq(say(delay(113 * 365.25 * 86400)), '113 years'); eq(say(delay(65e6 * 365.25 * 86400)), '65 million years');
 eq(say(within(unsure(200))), '±1 m'); eq(say(within(unsure(384_400))), '±2 m'); eq(say(within(unsure(0.96 * AU))), '±720 m'); eq(say(within(unsure(29.9 * AU))), '±22 km'); eq(say(within(unsure(113 * LIGHT_YEAR))), '±5.3 million km'); eq(say(within(unsure(8e8 * LIGHT_YEAR))), '±4 light-years');
 { let last = 0; for (const p of LINE) { const e = unsure(p.ly * LIGHT_YEAR); ok(`${p.id}: ${say(delay(p.ly * 365.25 * 86400))}, ${say(within(e))}`, e > last, ''); last = e; } }
+eq(say(delay(200 / LIGHT)), '0.7 ms');
+eq(say(delay(2 * 200 / LIGHT)), '1.3 ms');
 eq(say(delay(3600)), '1 h');
+eq(say(delay(86400)), '1 day');
+eq(say(delay(2 * 86400)), '2 days');
+eq(say(delay(LIGHT_YEAR / LIGHT)), '1 year');
+eq(say(delay(1e6 * LIGHT_YEAR / LIGHT)), '1 million years');
+eq(say(within(LIGHT_YEAR)), '±1 light-year');
 eq(say(within(unsure(700e6, 1))), '±700 m');
 eq(say(within(unsure(700e6, 5))), '±3.5 km');
 eq(say(within(unsure(700e6, 10))), '±7 km');

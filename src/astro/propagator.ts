@@ -1,7 +1,7 @@
 import * as satellite from 'satellite.js';
 import * as THREE from 'three';
 import type { Satellite } from '../types';
-import { normalizeEpoch, epochToUnix } from './epoch';
+import { elementEpoch, epochToDate, epochToUnix } from './epoch';
 import { J2, EARTH_RADIUS_EQ_KM, MU } from '../constants';
 import { getStdmag } from '../data/catalog';
 
@@ -36,7 +36,7 @@ function satrecToSatellite(
   try {
     const sr = satrec as any;
     const noradId = Number(sr.satnum);
-    const epochDays = sr.epochyr * 1000 + sr.epochdays;
+    const epochDays = elementEpoch(sr.epochyr, sr.epochdays, extra?.omm?.EPOCH);
     const inclination: number = sr.inclo;       // rad
     const raan: number = sr.nodeo;              // rad
     const eccentricity: number = sr.ecco;
@@ -113,18 +113,8 @@ export function getCorrectedElements(sat: Satellite, currentEpoch: number): { ra
 }
 
 export function calculatePosition(sat: Satellite, currentEpoch: number, target?: THREE.Vector3): THREE.Vector3 {
-  currentEpoch = normalizeEpoch(currentEpoch);
   const out = target ?? new THREE.Vector3();
-
-  // Convert epoch to Date for satellite.js
-  const yy = Math.floor(currentEpoch / 1000.0);
-  const day = currentEpoch % 1000.0;
-  const year = yy < 57 ? 2000 + yy : 1900 + yy;
-  const jan1 = Date.UTC(year, 0, 1);
-  const dateMs = jan1 + (day - 1.0) * 86400000;
-  const date = new Date(dateMs);
-
-  const result = satellite.propagate(sat.satrec, date);
+  const result = satellite.propagate(sat.satrec, epochToDate(currentEpoch));
 
   if (!result) {
     return out.set(0, 0, 0);

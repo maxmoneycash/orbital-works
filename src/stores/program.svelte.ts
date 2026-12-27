@@ -85,9 +85,21 @@ class ProgramStore {
     return true;
   }
 
-  /** Read the Designer's saved designs again. */
-  refreshDesigns() {
-    this.own = loadHistory().map((h) => craftFromDesign(h.design)).filter((c): c is Craft => !!c);
+  /** Resolve Fly by history entry. Names alone can refer to different vehicles. */
+  refreshDesigns(entryId?: string) {
+    const fleet: Craft[] = [];
+    let chosen: Craft | undefined;
+    for (const entry of loadHistory()) {
+      const craft = craftFromDesign(entry.design);
+      if (!craft) continue;
+      // Keep the existing own:<name> selection for the original.
+      const variantId = entry.temporary ? entry.id : entry.variantId;
+      if (variantId) craft.id = 'saved:' + variantId;
+      if (entry.id === entryId) chosen = craft;
+      fleet.push(craft);
+    }
+    this.own = fleet;
+    return chosen;
   }
 }
 

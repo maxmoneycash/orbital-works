@@ -215,26 +215,28 @@ inner solar system.
 **Passes.** Pass prediction over your observer position with elevation,
 azimuth, duration, visual magnitude and eclipse state — filterable by
 elevation, azimuth window, duration, frequency, and a custom horizon mask for
-the trees and buildings you actually have.
+the trees and buildings you actually have. Doppler opens on a visible pass
+when you have hidden a satellite. The time picker distinguishes both occurrences
+of a repeated local hour and flags local times skipped by daylight saving.
 
 **Ground station.** Polar plot, Doppler shift curves, SatNOGS transmitter
 database, and serial antenna rotator control speaking Yaesu, SPID, GS-232,
 EasyComm, Prosistel, RC2800, FLIR and rotctld/rigctld.
 
-**Anatomy.** 15 spacecraft modelled as parts lists over a shared 66-component
-library — buses, arrays, Hall thrusters, phased arrays, laser terminals,
-brightness mitigation. The 3D model is generated procedurally from the parts
-list rather than loaded as a fixed mesh, so the exploded view and the mass and
-power budgets all fall out of the same data. Modelled mass is shown against
-published mass, so divergence is visible rather than hidden.
+**Anatomy.** Explore 15 spacecraft modelled from a shared catalogue of
+69 components, including buses, arrays, Hall thrusters, phased arrays and
+laser terminals. The same parts list drives the exploded 3D model and its
+mass and power budgets. Compare modelled mass with published mass.
 
-**Designer.** Describe a mission in plain language and a model designs a
-satellite for it — picking hardware from the 84-component library, inventing
-only what the catalogue lacks, and rendering the result through the same
-procedural geometry pipeline as the hand-built fleet. It is then graded by the
-same mass and power analysis, so the app will tell you when the design does not
-close. Click parts in 3D, stow the arrays, and revise it in place ("halve the
-mass") without starting over.
+**Designer.** Describe a mission to generate a spacecraft from catalogue
+hardware and custom parts. Inspect its mass and power budgets, select parts
+in 3D, stow the arrays or ask for a revision. On a phone, swipe sideways to
+rotate the craft and vertically to scroll the sheet.
+
+**Share** puts the design in the link. Opening a link requires no generation.
+**Fly it in Command** chooses the hardware you see, even if a different craft
+has the same name. If local storage is unavailable or your history is full,
+keep the link for any design marked **This tab only**.
 
 **Radio.** A Phased Array window showing array factor, scan loss and the
 grating lobes that appear past ~0.5λ element spacing, steerable at whatever
@@ -273,11 +275,15 @@ the globe.
 
 ### Check a release
 
-The checks were tested with Node 22.23. Run `npm test` to build the site and run the
-flight, tracker, forecast, time and offline regression suites. If the current
-checkout has already been built, `npx tsx scripts/check.ts` reruns just the
-checks. The offline tests exercise the generated service worker in `dist/`.
-Run them again after changes to the build or worker configuration.
+Use Node 22.23 for the same environment as the release checks. Run
+`npm test` to build the site and run the flight, discovery, tracker, forecast,
+time and offline suites. The project installs `tsx` as a development dependency.
+After a build, `npx tsx scripts/check.ts` reruns the checks against `dist/`,
+including its generated service worker.
+
+For a focused Designer check, run `node scripts/world/design-check.mjs` and
+`node scripts/world/command-panel-check.mjs`. They exercise real share links,
+drafts, storage failures and mission handoff without calling the design API.
 
 ### Flight and graphics
 
@@ -331,6 +337,11 @@ from [SatNOGS](https://db.satnogs.org). Both are mirrored hourly to
 GitHub Actions, so the app reads CORS-friendly static JSON instead of hitting
 rate limits, and keeps working when the upstream APIs are throttling. The app
 falls back to CelesTrak directly if the mirror is unreachable.
+
+**Data sources** distinguishes the age of a download from the ages of the
+orbital elements it contains. On a return from sleep, the live clock catches
+up and the tracker checks the age of data already in memory. Paused clocks
+and intentional time offsets are preserved.
 
 Where SpaceX has published nothing — V3 mass, dimensions, layout — the model
 says so rather than inventing a number.
