@@ -36,6 +36,7 @@ export interface PassRequest {
   durationDays: number;
   minElevation: number;   // degrees
   stepMinutes?: number;   // scan step size (default 1)
+  streamPartials?: boolean; // set by the predictor when a consumer wants progressive results
   // Optional filters — passes that don't match are discarded in the worker
   maxElevation?: number;        // upper edge of the observable elevation band, degrees
   visibility?: 'all' | 'observable' | 'visible';
@@ -48,6 +49,8 @@ export interface PassRequest {
 export interface PassResponse {
   type: 'result';
   passes: SatellitePass[];
+  /** Set only for a streamed result. Passes then contains just the unsent tail. */
+  previousCount?: number;
 }
 
 export interface PassPartial {

@@ -7,6 +7,7 @@ import StillSky from './ui/StillSky.svelte';
 import { worldStore } from './stores/world.svelte';
 import { App } from './app';
 import { initTheme } from './ui/shared/theme';
+import { registerOffline } from './offline';
 
 /**
  * Analytics. Without this there is no way to tell whether the share loop
@@ -44,8 +45,5 @@ if (import.meta.env.DEV) import('./stores/game.svelte').then((m) => { (window as
 // ── Service Worker registration ──
 // Not while recording video: a cached build would be recorded instead of this one.
 if (import.meta.env.PROD && 'serviceWorker' in navigator && !new URLSearchParams(location.search).has('record')) {
-  window.addEventListener('load', () => {
-    // The first visit keeps 5 MB for offline use: not while Starship or a picture is still on its way in.
-    setTimeout(() => navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => { /* no offline copy, then */ }), navigator.serviceWorker.controller ? 0 : 30_000);
-  });
+  void registerOffline(navigator);
 }

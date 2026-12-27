@@ -1,3 +1,4 @@
+import { preferences } from '../data/preferences';
 export interface ObserverLocation {
   name: string;
   lat: number;    // degrees, -90 to 90
@@ -22,11 +23,16 @@ class ObserverStore {
   onLocationChange: ((loc: ObserverLocation) => void) | null = null;
 
   load() {
-    const saved = localStorage.getItem(STORAGE_KEY);
+    const saved = preferences.getItem(STORAGE_KEY);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        this.location = { ...this.location, ...parsed };
+        if (!parsed || typeof parsed !== 'object') return;
+        const loc = { ...this.location, ...parsed };
+        if (!Number.isFinite(loc.lat) || Math.abs(loc.lat) > 90 ||
+            !Number.isFinite(loc.lon) || Math.abs(loc.lon) > 180 ||
+            !Number.isFinite(loc.alt) || typeof loc.name !== 'string') return;
+        this.location = loc;
         this.isSet = this.chosen = true;
       } catch { /* use default */ }
     }
@@ -35,7 +41,7 @@ class ObserverStore {
   setLocation(loc: Partial<ObserverLocation>) {
     this.location = { ...this.location, ...loc };
     this.isSet = this.chosen = true;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.location));
+    preferences.setItem(STORAGE_KEY, JSON.stringify(this.location));
     this.onLocationChange?.(this.location);
   }
 

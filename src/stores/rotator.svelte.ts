@@ -1,3 +1,4 @@
+import { preferences } from '../data/preferences';
 import type { RotatorDriver, RotatorMode, SerialProtocol } from '../rotator/protocol';
 import type { ConsoleLogEntry } from '../serial/console-types';
 import { MAX_LOG_ENTRIES } from '../serial/console-types';
@@ -668,7 +669,7 @@ class RotatorStore {
   // ── Persistence ──
 
   load(): void {
-    const g = (k: string) => localStorage.getItem(PREFIX + k);
+    const g = (k: string) => preferences.getItem(PREFIX + k);
     const mode = g('mode');
     if (mode === 'serial' || mode === 'network') this.mode = mode;
     const proto = g('serial_protocol');
@@ -705,7 +706,7 @@ class RotatorStore {
   }
 
   private save(key: string, value: string | number | boolean): void {
-    localStorage.setItem(PREFIX + key, String(value));
+    preferences.setItem(PREFIX + key, String(value));
   }
 
   private clearError(): void {

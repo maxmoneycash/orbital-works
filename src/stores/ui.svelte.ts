@@ -1,3 +1,4 @@
+import { preferences, savedNumber } from '../data/preferences';
 import type { Satellite, SelectedSatInfo } from '../types';
 import type { CensusPick } from '../scene/census-layer';
 import type { TelemetryObservation } from '../data/telemetry';
@@ -456,7 +457,7 @@ class UIStore {
 
   loadToggles() {
     const load = (key: string, defaultVal: boolean): boolean => {
-      const saved = localStorage.getItem(key);
+      const saved = preferences.getItem(key);
       return saved !== null ? (defaultVal ? saved !== 'false' : saved === 'true') : defaultVal;
     };
     this.hideUnselected = load('orbital_spotlight', false);
@@ -470,33 +471,33 @@ class UIStore {
     this.radarVfx = load('orbital_radar_vfx', true);
     this.radarShowCelestial = load('orbital_radar_celestial', false);
     this.singleSelectMode = load('orbital_single_select', true);
-    const savedTab = localStorage.getItem('orbital_passes_tab');
+    const savedTab = preferences.getItem('orbital_passes_tab');
     if (savedTab === 'selected' || savedTab === 'nearby') this.passesTab = savedTab;
-    const savedTimeTab = localStorage.getItem('orbital_time_tab');
+    const savedTimeTab = preferences.getItem('orbital_time_tab');
     if (savedTimeTab === 'datetime' || savedTimeTab === 'epoch') this.timeTab = savedTimeTab;
   }
 
   setSingleSelectMode(value: boolean) {
     this.singleSelectMode = value;
-    localStorage.setItem('orbital_single_select', String(value));
+    preferences.setItem('orbital_single_select', String(value));
   }
 
   setTimeTab(tab: 'datetime' | 'epoch') {
     this.timeTab = tab;
-    localStorage.setItem('orbital_time_tab', tab);
+    preferences.setItem('orbital_time_tab', tab);
   }
 
   setPassesTab(tab: 'selected' | 'nearby') {
     if (this.passesTab !== tab) this.selectedPassIdx = -1;
     this.passesTab = tab;
-    localStorage.setItem('orbital_passes_tab', tab);
+    preferences.setItem('orbital_passes_tab', tab);
   }
 
   /** Initialize marker group visibility from config defaults + localStorage */
   loadMarkerGroups(groups: { id: string; defaultVisible: boolean }[]) {
     const vis: Record<string, boolean> = {};
     for (const g of groups) {
-      const saved = localStorage.getItem(`orbital_markers_${g.id}`);
+      const saved = preferences.getItem(`orbital_markers_${g.id}`);
       vis[g.id] = saved !== null ? saved === 'true' : g.defaultVisible;
     }
     this.markerVisibility = vis;
@@ -504,32 +505,34 @@ class UIStore {
 
   setMarkerGroupVisible(groupId: string, visible: boolean) {
     this.markerVisibility = { ...this.markerVisibility, [groupId]: visible };
-    localStorage.setItem(`orbital_markers_${groupId}`, String(visible));
+    preferences.setItem(`orbital_markers_${groupId}`, String(visible));
     this.onMarkerGroupChange?.(groupId, visible);
   }
 
   loadPassFilters() {
-    const num = (key: string, def: number): number => {
-      const v = localStorage.getItem(key);
-      return v !== null ? Number(v) : def;
-    };
+    const num = (key: string, def: number) => savedNumber(key) ?? def;
     this.passMinEl = num('orbital_pass_min_el', 0);
     this.passMaxEl = num('orbital_pass_max_el', 90);
     this.passAzFrom = num('orbital_pass_az_from', 0);
     this.passAzTo = num('orbital_pass_az_to', 360);
     this.passMinDuration = num('orbital_pass_min_dur', 0);
-    const vis = localStorage.getItem('orbital_pass_visibility');
+    const vis = preferences.getItem('orbital_pass_visibility');
     if (vis === 'observable' || vis === 'visible') this.passVisibility = vis;
     this.passFreqMinMHz = num('orbital_pass_freq_min_mhz', 0);
     this.passFreqMaxMHz = num('orbital_pass_freq_max_mhz', 0);
-    const mask = localStorage.getItem('orbital_pass_horizon_mask');
+    const mask = preferences.getItem('orbital_pass_horizon_mask');
     if (mask) {
-      try { this.passHorizonMask = JSON.parse(mask); } catch { /* use default */ }
+      try {
+        const points: unknown = JSON.parse(mask);
+        if (Array.isArray(points) && points.every(p => Number.isFinite(p?.az) && Number.isFinite(p?.minEl))) {
+          this.passHorizonMask = points;
+        }
+      } catch { /* use default */ }
     }
   }
 
   savePassFilter(key: string, value: string | number) {
-    localStorage.setItem(`orbital_pass_${key}`, String(value));
+    preferences.setItem(`orbital_pass_${key}`, String(value));
   }
 
   setPassMinEl(v: number) {
@@ -583,7 +586,7 @@ class UIStore {
       mask.every((m, i) => m.az === this.passHorizonMask[i].az && m.minEl === this.passHorizonMask[i].minEl);
     if (same) return;
     this.passHorizonMask = mask;
-    localStorage.setItem('orbital_pass_horizon_mask', JSON.stringify(mask));
+    preferences.setItem('orbital_pass_horizon_mask', JSON.stringify(mask));
     this.onFiltersChanged?.();
   }
 
@@ -604,28 +607,24 @@ class UIStore {
     this.passHorizonMask = [];
     this.passFreqMinMHz = 0; this.passFreqMaxMHz = 0;
     for (const k of ['min_el', 'max_el', 'az_from', 'az_to', 'visibility', 'min_dur', 'horizon_mask', 'freq_min_mhz', 'freq_max_mhz']) {
-      localStorage.removeItem(`orbital_pass_${k}`);
+      preferences.removeItem(`orbital_pass_${k}`);
     }
     this.onFiltersChanged?.();
   }
 
   setToggle(key: string, value: boolean) {
-    try {
-      switch (key) {
-        case 'hideUnselected': this.hideUnselected = value; localStorage.setItem('orbital_spotlight', String(value)); break;
-        case 'showOrbits': this.showOrbits = value; localStorage.setItem('orbital_orbits', String(value)); break;
-        case 'showClouds': this.showClouds = value; localStorage.setItem('orbital_clouds', String(value)); break;
-        case 'showNightLights': this.showNightLights = value; localStorage.setItem('orbital_night', String(value)); break;
-        case 'showSkybox': this.showSkybox = value; localStorage.setItem('orbital_skybox', String(value)); break;
-        case 'showCountries': this.showCountries = value; localStorage.setItem('orbital_countries', String(value)); break;
-        case 'showGrid': this.showGrid = value; localStorage.setItem('orbital_grid', String(value)); break;
-        case 'showSkyGrid': this.showSkyGrid = value; localStorage.setItem('orbital_skygrid', String(value)); break;
-        case 'radarVfx': this.radarVfx = value; localStorage.setItem('orbital_radar_vfx', String(value)); break;
-        case 'radarShowCelestial': this.radarShowCelestial = value; localStorage.setItem('orbital_radar_celestial', String(value)); break;
-        case 'rotatorOpen': this.rotatorOpen = value; break; // persisted by DraggableWindow
-      }
-    } catch {
-      // localStorage quota exceeded — toggle still applies in memory
+    switch (key) {
+      case 'hideUnselected': this.hideUnselected = value; preferences.setItem('orbital_spotlight', String(value)); break;
+      case 'showOrbits': this.showOrbits = value; preferences.setItem('orbital_orbits', String(value)); break;
+      case 'showClouds': this.showClouds = value; preferences.setItem('orbital_clouds', String(value)); break;
+      case 'showNightLights': this.showNightLights = value; preferences.setItem('orbital_night', String(value)); break;
+      case 'showSkybox': this.showSkybox = value; preferences.setItem('orbital_skybox', String(value)); break;
+      case 'showCountries': this.showCountries = value; preferences.setItem('orbital_countries', String(value)); break;
+      case 'showGrid': this.showGrid = value; preferences.setItem('orbital_grid', String(value)); break;
+      case 'showSkyGrid': this.showSkyGrid = value; preferences.setItem('orbital_skygrid', String(value)); break;
+      case 'radarVfx': this.radarVfx = value; preferences.setItem('orbital_radar_vfx', String(value)); break;
+      case 'radarShowCelestial': this.radarShowCelestial = value; preferences.setItem('orbital_radar_celestial', String(value)); break;
+      case 'rotatorOpen': this.rotatorOpen = value; break; // persisted by DraggableWindow
     }
     this.onToggleChange?.(key, value);
   }

@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 import type { Satellite } from './types';
 import { boardMission, flyMission } from './front-door';
 import { worldStore } from './stores/world.svelte';
+import { VisibleFrames } from './world/visible-frames';
 import { Arc, glide, settle, turnTo } from './world/arc';
 import { Line } from './world/line';
 import { Out } from './world/out';
@@ -1868,6 +1869,8 @@ export class App {
   private passListFrame = 0;
   private mcChannel = new MessageChannel();
   private lastFrameTime = 0;
+  private frames = new VisibleFrames(document);
+  private readonly resumeFrame = () => this.animate();
   /** Nothing has been drawn since the page loaded, or Starship has the screen: the clock stands still. */
   private covered = true;
   /** The clock was showing the present when it last ran. */
@@ -1935,7 +1938,10 @@ export class App {
   }
 
   private animate() {
-    if (worldStore.startupFailed) return;
+    if (worldStore.startupFailed || (this.held && this.forcedDt === null)) return;
+    // Only a connected rotator or an explicitly stepped frame needs the
+    // tracker to stay active in the background.
+    if (this.forcedDt === null && rotatorStore.status !== 'connected' && this.frames.park(this.resumeFrame)) return;
     // Gate: skip if fired too early (MessageChannel precision phase)
     if (this.fpsLimit > 0) {
       const target = this.lastFrameTime + (1000 / this.fpsLimit);
@@ -1951,7 +1957,9 @@ export class App {
     }
     this.scheduleNextFrame();
 
-    const dt = this.forcedDt ?? this.clock.getDelta();
+    const elapsed = this.forcedDt ?? this.clock.getDelta();
+    const visible = this.frames.take();
+    const dt = this.forcedDt ?? (rotatorStore.status === 'connected' ? elapsed : visible);
     this.forcedDt = null;
     // The GL context can be gone one frame before the DOM event arrives.
     if (worldStore.graphicsLost || this.renderer.getContext().isContextLost()) return;
@@ -1960,6 +1968,9 @@ export class App {
     if (this.out?.on) { this.covered = true; this.out.frame(dt); return; }
     if (this.line?.on) { this.covered = true; this.line.frame(dt); return; }
     if (!this.loaded) return;
+    // A covered tracker already catches up below. In an ordinary tab,
+    // satellite positions advance by wall time, even across a sleeping tab.
+    const orbitSeconds = this.covered ? dt : elapsed;
     if (this.covered) { this.covered = false; this.catchUp(); }
 
     if (timeStore.warping) {
@@ -1971,7 +1982,7 @@ export class App {
       this.timeSystem.timeMultiplier = timeStore.multiplier;
       this.timeSystem.paused = timeStore.paused;
       this.timeSystem.currentEpoch = timeStore.epoch;
-      this.timeSystem.update(dt);
+      this.timeSystem.update(orbitSeconds);
       timeStore.syncFromEngine(
         this.timeSystem.currentEpoch,
         this.timeSystem.timeMultiplier,

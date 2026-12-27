@@ -62,7 +62,13 @@ assert.equal(current()?.aosEpoch, iss.aosEpoch);
 assert.equal(firstBatch.length, 2, 'a published batch must remain unchanged');
 first.reply({ type: 'result', passes: [early, { ...iss }, next] });
 assert.equal(current()?.aosEpoch, iss.aosEpoch);
-console.log('ok   a live selection survives inserted rows and the final sorted result');
+predictor.compute(request);
+TestWorker.latest.reply({ type: 'partial', passes: [iss, next] });
+assert.equal(ui.selectedPassIdx, 0);
+TestWorker.latest.reply({ type: 'result', previousCount: 2, passes: [early] });
+assert.equal(ui.selectedPassIdx, 1);
+assert.equal(current()?.aosEpoch, iss.aosEpoch);
+console.log('ok   a live selection survives inserted rows, complete results and streamed tails');
 
 const refined = pass(25544, iss.aosEpoch + 0.9 / 86400);
 ui.nearbyPasses = [refined, next];

@@ -1,3 +1,4 @@
+import { preferences } from '../data/preferences';
 import {
   type ThemeDef, type ThemeVars,
   BUILTIN_THEMES, DEFAULT_THEME_ID,
@@ -7,6 +8,17 @@ import { refreshTheme } from '../ui/shared/theme';
 const ACTIVE_KEY = 'orbital_theme_active';
 const CUSTOM_KEY = 'orbital_themes_custom';
 const STYLE_EL_ID = 'orbital-theme-css';
+
+function isTheme(value: unknown): value is ThemeDef {
+  if (!value || typeof value !== 'object') return false;
+  const t = value as Partial<ThemeDef>;
+  return typeof t.id === 'string' && typeof t.name === 'string'
+    && (t.colorScheme === 'dark' || t.colorScheme === 'light')
+    && !!t.vars && typeof t.vars === 'object' && !Array.isArray(t.vars)
+    && Object.values(t.vars).every(v => typeof v === 'string')
+    && (t.themeStyle === undefined || typeof t.themeStyle === 'string')
+    && (t.css === undefined || typeof t.css === 'string');
+}
 
 class ThemeStore {
   activeId = $state(DEFAULT_THEME_ID);
@@ -26,11 +38,12 @@ class ThemeStore {
   /** Called once at startup from wireStores(). Loads persisted state and applies. */
   load() {
     try {
-      const raw = localStorage.getItem(CUSTOM_KEY);
-      if (raw) this.customThemes = JSON.parse(raw);
+      const raw = preferences.getItem(CUSTOM_KEY);
+      const saved: unknown = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(saved)) this.customThemes = saved.filter(isTheme);
     } catch { /* ignore corrupt data */ }
 
-    const savedId = localStorage.getItem(ACTIVE_KEY);
+    const savedId = preferences.getItem(ACTIVE_KEY);
     if (savedId && this.allThemes.some(t => t.id === savedId)) {
       this.activeId = savedId;
     }
@@ -60,7 +73,7 @@ class ThemeStore {
   /** Switch to a theme by id */
   activate(id: string) {
     this.activeId = id;
-    localStorage.setItem(ACTIVE_KEY, id);
+    preferences.setItem(ACTIVE_KEY, id);
     this.applyTheme(this.activeTheme);
   }
 
@@ -185,9 +198,7 @@ class ThemeStore {
   }
 
   private persistCustom() {
-    try {
-      localStorage.setItem(CUSTOM_KEY, JSON.stringify(this.customThemes));
-    } catch { /* localStorage full */ }
+    preferences.setItem(CUSTOM_KEY, JSON.stringify(this.customThemes));
   }
 }
 

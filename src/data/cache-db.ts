@@ -7,20 +7,41 @@ const DB_NAME = 'threescope-cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'cache';
 
+// A blocked upgrade or a stalled storage backend cannot hold up orbit data.
+// Let a late connection serve future requests without opening a second one.
+const CACHE_WAIT_MS = 3000;
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const timer = setTimeout(() => reject(new Error('Cache open timed out')), CACHE_WAIT_MS);
+    req.onblocked = () => {
+      clearTimeout(timer);
+      reject(new Error('Cache open blocked by another tab'));
+    };
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      const db = req.result;
+      const ready = dbPromise = Promise.resolve(db);
+      db.onclose = () => { if (dbPromise === ready) dbPromise = null; };
+      db.onversionchange = () => {
+        if (dbPromise === ready) dbPromise = null;
+        db.close();
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      clearTimeout(timer);
+      reject(req.error);
+    };
   });
   return dbPromise;
 }
@@ -31,8 +52,9 @@ function tx(mode: IDBTransactionMode): Promise<IDBObjectStore> {
 
 function wrap<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    const timer = setTimeout(() => reject(new Error('Cache request timed out')), CACHE_WAIT_MS);
+    req.onsuccess = () => { clearTimeout(timer); resolve(req.result); };
+    req.onerror = () => { clearTimeout(timer); reject(req.error); };
   });
 }
 

@@ -225,6 +225,7 @@ class GameStore {
     if (this.phase === 'build' && id && id !== this.scenario.id) this.pick(id);
     if (this.phase !== 'off') return;
     if (id) this.pick(id);
+    timeStore.cancelMotion();
     this.savedClock = { multiplier: timeStore.multiplier, paused: timeStore.paused };
     this.toBuild();
     // The address bar carries the game, so it can be copied and sent as it is.
@@ -257,6 +258,9 @@ class GameStore {
   }
 
   private toBuild() {
+    // An abandoned jump must never move the clock after the new plan is frozen.
+    timeStore.cancelMotion();
+    this.jump = this.back = null;
     this.sim = null;
     this.snap = null;
     this.flown = null;
@@ -276,7 +280,6 @@ class GameStore {
     this.fitStations();
     // A challenge, flown again or abandoned and re-planned, keeps its launch moment.
     if (this.challengeT != null && this.challenged === this.scenario.id) {
-      if (timeStore.warping) timeStore.togglePause(); // cancels the warp
       timeStore.epoch = unixToEpoch(this.challengeT);
     }
     // Hold the clock while building, so the forecast is for the moment of launch.
@@ -357,6 +360,8 @@ class GameStore {
   /** End the game: its satellites leave the catalogue and its markers come off the globe. */
   close() {
     if (this.phase === 'off') return;
+    timeStore.cancelMotion();
+    this.jump = this.back = null;
     this.phase = 'off';
     this.tuned = false;
     romanStore.leave();
@@ -379,10 +384,10 @@ class GameStore {
    * mission, locked or not: it is an invitation.
    */
   openChallenge(c: Challenge) {
+    timeStore.cancelMotion();
     const prior = this.savedClock ?? { multiplier: timeStore.multiplier, paused: timeStore.paused };
     // Ending a mission under way here must not start a jump back to now: the clock is about to be set.
     if (this.phase === 'ops' || this.phase === 'over') { this.challengeTime = false; this.close(); }
-    if (timeStore.warping) timeStore.togglePause(); // cancels the warp
     if (c.t) { timeStore.paused = true; timeStore.epoch = unixToEpoch(c.t); this.challengeTime = true; }
     this.challenged = c.id;
     this.challengeT = c.t ?? null;
@@ -516,6 +521,7 @@ class GameStore {
     this.releaseCamera = true;
     this.focus++;
     this.setSpeed(60);
+    timeStore.epoch = unixToEpoch(this.buildT0);
     this.publish(true);
     this.sync();
   }
@@ -555,6 +561,7 @@ class GameStore {
   restart() { this.toBuild(); }
 
   setSpeed(m: number) {
+    timeStore.cancelMotion();
     this.jump = null;
     this.back = null;
     this.speed = m;

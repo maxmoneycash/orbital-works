@@ -158,7 +158,7 @@ class TimeStore {
   warpToEpoch(target: number, durationSec?: number) {
     // A snap supersedes an unfinished warp too. Otherwise the next frame
     // resumes interpolation towards the old destination.
-    this.cancelWarp();
+    this.cancelMotion();
     target = normalizeEpoch(target);
     const startUnix = epochToUnix(this.epoch);
     const targetUnix = epochToUnix(target);
@@ -190,67 +190,58 @@ class TimeStore {
   private _scrubPrevMultiplier = 1;
   private _scrubPrevPaused = false;
 
-  private _applyScrubOffset(offset: number) {
-    this.scrubOffset = offset;
-    const mult = scrubMultiplierFromOffset(offset);
-    if (mult === 0) {
-      this.multiplier = this._scrubPrevMultiplier;
-      this.paused = true;
-    } else {
-      this.multiplier = mult;
-      this.paused = false;
-    }
-    this.displaySpeed = formatSpeed(this.multiplier);
-  }
-
-  private _beginScrub() {
-    if (this.warping) this.cancelWarp();
+  startMouseScrub() {
+    if (this.scrubActive) return;
+    this.cancelWarp();
     this._scrubPrevMultiplier = this.multiplier;
     this._scrubPrevPaused = this.paused;
     this.scrubActive = true;
   }
 
-  private _endScrub() {
-    this.multiplier = this._scrubPrevMultiplier;
-    this.paused = this._scrubPrevPaused;
-    this.scrubOffset = 0;
-    this.scrubActive = false;
-  }
-
-  /** Mouse scrub: called by TimeWindow on pointerdown. */
-  startMouseScrub() {
-    this._beginScrub();
-  }
-
-  /** Mouse scrub: called by TimeWindow on pointermove with computed offset. */
   updateMouseScrub(offset: number) {
-    this._applyScrubOffset(offset);
+    if (!this.scrubActive) return;
+    this.scrubOffset = offset;
+    const mult = scrubMultiplierFromOffset(offset);
+    this.multiplier = mult || this._scrubPrevMultiplier;
+    this.paused = mult === 0;
+    this.displaySpeed = formatSpeed(this.multiplier);
     feedbackStore.fireDynamic(Math.abs(offset));
   }
 
-  /** Mouse scrub: called by TimeWindow on pointerup. */
   stopMouseScrub() {
-    this._endScrub();
+    if (!this.scrubActive) return;
+    this.multiplier = this._scrubPrevMultiplier;
+    this.paused = this._scrubPrevPaused;
+    this.displaySpeed = formatSpeed(this.multiplier);
+    this.scrubOffset = 0;
+    this.scrubActive = false;
     feedbackStore.fireDynamic(0);
   }
 
+  /** Hand the clock to a new control without restoring a previous gesture later. */
+  cancelMotion() {
+    this.stopMouseScrub();
+    this.cancelWarp();
+  }
+
   togglePause() {
+    this.stopMouseScrub();
     if (this.warping) { this.cancelWarp(); return; }
     this.paused = !this.paused;
   }
 
   stepForward() {
-    if (this.warping) this.cancelWarp();
+    this.cancelMotion();
     this.multiplier = stepTimeMultiplier(this.multiplier, true);
   }
 
   stepBackward() {
-    if (this.warping) this.cancelWarp();
+    this.cancelMotion();
     this.multiplier = stepTimeMultiplier(this.multiplier, false);
   }
 
   resetSpeed() {
-    if (this.warping) this.cancelWarp();
+    this.cancelMotion();
     this.multiplier = 1;
   }
 
@@ -271,7 +262,7 @@ class TimeStore {
 
   /** Snap epoch instantly (for nudge buttons — no warp animation). */
   snapToDate(date: Date) {
-    if (this.warping) this.cancelWarp();
+    this.cancelMotion();
     this.epoch = dateToEpoch(date);
   }
 
@@ -280,6 +271,7 @@ class TimeStore {
     this.warping = false;
     this.multiplier = this.preWarpMultiplier;
     this.paused = this.preWarpPaused;
+    this.displaySpeed = formatSpeed(this.multiplier);
   }
 }
 

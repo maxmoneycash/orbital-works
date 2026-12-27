@@ -305,8 +305,8 @@ self.onmessage = (e: MessageEvent<PassRequest>) => {
   const hasFilters = filters.maxElevation < 90 || filters.visibility !== 'all' ||
     filters.azFrom !== 0 || filters.azTo !== 360 ||
     filters.horizonMask.length > 0 || filters.minDuration > 0;
-  const allPasses: SatellitePass[] = [];
-  let lastPartialLen = 0;
+  let batch: SatellitePass[] = [];
+  let previousCount = 0;
   let lastFlush = performance.now();
 
   for (let i = 0; i < req.satellites.length; i++) {
@@ -320,26 +320,32 @@ self.onmessage = (e: MessageEvent<PassRequest>) => {
       hasFilters ? filters : undefined,
       sat.line1, sat.line2, sat.omm,
     );
-    allPasses.push(...passes);
+    batch.push(...passes);
 
-    // Flush progress + partials on a time interval
     const now = performance.now();
-    if (now - lastFlush >= PARTIAL_MS || i === req.satellites.length - 1) {
+    const last = i === req.satellites.length - 1;
+    if (now - lastFlush >= PARTIAL_MS || last) {
       lastFlush = now;
       self.postMessage({
         type: 'progress',
         percent: ((i + 1) / req.satellites.length) * 100,
       } as PassProgress);
 
-      if (allPasses.length > lastPartialLen) {
-        self.postMessage({ type: 'partial', passes: allPasses.slice(lastPartialLen) } as PassPartial);
-        lastPartialLen = allPasses.length;
+      // Each sky path crosses the worker boundary once. Release the batch
+      // after sending and leave the last one for the completion message.
+      if (req.streamPartials && !last && batch.length) {
+        self.postMessage({ type: 'partial', passes: batch } as PassPartial);
+        previousCount += batch.length;
+        batch = [];
       }
     }
   }
 
-  // Sort all passes by AOS time
-  allPasses.sort((a, b) => a.aosEpoch - b.aosEpoch);
-
-  self.postMessage({ type: 'result', passes: allPasses } as PassResponse);
+  if (previousCount) {
+    self.postMessage({ type: 'result', passes: batch, previousCount } as PassResponse);
+  } else {
+    // Short scans and selected-only jobs deliver one complete sorted result.
+    batch.sort((a, b) => a.aosEpoch - b.aosEpoch);
+    self.postMessage({ type: 'result', passes: batch } as PassResponse);
+  }
 };

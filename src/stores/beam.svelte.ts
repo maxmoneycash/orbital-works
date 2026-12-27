@@ -1,3 +1,4 @@
+import { preferences } from '../data/preferences';
 /**
  * Beam / antenna aiming store.
  * Central state for the radar reticle, 3D cone, and future tracking outputs.
@@ -98,7 +99,7 @@ class BeamStore {
 
   setConeVisible(v: boolean) {
     this.coneVisible = v;
-    localStorage.setItem(PREFIX + 'coneVisible', String(v));
+    preferences.setItem(PREFIX + 'coneVisible', String(v));
   }
 
   unlock() {
@@ -168,7 +169,7 @@ class BeamStore {
   }
 
   load() {
-    const g = (k: string) => localStorage.getItem(PREFIX + k);
+    const g = (k: string) => preferences.getItem(PREFIX + k);
     const az = g('aimAz'); if (az !== null) this.aimAz = Number(az);
     const el = g('aimEl'); if (el !== null) this.aimEl = Number(el);
     const bw = g('beamWidth'); if (bw !== null) this.beamWidth = Number(bw);
@@ -176,10 +177,10 @@ class BeamStore {
   }
 
   private save() {
-    localStorage.setItem(PREFIX + 'aimAz', String(this.aimAz));
-    localStorage.setItem(PREFIX + 'aimEl', String(this.aimEl));
-    localStorage.setItem(PREFIX + 'beamWidth', String(this.beamWidth));
-    localStorage.setItem(PREFIX + 'coneVisible', String(this.coneVisible));
+    preferences.setItem(PREFIX + 'aimAz', String(this.aimAz));
+    preferences.setItem(PREFIX + 'aimEl', String(this.aimEl));
+    preferences.setItem(PREFIX + 'beamWidth', String(this.beamWidth));
+    preferences.setItem(PREFIX + 'coneVisible', String(this.coneVisible));
   }
 }
 

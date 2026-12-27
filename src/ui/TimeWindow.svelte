@@ -5,6 +5,8 @@
   import Button from './shared/Button.svelte';
   import { timeStore, scrubMultiplierFromOffset } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { worldStore } from '../stores/world.svelte';
+  import { timeScrub } from './shared/time-scrub';
   import { settingsStore } from '../stores/settings.svelte';
   import { epochToUnix, unixToEpoch } from '../astro/epoch';
   import { getDateComponentsTz } from '../format';
@@ -128,42 +130,14 @@
   const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
   // ─── Time scrub strip ───────────────────────────────────────
-  let scrubStripEl: HTMLDivElement | undefined = $state();
+  const scrubEnabled = $derived(
+    (uiStore.isMobile ? uiStore.activeMobileSheet === 'time' : uiStore.timeWindowOpen)
+      && !uiStore.covered && !uiStore.romanStoryActive && worldStore.stop === 'earth' && worldStore.scene !== 'out',
+  );
 
   function scrubSpeedLabel(offset: number): string {
     const mult = scrubMultiplierFromOffset(offset);
-    if (mult === 0) return '1x';
-    const sign = mult < 0 ? '-' : '';
-    return `${sign}${Math.round(Math.abs(mult))}x`;
-  }
-
-  function onScrubStart(e: PointerEvent) {
-    if (!scrubStripEl) return;
-    e.preventDefault();
-    timeStore.startMouseScrub();
-    updateScrubFromPointer(e.clientX);
-    window.addEventListener('pointermove', onScrubMove);
-    window.addEventListener('pointerup', onScrubEnd);
-  }
-
-  function onScrubMove(e: PointerEvent) {
-    e.preventDefault();
-    updateScrubFromPointer(e.clientX);
-  }
-
-  function updateScrubFromPointer(clientX: number) {
-    if (!scrubStripEl) return;
-    const rect = scrubStripEl.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    const halfWidth = rect.width / 2;
-    const offset = Math.max(-1, Math.min(1, (clientX - center) / halfWidth));
-    timeStore.updateMouseScrub(offset);
-  }
-
-  function onScrubEnd() {
-    timeStore.stopMouseScrub();
-    window.removeEventListener('pointermove', onScrubMove);
-    window.removeEventListener('pointerup', onScrubEnd);
+    return mult === 0 ? 'Paused' : timeStore.displaySpeed;
   }
 
   // ─── Native datetime picker (mobile) ──────────────────────
@@ -249,8 +223,7 @@
 {/snippet}
 
 {#snippet scrubStrip()}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrub-strip" title="Drag to run time back or forward" bind:this={scrubStripEl} onpointerdown={onScrubStart} style="touch-action:none">
+  <div class="scrub-strip" title="Drag to run time back or forward" use:timeScrub={scrubEnabled} style="touch-action:none">
     <div class="scrub-track">
       <div class="scrub-center-line"></div>
       {#if timeStore.scrubActive}

@@ -1,3 +1,4 @@
+import { preferences } from '../data/preferences';
 import type { RigDriver, RigMode, RigSerialProtocol } from '../rig/protocol';
 import type { ConsoleLogEntry } from '../serial/console-types';
 import { MAX_LOG_ENTRIES } from '../serial/console-types';
@@ -216,7 +217,7 @@ class RigStore {
   // ── Persistence ──
 
   load(): void {
-    const g = (k: string) => localStorage.getItem(PREFIX + k);
+    const g = (k: string) => preferences.getItem(PREFIX + k);
     const mode = g('mode');
     if (mode === 'serial' || mode === 'network') this.mode = mode;
     const proto = g('serial_protocol');
@@ -234,7 +235,7 @@ class RigStore {
   }
 
   private save(key: string, value: string | number | boolean): void {
-    localStorage.setItem(PREFIX + key, String(value));
+    preferences.setItem(PREFIX + key, String(value));
   }
 
   private clearError(): void {

@@ -1,4 +1,6 @@
 <script lang="ts" module>
+  import { preferences, savedNumber } from '../../data/preferences';
+
   const WIN_PREFIX = 'orbital_win_';
 
   // Deferred windows read their saved state before the component loads.
@@ -7,8 +9,7 @@
   export function restoreWindowOpen(id: string): boolean {
     if (!id || restored.has(id)) return false;
     restored.add(id);
-    try { return localStorage.getItem(WIN_PREFIX + id + '_open2') === 'true'; }
-    catch { return false; }
+    return preferences.getItem(WIN_PREFIX + id + '_open2') === 'true';
   }
 
   // Shared z-index counter — must be in module scope so ALL instances share it
@@ -51,11 +52,13 @@
 
   export function resetWindowLayout() {
     const keys = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k?.startsWith(WIN_PREFIX)) keys.push(k);
-    }
-    for (const k of keys) localStorage.removeItem(k);
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k?.startsWith(WIN_PREFIX)) keys.push(k);
+      }
+    } catch { /* A reload also resets an in-memory layout. */ }
+    for (const k of keys) preferences.removeItem(k);
     location.reload();
   }
 </script>
@@ -143,23 +146,22 @@
 
   function savePosition() {
     if (!winKey) return;
-    localStorage.setItem(sKey('x'), String(Math.round(x)));
-    localStorage.setItem(sKey('y'), String(Math.round(homeY)));
-    localStorage.setItem(sKey('rAnchor'), rightAnchored ? String(Math.round(rightOffset)) : '');
+    preferences.setItem(sKey('x'), String(Math.round(x)));
+    preferences.setItem(sKey('y'), String(Math.round(homeY)));
+    preferences.setItem(sKey('rAnchor'), rightAnchored ? String(Math.round(rightOffset)) : '');
   }
 
   function loadPosition(): { x: number; y: number } | null {
     if (!winKey) return null;
-    const sx = localStorage.getItem(sKey('x'));
-    const sy = localStorage.getItem(sKey('y'));
-    if (sx === null || sy === null) return null;
-    // Restore right-anchor state
-    const ra = localStorage.getItem(sKey('rAnchor'));
-    if (ra !== null && ra !== '') {
+    const x = savedNumber(sKey('x'));
+    const y = savedNumber(sKey('y'));
+    if (x === null || y === null) return null;
+    const offset = savedNumber(sKey('rAnchor'));
+    if (offset !== null) {
       rightAnchored = true;
-      rightOffset = Number(ra);
+      rightOffset = offset;
     }
-    return { x: Number(sx), y: Number(sy) };
+    return { x, y };
   }
 
   // ── Core functions ──
@@ -179,7 +181,7 @@
 
   function onTitleDblClick() {
     collapsed = !collapsed;
-    if (winKey) localStorage.setItem(sKey('collapsed'), String(collapsed));
+    if (winKey) preferences.setItem(sKey('collapsed'), String(collapsed));
     requestAnimationFrame(updateRegistry);
   }
 
@@ -280,12 +282,12 @@
     if (open && !prevOpen) {
       zIndex = ++topZ;
       collapsed = false;
-      if (winKey) localStorage.setItem(sKey('collapsed'), 'false');
+      if (winKey) preferences.setItem(sKey('collapsed'), 'false');
     } else if (open) {
       zIndex = ++topZ;
     }
     prevOpen = open;
-    if (winKey && !modal && rememberOpen) localStorage.setItem(sKey('open2'), String(open));
+    if (winKey && !modal && rememberOpen) preferences.setItem(sKey('open2'), String(open));
   });
 
   // External bring-to-front trigger — track focus value change
@@ -325,7 +327,7 @@
       }
       // Restore collapsed state
       if (winKey) {
-        const sc = localStorage.getItem(sKey('collapsed'));
+        const sc = preferences.getItem(sKey('collapsed'));
         if (sc === 'true') collapsed = true;
       }
       homeY = y;

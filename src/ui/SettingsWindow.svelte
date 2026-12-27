@@ -9,6 +9,7 @@
   import Button from './shared/Button.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { isLite } from '../lite';
+  import { preferences } from '../data/preferences';
   import { ICON_SETTINGS } from './shared/icons';
   import { settingsStore } from '../stores/settings.svelte';
   import { themeStore } from '../stores/theme.svelte';
@@ -140,9 +141,15 @@
   const textureQualityForced = !!__FORCED_TEXTURE_QUALITY__;
   let liteMode = $state(isLite);
 
-  function setTextureQuality(lite: boolean) {
-    localStorage.setItem('orbital_lite_mode', String(lite));
-    location.reload();
+  let textureSaveFailed = $state(false);
+  function setTextureQuality(event: Event) {
+    const select = event.target as HTMLSelectElement;
+    if (preferences.setItem('orbital_lite_mode', String(select.value === 'lite'))) {
+      location.reload();
+      return;
+    }
+    select.value = liteMode ? 'lite' : 'full';
+    textureSaveFailed = true;
   }
 
   let fpsLabelText = $derived(
@@ -176,11 +183,12 @@
           <div>~1 MB planet textures on demand in orrery</div>
         </div>
       </InfoTip></label>
-      <Select size="xs" value={liteMode ? 'lite' : 'full'} onchange={(e) => setTextureQuality((e.target as HTMLSelectElement).value === 'lite')}>
+      <Select size="xs" value={liteMode ? 'lite' : 'full'} onchange={setTextureQuality}>
         <option value="full">Full</option>
         <option value="lite">Lite</option>
       </Select>
     </div>
+    {#if textureSaveFailed}<p role="status">Changing texture quality needs browser storage.</p>{/if}
   {/if}
   <div class="row">
     <label for="graphics-preset">Preset</label>

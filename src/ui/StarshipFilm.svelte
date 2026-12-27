@@ -63,7 +63,7 @@
       else leave();
     });
   });
-  let late = 0, quiet = 0;
+  let cancelLaunch: () => void = () => {}, quiet = 0;
   /** A flight already begun cannot be taken back: the stack is brought in again. */
   let take = $state(0);
 
@@ -99,16 +99,16 @@
       if (live || failed) return Promise.resolve(live);
       return new Promise<boolean>((done) => {
         const finish = (ok: boolean) => {
-          clearTimeout(limit);
+          cancelWait();
           heard.delete(finish);
           done(ok);
         };
-        const limit = setTimeout(() => finish(live), LONGEST);
+        const cancelWait = afterVisible(document, LONGEST, () => finish(live));
         heard.add(finish);
       });
     },
     async up() {
-      clearTimeout(quiet); clearTimeout(soon); worldStore.auto = false; if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
+      clearTimeout(quiet); cancelCountdown(); worldStore.auto = false; if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
       door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
     },
     // It has stood still until now: the way here was being flown over it, and two scenes at a time would be felt in both.
@@ -127,11 +127,11 @@
       if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
       if (at === 'catch') { if (failed) { worldStore.go({ stop: 'pad' }); return; } clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
       if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
-      if (pressed) { if (flying && gameStore.phase === 'build') gameStore.close(); clearTimeout(late); fresh(); take++; door('open'); return; }
+      if (pressed) { if (flying && gameStore.phase === 'build') gameStore.close(); cancelLaunch(); fresh(); take++; door('open'); return; }
       door(live ? 'back' : 'open'); name(); settle();
     },
   };
-  function fresh() { phase = ''; live = pressed = flying = failed = catching = outward = handedOff = false; clearTimeout(late); clearTimeout(quiet); clearTimeout(soon); }
+  function fresh() { phase = ''; live = pressed = flying = failed = catching = outward = handedOff = false; cancelLaunch(); clearTimeout(quiet); cancelCountdown(); }
   function name(seconds = 0) {
     const label = document.getElementById('door-label');
     if (!label) return;
@@ -141,19 +141,18 @@
 
   // The still pad supports the same countdown if the frame fails. A returning visitor can still resume
   // Command, and keyboard users can explore the other destinations first.
-  let soon = 0, outward = false;
+  let cancelCountdown: () => void = () => {}, outward = false;
   function byHerself(seconds = 3) {
-    clearTimeout(soon);
+    cancelCountdown();
     if (still || !worldStore.auto || (!live && !failed) || pressed || catching || launchOff() ||
         uiStore.starship !== 'pad' || worldStore.scene !== 'pad') return;
-    if (document.hidden) { name(); return; }
     if (worldStore.going || document.querySelector('#front-door details[open], #front-door a:hover, #front-door :focus-visible, #strip :focus-visible')) {
       name();
       return;
     }
     if (seconds > 0) {
       name(seconds);
-      soon = window.setTimeout(() => byHerself(seconds - 1), 1000);
+      cancelCountdown = afterVisible(document, 1000, () => byHerself(seconds - 1));
       return;
     }
     outward = true;
@@ -165,7 +164,7 @@
 
   // ── Launch ──
   function choose(way: DoorWay, at = Date.now()) {
-    clearTimeout(soon);
+    cancelCountdown();
     worldStore.auto = false;
     name();
     if (way === 'catch') { if (!pressed) worldStore.go({ stop: 'pad', at: 'catch' }); return; }
@@ -179,14 +178,14 @@
     // (Without a second launch; and someone who turned the launch off in the Command window gets none.)
     if (failed || continuing || launchOff() || still) { arrive(false); return; }
     door('go'); say('launch');
-    late = window.setTimeout(() => arrive(false), Math.max(0, PATIENCE - (Date.now() - at)));
+    cancelLaunch = afterVisible(document, Math.max(0, PATIENCE - (Date.now() - at)), () => arrive(false));
   }
   function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
   /** In orbit: the globe comes up in the ship's place. */
   function arrive(watched: boolean) {
     if (handedOff) return;
     handedOff = true;
-    clearTimeout(late);
+    cancelLaunch();
     clearTimeout(quiet);
     door(live ? 'flying' : 'go');
     if (outward) {
@@ -213,7 +212,7 @@
       failed = false; live = true; if (climb > 0) site()?.lift(climb); if (!worldStore.shown.pad) requestAnimationFrame(() => requestAnimationFrame(() => { if (!worldStore.shown.pad) site()?.pause(true); })); tell(true);
       if (pressed) say('launch'); else if (!catching && worldStore.scene === 'pad') settle();
     } else if (phase === 'count') {
-      clearTimeout(late); live = flying = true; door('flying'); if (!outward) { uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.(); }
+      cancelLaunch(); live = flying = true; door('flying'); if (!outward) { uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.(); }
     } else if (phase === 'done' && flying) arrive(true);
   }
 
@@ -226,13 +225,12 @@
     d.pick = null;
     // The pad is at the bottom of the world: pulling back from it, or a push upward, leaves the ground.
     const el = document.getElementById('front-door')!; let far = 0, y0 = 0, x0 = 0, d0 = 0;
-    // A paused countdown starts afresh once the visitor is back.
+    // Return from the credits or controls with a fresh countdown. A hidden tab simply pauses it.
     const restart = () => { if (worldStore.auto) byHerself(); };
     const credits = el.querySelector('details');
     const other = el.querySelector('a[data-go="catch"]');
     const strip = document.getElementById('strip');
     const blurred = () => queueMicrotask(restart);
-    document.addEventListener('visibilitychange', restart);
     credits?.addEventListener('toggle', restart);
     other?.addEventListener('pointerleave', restart);
     el.addEventListener('focusout', blurred);
@@ -244,12 +242,11 @@
     const move = (e: TouchEvent) => { if (!free()) return; if (e.touches.length > 1) { if (d0 && span(e) < d0 * 0.8) off(); return; } if (y0 - e.touches[0].clientY > 70 && Math.abs(e.touches[0].clientX - x0) < 60) off(); };
     el.addEventListener('wheel', wheel, { passive: true }); el.addEventListener('touchstart', start, { passive: true }); el.addEventListener('touchmove', move, { passive: true });
     return () => {
-      document.removeEventListener('visibilitychange', restart);
       credits?.removeEventListener('toggle', restart);
       other?.removeEventListener('pointerleave', restart);
       el.removeEventListener('focusout', blurred);
       strip?.removeEventListener('focusout', blurred);
-      d.on = null; clearTimeout(late); clearTimeout(quiet); clearTimeout(soon); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
+      d.on = null; cancelLaunch(); clearTimeout(quiet); cancelCountdown(); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
     };
   });
 

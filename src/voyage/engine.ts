@@ -329,7 +329,16 @@ export class Voyage {
   /** Which sheets and copies are in sight, once there are any. */
   private survey(dt: number) {
     if (!this.endless || this.free <= 0) { this.glare?.see(this.cam.position, 0, []); return; } const flying = this.stage === 'fly', d = this.apart(flying ? this.pos : this.endless!.laid(this.pos)), c = this.cam.position; this.eye.copy(c); this.sight.from.copy(c); (flying ? this.sight.from : this.eye)[flying ? 'add' : 'sub'](d);
-    this.sight.free = this.laid; this.sight.hole = this.hole; this.sight.ship.subVectors(this.pos, c); this.soon.copy(this.sight.ship).addScaledVector(this.dir(), 0.25 + this.speed * 1.6); if (this.sheets) this.sheets.look(this.eye, this.cam, dt); else this.glare?.see(this.sight.from, this.laid, this.endless.see(this.eye, this.cam, dt, 0), this.endless.B);
+    this.sight.free = this.laid;
+    this.sight.hole = this.hole;
+    this.sight.ship.subVectors(this.pos, c);
+    // Sheets.near works relative to the eye. Predict where that eye will
+    // be. The ship is lower and farther forward, often skimming tiles the
+    // camera never gets close enough to resolve.
+    this.soon.setScalar(0);
+    if (flying) this.soon.addScaledVector(this.dir(), 0.25 + this.speed * 1.6);
+    if (this.sheets) this.sheets.look(this.eye, this.cam, dt);
+    else this.glare?.see(this.sight.from, this.laid, this.endless.see(this.eye, this.cam, dt, 0), this.endless.B);
   }
   private eye = new THREE.Vector3(); private soon = new THREE.Vector3(); private sight = { free: 0, from: new THREE.Vector3(), ship: new THREE.Vector3(), hole: 0 }; private copyOf = (q: Square) => this.sheets!.near(q, this.soon);
   /** How much of its light the picture keeps, so that what changes in it can be seen: all of it, unless a star that somebody found is looked at. */

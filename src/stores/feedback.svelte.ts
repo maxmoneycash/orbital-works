@@ -1,3 +1,4 @@
+import { preferences } from '../data/preferences';
 import { FeedbackEvent, FEEDBACK_MAP, CONTINUOUS_EVENTS, type FeedbackEffect } from '../feedback/types';
 import type { HapticTarget } from '../feedback/target-haptic';
 import type { AudioTarget } from '../feedback/target-audio';
@@ -101,7 +102,7 @@ class FeedbackStore {
 
   async setHapticEnabled(value: boolean): Promise<void> {
     this.hapticEnabled = value;
-    localStorage.setItem(PREFIX + 'haptic', String(value));
+    preferences.setItem(PREFIX + 'haptic', String(value));
     if (value && !this.hapticTarget) {
       const { HapticTarget } = await import('../feedback/target-haptic');
       if (!this.hapticEnabled) return; // toggled off during import
@@ -109,7 +110,7 @@ class FeedbackStore {
       if (!target.isSupported()) {
         this.hapticEnabled = false;
         this.hapticUnsupported = true;
-        localStorage.setItem(PREFIX + 'haptic', 'false');
+        preferences.setItem(PREFIX + 'haptic', 'false');
         return;
       }
       await target.init();
@@ -124,7 +125,7 @@ class FeedbackStore {
 
   async setAudioEnabled(value: boolean): Promise<void> {
     this.audioEnabled = value;
-    localStorage.setItem(PREFIX + 'audio', String(value));
+    preferences.setItem(PREFIX + 'audio', String(value));
     if (value && !this.audioTarget) {
       const { AudioTarget } = await import('../feedback/target-audio');
       if (!this.audioEnabled) return; // toggled off during import
@@ -132,7 +133,7 @@ class FeedbackStore {
       if (!target.isSupported()) {
         this.audioEnabled = false;
         this.audioUnsupported = true;
-        localStorage.setItem(PREFIX + 'audio', 'false');
+        preferences.setItem(PREFIX + 'audio', 'false');
         return;
       }
       await target.init();
@@ -148,14 +149,14 @@ class FeedbackStore {
 
   setAudioVolume(v: number): void {
     this.audioVolume = Math.max(0, Math.min(1, v));
-    localStorage.setItem(PREFIX + 'audio_volume', String(this.audioVolume));
+    preferences.setItem(PREFIX + 'audio_volume', String(this.audioVolume));
     if (this.audioTarget) this.audioTarget.setVolume(this.audioVolume);
   }
 
   async setButtplugEnabled(value: boolean): Promise<void> {
     if (!__FEEDBACK_TOYS__) return;
     this.buttplugEnabled = value;
-    localStorage.setItem(PREFIX + 'buttplug', String(value));
+    preferences.setItem(PREFIX + 'buttplug', String(value));
     if (value && !this.buttplugTarget) {
       this.buttplugStatus = 'loading';
       this.buttplugError = null;
@@ -166,7 +167,7 @@ class FeedbackStore {
           this.buttplugStatus = 'error';
           this.buttplugError = 'no-bluetooth';
           this.buttplugEnabled = false;
-          localStorage.setItem(PREFIX + 'buttplug', 'false');
+          preferences.setItem(PREFIX + 'buttplug', 'false');
           return;
         }
         target.onStatusChange = (s: string) => { this.buttplugStatus = s as any; };
@@ -180,7 +181,7 @@ class FeedbackStore {
         this.buttplugStatus = 'error';
         this.buttplugError = 'init-failed';
         this.buttplugEnabled = false;
-        localStorage.setItem(PREFIX + 'buttplug', 'false');
+        preferences.setItem(PREFIX + 'buttplug', 'false');
       }
     }
     if (!value && this.buttplugTarget) {
@@ -225,7 +226,7 @@ class FeedbackStore {
 
   /** Load persisted settings. Called in app.ts wireStores(). */
   load(): void {
-    const g = (k: string) => localStorage.getItem(PREFIX + k);
+    const g = (k: string) => preferences.getItem(PREFIX + k);
     const vol = g('audio_volume');
     if (vol !== null) this.audioVolume = Number(vol);
 
