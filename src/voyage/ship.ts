@@ -65,7 +65,7 @@ export class Ship {
   hull(m: THREE.Material): THREE.Object3D { const c = this.body.clone(true); c.rotation.set(0, 0, 0); c.getObjectByName('engines')?.removeFromParent(); c.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = m; }); return c; }
 
   /** What the steel reflects: the picture, all round. */
-  surround(p: PlaceData, r: THREE.WebGLRenderer): THREE.Texture {
+  surround(p: PlaceData, r: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
     // Half as fine as it could be: a phone cannot blend between full ones, and would reflect nothing at all.
     const w = 64, h = 32, px = new Uint16Array(w * h * 4), { tint } = p, half = THREE.DataUtils.toHalfFloat;
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
@@ -74,7 +74,10 @@ export class Ship {
       const low = 0.05 + 0.22 * Math.max(0, dy) ** 3; px[i] = half(tint.rgb[j] * k + low); px[i + 1] = half(tint.rgb[j + 1] * k + low); px[i + 2] = half(tint.rgb[j + 2] * k + low * 1.12); px[i + 3] = half(1);
     }
     const eq = new THREE.DataTexture(px, w, h, THREE.RGBAFormat, THREE.HalfFloatType); eq.mapping = THREE.EquirectangularReflectionMapping; eq.minFilter = eq.magFilter = THREE.LinearFilter; eq.needsUpdate = true;
-    const gen = new THREE.PMREMGenerator(r), out = gen.fromEquirectangular(eq).texture; gen.dispose(); eq.dispose(); return out;
+    const gen = new THREE.PMREMGenerator(r);
+    // The owner disposes the complete render target, including the framebuffer.
+    try { return gen.fromEquirectangular(eq); }
+    finally { gen.dispose(); eq.dispose(); }
   }
 
   /** tint: the gas's light where the ship is. push: 0 cruising, 1 flat out. */

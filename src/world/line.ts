@@ -85,6 +85,7 @@ interface Card {
   lit: number;
   tint: { w: number; h: number; rgb: Float32Array } | null;
   fine: 'no' | 'asked' | 'in' | 'missed';
+  request?: AbortController;
 }
 interface Pose { p: THREE.Vector3; q: THREE.Quaternion; fov: number }
 interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number; offset?: THREE.Vector3 }
@@ -109,6 +110,7 @@ export class Line implements LineScene {
   people = false;
   private scene = new THREE.Scene();
   private cards: Card[] = [];
+  private pictures = new AbortController();
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private dust: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private earth: THREE.Sprite;
@@ -166,34 +168,64 @@ export class Line implements LineScene {
     // Only the first visible photograph matters at handover. Distant
     // pictures, the galaxy and terrain can all arrive while we fly.
     void stars.then(t => { this.sky.material.uniforms.tSky.value = t; });
-    const first = this.card(initial);
-    this.ready = Promise.race([this.load(first), new Promise<void>(done => setTimeout(done, 2500))]);
-    for (const c of this.cards) if (c !== first) void this.load(c);
+    if (renderer.getContext().isContextLost()) this.pictures.abort();
+    this.ready = this.pictures.signal.aborted ? Promise.resolve() : this.loadPictures(this.card(initial));
   }
 
   // ── Pictures ──
-  private async load(c: Card) {
+  private loadPictures(first: Card) {
+    const { signal } = this.pictures;
+    const loaded = this.load(first, signal);
+    for (const c of this.cards) if (c !== first) void this.load(c, signal);
+    return Promise.race([loaded, new Promise<void>(done => setTimeout(done, 2500))]);
+  }
+  /** Discard uploads for the old context without disturbing a trip or a dive. */
+  releasePictures() {
+    this.pictures.abort();
+    for (const c of this.cards) {
+      this.dropFine(c);
+      const u = c.mesh.material.uniforms;
+      for (const key of ['tMap', 'tShape']) {
+        const map = u[key].value as THREE.Texture;
+        if (map !== TINY) map.dispose();
+        u[key].value = TINY;
+      }
+      u.uRows.value = 2;
+      u.uDeep.value.set(0, 0);
+      c.mesh.visible = false;
+      c.lit = 0;
+    }
+  }
+  restorePictures() {
+    if (!this.pictures.signal.aborted || this.renderer.getContext().isContextLost()) return;
+    this.pictures = new AbortController();
+    const first = this.cards[this.nearest(this.go_?.to ?? this.s)];
+    this.ready = this.loadPictures(first);
+    if (this.on && (this.riding || this.in > 0 || Math.abs(first.i - this.s) < 0.6)) this.sharpen(first);
+  }
+  private async load(c: Card, signal: AbortSignal) {
     const u = c.mesh.material.uniforms;
     // The thumbnail is a complete picture. It also supplies the framing
     // if the metadata or depth map is unavailable.
     try {
-      const card = await bitmap(file(`${c.id}/card.webp`));
+      const card = await bitmap(file(`${c.id}/card.webp`), signal);
       c.aspect = u.uAspect.value = card.width / card.height;
       c.tint = tintOf(card, c.aspect);
       u.tMap.value = this.texture(card);
       c.mesh.visible = true;
     } catch (e) {
-      console.warn('picture', c.id, e);
+      if (!signal.aborted) console.warn('picture', c.id, e);
       return;
     }
-    void this.depth(c).catch(e => console.warn('depth', c.id, e));
+    void this.depth(c, signal).catch(e => { if (!signal.aborted) console.warn('depth', c.id, e); });
   }
-  private async depth(c: Card) {
-    const meta = await (await get(file(`${c.id}/place.json`))).json() as { aspect: number; ground?: { lo: number; hi: number } };
+  private async depth(c: Card, signal: AbortSignal) {
+    const meta = await (await get(file(`${c.id}/place.json`), signal)).json() as { aspect: number; ground?: { lo: number; hi: number } };
+    signal.throwIfAborted();
     const u = c.mesh.material.uniforms;
     c.aspect = u.uAspect.value = meta.aspect;
     if (!meta.ground) return;
-    const shape = await bitmap(file(`${c.id}/relief.webp`));
+    const shape = await bitmap(file(`${c.id}/relief.webp`), signal);
     u.uDeep.value.set(meta.ground.lo, meta.ground.hi);
     u.uRows.value = shape.height;
     u.tShape.value = this.texture(shape, false);
@@ -203,8 +235,10 @@ export class Line implements LineScene {
   }
   /** The picture in front, sharper, once it is stopped at. The one before gives its own back. */
   private sharpen(c: Card) {
-    if (c.fine !== 'no') return; c.fine = 'asked';
-    bitmap(file(`${c.id}/picture.webp`)).then((b) => {
+    if (c.fine !== 'no' || this.pictures.signal.aborted) return;
+    c.fine = 'asked';
+    const request = c.request = new AbortController();
+    bitmap(file(`${c.id}/picture.webp`), request.signal).then((b) => {
       if (!this.on || (Math.abs(c.i - this.s) > 0.6 && this.go_?.to !== c.i)) {
         b.close();
         c.fine = 'no';
@@ -219,11 +253,14 @@ export class Line implements LineScene {
       }
       for (const o of this.cards) if (o !== c && Math.abs(o.i - this.s) > 0.6) this.dropFine(o);
       c.mesh.material.uniforms.tFine.value = this.texture(b); c.fine = 'in';
-    }).catch(() => { c.fine = 'missed'; });
+    }).catch(() => { if (!request.signal.aborted) c.fine = 'missed'; })
+      .finally(() => { if (c.request === request) c.request = undefined; });
   }
 
   private dropFine(c: Card) {
-    if (c.fine !== 'in') return;
+    c.request?.abort();
+    c.request = undefined;
+    if (c.fine !== 'in') { c.fine = 'no'; return; }
     const u = c.mesh.material.uniforms;
     (u.tFine.value as THREE.Texture).dispose();
     u.tFine.value = TINY;
@@ -277,7 +314,7 @@ export class Line implements LineScene {
     else { this.s = this.want = this.card(from).i; this.in = 1; this.sharpen(this.card(from)); ship.visible = false; }
     this.lastS = this.s; this.eye.copy(this.poseAt(this.s).p); this.shipAt.copy(this.eye);
   }
-  private fresh() { this.size(innerWidth, innerHeight); this.on = true; this.go_ = this.inTo = null; this.loose = false; this.lean = { x: 0, y: 0, tx: 0, ty: 0 }; this.nearId = undefined; }
+  private fresh() { this.restorePictures(); this.size(innerWidth, innerHeight); this.on = true; this.go_ = this.inTo = null; this.loose = false; this.lean = { x: 0, y: 0, tx: 0, ty: 0 }; this.nearId = undefined; }
   /** She is where the way out left her, with the first picture far ahead: the sky hangs as it did there. */
   arrive() { this.fresh(); this.ahead = this.riding = true; this.s = this.want = -0.9; this.in = 0; const c = this.came(), q = this.poseAt(this.s).q; if (c) this.turned.copy(q).multiply(c.view.clone().invert()).multiply(c.sky); this.start(1); }
   /** She comes out of the back of a picture. */

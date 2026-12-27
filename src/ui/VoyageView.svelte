@@ -288,7 +288,7 @@
       else timeout = window.setTimeout(recover, 250);
     };
     const loop = (now: number) => {
-      raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v || away || (sheet && stage === 'fly')) return;
+      raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v || away || (sheet && stage === 'fly') || v.renderer.getContext().isContextLost()) return;
       hands(v, dt);
       v.frame(dt);
       if (resume && !auto && stage === 'fly' && !sheet && !sent && !won && !lapping) {

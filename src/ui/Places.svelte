@@ -24,6 +24,15 @@
 
   /** Somewhere else has the screen to itself: a flight, a story, the tracker's own sheets on a phone. */
   const away = $derived(w.busy || (w.riding && !stirred) || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
+  // The Moon base, pad and individual photographs have their own canvases.
+  const interrupted = $derived(w.graphicsLost && (w.scene === 'space' || w.scene === 'out' || w.scene === 'line'));
+  let restoring = $state(false), canReload = $state(false);
+  $effect(() => {
+    if (!interrupted) { restoring = canReload = false; return; }
+    const notice = setTimeout(() => { restoring = true; }, 600);
+    const offer = setTimeout(() => { canReload = true; }, 8000);
+    return () => { clearTimeout(notice); clearTimeout(offer); };
+  });
   const pictures = $derived(line(w.people));
   const deep = $derived(w.stop === 'deep');
   /** The picture whose name is up. */
@@ -132,9 +141,21 @@
     </div>
   </div>
 {/if}
-{#if w.slow}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
+{#if interrupted}
+  <div class="restore" data-world>
+    {#if restoring}<span role="status">Restoring the view…</span>{/if}
+    {#if canReload}<button class="pl-go" onclick={() => location.reload()}>Reload page</button>{/if}
+  </div>
+{:else if w.slow}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
 
 <style>
+  .restore {
+    position: fixed; z-index: 3005; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px;
+    font: 500 16px/1.5 Geist, system-ui, sans-serif; color: white; text-shadow: 0 1px 6px black;
+    background: #030405; color-scheme: dark;
+  }
+  .restore button { min-height: 44px; padding-inline: 22px; }
+  .restore button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
   .hands { position: fixed; inset: 0; z-index: 2; touch-action: none; }
   .hands.hot { cursor: pointer; }
   .pilot {

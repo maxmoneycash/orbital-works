@@ -32,6 +32,7 @@ class WorldStore extends Ways {
   get going() { return this.onWay; }
   set going(on: boolean) { this.onWay = on; if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-going', on); }
   slow = $state(false);
+  graphicsLost = $state(false);
   near = $state(here.at && here.stop === 'deep' ? here.at : firstInLine(here.people));
   people = $state(!!here.people);
   shown = $state({ pad: here.stop === 'pad', base: here.stop === 'moon', place: here.stop === 'deep' && !!here.at });

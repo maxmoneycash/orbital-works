@@ -125,10 +125,9 @@ const BLANK = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); BLANK
 
 export class Ball {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
-  private extent: number; private spin = new THREE.Quaternion(); private asked = false; private maps: THREE.Texture[] = [];
+  private extent: number; private spin = new THREE.Quaternion(); private request: AbortController | null = null;
   /** 0 to 1: how much of it has come up since it loaded. */
   private lit = 0; private there = false;
-  private generation = 0;
   constructor(readonly look: Look, north: THREE.Vector3, private readonly lite: boolean) {
     const u: Record<string, THREE.IUniform> = { uRect: { value: new THREE.Vector4(-1, -1, 1, 1) }, uBack: { value: new THREE.Matrix4() }, uIn: { value: new THREE.Matrix3() }, uFrom: { value: new THREE.Vector3() }, uSun: { value: new THREE.Vector3(1, 0, 0) }, uAir: { value: new THREE.Vector3(...(look.air ?? [0, 0, 0])) }, uFlat: { value: look.flat ?? 0 }, uPixel: { value: 1e-3 }, uReach: { value: look.reach ?? 0 }, uBump: { value: look.bump ?? 0 }, uTurn: { value: (look.turn ?? 0) / 360 }, uLit: { value: 0 }, uCalm: { value: look.calm ?? 0 }, uTime: { value: 0 }, uFine: { value: 1 }, tMap: { value: BLANK }, tHigh: { value: BLANK }, tNight: { value: BLANK }, tCloud: { value: BLANK }, tRing: { value: BLANK }, uRing: { value: new THREE.Vector2(1, 2) } };
     const defines: Record<string, string> = { [look.kind.toUpperCase()]: '' }; this.extent = 1 + (look.reach ?? 0) * 7; if (look.high && !lite) defines.HIGH = ''; if (look.rings) { defines.RINGS = ''; const r = ringed(look.rings); u.tRing.value = r.map; (u.uRing.value as THREE.Vector2).set(...r.span); this.extent = r.span[1]; }
@@ -137,34 +136,32 @@ export class Ball {
   }
   /** Its maps, once they are wanted. */
   async load(renderer: THREE.WebGLRenderer): Promise<void> {
-    if (this.asked) return;
-    this.asked = true;
-    const generation = ++this.generation;
+    if (this.request || renderer.getContext().isContextLost()) return;
+    const request = this.request = new AbortController();
+    const { signal } = request;
     const { look, lite } = this, u = this.mesh.material.uniforms;
     const most = ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) < 8 ? 4096 : 8192;
-    const bring = async (url: string) => {
+    const bring = async (key: string, url: string) => {
       const small = lite && /\/(earth|moon|mars|jupiter|saturn)\//.test(url);
-      const t = await slowly(renderer, small ? url.replace('.webp', '.lite.webp') : url, most);
-      if (generation !== this.generation) t.dispose();
-      else this.maps.push(t);
-      return t;
+      try {
+        const map = await slowly(renderer, small ? url.replace('.webp', '.lite.webp') : url, most, signal);
+        if (signal.aborted) { map.dispose(); return; }
+        u[key].value = map;
+        if (key === 'tMap') this.there = true;
+      } catch (error) {
+        if (signal.aborted) return;
+        if (key === 'tMap') this.drop();
+        console.warn('planet', url, error);
+      }
     };
-    try {
-      const [map, high, night, cloud] = await Promise.all([
-        bring(look.map), look.high && !lite ? bring(look.high) : BLANK,
-        look.night ? bring(look.night) : BLANK, look.cloud ? bring(look.cloud) : BLANK,
-      ]);
-      if (generation !== this.generation) return;
-      u.tMap.value = map;
-      u.tHigh.value = high;
-      u.tNight.value = night;
-      u.tCloud.value = cloud;
-      this.there = true;
-    } catch (e) {
-      if (generation !== this.generation) return;
-      this.drop();
-      console.warn('planet', look.map, e);
-    }
+
+    // Cloud, night and height maps can arrive later. Waiting for any of
+    // these can leave a perfectly good planet invisible for its whole flyby.
+    const ready = bring('tMap', look.map);
+    if (look.high && !lite) void bring('tHigh', look.high);
+    if (look.night) void bring('tNight', look.night);
+    if (look.cloud) void bring('tCloud', look.cloud);
+    await ready;
   }
   /** Seen from here. at: from the eye to its middle, in its own radii; sun: which way the Sun is from it; both as the sky lies. */
   see(cam: THREE.PerspectiveCamera, at: THREE.Vector3, sun: THREE.Vector3, high: number, dt: number, time: number): boolean {
@@ -175,7 +172,18 @@ export class Ball {
     (u.uFrom.value as THREE.Vector3).copy(at).negate().applyQuaternion(back); (u.uSun.value as THREE.Vector3).copy(sun).applyQuaternion(back).normalize(); u.uLit.value = this.lit; u.uTime.value = time; u.uFine.value = Math.max(0.5, (u.uPixel.value * Math.max(0.05, d - 1)) / (Math.PI / 2048)); return true;
   }
   /** Gone past: its maps are given back. */
-  drop() { this.generation++; for (const t of this.maps) t.dispose(); this.maps = []; this.there = this.asked = false; this.lit = 0; const u = this.mesh.material.uniforms; for (const k of ['tMap', 'tHigh', 'tNight', 'tCloud']) u[k].value = BLANK; this.mesh.visible = false; }
+  drop() {
+    this.request?.abort();
+    this.request = null;
+    this.there = false;
+    this.lit = 0;
+    const u = this.mesh.material.uniforms;
+    for (const key of ['tMap', 'tHigh', 'tNight', 'tCloud']) {
+      if (u[key].value !== BLANK) u[key].value.dispose();
+      u[key].value = BLANK;
+    }
+    this.mesh.visible = false;
+  }
   dispose() { this.drop(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
 }
 const A = new THREE.Vector3(), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), M = new THREE.Matrix4();

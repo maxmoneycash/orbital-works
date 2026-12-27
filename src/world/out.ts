@@ -66,11 +66,13 @@ export class Out {
     this.scene.add(this.sky, this.sun); this.one.add(this.veil, this.dust);
     for (const [id, look] of Object.entries(LOOKS)) { const b = BALLS[id as keyof typeof BALLS]; this.balls.set(id, new Ball(look, toward(b.ra, b.dec), lite)); }
     // Start loading the launch view during ascent, before the pad hands over.
-    this.ready = Promise.all([
+    const loaded = Promise.all([
       stars.then(t => { this.sky.material.uniforms.tSky.value = t; }),
       lead.ready,
       this.balls.get('earth')!.load(renderer),
     ]).then(() => {});
+    // A slow background asset must not hold the launch pad indefinitely.
+    this.ready = Promise.race([loaded, new Promise<void>(done => setTimeout(done, 4000))]);
   }
 
   // ── The way, as it lies today ──
@@ -124,7 +126,12 @@ export class Out {
   homeward: () => { p: THREE.Vector3; q: THREE.Quaternion; fov: number } = () => ({ p: new THREE.Vector3(0, 0, 3e6), q: new THREE.Quaternion(), fov: LENS });
   /** Round, and back to where the Earth is a dot in the middle: there the globe's own scene takes over. */
   home(): Promise<void> { this.way?.done(); return new Promise((done) => { this.way = { t: 0, from: this.pos.clone(), view: this.view.clone(), fov: this.cam.fov, to: this.homeward(), done: () => { this.way = null; done(); } }; if (this.calm) this.way.t = 1; }); }
-  leave() { this.on = false; this.halt(); this.way?.done(); for (const b of this.balls.values()) b.drop(); }
+  leave() { this.on = false; this.halt(); this.way?.done(); this.releaseMaps(); }
+  releaseMaps() {
+    this.shone = false;
+    for (const b of this.balls.values()) b.drop();
+  }
+  restoreMaps() { if (this.on) void this.fetch(); }
   /** During a flyby the body alongside us has its own title. Between them,
    * give the instruments the next destination and its range from the ship. */
   get next() {
@@ -133,12 +140,13 @@ export class Out {
   }
   /** The maps of what is next, in good time; and what is behind her gives its own back. */
   private async fetch() {
+    if (this.renderer.getContext().isContextLost()) return;
     const i = this.leg;
     for (const [id, ball] of this.balls) {
       if (this.stops.findIndex(s => s.id === id) < i) ball.drop();
     }
     for (const stop of this.stops.slice(i, i + 3)) {
-      if (!this.on || i !== this.leg) break;
+      if (!this.on || i !== this.leg || this.renderer.getContext().isContextLost()) break;
       await this.balls.get(stop.id)?.load(this.renderer);
     }
   }

@@ -319,6 +319,21 @@ export class App {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     document.getElementById('svelte-ui')!.before(this.renderer.domElement);
+    // Three restores the context and its own state. The streamed planet maps,
+    // closed picture bitmaps and ship reflections have to be made again.
+    this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      worldStore.graphicsLost = true;
+      this.out?.releaseMaps();
+      this.line?.releasePictures();
+      this._lead?.clearLight();
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      worldStore.graphicsLost = false;
+      this.clock.getDelta();
+      this.out?.restoreMaps();
+      if (this.line?.on) this.line.restorePictures();
+    });
 
     // Cameras
     this.camera3d = new THREE.PerspectiveCamera(settingsStore.fov, window.innerWidth / window.innerHeight, 0.01, 10000);
@@ -356,7 +371,10 @@ export class App {
     this.mcChannel.port1.onmessage = () => this.animate();
     this.clock.start();
     worldStore.space = { ready, put: (where) => this.put(where), fly: (to) => this.fly(to), prepare: (where) => this.prepare(where), halt: () => { const t = this.trip; this.trip = null; t?.done(); } };
-    worldStore.wantLine = () => { if (!this.line) worldStore.line = this.line = this.makeLine(); };
+    worldStore.wantLine = () => {
+      if (!this.line) worldStore.line = this.line = this.makeLine();
+      else this.line.restorePictures();
+    };
     worldStore.wantOut = () => { if (!this.out) worldStore.out = this.out = this.makeOut(); };
     this.animate();
     // She is about to fly past the planets: the globe can wait until somebody wants it.
@@ -1915,7 +1933,7 @@ export class App {
 
   private scheduleNextFrame() {
     if (this.held) return;
-    if (uiStore.covered) {
+    if (uiStore.covered || worldStore.graphicsLost) {
       // Starship, or one of Roman's pictures, has the screen: leave it the GPU and look back now and then.
       setTimeout(() => this.animate(), 120);
     } else if (this.fpsLimit === 0) {
@@ -1977,6 +1995,8 @@ export class App {
 
     const dt = this.forcedDt ?? this.clock.getDelta();
     this.forcedDt = null;
+    // The GL context can be gone one frame before the DOM event arrives.
+    if (worldStore.graphicsLost || this.renderer.getContext().isContextLost()) return;
     if (uiStore.covered && !this.warming) { this.covered = true; return; }
     // Out among NASA's pictures the globe is not there to be drawn.
     if (this.out?.on) { this.covered = true; this.out.frame(dt); return; }

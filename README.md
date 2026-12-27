@@ -281,7 +281,26 @@ Run `npx tsx scripts/world/check.ts` to check the full route, manual takeover an
 changes of destination. Run `npx tsx scripts/world/heavens-check.ts` to verify
 planet positions, navigation estimates and the handoff to the first picture.
 
-To check graphics recovery in the development build, open `/sky/tree`, start
+Run `npx tsx scripts/world/maps-check.ts` to check cancellation and memory
+cleanup during planet uploads, including a cloud layer that never arrives.
+
+To check graphics recovery in the development build, start **Fly Starship**
+on `/earth` or open the gallery at `/sky`. Run the following in that tab’s
+developer console.
+
+```js
+const world = window.__world
+const scene = world.scene === 'out' ? world.out : world.line
+const test = scene.renderer.getContext().getExtension('WEBGL_lose_context')
+test.loseContext()
+```
+
+The view should pause in place and offer **Reload page** after eight seconds.
+Run `test.restoreContext()` to resume without reloading. Check that the planet
+maps or the selected photograph and Starship’s reflections return. Repeat
+while travelling between pictures and while returning to Earth.
+
+Inside a picture the app uses a separate canvas. Open `/sky/tree`, start
 Autopilot and run the following in that tab’s developer console.
 
 ```js

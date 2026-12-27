@@ -9,7 +9,7 @@ import type { PlaceData } from '../voyage/load';
 
 const { clamp } = THREE.MathUtils;
 export class Lead {
-  readonly ship = new Ship(); readonly scene = new THREE.Scene(); private env: THREE.Texture | null = null; private envOf = ''; private hue = new THREE.Color(0.35, 0.4, 0.55); private to = new THREE.Vector3();
+  readonly ship = new Ship(); readonly scene = new THREE.Scene(); private env: THREE.WebGLRenderTarget | null = null; private envOf = ''; private hue = new THREE.Color(0.35, 0.4, 0.55); private to = new THREE.Vector3();
   readonly ready: Promise<void>;
   constructor(private renderer: THREE.WebGLRenderer) {
     this.scene.add(this.ship.group, this.ship.lights);
@@ -17,8 +17,13 @@ export class Lead {
     this.ready = this.ship.load().then(() => {}, e => console.warn('starship', e));
   }
   get group() { return this.ship.group; }
+  clearLight() {
+    this.env?.dispose();
+    this.scene.environment = this.env = null;
+    this.envOf = '';
+  }
   /** What her steel reflects, by name: it is made once for each. */
-  in(what: string, tint: { w: number; h: number; rgb: Float32Array }) { if (this.envOf === what) return; this.envOf = what; const was = this.env; this.env = this.ship.surround({ tint } as PlaceData, this.renderer); this.scene.environment = this.env; was?.dispose(); const j = Math.floor(tint.w * tint.h * 0.5) * 3; this.hue.setRGB(tint.rgb[j] + 0.15, tint.rgb[j + 1] + 0.15, tint.rgb[j + 2] + 0.2); }
+  in(what: string, tint: { w: number; h: number; rgb: Float32Array }) { if (this.envOf === what) return; this.envOf = what; const was = this.env; this.env = this.ship.surround({ tint } as PlaceData, this.renderer); this.scene.environment = this.env.texture; was?.dispose(); const j = Math.floor(tint.w * tint.h * 0.5) * 3; this.hue.setRGB(tint.rgb[j] + 0.15, tint.rgb[j + 1] + 0.15, tint.rgb[j + 2] + 0.2); }
   /** push: how hard her engines burn; bank: into the bend; sun: which way it is; eye: where she is looked at from. */
   update(dt: number, push: number, bank: number, sun: THREE.Vector3, eye: THREE.Vector3, lit = 1.4) { this.ship.update(dt, push, clamp(bank, -1.1, 1.1), this.to.copy(sun).multiplyScalar(40).add(this.group.position), this.hue, eye, lit); }
   draw(cam: THREE.PerspectiveCamera) {
