@@ -599,13 +599,21 @@ export class App {
     return new Line(this.renderer, this.loadStars(), this.liteMode, worldStore.still, {
       onMove: (s) => { const l = pictures(uiStore.voyageFound || worldStore.people).length - 1; worldStore.k = 4 + (s < 0 ? s * 0.6 : Math.min(l, s)); },      // (from 3.4, where the flight out to them ends)
       onNear: (id) => worldStore.passing(id),
-    }, this.lead, () => (this.out ? { view: this.out.cam.quaternion, sky: this.skyTurn } : null));
+    }, this.lead, () => (this.out ? { view: this.out.cam.quaternion, sky: this.skyTurn } : null),
+      worldStore.scene === 'out' ? undefined : worldStore.near);
   }
   /** Starship, for as long as she is in front of the camera: the same one all the way out. */
   private get lead() { return (this._lead ??= new Lead(this.renderer)); }
   private _lead: Lead | null = null;
   private makeOut() {
-    const out = new Out(this.renderer, this.loadStars(), this.lead, this.skyTurn, this.liteMode, worldStore.still, { onMove: (k) => { worldStore.k = k; }, onPass: (id) => worldStore.pass(id) });
+    const out = new Out(this.renderer, this.loadStars(), this.lead, this.skyTurn, this.liteMode, worldStore.still, {
+      onMove: (k) => { worldStore.k = k; },
+      onPass: (id) => {
+        worldStore.pass(id);
+        // Give Beta Carinae the last flyby to load before the camera arrives.
+        if (id === 'neptune' && worldStore.riding) worldStore.wantLine?.();
+      },
+    });
     out.homeward = () => {
       const { x, y } = this.farPose, a = x + (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD, d = new THREE.Vector3(Math.sin(a) * Math.cos(y), Math.sin(y), Math.cos(a) * Math.cos(y));
       return { p: d.clone().multiplyScalar(FAR * DRAW_SCALE), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(d, new THREE.Vector3(), new THREE.Vector3(0, 1, 0))), fov: settingsStore.fov };

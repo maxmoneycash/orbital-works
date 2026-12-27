@@ -99,10 +99,13 @@ export class Voyage {
   private fit() { const most = this.lite ? 2.2e6 : 4.2e6; this.renderer.setPixelRatio(Math.min(this.dpr, 2, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); }
 
   // ── Arriving ──
-  async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false, /** The picture is on the screen already, drawn by somebody else (src/world/line.ts): go on from there. */ seen = false) {
+  async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false, /** The picture is on the screen already, drawn by somebody else (src/world/line.ts): go on from there. */ seen = false, signal?: AbortSignal) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
-    const [d] = await Promise.all([loadPlace(place.id, this.renderer, onProgress, place.people?.stars), this.ship.ready ? null : this.ship.load().catch((e) => console.warn('starship', e))]);
-    if (this.place !== place) { d.picture.dispose(); d.cuts?.sheet.dispose(); return; }
+    const [d] = await Promise.all([
+      loadPlace(place.id, this.renderer, onProgress, place.people?.stars, signal),
+      this.ship.ready ? null : this.ship.load(signal).catch((e) => { if (!signal?.aborted) console.warn('starship', e); }),
+    ]);
+    if (signal?.aborted || this.place !== place) { d.picture.dispose(); d.cuts?.sheet.dispose(); return; }
     this.clear(); this.data = d; if (d.glare) { this.glare = new Glare(d.glare, this.u); this.scene.add(this.glare.mesh); } else { this.ground = new Ground(d, this.u, this.lite); if (d.cuts) this.standing = new Standing(d, d.cuts, this.u); }
     if (d.free) { const lap = place.lap ?? placeById(place.id)?.lap; this.endless = layOut(d.aspect, d.relief, d.free, lap ? lap.way.map(([x, y, z]) => this.spot(x, y, z)) : null); if (this.glare) this.endless.rise = (u, v) => this.glare!.heightAt(u * 2 - 1, 1 - v * 2); if (this.ground) { this.sheets = new Sheets(d, this.endless, this.ground, this.u, this.lite); this.ground.added = (q) => this.sheets?.lay(q); } }
     const A = d.aspect; this.sun.fromArray(place.look.sun);

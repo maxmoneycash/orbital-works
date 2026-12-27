@@ -32,7 +32,7 @@ const HOME = -1;
 const CARD_V = /* glsl */ `uniform sampler2D tShape; uniform vec2 uDeep; uniform float uAspect, uOpen, uRows; varying vec2 vAt; varying float vEdge;
   void main() {
     vAt = vec2(uv.x, 1. - uv.y); float low = .75 / uRows, z = mix(uDeep.x, uDeep.y, texture2D(tShape, vec2(vAt.x, clamp(vAt.y * .5, low, .5 - low))).r) * uOpen, s = (z + ${EYE.toFixed(1)}) / ${EYE.toFixed(1)};
-    vEdge = texture2D(tShape, vec2(vAt.x, clamp(.5 + vAt.y * .5, .5 + low, 1. - low))).r;
+    vEdge = uRows <= 2. ? 1. : texture2D(tShape, vec2(vAt.x, clamp(.5 + vAt.y * .5, .5 + low, 1. - low))).r;
     gl_Position = projectionMatrix * modelViewMatrix * vec4((vAt.x * 2. - 1.) * uAspect * s, (1. - vAt.y * 2.) * s, -z, 1.);
   }`;
 const CARD_F = /* glsl */ `uniform sampler2D tMap, tFine; uniform float uFine, uLit, uSoft, uAspect, uSeed; varying vec2 vAt; varying float vEdge;
@@ -84,7 +84,7 @@ interface Card {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   lit: number;
   tint: { w: number; h: number; rgb: Float32Array } | null;
-  fine: 'no' | 'asked' | 'in';
+  fine: 'no' | 'asked' | 'in' | 'missed';
 }
 interface Pose { p: THREE.Vector3; q: THREE.Quaternion; fov: number }
 interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number }
@@ -145,7 +145,7 @@ export class Line implements LineScene {
   private dock = new THREE.Vector3();
   /** How she was seen before this: how large, and how wide the view. */
   private big = 1;
-  constructor(private renderer: THREE.WebGLRenderer, stars: Promise<THREE.Texture>, private lite: boolean, private calm: boolean, events: LineEvents, private lead: Lead, /** How the way out was looking when it ended, and how the sky hangs there. */ private came: () => { view: THREE.Quaternion; sky: THREE.Quaternion } | null = () => null) {
+  constructor(private renderer: THREE.WebGLRenderer, stars: Promise<THREE.Texture>, private lite: boolean, private calm: boolean, events: LineEvents, private lead: Lead, /** How the way out was looking when it ended, and how the sky hangs there. */ private came: () => { view: THREE.Quaternion; sky: THREE.Quaternion } | null = () => null, initial = LINE[0].id) {
     this.events = events;
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: { tSky: { value: TINY }, uGain: { value: 1 } } }));
     this.sky.frustumCulled = false; this.sky.renderOrder = -10;
@@ -163,32 +163,73 @@ export class Line implements LineScene {
       mesh.frustumCulled = false; mesh.visible = false; this.scene.add(mesh);
       this.cards.push({ id: l.id, i, aspect: 1.4, at: new THREE.Vector3(), mesh, lit: 0, tint: null, fine: 'no' });
     });
-    // What it opens on first; the rest after it.
-    this.ready = Promise.all([stars.then((t) => { this.sky.material.uniforms.tSky.value = t; }), ...this.cards.map((c) => this.load(c))]).then(() => undefined);
+    // Only the first visible photograph matters at handover. Distant
+    // pictures, the galaxy and terrain can all arrive while we fly.
+    void stars.then(t => { this.sky.material.uniforms.tSky.value = t; });
+    const first = this.card(initial);
+    this.ready = Promise.race([this.load(first), new Promise<void>(done => setTimeout(done, 2500))]);
+    for (const c of this.cards) if (c !== first) void this.load(c);
   }
 
   // ── Pictures ──
   private async load(c: Card) {
+    const u = c.mesh.material.uniforms;
+    // The thumbnail is a complete picture. It also supplies the framing
+    // if the metadata or depth map is unavailable.
     try {
-      const meta = await (await get(file(`${c.id}/place.json`))).json() as { aspect: number; ground?: { lo: number; hi: number } }, u = c.mesh.material.uniforms;
-      const [card, shape] = await Promise.all([bitmap(file(`${c.id}/card.webp`)), meta.ground ? bitmap(file(`${c.id}/relief.webp`)) : null]);
-      c.aspect = u.uAspect.value = meta.aspect; c.tint = tintOf(card, meta.aspect);
+      const card = await bitmap(file(`${c.id}/card.webp`));
+      c.aspect = u.uAspect.value = card.width / card.height;
+      c.tint = tintOf(card, c.aspect);
       u.tMap.value = this.texture(card);
-      if (shape && meta.ground) { u.uDeep.value.set(meta.ground.lo, meta.ground.hi); u.uRows.value = shape.height; const t = this.texture(shape, false); u.tShape.value = t; }
-      else { const flat = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]), 1, 2); flat.needsUpdate = true; u.tShape.value = flat; }
       c.mesh.visible = true;
-    } catch (e) { console.warn('picture', c.id, e); }
+    } catch (e) {
+      console.warn('picture', c.id, e);
+      return;
+    }
+    void this.depth(c).catch(e => console.warn('depth', c.id, e));
+  }
+  private async depth(c: Card) {
+    const meta = await (await get(file(`${c.id}/place.json`))).json() as { aspect: number; ground?: { lo: number; hi: number } };
+    const u = c.mesh.material.uniforms;
+    c.aspect = u.uAspect.value = meta.aspect;
+    if (!meta.ground) return;
+    const shape = await bitmap(file(`${c.id}/relief.webp`));
+    u.uDeep.value.set(meta.ground.lo, meta.ground.hi);
+    u.uRows.value = shape.height;
+    u.tShape.value = this.texture(shape, false);
   }
   private texture(b: ImageBitmap, mips = true) {
-    const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; this.renderer.initTexture(t); return letGo(t);
+    const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; this.renderer.initTexture(letGo(t)); return t;
   }
   /** The picture in front, sharper, once it is stopped at. The one before gives its own back. */
   private sharpen(c: Card) {
     if (c.fine !== 'no') return; c.fine = 'asked';
     bitmap(file(`${c.id}/picture.webp`)).then((b) => {
-      for (const o of this.cards) if (o !== c && o.fine === 'in' && Math.abs(o.i - this.s) > 0.6) { const u = o.mesh.material.uniforms; (u.tFine.value as THREE.Texture).dispose(); u.tFine.value = TINY; u.uFine.value = 0; o.fine = 'no'; }
+      if (!this.on || (Math.abs(c.i - this.s) > 0.6 && this.go_?.to !== c.i)) {
+        b.close();
+        c.fine = 'no';
+        return;
+      }
+      // A larger copy can stand in for a missing thumbnail.
+      if (!c.mesh.visible) {
+        c.aspect = c.mesh.material.uniforms.uAspect.value = b.width / b.height;
+        c.tint = tintOf(b, c.aspect);
+        c.mesh.material.uniforms.uFine.value = 1;
+        c.mesh.visible = true;
+      }
+      for (const o of this.cards) if (o !== c && Math.abs(o.i - this.s) > 0.6) this.dropFine(o);
       c.mesh.material.uniforms.tFine.value = this.texture(b); c.fine = 'in';
-    }).catch(() => { c.fine = 'no'; });
+    }).catch(() => { c.fine = 'missed'; });
+  }
+
+  private dropFine(c: Card) {
+    if (c.fine !== 'in') return;
+    const u = c.mesh.material.uniforms;
+    (u.tFine.value as THREE.Texture).dispose();
+    u.tFine.value = TINY;
+    u.uFine.value = 0;
+    c.fine = 'no';
+    c.mesh.visible = u.tMap.value !== TINY;
   }
 
   // ── Where things are ──
@@ -247,7 +288,11 @@ export class Line implements LineScene {
     if (!this.on) return false; const to = this.card(id).i, from = this.s; this.go_?.done(); this.riding = true; this.loose = false; const T = this.calm ? 0.01 : from < 0 ? 5.2 : 4.6; let all = false; this.sharpen(this.card(id));
     await new Promise<void>((done) => { this.go_ = { from, to, t: 0, T, sail: from < 0 ? 1 : 0.35, done: () => { all = !!this.go_ && this.go_.t >= this.go_.T; this.go_ = null; done(); } }; }); return all;
   }
-  leave() { this.on = false; this.riding = false; if (this.in < 1) this.lead.group.visible = false; for (const c of this.cards) if (c.fine === 'in') { const u = c.mesh.material.uniforms; (u.tFine.value as THREE.Texture).dispose(); u.tFine.value = TINY; u.uFine.value = 0; c.fine = 'no'; } }
+  leave() {
+    this.on = this.riding = false;
+    if (this.in < 1) this.lead.group.visible = false;
+    for (const c of this.cards) this.dropFine(c);
+  }
   go(id: string): Promise<void> {
     // The page opened here: a little way off, and on to it.
     if (!this.on) { this.enter('space'); this.s = this.want = this.card(id).i - 0.55; this.lastS = this.s; this.eye.copy(this.poseAt(this.s).p); this.shipAt.copy(this.eye); }
@@ -334,9 +379,14 @@ export class Line implements LineScene {
   }
   private light(dt: number) {
     const only = new Set(this.stops), u = this.sky.material.uniforms, out = smoothstep(this.s, HOME, HOME + 0.8);
-    this.sky.quaternion.copy(this.turned); u.uGain.value = (this.ahead ? 3.2 : lerp(1, 3.4, out)) * (1 - this.in) ** 2;
+    this.sky.quaternion.copy(this.turned);
+    const cover = this.cards[Math.round(this.s)]?.mesh.visible ? this.in : 0;
+    u.uGain.value = (this.ahead ? 3.2 : lerp(1, 3.4, out)) * (1 - cover) ** 2;
     for (const c of this.cards) {
       const m = c.mesh.material.uniforms, off = c.i - this.s, ahead = this.eye.z - c.at.z;
+      // A failed sharp image already had three attempts. Wait for a
+      // return visit instead of requesting it again on every frame.
+      if (c.fine === 'missed' && Math.abs(off) > 0.6 && this.go_?.to !== c.i) c.fine = 'no';
       // The one in front at its full light; the ones beyond it dimmer; one that is gone past thins out before it is walked into.
       let to = only.has(c.i) && c.mesh.visible ? (Math.abs(off) < 0.5 ? 1 : lerp(1, 0.5, clamp((Math.abs(off) - 0.5) * 1.6, 0, 1))) * smoothstep(3.6, 1.4, off) * (this.ahead ? smoothstep(this.s, HOME + 0.1, HOME + 0.3) : smoothstep(this.s, HOME + 0.1, HOME + 0.65)) : 0;
       to *= smoothstep(ahead, 0.25, 1.5); if (this.in > 0 && Math.round(this.s) !== c.i) to *= 1 - this.in;

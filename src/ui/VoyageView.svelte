@@ -49,7 +49,7 @@
   let engine: Voyage | null = null;
   let stage = $state<Stage>('loading');
   let progress = $state(0);
-  let failed = $state(false);
+  let failed = $state<'load' | 'graphics' | null>(null);
   let again = $state(0), lostAt = -Infinity, lostTimes = 0;
   /** What the ring has arrived at. */
   let chosen = $state.raw<Thing | null>(null);
@@ -110,12 +110,19 @@
   /** Out of it, to where it hangs among the others. */
   function leave() { worldStore.go({ stop: 'deep', near: mode!, people }); }
   /** Who waits for the picture to be on the screen; and whether it was there before this was, brought by the line. */
-  let shown: (() => void)[] = [], seen = false;
-  const tell = () => { for (const h of shown) h(); shown = []; };
+  let pending: ((ready: boolean) => void) | null = null, seen = false;
+  function tell(ready: boolean) {
+    pending?.(ready);
+    pending = null;
+  }
   worldStore.place = {
     open(id, found) {
-      const up = worldStore.scene === 'place'; seen = !up; if (id === uiStore.voyage && found === uiStore.voyageFound) return Promise.resolve();
-      uiStore.voyageFound = found; to(id); return new Promise((done) => { shown.push(done); });
+      seen = worldStore.scene !== 'place';
+      if (id === uiStore.voyage && found === uiStore.voyageFound) return Promise.resolve(!failed);
+      tell(false);
+      uiStore.voyageFound = found;
+      to(id);
+      return new Promise<boolean>(done => { pending = done; });
     },
     /** She flies by herself (engine.ts), and so many seconds later out of the back of it. */
     sail(forGood) {
@@ -123,13 +130,15 @@
       return new Promise((done) => { ended = (ok) => { ended = null; v.onThrough = () => {}; done(ok); }; v.onThrough = () => ended?.(true); });
     },
     halt() {
+      // Do not wait for a stalled picture before accepting a new destination.
+      tell(false);
       ended?.(false);
       // A direct request for this picture can interrupt its fade-in.
       if (!held && !onto && !sent) engine?.goOn();
       if (auto) { engine?.take(); auto = resume = false; }
     },
     async fold() { sheet = false; auto = false; engine?.take(); if (engine && !failed) await engine.fold(); },
-    close() { to(null); },
+    close() { tell(false); to(null); },
   };
   // ── By herself ──
   /** Seconds in a picture on the way past; and how long nobody touches anything before she goes on. */
@@ -219,13 +228,31 @@
   $effect(() => {
     const p = place, c = canvas; void again; if (!p || !c) return;
     let dead = false, raf = 0, last = 0, v: Voyage | null = null;
-    let_go(); stage = 'loading'; progress = 0; failed = false; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
+    let_go(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
     const fit = () => v?.size(innerWidth, innerHeight, devicePixelRatio);
+    const load = new AbortController();
+    let timeout = 0;
+    function fail(reason: 'load' | 'graphics') {
+      if (dead || load.signal.aborted) return;
+      clearTimeout(timeout);
+      load.abort();
+      failed = reason;
+      tell(false);
+    }
+    // Allow slow connections to make progress. A stalled request should
+    // neither hold the whole tour nor strand a direct visitor on Loading.
+    function advanced(k: number) {
+      if (dead || load.signal.aborted) return;
+      progress = k;
+      clearTimeout(timeout);
+      timeout = window.setTimeout(() => fail('load'), 15_000);
+    }
+    advanced(0);
     // A phone takes the graphics away from a page that was left for a while: start again at the same view (the address has it), and only say so if it keeps happening.
     const lost = (e: Event) => {
       e.preventDefault(); if (dead) return; const now = performance.now(); if (now - lostAt > 30_000) lostTimes = 0; lostAt = now;
       if (auto) take(false);
-      if (++lostTimes > 2) { failed = true; return; } const go = () => { if (!dead) again += 1; };
+      if (++lostTimes > 2) { fail('graphics'); return; } const go = () => { if (!dead) again += 1; };
       if (document.hidden) document.addEventListener('visibilitychange', go, { once: true }); else setTimeout(go, 250);
     };
     const loop = (now: number) => {
@@ -244,12 +271,36 @@
     };
     c.addEventListener('webglcontextlost', lost); addEventListener('resize', fit); fit();
     (async () => {
-      const { Voyage: V } = await import('../voyage/engine'); if (dead) return;
+      const { Voyage: V } = await import('../voyage/engine'); if (load.signal.aborted) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
       v.onStage = (s) => { stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
-      await v.enter(p, sent ? null : viewFrom(location.search), (k) => (progress = k), !!sent || onto || worldStore.riding, seen); if (dead) return; if (!sent && !onto && !worldStore.riding) v.goOn(); if (seen) v.frame(1 / 60); held = !!sent; shape = v.aspect; if (!p.people) voyageStore.enter(p.id); raf = requestAnimationFrame(loop); requestAnimationFrame(() => tell()); if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
-    })().catch((e) => { console.warn('voyage', e); if (!dead) { failed = true; tell(); } });
-    return () => { dead = true; cancelAnimationFrame(raf); removeEventListener('resize', fit); c.removeEventListener('webglcontextlost', lost); soundStore.voyage(null); v?.dispose(); engine = null; };
+      await v.enter(p, sent ? null : viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
+      if (load.signal.aborted) return;
+      clearTimeout(timeout);
+      if (!sent && !onto && !worldStore.riding) v.goOn();
+      if (seen) v.frame(1 / 60);
+      held = !!sent;
+      shape = v.aspect;
+      if (!p.people) voyageStore.enter(p.id);
+      raf = requestAnimationFrame(loop);
+      requestAnimationFrame(() => { if (!dead && !load.signal.aborted) tell(true); });
+      if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
+    })().catch((e) => {
+      if (load.signal.aborted) return;
+      console.warn('voyage', e);
+      fail(v ? 'load' : 'graphics');
+    });
+    return () => {
+      dead = true;
+      clearTimeout(timeout);
+      load.abort();
+      cancelAnimationFrame(raf);
+      removeEventListener('resize', fit);
+      c.removeEventListener('webglcontextlost', lost);
+      soundStore.voyage(null);
+      v?.dispose();
+      engine = null;
+    };
   });
   function reached(pid: string, id: string) {
     here = [...here, id]; soundStore.chime(); if (!people) { pay = voyageStore.find(pid, id); return; }
@@ -391,7 +442,7 @@
       <div class="hands" class:hot class:fly={stage === 'fly' && !won && !auto} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onpointerleave={() => { engine?.point(null); moved = false; aimed_for = 0; }} onwheel={wheel} oncontextmenu={(e) => e.preventDefault()}></div>
 
       {#if failed}
-        <div class="title"><h2>{place.name}</h2><p>This browser could not start the 3D graphics.</p><button class="go" onclick={() => (again += 1)}>Try again</button></div>
+        <div class="title"><h2>{place.name}</h2><p>{failed === 'graphics' ? 'This browser could not start the 3D graphics.' : 'The 3D view didn’t finish loading.'}</p><button class="go" onclick={() => (again += 1)}>Try again</button></div>
       {:else if sent && (stage === 'loading' || stage === 'picture')}
         <div class="title" out:fade={{ duration: still ? 0 : 500 }}>
           <h2>{place.name}</h2><p class="big">{clock(timeOf(sent) ?? 0)}</p>

@@ -77,8 +77,9 @@ export interface LineScene {
   leave(): void;
 }
 export interface PlaceScene {
-  /** Up, with the released picture on screen. */
-  open(id: string, people: boolean): Promise<void>;
+  /** Resolves false if the 3D scene failed or a new destination interrupted it.
+   * Direct visits still show the picture and let the visitor retry. */
+  open(id: string, people: boolean): Promise<boolean>;
   /** She flies in it by herself for a while, and then through it, out of its back: yes, once she is. No, if somebody has her, or goes elsewhere. For good: she stays in it. */
   sail(forGood: boolean): Promise<boolean>;
   halt(): void;
@@ -215,8 +216,18 @@ export abstract class Ways {
       if (!(await this.line!.sail(id)) || !on()) { this.place!.close(); return false; }
       settle({ stop: 'deep', near: id });
       await this.line!.into(id);
-      if (on()) await this.patient(came);
-      if (!on()) { this.place!.close(); await this.line!.outOf(id); return false; }
+      const ready = on() && await this.patient(came);
+      if (!ready || !on()) {
+        // The photograph is already in view. Keep flying past it if its
+        // terrain never arrived. A destination the pilot chose wins here.
+        this.place!.close();
+        await this.line!.outOf(id);
+        if (!on()) return false;
+        this.behind = id;
+        if (i + 1 < LINE.length) return true;
+        this.line!.halt();
+        return false;
+      }
       await this.fade('place', true);
       if (on()) settle({ stop: 'deep', at: id });
       else this.at = { stop: 'deep', at: id };

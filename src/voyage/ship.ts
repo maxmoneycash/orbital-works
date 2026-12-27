@@ -47,12 +47,13 @@ export class Ship {
     this.lights.add(this.key, this.key.target, this.fill, this.front, this.front.target);
   }
 
-  async load(): Promise<void> {
+  async load(signal?: AbortSignal): Promise<void> {
     const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import('three/examples/jsm/loaders/GLTFLoader.js'), import('three/examples/jsm/libs/meshopt_decoder.module.js')]);
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     // Pictures inside the model as plain images: fetching them back out of it sometimes fails.
     loader.register((parser) => { (parser as unknown as { textureLoader: THREE.TextureLoader }).textureLoader = new THREE.TextureLoader(parser.options.manager); return { name: 'plain_images' }; });
-    const gl = await loader.parseAsync(await (await get(`${import.meta.env.BASE_URL}models/starship.glb`)).arrayBuffer(), '');
+    const gl = await loader.parseAsync(await (await get(`${import.meta.env.BASE_URL}models/starship.glb`, signal)).arrayBuffer(), '');
+    signal?.throwIfAborted();
     // Nose forward, flaps level, tiles down.
     const box = new THREE.Box3().setFromObject(gl.scene), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
     gl.scene.position.sub(mid); const roll = new THREE.Group(), turn = new THREE.Group(); roll.add(gl.scene); this.frame.position.copy(mid).negate(); this.frame.position.y += box.min.y; roll.add(this.frame); roll.rotation.y = Math.PI / 2; turn.add(roll); turn.rotation.x = -Math.PI / 2; turn.scale.setScalar(LENGTH / size.y);

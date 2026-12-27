@@ -101,10 +101,11 @@ class Fake extends Ways {
     const V = this.V; this.place = {
       halt: () => {},
       sail: async (last) => { log(`tour ${V.id}`); await t(); return !last; },
-      open: async (id, people) => { log(`place ${id}`); V.id = id; V.people = people; await t(3); }, fold: async () => { this.need(this.scene === 'place', 'folds what is on screen'); await t(); }, close: () => { V.id = ''; } }; if (start.stop === 'deep' && start.at) V.id = start.at;
+      open: async (id, people) => { log(`place ${id}`); V.id = id; V.people = people; await t(3); return !this.unavailable.has(id); }, fold: async () => { this.need(this.scene === 'place', 'folds what is on screen'); await t(); }, close: () => { V.id = ''; } }; if (start.stop === 'deep' && start.at) V.id = start.at;
   }
   P!: ReturnType<typeof Object> & { st: { there: boolean; high: boolean; open?: string; fail: boolean } }; B!: Fake['P'];
   where = 'earth'; L = { on: false, at: 'home', in: 0 }; V = { id: '', people: false };
+  unavailable = new Set<string>();
   halts = 0;
   need(ok: boolean, what: string) { if (!ok) this.said.push(what); }
   get resting() { return !this.going && !this.goal; }
@@ -144,6 +145,26 @@ class Fake extends Ways {
   await tour;
   is(!w.riding && w.scene === 'place' && w.V.id === 'orion' && w.addr.now === '/sky/orion' && !w.L.on, 'keep the same picture under manual control');
   part('taking control in a picture', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);
+  w.unavailable = new Set(['betacar', 'tree', 'pillars']);
+  await w.ride();
+  is(w.steps.filter(s => s.startsWith('place ')).length === LINE.length, 'try each picture once');
+  is(w.steps.filter(s => s.startsWith('tour ')).join() === LINE.filter(p => !w.unavailable.has(p.id)).map(p => 'tour ' + p.id).join(), 'continue to the next available picture');
+  is(w.scene === 'place' && w.addr.now === '/sky/abell' && !w.slow && !w.said.length, 'no missed destination after unavailable pictures');
+  part('pass an unavailable picture and two in a row', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);
+  w.unavailable = new Set(LINE.map(p => p.id));
+  await w.ride();
+  is(w.steps.filter(s => s.startsWith('place ')).length === LINE.length && !w.steps.some(s => s.startsWith('tour ')), 'no repeated loads when all pictures fail');
+  is(w.scene === 'line' && w.L.on && w.L.in === 0 && !w.riding && !w.slow && !w.shown.place && !w.V.id && w.addr.now === '/sky', 'the gallery remains usable after the last picture');
+  const arrived = new Promise<Spot>(done => w.onArrive = done);
+  w.go({ stop: 'deep', at: 'orion' });
+  is((await arrived).at === 'orion' && w.shown.place && w.V.id === 'orion' && w.addr.now === '/sky/orion' && !w.said.length, 'a requested picture stays open for retry');
+  part('gallery fallback and explicit retry', was);
 }
 async function travel(seed: number) {
   let s = seed * 7919 + 1; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647, pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];
