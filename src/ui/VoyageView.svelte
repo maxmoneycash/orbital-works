@@ -103,7 +103,7 @@
 
   // ── Coming and going ──
   /** Another picture: nothing of the last one may still be on screen when it changes. */
-  function to(id: string | null) { ended?.(false); auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
+  function to(id: string | null) { finishPassage(false); auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
   function show(id: string) { if (id !== mode) worldStore.go({ stop: 'deep', at: id, people }); }
   /** The same picture with what people found in it, or back to NASA's. */
   function swap() { worldStore.go({ stop: 'deep', at: mode!, people: !people }); }
@@ -126,13 +126,21 @@
     },
     /** She flies by herself (engine.ts), and so many seconds later out of the back of it. */
     sail(forGood) {
-      const v = engine; if (!v || failed) return Promise.resolve(false); ended?.(false); sheet = false; won = null; held = false; touched = performance.now(); v.sail(forGood ? Infinity : TOUR_SECONDS); if (!v.auto) return Promise.resolve(false); auto = true;
-      return new Promise((done) => { ended = (ok) => { ended = null; v.onThrough = () => {}; done(ok); }; v.onThrough = () => ended?.(true); });
+      if (failed || !mode) return Promise.resolve(false);
+      finishPassage(false);
+      sheet = false; won = null; held = false; touched = performance.now();
+      // The tour belongs to the picture. A replacement canvas can finish
+      // the same passage, unless the pilot has already stopped or left.
+      auto = true;
+      return new Promise<boolean>((done) => {
+        passage = { seconds: forGood ? Infinity : TOUR_SECONDS, done };
+        if (engine && stage !== 'loading') startPilot(engine);
+      });
     },
     halt() {
       // Do not wait for a stalled picture before accepting a new destination.
       tell(false);
-      ended?.(false);
+      finishPassage(false);
       // A direct request for this picture can interrupt its fade-in.
       if (!held && !onto && !sent) engine?.goOn();
       if (auto) { engine?.take(); auto = resume = false; }
@@ -143,7 +151,16 @@
   // ── By herself ──
   /** Seconds in a picture on the way past; and how long nobody touches anything before she goes on. */
   const TOUR_SECONDS = 26, RESUME_AFTER = 9000;
-  let auto = $state(false), resume = $state(false), ended: ((ok: boolean) => void) | null = null, touched = 0;
+  let auto = $state(false), resume = $state(false), touched = 0;
+  let passage: { seconds: number; done: (ok: boolean) => void } | null = null;
+  function finishPassage(ok: boolean) {
+    passage?.done(ok);
+    passage = null;
+  }
+  function startPilot(v: Voyage) {
+    v.sail(passage?.seconds);
+    if (!v.auto) { auto = false; finishPassage(false); }
+  }
   let secondsLeft = $state(0);
   /** A steering input borrows the controls. Explicitly switching off stays off. */
   function take(temporary = true) {
@@ -163,7 +180,7 @@
     tried();
     resume = false;
     let_go();
-    if (people) { engine.sail(); auto = true; return; }
+    if (people) { auto = true; startPilot(engine); return; }
     void worldStore.ride();
   }
   function togglePilot(event?: MouseEvent) {
@@ -237,6 +254,8 @@
       clearTimeout(timeout);
       load.abort();
       failed = reason;
+      auto = resume = false;
+      finishPassage(false);
       tell(false);
     }
     // Allow slow connections to make progress. A stalled request should
@@ -249,11 +268,24 @@
     }
     advanced(0);
     // A phone takes the graphics away from a page that was left for a while: start again at the same view (the address has it), and only say so if it keeps happening.
+    const recover = () => { if (!dead) again += 1; };
     const lost = (e: Event) => {
-      e.preventDefault(); if (dead) return; const now = performance.now(); if (now - lostAt > 30_000) lostTimes = 0; lostAt = now;
-      if (auto) take(false);
-      if (++lostTimes > 2) { fail('graphics'); return; } const go = () => { if (!dead) again += 1; };
-      if (document.hidden) document.addEventListener('visibilitychange', go, { once: true }); else setTimeout(go, 250);
+      e.preventDefault();
+      if (dead || load.signal.aborted) return;
+      cancelAnimationFrame(raf);
+      clearTimeout(timeout);
+      engine = null;
+      stage = 'loading';
+      soundStore.voyage(null);
+      // The gallery is taking over. It doesn't need a fresh 3D scene.
+      if (v?.stage === 'leaving') { load.abort(); v.cancelFold(); return; }
+      const now = performance.now();
+      if (now - lostAt > 30_000) lostTimes = 0;
+      lostAt = now;
+      if (++lostTimes > 2) { fail('graphics'); return; }
+      load.abort();
+      if (document.hidden) document.addEventListener('visibilitychange', recover, { once: true });
+      else timeout = window.setTimeout(recover, 250);
     };
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop); const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60; last = now; if (document.hidden || !v || away || (sheet && stage === 'fly')) return;
@@ -274,10 +306,12 @@
       const { Voyage: V } = await import('../voyage/engine'); if (load.signal.aborted) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
       v.onStage = (s) => { stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
+      v.onThrough = () => { if (engine === v) finishPassage(true); };
       await v.enter(p, sent ? null : viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
       if (load.signal.aborted) return;
       clearTimeout(timeout);
-      if (!sent && !onto && !worldStore.riding) v.goOn();
+      if (auto) startPilot(v);
+      else if (!sent && !onto && !worldStore.riding) v.goOn();
       if (seen) v.frame(1 / 60);
       held = !!sent;
       shape = v.aspect;
@@ -296,6 +330,7 @@
       load.abort();
       cancelAnimationFrame(raf);
       removeEventListener('resize', fit);
+      document.removeEventListener('visibilitychange', recover);
       c.removeEventListener('webglcontextlost', lost);
       soundStore.voyage(null);
       v?.dispose();

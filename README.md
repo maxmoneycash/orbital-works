@@ -281,6 +281,17 @@ Run `npx tsx scripts/world/check.ts` to check the full route, manual takeover an
 changes of destination. Run `npx tsx scripts/world/heavens-check.ts` to verify
 planet positions, navigation estimates and the handoff to the first picture.
 
+To check graphics recovery in the development build, open `/sky/tree`, start
+Autopilot and run the following in that tab’s developer console.
+
+```js
+window.voy.renderer.getContext().getExtension('WEBGL_lose_context').loseContext()
+```
+
+Starship should restart the current picture on autopilot and continue to the
+Pillars of Creation. Stopping autopilot during the reload should keep it off.
+Three losses within 30 seconds should give you **Try again** and **Back out**.
+
 Desktop builds via Tauri: `npm run tauri dev`.
 
 ## Data

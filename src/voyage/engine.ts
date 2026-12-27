@@ -288,6 +288,11 @@ export class Voyage {
     this.trip = null; this.chosen = null; this.spin = { az: 0, el: 0 }; this.onArrive(null); this.set('leaving');
     return new Promise((done) => { this.folding = { t: 0, T: this.calm ? 0.01 : 1.25, a: this.anchor.clone(), d: this.now.d, az: wrap(this.now.az), el: this.now.el, fov: this.cam.fov, open: this.open, done }; });
   }
+  /** If the canvas goes away, navigation no longer needs to wait for a final frame. */
+  cancelFold() {
+    this.folding?.done();
+    this.folding = null;
+  }
   private unfold(dt: number) {
     const F = this.folding!; F.t += dt; const k = clamp(F.t / F.T, 0, 1), e = glide(k); this.anchor.copy(F.a).multiplyScalar(1 - e); this.now = { az: F.az * (1 - e), el: F.el * (1 - e), d: Math.exp(lerp(Math.log(F.d), Math.log(EYE), e)) }; this.want = { ...this.now }; this.open = F.open * (1 - ease((k - 0.15) / 0.85)); this.chase *= 1 - e; this.dim = lerp(this.dim, 1, e);
     if (k > 0.4) this.ship.group.visible = false; if (k >= 1) { this.folding = null; this.held = true; this.chase = 0; this.set('picture'); F.done(); }
@@ -574,5 +579,5 @@ export class Voyage {
   get aspect() { return this.data?.aspect ?? 1.6; }
   /** How hard the engines push, 0 to 1. */
   get thrust() { return this.push; }
-  dispose() { this.place = null; this.clear(); this.ship.dispose(); this.ring.dispose(); this.rush.dispose(); this.env?.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
+  dispose() { this.cancelFold(); this.place = null; this.clear(); this.ship.dispose(); this.ring.dispose(); this.rush.dispose(); this.env?.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
 }
