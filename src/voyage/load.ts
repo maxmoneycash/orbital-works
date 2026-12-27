@@ -17,7 +17,7 @@ export interface PlaceData {
 import { EDITION } from './places';
 
 /** Where a file of a place is. */
-export const file = (path: string) => `${import.meta.env.BASE_URL}voyage/${path}?v=${EDITION}`;
+export const file = (path: string) => `${import.meta.env?.BASE_URL ?? '/'}voyage/${path}?v=${EDITION}`;
 /** A file, with a second and third try: a phone's connection drops for a moment more often than it is gone. */
 export async function get(url: string, signal?: AbortSignal): Promise<Response> {
   for (let n = 0; ; n++) {
@@ -28,7 +28,19 @@ export async function get(url: string, signal?: AbortSignal): Promise<Response> 
   }
 }
 /** Once a picture is on the graphics chip its copy in memory can go: tens of megabytes, on a phone. */
-export function letGo<T extends THREE.Texture>(t: T): T { let gone = false; t.onUpdate = () => { if (!gone) { gone = true; (t.image as ImageBitmap | null)?.close?.(); } }; return t; }
+export function letGo<T extends THREE.Texture>(t: T): T {
+  // A navigation or context loss may discard a queued tile before its first upload.
+  let pending = true;
+  function close() {
+    if (!pending) return;
+    pending = false;
+    t.removeEventListener('dispose', close);
+    (t.image as ImageBitmap | null)?.close?.();
+  }
+  t.onUpdate = close;
+  t.addEventListener('dispose', close);
+  return t;
+}
 /** A picture, decoded. By image tag, not as a blob: browsers keep big blobs in files of their own, and when those go missing nothing loads. */
 export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBitmap> {
   for (let n = 0; ; n++) {
@@ -52,8 +64,14 @@ export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBi
 }
 function pixels(b: ImageBitmap, w = b.width, h = b.height): Uint8ClampedArray {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, w, h);
-  const d = g.getImageData(0, 0, w, h).data; c.width = c.height = 0; return d;
+  try {
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(b, 0, 0, w, h);
+    return g.getImageData(0, 0, w, h).data;
+  } finally {
+    c.width = c.height = 0;
+  }
 }
 export function texture(b: ImageBitmap, renderer: THREE.WebGLRenderer, sharp = 8): THREE.Texture {
   const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = Math.min(sharp, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return letGo(t);
@@ -62,7 +80,7 @@ export function texture(b: ImageBitmap, renderer: THREE.WebGLRenderer, sharp = 8
 interface Meta { aspect: number; finds: number[]; glare?: [number, number]; ground?: { grid: [number, number]; lo: number; hi: number; lift: number; sheet: [number, number]; close?: string[] }; free?: { px: number; py: number; ox: number; turn: [number, number]; lo: number; hi: number; span: number } }
 /** The eight maps of free.webp. */
 function freeMap(b: ImageBitmap, F: NonNullable<Meta['free']>): FreeMap {
-  const w = b.width, h = b.height / 8, n = w * h, px = pixels(b), flat = new Float32Array(n), over = new Uint8Array(n * 4), gain = new Uint8Array(n * 4); b.close(); const g = (x: number, y: number) => px[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * 4];
+  const w = b.width, h = b.height / 8, n = w * h, px = pixels(b), flat = new Float32Array(n), over = new Uint8Array(n * 4), gain = new Uint8Array(n * 4); const g = (x: number, y: number) => px[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * 4];
   // The heights smoothed as numbers, like the shape below.
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { let s = 0, k = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const q = (2 - Math.abs(u)) * (2 - Math.abs(v)); s += g(x + u, y + v) * q; k += q; } flat[i] = F.lo + (s / k / 255) * (F.hi - F.lo); for (let c = 0; c < 4; c++) over[i * 4 + c] = px[((1 + c) * n + i) * 4]; for (let c = 0; c < 3; c++) gain[i * 4 + c] = px[((5 + c) * n + i) * 4]; }
   return { px: F.px, py: F.py, ox: F.ox, turn: F.turn, w, h, flat, over, gain, span: F.span };
@@ -71,7 +89,6 @@ function freeMap(b: ImageBitmap, F: NonNullable<Meta['free']>): FreeMap {
 const bare = (aspect: number): FreeMap => ({ px: 2 * aspect, py: 2, ox: 0, turn: [0, 0], w: 2, h: 2, flat: new Float32Array(4), over: new Uint8Array(16).fill(255), gain: new Uint8Array(16).fill(128), span: 1 });
 export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}, crowds = false, signal?: AbortSignal): Promise<PlaceData> {
   const request = (name: string) => get(file(`${id}/${name}`), signal);
-  const image = (name: string) => bitmap(file(`${id}/${name}`), signal);
   const bytes = (name: string) => request(name).then(r => r.arrayBuffer());
   const meta: Meta = await (await request('place.json')).json(), G = meta.ground;
   const total = 2 + Number(!!G) + (G?.lift ? 2 : 0) + Number(crowds) + Number(!!meta.free) + Number(!!meta.glare);
@@ -82,25 +99,43 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
     onProgress(++done / total);
     return result;
   };
-  const [all, shape, cuts, rows, stars, more, cells] = await Promise.all([
-    step(image(G ? 'ground.webp' : 'gas.webp')),
-    G ? step(image('relief.webp')) : null,
-    G?.lift ? step(image('lift.webp')) : null,
-    G?.lift ? step(bytes('lift.bin')) : null,
-    crowds ? step(bytes('found/stars.bin')) : null,
-    meta.free ? step(image('free.webp')) : null,
-    meta.glare ? step(bytes('glare.bin')) : null,
-  ]);
-  const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(all, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
-  for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
+  // Promise.all rejects as soon as one file fails. Close both the images it
+  // already has and any still being decoded when the picture is abandoned.
+  let pending: Set<ImageBitmap> | null = new Set();
+  const image = async (name: string) => {
+    const b = await bitmap(file(`${id}/${name}`), signal);
+    if (pending) pending.add(b); else b.close();
+    return b;
+  };
+  try {
+    const [all, shape, cuts, rows, stars, more, cells] = await Promise.all([
+      step(image(G ? 'ground.webp' : 'gas.webp')),
+      G ? step(image('relief.webp')) : null,
+      G?.lift ? step(image('lift.webp')) : null,
+      G?.lift ? step(bytes('lift.bin')) : null,
+      crowds ? step(bytes('found/stars.bin')) : null,
+      meta.free ? step(image('free.webp')) : null,
+      meta.glare ? step(bytes('glare.bin')) : null,
+    ]);
+    signal?.throwIfAborted();
+    const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(all, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
+    for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
 
-  // The shape: two grey pictures one above the other. Smoothed as numbers, so that 256 greys are not 256 terraces.
-  let relief: Relief = { nx: 1, ny: 1, deep: new Float32Array(4), edge: new Float32Array(4).fill(1) };
-  if (G && shape) {
-    const W = shape.width, H = shape.height / 2, px = pixels(shape), n = W * H, deep = new Float32Array(n), edge = new Float32Array(n); shape.close(); const g = (x: number, y: number) => px[(Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4];
-    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) { let s = 0, w = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const k = (3 - Math.abs(a)) * (3 - Math.abs(b)); s += g(x + a, y + b) * k; w += k; } deep[i] = G.lo + (s / w / 255) * (G.hi - G.lo); edge[i] = px[(n + i) * 4] / 255; }
-    relief = { nx: W - 1, ny: H - 1, deep, edge };
+    // The shape: two grey pictures one above the other. Smoothed as numbers, so that 256 greys are not 256 terraces.
+    let relief: Relief = { nx: 1, ny: 1, deep: new Float32Array(4), edge: new Float32Array(4).fill(1) };
+    if (G && shape) {
+      const W = shape.width, H = shape.height / 2, px = pixels(shape), n = W * H, deep = new Float32Array(n), edge = new Float32Array(n); const g = (x: number, y: number) => px[(Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4];
+      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) { let s = 0, w = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const k = (3 - Math.abs(a)) * (3 - Math.abs(b)); s += g(x + a, y + b) * k; w += k; } deep[i] = G.lo + (s / w / 255) * (G.hi - G.lo); edge[i] = px[(n + i) * 4] / 255; }
+      relief = { nx: W - 1, ny: H - 1, deep, edge };
+    }
+    const glare = meta.glare && cells ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(cells) } : undefined;
+    const data: PlaceData = { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more && meta.free ? freeMap(more, meta.free) : meta.glare ? bare(meta.aspect) : null };
+    // Only these two images have been handed to the renderer. letGo owns them now.
+    pending.delete(all);
+    if (cuts) pending.delete(cuts);
+    return data;
+  } finally {
+    for (const image of pending) image.close();
+    pending = null;
   }
-  const glare = meta.glare && cells ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(cells) } : undefined;
-  return { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more && meta.free ? freeMap(more, meta.free) : meta.glare ? bare(meta.aspect) : null };
 }

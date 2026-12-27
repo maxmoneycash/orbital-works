@@ -19,6 +19,7 @@
   import { SHOWN, placeById, type Find } from '../voyage/places';
   import type { Voyage, Thing, Stage, Steer, View, Readout } from '../voyage/engine';
   import { HeldControls, IdleTimer, Keys, drag, gamepadReader, lever, thumb, type Drag } from '../voyage/hands';
+  import { loadDeadline } from '../voyage/deadline';
   import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
@@ -40,7 +41,18 @@
   /** What people have found, and not what NASA pointed out. Its list comes only when it is wanted. */
   const people = $derived(uiStore.voyageFound);
   let book = $state.raw<typeof import('../voyage/found') | null>(null);
-  $effect(() => { if (mode && people && !book) void import('../voyage/found').then((m) => (book = m)); });
+  $effect(() => {
+    const id = mode;
+    if (!id || !people || book) return;
+    failed = null;
+    // The renderer's own load timer cannot start until this catalog arrives.
+    const catalog = loadDeadline(document, () => { failed = 'catalog'; tell(false); });
+    void import('../voyage/found').then(m => {
+      if (!m?.FOUND?.some(p => p.id === id)) { catalog.fail(); return; }
+      if (catalog.stop()) book = m;
+    }, catalog.fail);
+    return () => { catalog.stop(); };
+  });
   const list = $derived(people ? book?.FOUND ?? [] : SHOWN), home = $derived(people ? '/found' : '/sky');
   const place = $derived(mode ? list.find((p) => p.id === mode) ?? null : null);
 
@@ -49,7 +61,7 @@
   let engine: Voyage | null = null;
   let stage = $state<Stage>('loading');
   let progress = $state(0);
-  let failed = $state<'load' | 'graphics' | null>(null);
+  let failed = $state<'load' | 'graphics' | 'catalog' | null>(null);
   let again = $state(0), lostAt = -Infinity, lostTimes = 0;
   /** What the ring has arrived at. */
   let chosen = $state.raw<Thing | null>(null);
@@ -103,7 +115,7 @@
 
   // ── Coming and going ──
   /** Another picture: nothing of the last one may still be on screen when it changes. */
-  function to(id: string | null) { finishPassage(false); auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
+  function to(id: string | null) { finishPassage(false); quiet = false; savedMessage = ''; auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
   function show(id: string) { if (id !== mode) worldStore.go({ stop: 'deep', at: id, people }); }
   /** The same picture with what people found in it, or back to NASA's. */
   function swap() { worldStore.go({ stop: 'deep', at: mode!, people: !people }); }
@@ -241,14 +253,55 @@
   }
 
   // ── A picture to keep ──
-  let flash = $state(false), kept = $state(false), /** Something of the browser's own is in front: the flight waits. */ away = false;
+  let flash = $state(false), savedMessage = $state('');
+  let visible = $state(!document.hidden), away = $state(false);
+  let saving = false, messageTimer = 0;
+  function notice(message: string) {
+    clearTimeout(messageTimer);
+    savedMessage = message;
+    messageTimer = window.setTimeout(() => savedMessage = '', 1800);
+  }
   async function snap() {
-    if (!engine || !place || !open || flash) return; stir(); const tall = innerHeight > innerWidth, w = tall ? 1080 : 1920, h = tall ? 1350 : 1080, p = place, c = engine.photo(w, h), g = c.getContext('2d')!, m = w * (tall ? 0.045 : 0.03); flash = true; setTimeout(() => (flash = false), 260); soundStore.shutter();
-    const dark = g.createLinearGradient(0, h, 0, h - m * 5.4); dark.addColorStop(0, 'rgba(0, 0, 0, 0.72)'); dark.addColorStop(1, 'rgba(0, 0, 0, 0)'); g.fillStyle = dark; g.fillRect(0, h - m * 5.4, w, m * 5.4);
-    g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.font = `400 ${m * 1.5}px 'Instrument Serif', Georgia, serif`; g.fillText(p.name, m, h - m * 1.75); g.font = `400 ${m * 0.40}px 'Geist', ui-sans-serif, system-ui, sans-serif`; g.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    g.fillText(`orbital-works.vercel.app${home}`, m, h - m); const credit = `Made from a picture by ${p.credit}${about?.by ? `. ${about.title}, found by ${about.by}` : ''}`; if (tall) g.fillText(credit, m, h - m * 0.45); else { g.textAlign = 'right'; g.fillText(credit, w - m, h - m); }
-    const blob = await new Promise<Blob | null>((done) => c.toBlob(done, 'image/jpeg', 0.92)); if (!blob) return; const file = new File([blob], `${p.id}-orbital-works.jpg`, { type: 'image/jpeg' });
-    try { if (touch && navigator.canShare?.({ files: [file] })) { away = true; await navigator.share({ files: [file], title: p.name }); } else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); kept = true; setTimeout(() => (kept = false), 1800); } } catch { /* they changed their mind */ } finally { away = false; }
+    const v = engine, p = place;
+    if (!v || !p || !open || flash || saving) return;
+    stir();
+    saving = true;
+    const tall = innerHeight > innerWidth, w = tall ? 1080 : 1920, h = tall ? 1350 : 1080;
+    try {
+      const c = v.photo(w, h);
+      let blob: Blob | null;
+      try {
+        const g = c.getContext('2d')!, m = w * (tall ? 0.045 : 0.03);
+        flash = true;
+        setTimeout(() => flash = false, 260);
+        soundStore.shutter();
+        const dark = g.createLinearGradient(0, h, 0, h - m * 5.4); dark.addColorStop(0, 'rgba(0, 0, 0, 0.72)'); dark.addColorStop(1, 'rgba(0, 0, 0, 0)'); g.fillStyle = dark; g.fillRect(0, h - m * 5.4, w, m * 5.4);
+        g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.font = `400 ${m * 1.5}px 'Instrument Serif', Georgia, serif`; g.fillText(p.name, m, h - m * 1.75); g.font = `400 ${m * 0.40}px 'Geist', ui-sans-serif, system-ui, sans-serif`; g.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        g.fillText(`orbital-works.vercel.app${home}`, m, h - m); const credit = `Made from a picture by ${p.credit}${about?.by ? `. ${about.title}, found by ${about.by}` : ''}`; if (tall) g.fillText(credit, m, h - m * 0.45); else { g.textAlign = 'right'; g.fillText(credit, w - m, h - m); }
+        blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/jpeg', 0.92));
+      } finally {
+        // The browser share sheet can stay up indefinitely. It only needs the file.
+        c.width = c.height = 0;
+      }
+      if (engine !== v || place !== p || !open || worldStore.going) return;
+      if (!blob) { notice('Couldn’t save the picture'); return; }
+      const file = new File([blob], `${p.id}-orbital-works.jpg`, { type: 'image/jpeg' });
+      if (touch && navigator.canShare?.({ files: [file] })) {
+        away = true;
+        await navigator.share({ files: [file], title: p.name });
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(file);
+        a.download = file.name;
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        a.click();
+        notice('Saved');
+      }
+    } catch (error) {
+      if (v === engine && !(error instanceof DOMException && error.name === 'AbortError')) notice('Couldn’t save the picture');
+    } finally {
+      away = saving = false;
+    }
   }
 
   // ── The place ──
@@ -258,54 +311,67 @@
     releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
     const fit = () => v?.size(innerWidth, innerHeight, devicePixelRatio);
     const load = new AbortController();
-    let timeout = 0;
+    const deadline = loadDeadline(document, () => fail('load'));
+    let ready = $state(false), retry = 0, firstFrame = 0;
+    const dispose = () => {
+      ready = false;
+      deadline.stop();
+      load.abort();
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(firstFrame);
+      c.removeEventListener('webglcontextlost', lost);
+      removeEventListener('resize', fit);
+      if (import.meta.env.DEV) {
+        const debug = window as unknown as { voy?: Voyage };
+        if (debug.voy === v) delete debug.voy;
+      }
+      if (engine === v) engine = null;
+      v?.dispose();
+      v = null;
+    };
     function fail(reason: 'load' | 'graphics') {
       if (dead || load.signal.aborted) return;
-      clearTimeout(timeout);
-      load.abort();
+      dispose();
+      stage = 'loading';
       failed = reason;
       auto = resume = false;
       finishPassage(false);
       tell(false);
     }
-    // Allow slow connections to make progress. A stalled request should
-    // neither hold the whole tour nor strand a direct visitor on Loading.
     function advanced(k: number) {
       if (dead || load.signal.aborted) return;
       progress = k;
-      clearTimeout(timeout);
-      timeout = window.setTimeout(() => fail('load'), 15_000);
+      deadline.reset();
     }
-    advanced(0);
-    // A phone takes the graphics away from a page that was left for a while: start again at the same view (the address has it), and only say so if it keeps happening.
-    const recover = () => { if (!dead) again += 1; };
+    // A phone can reclaim a background canvas. Keep the passage but wait
+    // for the page to be visible before allocating its replacement.
+    const recover = () => {
+      if (dead) return;
+      if (document.hidden) document.addEventListener('visibilitychange', recover, { once: true });
+      else again += 1;
+    };
     const lost = (e: Event) => {
       e.preventDefault();
       if (dead || load.signal.aborted) return;
-      cancelAnimationFrame(raf);
-      clearTimeout(timeout);
       releaseControls();
-      engine = null;
+      stir();
+      sheet = false;
       stage = 'loading';
-      soundStore.voyage(null);
-      // The gallery is taking over. It doesn't need a fresh 3D scene.
-      if (v?.stage === 'leaving') { load.abort(); v.cancelFold(); return; }
+      // dispose also releases anyone waiting for the last frame of a fold.
+      if (v?.stage === 'leaving') { dispose(); return; }
       const now = performance.now();
       if (now - lostAt > 30_000) lostTimes = 0;
       lostAt = now;
       if (++lostTimes > 2) { fail('graphics'); return; }
-      load.abort();
-      if (document.hidden) document.addEventListener('visibilitychange', recover, { once: true });
-      else timeout = window.setTimeout(recover, 250);
+      dispose();
+      if (document.hidden) recover();
+      else retry = window.setTimeout(recover, 250);
     };
     const loop = (now: number) => {
+      if (!v || load.signal.aborted || v.renderer.getContext().isContextLost()) return;
       raf = requestAnimationFrame(loop);
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
       last = now;
-      if (document.hidden || !v || away || (sheet && stage === 'fly') || v.renderer.getContext().isContextLost()) {
-        idle.pause();
-        return;
-      }
       hands(v, dt);
       v.frame(dt);
       if (resume && !auto && stage === 'fly' && !sheet && !sent && !won && !lapping) {
@@ -318,23 +384,44 @@
       quiet = !sheet && (auto ? now - stirredAt > 3600 : stage === 'explore' && now - stirredAt > (hinted ? (touch ? 9000 : 5500) : 16000));
       soundStore.voyage(v.thrust);
     };
-    c.addEventListener('webglcontextlost', lost); addEventListener('resize', fit); fit();
+    // Preload once behind the gallery. Only the front picture needs a
+    // running animation, controls, and engine sound. Context recovery and
+    // the ready signal remain independent of this pause.
+    $effect(() => {
+      if (!ready || !visible || !worldStore.shown.place || away || sheet) return;
+      stirredAt = performance.now();
+      quiet = false;
+      last = 0;
+      raf = requestAnimationFrame(loop);
+      return () => { cancelAnimationFrame(raf); idle.pause(); soundStore.voyage(null); };
+    });
+    c.addEventListener('webglcontextlost', lost);
+    addEventListener('resize', fit);
     (async () => {
       const { Voyage: V } = await import('../voyage/engine'); if (load.signal.aborted) return;
       v = new V(c, isLite, still); engine = v; if (import.meta.env.DEV) (window as unknown as { voy: Voyage }).voy = v; fit(); stirredAt = performance.now();
-      v.onStage = (s) => { releaseControls(); stage = s; stirredAt = performance.now(); if (s !== 'fly') { won = null; lapping = false; split = null; } }; v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
+      v.onStage = (s) => {
+        // Home and a name can also leave flight, without using Stop flying.
+        if (stage === 'fly' && s === 'explore') { take(false); resume = false; }
+        releaseControls();
+        stage = s;
+        stirredAt = performance.now();
+        quiet = false;
+        if (s !== 'fly') { won = null; lapping = false; split = null; }
+      };
+      v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
       await v.enter(p, sent ? null : viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen, load.signal);
       if (load.signal.aborted) return;
-      clearTimeout(timeout);
+      deadline.stop();
       if (auto) startPilot(v);
       else if (!sent && !onto && !worldStore.riding) v.goOn();
       if (seen) v.frame(1 / 60);
       held = !!sent;
       shape = v.aspect;
       if (!p.people) voyageStore.enter(p.id);
-      raf = requestAnimationFrame(loop);
-      requestAnimationFrame(() => { if (!dead && !load.signal.aborted) tell(true); });
+      ready = true;
+      firstFrame = requestAnimationFrame(() => { if (!dead && !load.signal.aborted) tell(true); });
       if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
     })().catch((e) => {
       if (load.signal.aborted) return;
@@ -343,15 +430,9 @@
     });
     return () => {
       dead = true;
-      clearTimeout(timeout);
-      load.abort();
-      cancelAnimationFrame(raf);
-      removeEventListener('resize', fit);
+      clearTimeout(retry);
       document.removeEventListener('visibilitychange', recover);
-      c.removeEventListener('webglcontextlost', lost);
-      soundStore.voyage(null);
-      v?.dispose();
-      engine = null;
+      dispose();
     };
   });
   function reached(pid: string, id: string) {
@@ -557,21 +638,45 @@
   // Nothing under a full screen can be reached by the keyboard or a screen reader.
   $effect(() => {
     if (!root || worldStore.scene !== 'place') return; const mine = new Set<HTMLElement>(), top = root;
-    // The tracker goes on putting itself together under this: look again now and then.
-    const hush = () => { for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) for (const el of up.parentElement.children) if (el !== up && el instanceof HTMLElement && !el.inert && !('world' in el.dataset)) { el.inert = true; mine.add(el); } };
-    hush(); const again = setInterval(hush, 1500);
-    return () => { clearInterval(again); for (const el of mine) el.inert = false; delete document.documentElement.dataset.sky; };
+    // The tracker mounts panels behind the picture. Watch only the
+    // ancestors whose new children could receive focus outside the scene.
+    const hush = () => {
+      for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) {
+        for (const el of up.parentElement.children) {
+          if (el !== up && el instanceof HTMLElement && !el.inert && !('world' in el.dataset)) {
+            el.inert = true;
+            mine.add(el);
+          }
+        }
+      }
+    };
+    const observer = new MutationObserver(hush);
+    for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) {
+      observer.observe(up.parentElement, { childList: true });
+    }
+    hush();
+    return () => { observer.disconnect(); for (const el of mine) el.inert = false; delete document.documentElement.dataset.sky; };
   });
 </script>
 
-<svelte:document onvisibilitychange={() => { if (document.hidden) releaseControls(); }} />
+<svelte:document onvisibilitychange={() => { visible = !document.hidden; if (!visible) releaseControls(); }} />
 <svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={releaseControls} />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
   <div class="deep" class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root} role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
-    {#if !place}<!-- what people found is on the way -->
+    {#if !place}
+      <div class="behind" style="background-image: url('{base}{mode}/picture.webp')"></div>
+      <div class="title">
+        <h2>{placeById(mode)?.name ?? 'Deep space'}</h2>
+        {#if failed === 'catalog'}
+          <p role="alert">The discoveries for this picture didn’t load.</p>
+          <button class="go" onclick={() => location.reload()}>Reload</button>
+        {:else}
+          <p role="status">Loading discoveries…</p>
+        {/if}
+      </div>
     {:else}
       {#key `${home}${place.id}${again}`}
         <div class="behind" class:gone={stage !== 'loading' && !failed} style="background-image: url('{base}{place.id}/picture.webp')"></div>
@@ -668,10 +773,10 @@
           </dialog>
         {/if}
         {#if flash}<div class="flash" out:fade={{ duration: 500 }}></div>{/if}
-        {#if kept || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{kept ? 'Saved' : 'Copied'}</p>{/if}
+        {#if savedMessage || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{savedMessage || 'Copied'}</p>{/if}
       {/if}
-      {#if !open}<div class="tl">{@render bit('Back out', I.back, leave)}</div>{/if}
     {/if}
+    {#if !open}<div class="tl">{@render bit('Back out', I.back, leave)}</div>{/if}
   </div>
 {/if}
 

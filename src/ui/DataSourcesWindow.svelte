@@ -138,7 +138,7 @@
     const state = sourcesStore.loadStates.get(id);
     if (!state) return '';
     if (state.status === 'loading') return '...';
-    if (state.status === 'error') return 'err';
+    if (state.status === 'error') return 'Unavailable';
     if (state.status === 'loaded') return `${state.satCount}`;
     return '';
   }
@@ -157,11 +157,13 @@
     return `  ${label}  <span class="val">${formatAge(ms)}</span>`;
   }
 
-  function getEpochAgeInfo(src: { id: string }): { label: string; tooltip: string } | null {
+  function getEpochAgeInfo(src: { id: string }): { label: string; stale: boolean; tooltip: string } | null {
     const state = sourcesStore.loadStates.get(src.id);
     if (state?.status !== 'loaded' || !state.epochAge) return null;
     const ea = state.epochAge;
-    const label = formatAge(ea.avgMs);
+    const stale = state.source === 'stale-cache';
+    const cacheAge = state.fetchedAt == null ? null : Date.now() - state.fetchedAt;
+    const label = stale && cacheAge != null ? 'Stale ' + formatAge(cacheAge) : formatAge(ea.avgMs);
     const lines = [
       `<b>Epoch age</b> <span class="dim">(TLE freshness)</span>`,
       epochRow('Newest ', ea.newestMs),
@@ -172,10 +174,11 @@
       epochRow('Oldest ', ea.oldestMs),
     ];
     let html = lines.join('\n');
-    if (state.cacheAge != null) {
-      html += `<div class="sep"></div>Fetched <span class="val">${formatAge(state.cacheAge)}</span> ago`;
+    if (cacheAge != null) {
+      html += `<div class="sep"></div>Fetched <span class="val">${formatAge(cacheAge)}</span> ago`;
+      if (stale) html += state.rateLimited ? '\nRate limited. Using cached data.' : '\nRefresh failed. Using cached data.';
     }
-    return { label, tooltip: html };
+    return { label, stale, tooltip: html };
   }
 
   function openPasteModal() {
@@ -255,7 +258,7 @@
 
   function hasCachedData(src: TLESourceConfig): boolean {
     const state = sourcesStore.loadStates.get(src.id);
-    return state?.status === 'loaded';
+    return src.type === 'text' || state?.status === 'loaded';
   }
 </script>
 
@@ -294,7 +297,7 @@
               <span class="source-count">{getStatus(src.id)}</span>
             {/if}
             {#if epochInfo}
-              <span class="epoch-age" use:tooltip={{ html: epochInfo.tooltip }}>{epochInfo.label}</span>
+              <span class="epoch-age" class:stale={epochInfo.stale} use:tooltip={{ html: epochInfo.tooltip }}>{epochInfo.label}</span>
             {/if}
             {#if hasCachedData(src)}
               <button class="action-btn" title="Download" onclick={(e) => { e.preventDefault(); downloadSource(src); }}>{@html ICON_DOWNLOAD}</button>
@@ -320,7 +323,7 @@
                 <span class="source-count">{getStatus(src.id)}</span>
               {/if}
               {#if epochInfo}
-                <span class="epoch-age" use:tooltip={{ html: epochInfo.tooltip }}>{epochInfo.label}</span>
+                <span class="epoch-age" class:stale={epochInfo.stale} use:tooltip={{ html: epochInfo.tooltip }}>{epochInfo.label}</span>
               {/if}
               {#if hasCachedData(src)}
                 <button class="action-btn" title="Download" onclick={(e) => { e.preventDefault(); downloadSource(src); }}>{@html ICON_DOWNLOAD}</button>
@@ -514,6 +517,7 @@
     white-space: pre-line;
     cursor: default;
   }
+  .epoch-age.stale { color: var(--warning-bright); }
   .action-btn {
     background: none;
     border: none;

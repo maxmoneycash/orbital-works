@@ -34,7 +34,7 @@ export interface Square { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.RawShader
 const EYE = 2.4;
 
 export class Ground {
-  private scene = new THREE.Scene(); private finds = new THREE.Scene(); private squares: Square[] = []; private near = new Map<string, Square>(); private none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); private loading = 0; private gone = false; private t = 0; private look = 0; private box = new THREE.Frustum(); private m = new THREE.Matrix4(); private all: THREE.Texture; private ready: { q: Square; t: THREE.Texture; sharp: boolean }[] = [];
+  private scene = new THREE.Scene(); private finds = new THREE.Scene(); private squares: Square[] = []; private near = new Map<string, Square>(); private none = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); private loading = 0; private readonly requests = new AbortController(); private t = 0; private look = 0; private box = new THREE.Frustum(); private m = new THREE.Matrix4(); private all: THREE.Texture; private ready: { q: Square; t: THREE.Texture; sharp: boolean }[] = [];
   constructor(private d: PlaceData, private u: Record<string, THREE.IUniform>, private lite: boolean) {
     this.none.needsUpdate = true; this.all = d.picture; const [cols, rows] = d.grid, step = lite ? 2 : 1, w = d.relief.nx / cols, h = d.relief.ny / rows;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const q = this.piece([c / cols, r / rows, 1 / cols, 1 / rows], w / step, h / step, (s) => file(`${d.id}/${s ? 'hd' : 'md'}/${c}_${r}.webp`)); this.squares.push(q); this.scene.add(q.mesh); }
@@ -58,8 +58,8 @@ export class Ground {
     if (this.near.has(id)) return; const h = w * this.d.aspect, q = this.piece([x - w / 2, y - h / 2, w, h], 48, 48, () => file(`${this.d.id}/${theirs ? `found/${id}` : `${id}-true`}.webp`), true, theirs); this.near.set(id, q); this.finds.add(q.mesh); this.fetch(q, true);
   }
   private fetch(q: Square, sharp: boolean) {
-    q.asked = sharp ? 2 : Math.max(q.asked, 1) as 1 | 2; this.loading++; bitmap(q.url(sharp)).then((b) => {
-      if (this.gone) { b.close(); return; } const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = this.lite ? 4 : 8; t.needsUpdate = true; letGo(t); this.ready.push({ q, t, sharp });
+    q.asked = sharp ? 2 : Math.max(q.asked, 1) as 1 | 2; this.loading++; bitmap(q.url(sharp), this.requests.signal).then((b) => {
+      if (this.requests.signal.aborted) { b.close(); return; } const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = this.lite ? 4 : 8; t.needsUpdate = true; letGo(t); this.ready.push({ q, t, sharp });
     }).catch(() => { q.asked = q.half ? 1 : 0; }).finally(() => { this.loading--; });
   }
   /** px: pixels of the screen in one half height, one half height off. Sees to it that what is close is sharp, a little at a time. */
@@ -80,5 +80,16 @@ export class Ground {
   draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) {
     const ball = new THREE.Sphere(); this.box.setFromProjectionMatrix(this.m.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); for (const q of this.squares) q.mesh.visible = this.box.intersectsSphere(ball.set(q.mid, q.r * 1.1)); r.render(this.scene, c); if (this.near.size) r.render(this.finds, c);
   }
-  dispose() { this.gone = true; for (const q of [...this.squares, ...this.near.values()]) { q.mesh.geometry.dispose(); q.mesh.material.dispose(); q.half?.dispose(); q.full?.dispose(); } for (const x of this.ready) x.t.dispose(); this.none.dispose(); }
+  dispose() {
+    this.requests.abort();
+    for (const q of this.pieces) {
+      q.mesh.geometry.dispose();
+      q.mesh.material.dispose();
+      q.half?.dispose();
+      q.full?.dispose();
+    }
+    for (const x of this.ready) x.t.dispose();
+    this.ready.length = 0;
+    this.none.dispose();
+  }
 }

@@ -1,3 +1,4 @@
+import type { FetchResult } from '../data/tle-loader';
 import { TLE_SOURCES } from '../data/tle-sources';
 import { cacheGetRaw, cachePutRaw, cacheGet, cacheDelete } from '../data/cache-db';
 
@@ -24,7 +25,9 @@ export interface EpochAgeStats {
 export interface SourceLoadState {
   satCount: number;
   status: 'idle' | 'loading' | 'loaded' | 'error';
-  cacheAge?: number;
+  source?: FetchResult['source'];
+  fetchedAt?: number;
+  rateLimited?: boolean;
   epochAge?: EpochAgeStats;
   error?: string;
 }
@@ -49,10 +52,28 @@ class SourcesStore {
   dupsRemoved = $state(0);
   loading = $state(false);
 
-  onSourcesChange: (() => Promise<void>) | null = null;
+  onSourcesChange: ((editedId?: string) => void) | null = null;
 
   get enabledSources(): TLESourceConfig[] {
     return this.sources.filter(s => this.enabledIds.has(s.id));
+  }
+
+  get loadState() {
+    const states = this.enabledSources.map(src => this.loadStates.get(src.id));
+    if (states.some(s => s?.source === 'stale-cache')) return 'stale';
+    if (states.some(s => s?.status === 'error')) return 'failed';
+    if (states.some(s => s?.source === 'cache')) return 'cached';
+    return states.some(s => s?.status === 'loaded') ? 'fresh' : 'none';
+  }
+
+  get oldestFallbackAt(): number | null {
+    let oldest: number | null = null;
+    for (const src of this.enabledSources) {
+      const state = this.loadStates.get(src.id);
+      if (state?.source !== 'stale-cache' || state.fetchedAt == null) continue;
+      oldest = Math.min(oldest ?? Infinity, state.fetchedAt);
+    }
+    return oldest;
   }
 
   load() {
@@ -215,7 +236,7 @@ class SourcesStore {
   /** Overwrite stored TLE text for a custom text source and trigger reload */
   async updateCustomText(id: string, text: string) {
     await cachePutRaw(TEXT_KEY_PREFIX + id, text);
-    this.onSourcesChange?.();
+    this.onSourcesChange?.(id);
   }
 
   /** Convert a URL-type custom source to a text-type source */
@@ -226,7 +247,7 @@ class SourcesStore {
     );
     this.persistCustom();
     cacheDelete('orbital_tle_custom_' + id);
-    this.onSourcesChange?.();
+    this.onSourcesChange?.(id);
   }
 
   private persistEnabled() {

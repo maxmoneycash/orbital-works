@@ -7,6 +7,8 @@ import path from 'node:path';
 import { PLACES, EDITION } from './src/voyage/places';
 
 const host = process.env.TAURI_DEV_HOST;
+// Zero deliberately keeps saved orbits on offline installations.
+const evictHours = Number(process.env.VITE_TLE_CACHE_EVICT_AGE_H?.trim() || 24);
 
 function git(cmd: string): string {
   try { return execSync(`git ${cmd}`, { encoding: 'utf-8' }).trim(); }
@@ -85,18 +87,24 @@ function moonPage(): Plugin {
   };
 }
 
-// Activation evicts obsolete JS/CSS, but pages-cache still holds HTML pointing
-// to those assets. Only use a visited app URL's cache hit to select the shell
-// installed with the active worker. Network and preload responses pass through.
+// First install happens after the landing page loaded. There may be no
+// pages-cache entry at all, or an older one pointing at expired JS/CSS.
+// On a network failure or timeout, use HTML from this worker's installation.
+// Successful network and navigation preload responses never enter this hook.
 const offlinePages = {
   cachedResponseWillBeUsed: async ({ request, cachedResponse }: {
     request: Request; cachedResponse?: Response;
   }) => {
-    if (!cachedResponse?.headers.get('content-type')?.includes('text/html')) return cachedResponse;
-    const { origin, pathname } = new URL(request.url);
+    if (cachedResponse && !cachedResponse.headers.get('content-type')?.includes('text/html')) return cachedResponse;
+    const { origin, pathname, searchParams } = new URL(request.url);
     if (origin !== location.origin) return cachedResponse;
     const command = pathname === '/command' || pathname === '/command/' || pathname === '/command.html';
-    if (!command && !/^\/(index\.html|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/.test(pathname) && !/^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname)) return cachedResponse;
+    // /s normally serves share metadata and redirects to the app. Offline,
+    // the app can decode that same payload directly from the address.
+    const design = pathname === '/s' && searchParams.get('d');
+    const world = /^\/(index\.html|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/.test(pathname);
+    const deep = /^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname);
+    if (!command && !design && !world && !deep) return cachedResponse;
     // Limit ignoreSearch to this worker's precache. Workbox stores the
     // revision in the query and removes old revisions on activation.
     const scope = new URL('./', location.href).href;
@@ -118,7 +126,7 @@ export default defineConfig({
     __CELESTRAK_BASE__: JSON.stringify(process.env.VITE_CELESTRAK_BASE || ''),
     __SATNOGS_BASE__: JSON.stringify(process.env.VITE_SATNOGS_BASE || ''),
     __TLE_CACHE_MAX_AGE_H__: JSON.stringify(Number(process.env.VITE_TLE_CACHE_MAX_AGE_H) || 1),
-    __TLE_CACHE_EVICT_AGE_H__: JSON.stringify(Number(process.env.VITE_TLE_CACHE_EVICT_AGE_H) || 24),
+    __TLE_CACHE_EVICT_AGE_H__: JSON.stringify(Number.isFinite(evictHours) && evictHours >= 0 ? evictHours : 24),
     __FEEDBACK_TOYS__: JSON.stringify(process.env.VITE_FEEDBACK_TOYS !== 'false'),
   },
   server: {
@@ -265,7 +273,15 @@ export default defineConfig({
       workbox: {
         clientsClaim: true,
         skipWaiting: true,
-        globPatterns: ['**/*.{js,css,png,jpg,ttf,json}', 'offline/*.html'],
+        globPatterns: [
+          '**/*.{js,css,png,jpg,ttf,json}', 'offline/*.html',
+          'starship-pad*.webp', 'places.webp', 'fonts/{geist-var,instrument-serif-*}-latin.woff2',
+          // The tracker tries these small maps when the full images fail.
+          'textures/earth/{color,clouds,night}.lite.webp', 'textures/moon/color.lite.webp', 'textures/stars.lite.webp',
+        ],
+        // Match the versioned sprite in index.html without ignoring query
+        // strings on other assets or app URLs.
+        modifyURLPrefix: { 'places.webp': 'places.webp?v=2' },
         globIgnores: [
           '**/textures/icons/**',
           // Only for link previews

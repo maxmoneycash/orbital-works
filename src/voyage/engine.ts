@@ -571,13 +571,56 @@ export class Voyage {
   }
   /** The view as it is now, drawn once more as a picture of its own, without the ring round what is chosen. All in one go, so that nothing of it shows on the screen. */
   photo(w: number, h: number): HTMLCanvasElement {
-    const was = { w: this.w, h: this.h, ring: this.ringK, grid: this.frameK }, out = document.createElement('canvas'); out.width = w; out.height = h;
-    this.w = w; this.h = h; this.ringK = this.frameK = 0; this.cam.aspect = w / h; this.renderer.setPixelRatio(1); this.renderer.setSize(w, h, false); this.look(0); this.halo(0, 1); this.draw(); out.getContext('2d')!.drawImage(this.renderer.domElement, 0, 0);
-    this.w = was.w; this.h = was.h; this.ringK = was.ring; this.frameK = was.grid; this.cam.aspect = this.w / this.h; this.fit(); this.look(0); this.halo(0, 1); this.draw(); return out;
+    const was = { w: this.w, h: this.h, ring: this.ringK, grid: this.frameK };
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    try {
+      this.w = w;
+      this.h = h;
+      this.ringK = this.frameK = 0;
+      this.cam.aspect = w / h;
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(w, h, false);
+      this.look(0);
+      this.halo(0, 1);
+      this.draw();
+      const context = out.getContext('2d');
+      if (!context) throw new Error('No canvas available for the picture');
+      context.drawImage(this.renderer.domElement, 0, 0);
+      return out;
+    } catch (error) {
+      out.width = out.height = 0;
+      throw error;
+    } finally {
+      // Even if the phone cannot allocate an export canvas, the camera and
+      // renderer still belong to the flight on screen.
+      this.w = was.w;
+      this.h = was.h;
+      this.ringK = was.ring;
+      this.frameK = was.grid;
+      this.cam.aspect = this.w / this.h;
+      if (!this.renderer.getContext().isContextLost()) {
+        this.fit();
+        this.look(0);
+        this.halo(0, 1);
+        this.draw();
+      }
+    }
   }
   /** The picture's width against its height. */
   get aspect() { return this.data?.aspect ?? 1.6; }
   /** How hard the engines push, 0 to 1. */
   get thrust() { return this.push; }
-  dispose() { this.cancelFold(); this.place = null; this.clear(); this.ship.dispose(); this.ring.dispose(); this.rush.dispose(); this.env?.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
+  dispose() {
+    this.cancelFold();
+    this.place = null;
+    this.clear();
+    this.ship.dispose();
+    this.ring.dispose();
+    this.rush.dispose();
+    this.env?.dispose();
+    this.renderer.dispose();
+    if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();
+  }
 }

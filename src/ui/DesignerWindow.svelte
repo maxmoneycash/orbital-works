@@ -76,10 +76,13 @@
     const encoded = new URLSearchParams(location.search).get('d');
     if (!encoded) return;
     const incoming = await decodeDesign(encoded);
-    if (new URLSearchParams(location.search).get('d') !== encoded) return;
-    // window.history explicitly: a local named `history` silently shadows the
-    // global and turns this into a TypeError that kills every share link.
-    window.history.replaceState(null, '', location.pathname);
+    const url = new URL(location.href);
+    if (url.searchParams.get('d') !== encoded) return;
+    // An offline /s link skips the usual redirect. Both
+    // forms opened Earth, so stay there on reload after consuming the link.
+    url.searchParams.delete('d');
+    if (url.pathname === '/s' || url.pathname === '/') url.pathname = '/earth';
+    window.history.replaceState(window.history.state, '', url);
     if (!incoming) {
       error = 'That share link is malformed or from an older version.';
       return;

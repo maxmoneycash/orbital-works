@@ -52,11 +52,12 @@ import { InputHandler } from './interaction/input-handler';
 import { OrreryController } from './scene/orrery-controller';
 import { getMapCoordinates, latLonToSurface, observerFrame, observerFrameInto } from './astro/coordinates';
 import { calculateSunPosition } from './astro/sun';
-import { fetchTLEData, parseSatelliteDataParallel, warmupTLEWorkers, evictExpiredTLECaches } from './data/tle-loader';
-import { cachePut, cleanupLocalStorage } from './data/cache-db';
+import { warmupTLEWorkers, evictExpiredTLECaches } from './data/tle-loader';
+import { SourceLoader } from './data/source-loader';
+import { cleanupLocalStorage } from './data/cache-db';
 import { getSatellitesByFreqRange } from './data/satnogs';
 import { loadStdmag, loadSatnogs, applyStdmag, onStdmagRefresh } from './data/catalog';
-import { sourcesStore, type TLESourceConfig, type EpochAgeStats } from './stores/sources.svelte';
+import { sourcesStore } from './stores/sources.svelte';
 import { timeStore } from './stores/time.svelte';
 import { uiStore } from './stores/ui.svelte';
 import { beamStore } from './stores/beam.svelte';
@@ -389,8 +390,6 @@ export class App {
 
     // Clean up old localStorage cache entries (migrated to IndexedDB)
     cleanupLocalStorage();
-    // Evict expired TLE caches on startup to prevent unbounded growth
-    evictExpiredTLECaches();
 
     // Warm up TLE parsing workers — compile in background during texture download.
     // On slow networks: ready in time for TLE parsing. On fast/localhost: readiness check falls back to sync.
@@ -408,9 +407,17 @@ export class App {
 
     // Parse cached TLE data while textures download (CPU-bound but hidden behind network wait)
     sourcesStore.load();
-    const tleFetchDone = this.prefetchSources();
+    void evictExpiredTLECaches(sourcesStore.enabledSources);
+    uiStore.satCount = -1;
+    let texturesReady = false;
+    const tleFetchDone = this.sourceLoader.load(false, (done, total) => {
+      if (texturesReady && total > 1) {
+        this.setLoading(0.55 + (done / total) * 0.2, 'Loading satellites (' + done + '/' + total + ' sources)...');
+      }
+    });
 
     await texturesDone;
+    texturesReady = true;
 
     // Orrery controller (after scene + camera + textures are ready)
     this.orreryCtrl = new OrreryController(this.scene3d, this.camera3d, this.camera, {
@@ -425,19 +432,12 @@ export class App {
       },
     });
 
-    // Wait for TLE fetch to finish, then apply (orbitRenderer now exists)
-    if (this._prefetchTotal > 1 && this._prefetchLoaded < this._prefetchTotal) {
-      // Prefetch still in progress — poll for progress updates
-      const total = this._prefetchTotal;
-      while (this._prefetchLoaded < total) {
-        this.setLoading(0.55 + (this._prefetchLoaded / total) * 0.2, `Loading satellites (${this._prefetchLoaded}/${total} sources)...`);
-        await new Promise(r => setTimeout(r, 100));
-      }
-    }
-    this.setLoading(0.75, this._prefetchTotal > 1 ? `Loading satellites (${this._prefetchTotal}/${this._prefetchTotal} sources)...` : 'Loading satellites...');
-    await tleFetchDone;
+    // Apply prefetch results exactly once, including partial failures. Keep
+    // retry under the user's control if a provider timed out.
+    this.setLoading(0.55, 'Loading satellites...');
+    const initialSources = await tleFetchDone;
     this.setLoading(0.8, 'Computing orbits...');
-    await this.loadSources();
+    if (initialSources) this.mergeAndApply(initialSources);
 
     this.setLoading(0.9, 'Wiring controls...');
     this.wireStores();
@@ -975,122 +975,19 @@ export class App {
     this.scene3d.add(this.apoSprite3d);
   }
 
-  private sourceData = new Map<string, Satellite[]>();
+  private sourceLoader = new SourceLoader(sourcesStore);
 
-  private _prefetchTotal = 0;
-  private _prefetchLoaded = 0;
-
-  /** Fetch TLE data into sourceData without touching scene objects. Safe to run before scene is built. */
-  private async prefetchSources() {
-    const toFetch = sourcesStore.enabledSources.filter(s => !this.sourceData.has(s.id));
-    if (toFetch.length === 0) return;
-    this._prefetchTotal = toFetch.length;
-    this._prefetchLoaded = 0;
-    sourcesStore.loading = true;
+  async loadSources(refresh = false) {
     uiStore.satCount = -1;
-    uiStore.satStatusExtra = '';
-    await Promise.allSettled(toFetch.map(async src => {
-      await this.fetchSource(src);
-      this._prefetchLoaded++;
-    }));
-    sourcesStore.loading = false;
+    const results = await this.sourceLoader.load(refresh);
+    if (results) this.mergeAndApply(results);
   }
 
-  async loadSources() {
-    const enabled = sourcesStore.enabledSources;
-    const enabledIdSet = new Set(enabled.map(s => s.id));
-
-    // Remove cached data for disabled sources
-    for (const id of this.sourceData.keys()) {
-      if (!enabledIdSet.has(id)) this.sourceData.delete(id);
-    }
-
-    if (enabled.length === 0) {
-      this.satellites = [];
-      this.clearSelection();
-      this.hoveredSat = null;
-      this.orbitRenderer.precomputeOrbits([], this.timeSystem.currentEpoch);
-      sourcesStore.totalSats = 0;
-      sourcesStore.dupsRemoved = 0;
-      uiStore.satCount = 0;
-      uiStore.satStatusExtra = '';
-      uiStore.tleLoadState = 'none';
-      return;
-    }
-
-    // Fetch sources not yet loaded
-    const toFetch = enabled.filter(s => !this.sourceData.has(s.id));
-    if (toFetch.length > 0) {
-      sourcesStore.loading = true;
-      uiStore.satCount = -1;
-      uiStore.satStatusExtra = '';
-
-      const fetches = toFetch.map(src => this.fetchSource(src));
-      await Promise.allSettled(fetches);
-      sourcesStore.loading = false;
-    }
-
-    this.mergeAndApply(enabledIdSet);
-  }
-
-  private computeEpochAge(satellites: Satellite[]): EpochAgeStats | undefined {
-    if (satellites.length === 0) return undefined;
-    const nowUnix = Date.now() / 1000;
-    const ages = satellites.map(s => (nowUnix - epochToUnix(s.epochDays)) * 1000);
-    ages.sort((a, b) => a - b);
-    const sum = ages.reduce((a, b) => a + b, 0);
-    const p = (frac: number) => ages[Math.min(Math.floor(frac * ages.length), ages.length - 1)];
-    return {
-      avgMs: sum / ages.length,
-      newestMs: ages[0],
-      oldestMs: ages[ages.length - 1],
-      p25Ms: p(0.25),
-      p50Ms: p(0.5),
-      p75Ms: p(0.75),
-    };
-  }
-
-  private async fetchSource(src: TLESourceConfig) {
-    sourcesStore.setLoadState(src.id, { satCount: 0, status: 'loading' });
-    try {
-      let satellites: Satellite[];
-      if (src.type === 'celestrak') {
-        const result = await fetchTLEData(src.group!);
-        satellites = result.satellites;
-        const age = result.cacheAge;
-        sourcesStore.setLoadState(src.id, { satCount: satellites.length, status: 'loaded', cacheAge: age, epochAge: this.computeEpochAge(satellites) });
-      } else if (src.type === 'url') {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
-        let text: string;
-        try {
-          const resp = await fetch(src.url!, { signal: controller.signal });
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          text = await resp.text();
-        } finally {
-          clearTimeout(timeout);
-        }
-        satellites = await parseSatelliteDataParallel(text);
-        await cachePut('orbital_tle_custom_' + src.id, { ts: Date.now(), data: text, count: satellites.length });
-        sourcesStore.setLoadState(src.id, { satCount: satellites.length, status: 'loaded', epochAge: this.computeEpochAge(satellites) });
-      } else {
-        const text = await sourcesStore.getCustomText(src.id);
-        satellites = await parseSatelliteDataParallel(text);
-        sourcesStore.setLoadState(src.id, { satCount: satellites.length, status: 'loaded', epochAge: this.computeEpochAge(satellites) });
-      }
-      this.sourceData.set(src.id, satellites);
-    } catch (e) {
-      console.error(`Failed to load source "${src.name}":`, e);
-      sourcesStore.setLoadState(src.id, { satCount: 0, status: 'error', error: String(e) });
-    }
-  }
-
-  private mergeAndApply(enabledIds: Set<string>) {
+  private mergeAndApply(results: Map<string, Satellite[]>) {
     const byNorad = new Map<number, Satellite>();
     let total = 0;
 
-    for (const id of enabledIds) {
-      const sats = this.sourceData.get(id) ?? [];
+    for (const sats of results.values()) {
       for (const sat of sats) {
         total++;
         const existing = byNorad.get(sat.noradId);
@@ -1122,6 +1019,15 @@ export class App {
 
     this.satellites = deduped;
     this.satByNorad = byNorad;
+    if (this.lockedSat) {
+      const next = byNorad.get(this.lockedSat.noradId);
+      if (next) this.lockedSat = next;
+      else this.exitSatLock();
+    }
+    this.tracker.replaceSatellites(byNorad);
+    if (uiStore.hiddenSelectedSats.size) {
+      uiStore.hiddenSelectedSats = new Set([...uiStore.hiddenSelectedSats].filter(id => byNorad.has(id)));
+    }
     this.orbitRenderer.precomputeOrbits(this.satellites, this.timeSystem.currentEpoch);
 
     this.refreshNearbyPasses();
@@ -1142,15 +1048,7 @@ export class App {
     }
     uiStore.satStatusExtra = dupsRemoved > 0 ? `${dupsRemoved} dups` : '';
 
-    // Set load state for StatsPanel refresh button visibility
-    // Show refresh button whenever we have CelesTrak sources loaded
-    const hasCelestrak = [...enabledIds].some(id => id.startsWith('celestrak:'));
-    if (deduped.length === 0) {
-      const hasError = [...enabledIds].some(id => sourcesStore.loadStates.get(id)?.status === 'error');
-      uiStore.tleLoadState = hasError ? 'failed' : 'none';
-    } else {
-      uiStore.tleLoadState = hasCelestrak ? 'cached' : 'fresh';
-    }
+    uiStore.tleLoadState = sourcesStore.loadState;
     if (deduped.length > 0) feedbackStore.fire(FeedbackEvent.TLELoaded);
   }
 
@@ -1325,7 +1223,8 @@ export class App {
 
     // Multi-source loading (debounced: rapid toggles coalesce into one loadSources call)
     let sourceChangeTimer: ReturnType<typeof setTimeout> | null = null;
-    sourcesStore.onSourcesChange = async () => {
+    sourcesStore.onSourcesChange = (editedId) => {
+      this.sourceLoader.invalidate(editedId);
       if (sourceChangeTimer) clearTimeout(sourceChangeTimer);
       sourceChangeTimer = setTimeout(() => { sourceChangeTimer = null; this.loadSources(); }, 150);
     };
@@ -1516,12 +1415,10 @@ export class App {
     };
 
     // TLE refresh/retry
-    uiStore.onRefreshTLE = async () => {
-      // Force refetch all enabled CelesTrak sources
-      for (const src of sourcesStore.enabledSources) {
-        if (src.type === 'celestrak') this.sourceData.delete(src.id);
-      }
-      await this.loadSources();
+    uiStore.onRefreshTLE = () => {
+      if (sourceChangeTimer) clearTimeout(sourceChangeTimer);
+      sourceChangeTimer = null;
+      return this.loadSources(true);
     };
 
     // Pass predictor
@@ -1987,6 +1884,7 @@ export class App {
     this.satellites = this.satellites.filter((s) => !GAME_NORADS.has(s.noradId)).concat(list);
     for (const id of GAME_NORADS) this.satByNorad.delete(id);
     for (const s of list) this.satByNorad.set(s.noradId, s);
+    this.tracker.replaceSatellites(this.satByNorad);
     let changed = false;
     for (const prev of old.values()) {
       const next = list.find((s) => s.noradId === prev.noradId);

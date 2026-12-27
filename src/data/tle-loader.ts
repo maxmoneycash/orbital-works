@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import type { Satellite } from '../types';
+import type { TLESourceConfig } from '../stores/sources.svelte';
 import { parseTLE, parseOMM } from '../astro/propagator';
 import { getMirrorUrl, getCelestrakUrl, getSourceByGroup } from './tle-sources';
 import { applyStdmag } from './catalog';
@@ -9,34 +10,50 @@ import { cacheGet, cacheGetRaw, cachePut, cacheDelete, cacheKeys } from './cache
 const CACHE_KEY_PREFIX = 'orbital_tle_';
 const CACHE_MAX_AGE_MS = __TLE_CACHE_MAX_AGE_H__ * 60 * 60 * 1000;
 const CACHE_EVICT_AGE_MS = __TLE_CACHE_EVICT_AGE_H__ * 60 * 60 * 1000;
-const RATELIMIT_KEY = 'orbital_ratelimited';
-const RATELIMIT_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour
-
+type Provider = 'mirror' | 'network' | 'url';
 export interface FetchResult {
   satellites: Satellite[];
-  source: 'cache' | 'mirror' | 'network' | 'stale-cache';
-  cacheAge?: number; // ms since cache was saved
+  source: 'cache' | Provider | 'stale-cache';
+  fetchedAt: number;
+  cacheAge?: number;
   rateLimited?: boolean;
 }
 
-// ── Rate limiting ──
+// A CelesTrak cooldown must not block the independent mirror, or vice versa.
+// Cooldowns for user-supplied feeds are scoped to their origin in memory.
+const cooldowns = new Map<string, number>();
+const HOUR = 60 * 60 * 1000;
+function cooldownKey(provider: Provider, url: string): string {
+  return provider === 'url' ? new URL(url, location.href).origin : 'orbital_retry_after_' + provider;
+}
 
-export function isRateLimited(): boolean {
-  try {
-    const ts = localStorage.getItem(RATELIMIT_KEY);
-    if (!ts) return false;
-    return Date.now() - Number(ts) < RATELIMIT_COOLDOWN_MS;
-  } catch {
-    return false;
+function coolingDown(provider: Provider, key: string): boolean {
+  let until = cooldowns.get(key) ?? 0;
+  if (provider !== 'url') {
+    try {
+      until = Math.max(until, Number(localStorage.getItem(key)) || 0);
+      // Previous releases stored the time of the direct provider's 403.
+      if (provider === 'network') {
+        const previous = Number(localStorage.getItem('orbital_ratelimited'));
+        if (previous > 0) until = Math.max(until, previous + HOUR);
+      }
+    } catch { /* In-memory cooldowns work without storage. */ }
   }
+  return Date.now() < until;
 }
 
-export function clearRateLimit() {
-  try { localStorage.removeItem(RATELIMIT_KEY); } catch {}
-}
-
-function setRateLimited() {
-  try { localStorage.setItem(RATELIMIT_KEY, String(Date.now())); } catch {}
+function setCooldown(provider: Provider, key: string, retryAfter: string | null) {
+  const now = Date.now();
+  const retryAt = retryAfter && /^\d+$/.test(retryAfter)
+    ? now + Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '');
+  const until = Math.max(cooldowns.get(key) ?? 0, Number.isFinite(retryAt) && retryAt > now ? retryAt : now + HOUR);
+  cooldowns.set(key, until);
+  if (provider !== 'url') {
+    try {
+      const previous = Number(localStorage.getItem(key)) || 0;
+      if (until > previous) localStorage.setItem(key, String(until));
+    } catch { /* Private browsing. */ }
+  }
 }
 
 // ── Format auto-detection ──
@@ -269,23 +286,26 @@ export async function parseSatelliteDataParallel(text: string): Promise<Satellit
 // A truncated list can parse to zero satellites and missing elements can produce
 // NaN even when satellite.js returns a record. Treat only an explicit [] as empty.
 // Apply the same check to groups cached by older versions.
-async function parseGroup(text: string): Promise<Satellite[] | null> {
+export async function parseSatelliteGroup(text: string): Promise<Satellite[]> {
   const satellites = (await parseSatelliteDataParallel(text)).filter(s =>
     Number.isFinite(s.noradId) && Number.isFinite(s.epochDays) &&
     Number.isFinite(s.meanMotion) && s.meanMotion > 0 && Number.isFinite(s.semiMajorAxis) &&
     Number.isFinite(s.eccentricity) && Number.isFinite(s.inclination) &&
     Number.isFinite(s.raan) && Number.isFinite(s.argPerigee) && Number.isFinite(s.meanAnomaly)
   );
-  return satellites.length || /^\s*\[\s*\]\s*$/.test(text) ? satellites : null;
+  if (!satellites.length && !/^\s*\[\s*\]\s*$/.test(text)) throw new Error('No readable satellite data');
+  return satellites;
 }
 
-async function loadFromCache(group: string, ignoreAge = false): Promise<{ satellites: Satellite[]; age: number } | null> {
-  const entry = await cacheGet(CACHE_KEY_PREFIX + group);
-  if (!entry) return null;
+async function loadFromCache(key: string, stale = false): Promise<FetchResult | null> {
+  const entry = await cacheGet(key);
+  if (!entry || !Number.isFinite(entry.ts) || typeof entry.data !== 'string') return null;
   const age = Date.now() - entry.ts;
-  if (!ignoreAge && age > CACHE_MAX_AGE_MS) return null;
-  const satellites = await parseGroup(entry.data);
-  return satellites ? { satellites, age } : null;
+  if (!stale && (age < 0 || age > CACHE_MAX_AGE_MS)) return null;
+  try {
+    const satellites = await parseSatelliteGroup(entry.data);
+    return { satellites, fetchedAt: entry.ts, cacheAge: age, source: stale ? 'stale-cache' : 'cache' };
+  } catch { return null; } // A damaged entry must not prevent a network fetch.
 }
 
 export async function getCacheAge(group: string): Promise<number | null> {
@@ -294,28 +314,20 @@ export async function getCacheAge(group: string): Promise<number | null> {
   return Date.now() - entry.ts;
 }
 
-async function saveToCache(group: string, data: string, count?: number) {
-  await cachePut(CACHE_KEY_PREFIX + group, { ts: Date.now(), data, count });
-}
-
 /**
- * Delete all TLE cache entries older than CACHE_EVICT_AGE_MS.
- * Called once at startup to prevent unbounded IndexedDB growth.
- * Set VITE_TLE_CACHE_EVICT_AGE_H=0 to disable (useful for offline/air-gapped deployments).
+ * Evict old entries for inactive sources. Keep enabled groups as a last
+ * resort even when navigator.onLine is true but the providers are down.
+ * Set VITE_TLE_CACHE_EVICT_AGE_H=0 to disable eviction.
  */
-export async function evictExpiredTLECaches() {
-  if (!CACHE_EVICT_AGE_MS) return;
-  if (!navigator.onLine) return;
+export async function evictExpiredTLECaches(enabled: TLESourceConfig[] = []) {
+  if (!CACHE_EVICT_AGE_MS || !navigator.onLine) return;
+  const keep = new Set(enabled.filter(src => src.type !== 'text')
+    .map(src => CACHE_KEY_PREFIX + (src.type === 'url' ? 'custom_' + src.id : src.group)));
   const now = Date.now();
-  const keys = await cacheKeys();
-  for (const key of keys) {
-    if (!key.startsWith(CACHE_KEY_PREFIX)) continue;
+  for (const key of await cacheKeys()) {
+    if (!key.startsWith(CACHE_KEY_PREFIX) || keep.has(key)) continue;
     const entry = await cacheGet(key);
-    if (!entry) continue;
-    if (now - entry.ts > CACHE_EVICT_AGE_MS) {
-      console.warn(`[TLE cache] evicting expired "${key.slice(CACHE_KEY_PREFIX.length)}" (older than ${__TLE_CACHE_EVICT_AGE_H__}h)`);
-      await cacheDelete(key);
-    }
+    if (entry && now - entry.ts > CACHE_EVICT_AGE_MS) await cacheDelete(key);
   }
 }
 
@@ -358,80 +370,84 @@ export async function cachedTleSatCount(cacheKey: string): Promise<number> {
 
 // ── Fetching with mirror-first chain ──
 
-async function fetchGroup(group: string, source: 'mirror' | 'network', url: string): Promise<FetchResult> {
+async function fetchGroup(
+  key: string, source: Provider, url: string, refresh: boolean, signal?: AbortSignal,
+): Promise<FetchResult> {
+  const host = cooldownKey(source, url);
+  if (coolingDown(source, host)) throw Object.assign(new Error('Rate limited'), { rateLimited: true });
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, 10000);
+  signal?.addEventListener('abort', abort);
   let text: string;
   try {
-    const resp = await fetch(url, { signal: controller.signal });
-    if (source === 'network' && resp.status === 403) {
-      setRateLimited();
-      throw Object.assign(new Error('HTTP 403 — rate limited'), { rateLimited: true });
+    const resp = await fetch(url, { signal: controller.signal, cache: refresh ? 'no-cache' : 'default' });
+    if (resp.status === 429 || (source === 'network' && resp.status === 403)) {
+      setCooldown(source, host, resp.headers.get('Retry-After'));
+      throw Object.assign(new Error('HTTP ' + resp.status + ' — rate limited'), { rateLimited: true });
     }
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
     text = await resp.text(); // The body can stall after the headers arrive.
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 
-  const satellites = await parseGroup(text);
-  if (!satellites) throw new Error('No readable satellite data');
-  await saveToCache(group, text, satellites.length);
-  clearRateLimit();
-  return { satellites, source };
+  const satellites = await parseSatelliteGroup(text);
+  signal?.throwIfAborted();
+  const fetchedAt = Date.now();
+  await cachePut(key, { ts: fetchedAt, data: text, count: satellites.length });
+  return { satellites, source, fetchedAt };
 }
 
 export async function fetchTLEData(
-  group: string,
-  onStatus?: (msg: string) => void,
-  forceRetry = false,
+  group: string, onStatus?: (msg: string) => void, refresh = false, signal?: AbortSignal,
 ): Promise<FetchResult> {
-  // Try IndexedDB cache first (skip if forcing refresh)
-  const cached = !forceRetry ? await loadFromCache(group) : null;
-  if (cached) {
-    onStatus?.('Loading cached data...');
-    return { satellites: cached.satellites, source: 'cache', cacheAge: cached.age };
-  }
-
-  // Skip network if rate limited (unless manual retry)
-  if (!forceRetry && isRateLimited()) {
-    const stale = await loadFromCache(group, true);
-    if (stale) {
-      onStatus?.('Rate limited, using cached data');
-      return { satellites: stale.satellites, source: 'stale-cache', cacheAge: stale.age, rateLimited: true };
+  const key = CACHE_KEY_PREFIX + group;
+  if (!refresh) {
+    const cached = await loadFromCache(key);
+    if (cached) {
+      onStatus?.('Loading cached data...');
+      return cached;
     }
-    throw Object.assign(new Error('Rate limited by CelesTrak'), { rateLimited: true });
   }
 
-  const src = getSourceByGroup(group);
-  const isSpecial = src?.special ?? false;
+  const special = !!getSourceByGroup(group)?.special;
+  return fetchWithFallback(key, [
+    ['mirror', getMirrorUrl(group, special)],
+    ['network', getCelestrakUrl(group, special)],
+  ], refresh, signal, onStatus);
+}
 
-  // 1. Try GitHub mirror (JSON format)
-  const mirrorUrl = getMirrorUrl(group, isSpecial);
-  try {
-    onStatus?.('Fetching from mirror...');
-    return await fetchGroup(group, 'mirror', mirrorUrl);
-  } catch {
-    // Mirror unavailable — fall through to CelesTrak
-  }
+// Custom URLs have no fixed expiry. Continue checking them on each load.
+export function fetchCustomTLE(id: string, url: string, refresh: boolean, signal: AbortSignal) {
+  return fetchWithFallback(CACHE_KEY_PREFIX + 'custom_' + id, [['url', url]], refresh, signal);
+}
 
-  // 2. Try CelesTrak direct (JSON format)
-  const celestrakUrl = getCelestrakUrl(group, isSpecial);
-  try {
-    onStatus?.('Fetching from CelesTrak...');
-    return await fetchGroup(group, 'network', celestrakUrl);
-  } catch (e) {
-    // On failure, try stale cache (ignore age)
-    const stale = await loadFromCache(group, true);
-    if (stale) {
-      onStatus?.('Unavailable, using cached data');
-      console.warn(`Fetch failed, using stale cache for "${group}"`);
-      return {
-        satellites: stale.satellites, source: 'stale-cache', cacheAge: stale.age,
-        rateLimited: (e as any)?.rateLimited === true,
-      };
+async function fetchWithFallback(
+  key: string, providers: [Provider, string][], refresh: boolean,
+  signal?: AbortSignal, onStatus?: (msg: string) => void,
+): Promise<FetchResult> {
+  let lastError: unknown = new Error('Offline');
+  let rateLimited = false;
+  if (refresh || navigator.onLine !== false) {
+    for (const [source, url] of providers) {
+      signal?.throwIfAborted();
+      try {
+        onStatus?.(source === 'mirror' ? 'Fetching from mirror...' : 'Fetching from CelesTrak...');
+        return await fetchGroup(key, source, url, refresh, signal);
+      } catch (error) {
+        rateLimited ||= !!(error as { rateLimited?: boolean })?.rateLimited;
+        lastError = error;
+      }
     }
-    onStatus?.('Unavailable, no cached data');
-    throw e;
   }
+  signal?.throwIfAborted();
+  const stale = await loadFromCache(key, true);
+  if (stale) {
+    onStatus?.('Unavailable, using cached data');
+    return { ...stale, rateLimited };
+  }
+  onStatus?.('Unavailable, no cached data');
+  throw lastError;
 }

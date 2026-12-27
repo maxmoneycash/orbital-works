@@ -141,6 +141,22 @@ export class Tracker {
   /** Cached satellite lookup for lock tracking between blip scans. */
   private _lockedSat: Satellite | null = null;
 
+  /** A catalogue refresh replaces satellite objects, including satrecs and positions. */
+  replaceSatellites(byNorad: ReadonlyMap<number, Satellite>) {
+    this._blipNextUpdate = 0;
+    if (!beamStore.locked || beamStore.lockedNoradId == null) return;
+    const replacement = byNorad.get(beamStore.lockedNoradId);
+    if (replacement === this._lockedSat) return;
+    if (!replacement) beamStore.unlock();
+    else beamStore.lockedSatName = replacement.name;
+    // A brand-new lock still needs update() to request its passes.
+    if (this._lockedSat) this._lockedSat = replacement ?? null;
+    this._skyPathNoradId = null;
+    this._passSelectedLos = 0;
+    beamStore.lockPath = [];
+    beamStore.clearLeadPosition();
+  }
+
   /**
    * Called each frame from App.update().
    * Lock tracking runs every frame (smooth cone); blip scan rate adapts to sim speed.
