@@ -126,6 +126,8 @@ const BLANK = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); BLANK
 export class Ball {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private extent: number; private spin = new THREE.Quaternion(); private request: AbortController | null = null;
+  private network = 0;
+  private missed = new Set<string>();
   /** 0 to 1: how much of it has come up since it loaded. */
   private lit = 0; private there = false;
   constructor(readonly look: Look, north: THREE.Vector3, private readonly lite: boolean) {
@@ -135,13 +137,16 @@ export class Ball {
     this.spin.setFromUnitVectors(new THREE.Vector3(0, 1, 0), north.clone().normalize());
   }
   /** Its maps, once they are wanted. */
-  async load(renderer: THREE.WebGLRenderer): Promise<void> {
-    if (this.request || renderer.getContext().isContextLost()) return;
-    const request = this.request = new AbortController();
-    const { signal } = request;
+  async load(renderer: THREE.WebGLRenderer, reconnect = false): Promise<void> {
+    if (renderer.getContext().isContextLost()) return;
+    const fresh = !this.request;
+    if (reconnect) this.network++;
+    if (!fresh && (!reconnect || !this.missed.size)) return;
+    const { signal } = this.request ??= new AbortController();
     const { look, lite } = this, u = this.mesh.material.uniforms;
     const most = ((navigator as { deviceMemory?: number }).deviceMemory ?? 4) < 8 ? 4096 : 8192;
-    const bring = async (key: string, url: string) => {
+    const bring = async (key: string, url: string): Promise<void> => {
+      const network = this.network;
       const small = lite && /\/(earth|moon|mars|jupiter|saturn)\//.test(url);
       try {
         const map = await slowly(renderer, small ? url.replace('.webp', '.lite.webp') : url, most, signal);
@@ -150,17 +155,22 @@ export class Ball {
         if (key === 'tMap') this.there = true;
       } catch (error) {
         if (signal.aborted) return;
+        // An old request can finish after the reconnect. Give it one
+        // chance on the new connection, without duplicating a live load.
+        if (network !== this.network) return bring(key, url);
         if (key === 'tMap') this.drop();
+        else this.missed.add(key);
         console.warn('planet', url, error);
       }
     };
 
     // Cloud, night and height maps can arrive later. Waiting for any of
     // these can leave a perfectly good planet invisible for its whole flyby.
-    const ready = bring('tMap', look.map);
-    if (look.high && !lite) void bring('tHigh', look.high);
-    if (look.night) void bring('tNight', look.night);
-    if (look.cloud) void bring('tCloud', look.cloud);
+    const wanted = (key: string) => fresh || this.missed.delete(key);
+    const ready = fresh ? bring('tMap', look.map) : undefined;
+    if (look.high && !lite && wanted('tHigh')) void bring('tHigh', look.high);
+    if (look.night && wanted('tNight')) void bring('tNight', look.night);
+    if (look.cloud && wanted('tCloud')) void bring('tCloud', look.cloud);
     await ready;
   }
   /** Seen from here. at: from the eye to its middle, in its own radii; sun: which way the Sun is from it; both as the sky lies. */
@@ -175,6 +185,7 @@ export class Ball {
   drop() {
     this.request?.abort();
     this.request = null;
+    this.missed.clear();
     this.there = false;
     this.lit = 0;
     const u = this.mesh.material.uniforms;

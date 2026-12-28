@@ -420,6 +420,106 @@ for (const challenge of [false, true]) {
 }
 console.log('Only a new saved launch replaced the previous Command flight.');
 
+
+// Older tabs could keep two valid flights at the same unscoped address.
+// Neither record has a reliable save date. Opening the picker is read-only.
+{
+  const base = new Map();
+  const pilot = fixture(false, false, { session: base });
+  pilot.fly();
+  pilot.game.launch();
+  pilot.game.order('raise');
+  pilot.game.suspend();
+  pilot.destroy();
+  base.set(key, saved);
+  assert.ok(base.has(lookout));
+  const visit = session => fixture(true, false, { session, path: '/command' });
+
+  for (const action of ['lookout', 'retry', 'abandon']) {
+    const session = new Map(base);
+    const f = visit(session);
+    const epoch = f.clock.epoch;
+    await f.game.reopen();
+    f.loadCommand();
+    assert.equal(f.game.phase, 'choose');
+    assert.equal(f.tabs.view, 'mission');
+    assert.equal(f.game.savedMission, 'First watch · Kestrel');
+    assert.equal(f.clock.epoch, epoch);
+    assert.equal(f.clock.paused, false);
+    f.ui.switchMobileSheet('more');
+    f.flushSync();
+    assert.equal(f.tryFly(), false);
+    f.career.flyDaily();
+    f.boardMission();
+    f.flushSync();
+    assert.equal(f.ui.activeMobileSheet, 'command');
+    assert.equal(f.game.phase, 'choose');
+    assert.deepEqual(session, base);
+
+    if (action === 'lookout') {
+      await f.game.chooseFlight('lookout');
+      assert.equal(f.game.snap.orders[0].kind, 'raise');
+      assert.equal(f.game.craft.name, 'Kestrel');
+      assert.equal(f.clock.paused, true);
+      assert.equal(session.has(key), false);
+      assert.equal(session.get(lookout), base.get(lookout));
+    } else {
+      let release;
+      f.page.fetch = () => new Promise(resolve => { release = resolve; });
+      const pending = f.game.chooseFlight('roman');
+      assert.ok(f.roman.restoring);
+      await f.game.chooseFlight('lookout'); // a second tap after choosing Roman
+      assert.deepEqual(session, base);
+      if (action === 'abandon') {
+        f.game.abandon();
+        f.game.close();
+        release(await trajectory());
+        await pending;
+        assert.equal(f.roman.sim, null);
+        assert.equal(session.get(lookout), base.get(lookout));
+        assert.equal(session.has(key), false);
+      } else {
+        release({ ok: false, status: 503 });
+        await pending;
+        assert.ok(f.roman.failed);
+        assert.deepEqual(session, base);
+        f.page.fetch = trajectory;
+        await f.roman.load();
+        assert.equal(f.roman.sim.pack(), saved);
+        assert.equal(session.get(key), saved);
+        assert.equal(session.has(lookout), false);
+      }
+    }
+    f.destroy();
+
+    // The remaining save should load directly. Once it ends, neither old
+    // flight should spring back on a later visit to /command.
+    const back = visit(session);
+    back.page.fetch = trajectory;
+    await back.game.reopen();
+    assert.equal(back.game.phase, 'ops');
+    assert.equal(back.game.isFlagship, action === 'retry');
+    back.game.abandon();
+    back.game.close();
+    back.destroy();
+    const after = visit(session);
+    await after.game.reopen();
+    assert.equal(after.game.phase, 'build');
+    assert.equal(after.game.isFlagship, false);
+    after.destroy();
+  }
+
+  const malformed = new Map(base);
+  malformed.set(key, '{');
+  const f = visit(malformed);
+  await f.game.reopen();
+  assert.equal(f.game.phase, 'ops');
+  assert.equal(f.game.snap.orders[0].kind, 'raise');
+  assert.equal(f.game.craft.name, 'Kestrel');
+  f.destroy();
+}
+console.log('Competing Command saves, offline retry, explicit abandon and single-flight reload passed.');
+
 // A failed trajectory load, or another reload while waiting, must leave the
 // save usable. The existing Try again action should resume the exact flight.
 {

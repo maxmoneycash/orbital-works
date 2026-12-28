@@ -1,3 +1,4 @@
+import { shareLink } from './share-link';
 import { isDesign, saveDesign } from './design-history';
 import { decodeDesign, encodeDesign } from './design-share';
 import type { Design } from './design-parts';
@@ -6,18 +7,8 @@ export async function designUrl(design: Design) {
   return `${location.origin}/s?d=${await encodeDesign(design)}`;
 }
 
-/** Call from the click itself. A native dismissal must never copy anything. */
-export async function shareDesign(name: string, url: string, mobile: boolean) {
-  try {
-    if (mobile && navigator.share) {
-      await navigator.share({ title: `${name} — Orbital Works`, url });
-      return 'native';
-    }
-    await navigator.clipboard.writeText(url);
-    return 'clipboard';
-  } catch (error) {
-    return error instanceof DOMException && error.name === 'AbortError' ? 'cancelled' : 'manual';
-  }
+export function shareDesign(name: string, url: string, mobile: boolean) {
+  return shareLink({ title: `${name} — Orbital Works`, url }, mobile);
 }
 
 /** Ignore a decode that outlives its panel, or a link the visitor has left.

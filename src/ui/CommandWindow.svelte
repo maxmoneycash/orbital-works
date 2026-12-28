@@ -13,6 +13,8 @@
   import { createCommandTabs } from './command-panel.svelte';
   import { courseName, imagingAdvice } from './command-advice';
   import MobileSheet from './shared/MobileSheet.svelte';
+  import CopyLink from './shared/CopyLink.svelte';
+  import { ShareFeedback } from './shared/share-feedback.svelte';
   import Button from './shared/Button.svelte';
   import Checkbox from './shared/Checkbox.svelte';
   import Slider from './shared/Slider.svelte';
@@ -207,18 +209,22 @@
     return got === 'gold' ? '' : ` Gold is under ${m[0]} h${got === 'bronze' ? `, silver under ${m[1]} h` : ''}.`;
   }
 
-  // Share the result: the phone's share sheet where there is one, the clipboard elsewhere.
-  let shared = $state('');
-  async function send(title: string, text: string, url: string) {
-    try {
-      if (navigator.share && uiStore.isMobile) { await navigator.share({ title, text, url }); return; }
-      await navigator.clipboard.writeText(`${text} ${url}`);
-      shared = 'Copied';
-    } catch (e) {
-      if ((e as Error)?.name === 'AbortError') return;
-      shared = 'Could not copy';
-    }
-    setTimeout(() => (shared = ''), 2200);
+  // Competing legacy saves are the only case where resuming a flight
+  // retires another one. Choosing a row alone never changes storage.
+  let keep = $state<'lookout' | 'roman' | null>(null);
+  $effect(() => {
+    const open = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen;
+    if (!open || g.phase !== 'choose' || view !== 'mission' || worldStore.stop !== 'earth') keep = null;
+  });
+
+  const links = new ShareFeedback();
+  // An answer from a system sheet must still belong to the visible result.
+  $effect(() => {
+    if (g.phase !== 'over' || view !== 'mission' || worldStore.stop !== 'earth') return;
+    if (uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen) return () => links.clear();
+  });
+  function send(title: string, text: string, url: string) {
+    return links.send({ title, text, url }, uiStore.isMobile);
   }
   async function share() {
     if (g.isFlagship) {
@@ -298,7 +304,12 @@
   </div>
 {/snippet}
 {#snippet footer()}
-  {#if view === 'career'}{:else if g.phase === 'build' && !g.inFlight}
+  {#if view === 'career'}{:else if g.phase === 'choose'}
+    <div class="foot">
+      <span role="status" class="dim">{keep ? 'The other save will be deleted once this flight opens.' : 'Choose a flight to keep.'}</span>
+      <Button size="sm" active={!!keep} disabled={!keep} onclick={() => { if (keep) void g.chooseFlight(keep); }}>Resume</Button>
+    </div>
+  {:else if g.phase === 'build' && !g.inFlight}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
       {#if g.isFlagship}<Button size="sm" active disabled={!romanStore.ready} onclick={() => g.flyRoman()}>Take over</Button>
@@ -320,7 +331,7 @@
     </div>
   {:else if g.phase === 'over'}
     <div class="foot">
-      <Button size="xs" variant="ghost" onclick={share}>{shared || 'Share'}</Button>
+      <Button size="xs" variant="ghost" onclick={share}>{links.copied ? 'Copied' : 'Share'}</Button>
       <span class="pair">
         <Button size="xs" variant="ghost" disabled={!settled} onclick={() => g.close()}>Missions</Button>
         {#if upNext}
@@ -440,6 +451,16 @@
   <div class="mw" use:followPhase class:phone={uiStore.isMobile} class:ops={view === 'mission' && !!s && (g.phase === 'ops' || g.phase === 'over')}>
     {#if view === 'career'}
       {@render career()}
+    {:else if g.phase === 'choose'}
+      <div class="vt plain">Two saved flights</div>
+      {#each (['lookout', 'roman'] as const) as flight}
+        <button class="mission" aria-pressed={keep === flight} onclick={() => keep = flight}>
+          <span class="row">
+            <span class="name">{flight === 'roman' ? 'Roman' : g.savedMission}</span>
+            <span class="pill" class:won={keep === flight}>{keep === flight ? 'Selected' : 'Select'}</span>
+          </span>
+        </button>
+      {/each}
     {:else if g.phase === 'off'}
       <button class="mission sky" onclick={() => worldStore.go({ stop: 'deep' })}>
         <img src="{import.meta.env.BASE_URL}voyage/strip.webp?v=4" alt="" width="330" height="90" />
@@ -745,6 +766,7 @@
   </div>
 {/snippet}
 
+{#if links.manual}<CopyLink text={links.manual} onclose={() => links.clear()} />{/if}
 <svelte:window bind:innerHeight={tall} />
 {#if uiStore.isMobile}
   <MobileSheet id="command" title="Command" tall {icon} {headerExtra} {footer}>
@@ -804,6 +826,8 @@
   .mw.ops > .sats { order: 9; }
   .mw.phone .orders :global(button) { min-height: 44px; padding: 0 14px; font-size: 12px; }
   .mw.phone .course, .mw.phone .buildline, .mw.phone .chapter { min-height: 44px; }
+  .mw.phone .mission { min-height: 44px; justify-content: center; }
+  .foot [role="status"] { font-size: 12px; line-height: 1.4; }
   .mw.phone .craft :global(button), .mw.phone .buy :global(button), .mw.phone .sale :global(button) { min-height: 44px; padding: 0 12px; font-size: 12px; }
   .mw.phone .sale { min-height: 48px; }
   .mw.phone .row.check { min-height: 44px; }

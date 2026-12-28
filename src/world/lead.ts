@@ -11,10 +11,25 @@ const { clamp } = THREE.MathUtils;
 export class Lead {
   readonly ship = new Ship(); readonly scene = new THREE.Scene(); private env: THREE.WebGLRenderTarget | null = null; private envOf = ''; private hue = new THREE.Color(0.35, 0.4, 0.55); private to = new THREE.Vector3();
   readonly ready: Promise<void>;
+  private loading = false;
+  private retry = false;
+  private reconnect = () => { this.retry = true; };
   constructor(private renderer: THREE.WebGLRenderer) {
     this.scene.add(this.ship.group, this.ship.lights);
     this.ship.group.visible = false;
-    this.ready = this.ship.load().then(() => {}, e => console.warn('starship', e));
+    this.ready = this.load();
+  }
+  private async load() {
+    this.retry = false;
+    this.loading = true;
+    // Keep just one reconnect while the shared ship is unavailable,
+    // including a request still settling on the previous connection.
+    globalThis.addEventListener?.('online', this.reconnect, { once: true });
+    try {
+      await this.ship.load();
+      globalThis.removeEventListener?.('online', this.reconnect);
+    } catch (e) { console.warn('starship', e); }
+    finally { this.loading = false; }
   }
   get group() { return this.ship.group; }
   clearLight() {
@@ -27,7 +42,13 @@ export class Lead {
   /** push: how hard her engines burn; bank: into the bend; sun: which way it is; eye: where she is looked at from. */
   update(dt: number, push: number, bank: number, sun: THREE.Vector3, eye: THREE.Vector3, lit = 1.4) { this.ship.update(dt, push, clamp(bank, -1.1, 1.1), this.to.copy(sun).multiplyScalar(40).add(this.group.position), this.hue, eye, lit); }
   draw(cam: THREE.PerspectiveCamera) {
-    if (!this.group.visible || !this.ship.ready) return; const r = this.renderer, was = { tone: r.toneMapping, exp: r.toneMappingExposure, space: r.outputColorSpace };
+    if (!this.ship.ready) {
+      // Neither the gallery nor a planet is drawing behind another view.
+      if (this.retry && !this.loading && !document.hidden && !this.renderer.getContext().isContextLost()) void this.load();
+      return;
+    }
+    if (!this.group.visible) return;
+    const r = this.renderer, was = { tone: r.toneMapping, exp: r.toneMappingExposure, space: r.outputColorSpace };
     r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.outputColorSpace = THREE.SRGBColorSpace; r.clearDepth(); r.render(this.scene, cam); r.toneMapping = was.tone; r.toneMappingExposure = was.exp; r.outputColorSpace = was.space;
   }
 }

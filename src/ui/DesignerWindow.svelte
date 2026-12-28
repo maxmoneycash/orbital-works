@@ -55,7 +55,8 @@
   let link = $state('');
   let copied = $state(false);
   let manual = $state(false);
-  let sharing = $state(false);
+  // A new visit can show the same spacecraft while an old share is pending.
+  let sharing = $state<symbol>();
   let linkField = $state<HTMLInputElement>();
   let linkError = $state(false);
   let savedDesigns = $state<HistoryEntry[]>([]);
@@ -202,7 +203,8 @@
     const craft = visible && design;
     let active = true;
     link = '';
-    copied = manual = sharing = linkError = false;
+    copied = manual = linkError = false;
+    sharing = undefined;
     if (shareTimer) clearTimeout(shareTimer);
     if (craft) designUrl(craft).then(
       url => { if (active) link = url; },
@@ -214,15 +216,17 @@
   async function share() {
     if (!design || !link || sharing) return;
     const craft = design;
-    sharing = true;
-    copied = manual = false;
+    const attempt = Symbol();
+    sharing = attempt;
+    copied = false;
     const via = await shareDesign(craft.name, link, uiStore.isMobile);
-    if (disposed || !visible || design !== craft) return;
-    sharing = false;
+    if (disposed || !visible || design !== craft || sharing !== attempt) return;
+    sharing = undefined;
     if (via === 'cancelled') return;
-    if (via === 'manual') {
-      manual = true;
+    manual = via === 'manual';
+    if (manual) {
       await showResult();
+      linkField?.focus({ preventScroll: true });
       linkField?.select();
       return;
     }
@@ -368,7 +372,7 @@
 
 {#snippet headerExtra()}
   {#if design && !linkError}
-    <button class="share" class:touch={uiStore.isMobile} onclick={share} disabled={!link || sharing}
+    <button class="share" class:touch={uiStore.isMobile} onclick={share} disabled={!link || !!sharing}
       aria-live="polite" title="Share a link that rebuilds this spacecraft">{copied ? 'Link copied' : 'Share'}</button>
   {/if}
 {/snippet}

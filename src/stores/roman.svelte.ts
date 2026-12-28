@@ -66,6 +66,11 @@ const jumpTime = (sec: number) => Math.min(6.5, 1.8 + 1.15 * Math.log2(1 + sec /
 /** Seconds behind that count as the clock having been turned back, not rounding. */
 const BEHIND = 2;
 
+export interface RomanResume {
+  restore: ((sky: RomanSky) => RomanSim) | null;
+  start: (sim: RomanSim) => void;
+}
+
 class RomanStore {
   /** The path Roman flies while this mission is on, for the globe; null when it is not. Not reactive. */
   track: DeepSpace | null = null;
@@ -95,20 +100,23 @@ class RomanStore {
   private pending = $state.raw<((sky: RomanSky) => void) | null>(null);
   get restoring() { return !!this.pending; }
 
-  enter(resume: { text: string; start: (sim: RomanSim) => void } | null = null) {
+  /** Check the tab's flight before asking for its trajectory. A plan or a
+   * damaged save cannot compete with an interrupted LOOKOUT flight. */
+  readFlight(text: string) {
+    if (text === 'planning') return null;
+    try { return RomanSim.prepareResume(text); }
+    catch { return null; }
+  }
+
+  enter(resume: RomanResume | null = null) {
     // Entering from /earth can preview Roman without opening the tab's
     // saved flight. Browsing that plan must not replace or delete the save.
     if (!this.active && !this.pending) {
       const previous = !resume && this.kept;
       this.preservePrevious = !!previous && previous !== 'planning';
     }
-    this.pending = null;
-    if (resume && resume.text !== 'planning') {
-      try {
-        const restore = RomanSim.prepareResume(resume.text);
-        this.pending = sky => resume.start(restore(sky));
-      } catch { /* An unreadable save opens as an ordinary plan. */ }
-    }
+    const restore = resume?.restore;
+    this.pending = restore ? sky => resume.start(restore(sky)) : null;
     if (!this.pending) this.plan();
     return this.load();
   }

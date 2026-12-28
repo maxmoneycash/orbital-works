@@ -50,6 +50,15 @@ check(0, -217);
 camera.setViewOffset(0, 0);
 camera.updateFrame(0.1, 0, false);
 check(0, 0);
+// The mission occupies the right column in landscape. Rotation and opening
+// a full-width tool must release the horizontal offset in both projections.
+for (const [width, height, side] of [[568, 320, 320], [844, 390, 388], [390, 844, 0]]) {
+  resize(width, height);
+  const above = side ? 0 : 227;
+  camera.setViewOffset(side / 2, above);
+  for (let i = 0; i < 20; i++) camera.updateFrame(0.1, 0, false);
+  check(-side / 2, -above);
+}
 console.log('ok   globe, map and pointer alignment after width and panel changes');
 
 // Rotation can precede the ResizeObserver's first measurement. Neither the

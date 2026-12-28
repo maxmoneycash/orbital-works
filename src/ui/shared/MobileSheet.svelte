@@ -70,7 +70,10 @@
     // areas and the large Designer sheet all have different footprints.
     const observer = new ResizeObserver(() => {
       if (!open || !sheet.isConnected) return;
-      uiStore.measureMobileSheet(id, sheet.offsetHeight);
+      // Command can sit beside the globe. Measure the actual footprint so
+      // rotation and keyboard changes use the same geometry as the panel.
+      const side = sheet.offsetWidth < window.innerWidth - 1;
+      uiStore.measureMobileSheet(id, sheet.offsetHeight, side ? sheet.offsetWidth : 0);
       if (!expanded && !dragging) overflow = scroller.scrollHeight > scroller.clientHeight + 1;
     });
     observer.observe(sheet, { box: 'border-box' });
@@ -112,6 +115,7 @@
 {#if open}
   <div
     class="sheet"
+    class:mission={id === 'command'}
     bind:this={sheetEl}
     style:--pull={`${-dragY}px`}
     style:transform={`translateY(${expanded ? 0 : Math.max(0, dragY)}px)`}

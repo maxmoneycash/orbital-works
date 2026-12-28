@@ -75,6 +75,7 @@ export const DUST_V = /* glsl */ `
   }`;
 export const DUST_F = /* glsl */ `varying float vK; void main() { gl_FragColor = vec4(vec3(.72, .82, 1.) * vK, 1.); }`;
 
+interface DepthRange { lo: number; hi: number }
 interface Card {
   id: string;
   /** Its place in the whole line. */
@@ -86,7 +87,8 @@ interface Card {
   tint: { w: number; h: number; rgb: Float32Array } | null;
   fine: 'no' | 'asked' | 'in' | 'missed';
   request?: AbortController;
-  missing?: boolean;
+  missing?: { network: number; part: 'card' | 'depth'; ground?: DepthRange };
+  missedFineOn?: number;
 }
 interface Pose { p: THREE.Vector3; q: THREE.Quaternion; fov: number }
 interface Go { from: number; to: number; t: number; T: number; done: () => void; /** By herself: how fast she already is, 1 being as fast as she gets. */ sail?: number; offset?: THREE.Vector3 }
@@ -112,6 +114,7 @@ export class Line implements LineScene {
   private scene = new THREE.Scene();
   private cards: Card[] = [];
   private pictures = new AbortController();
+  private network = 0;
   private reconnected = false;
   private releaseAfter: ReturnType<typeof setTimeout> | undefined;
   private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
@@ -181,7 +184,7 @@ export class Line implements LineScene {
     // A reconnect can happen under a picture or in a hidden tab. Wait
     // for the gallery's own next visible frame before starting any work.
     this.reconnected = false;
-    globalThis.addEventListener?.('online', () => { this.reconnected = true; }, { signal });
+    globalThis.addEventListener?.('online', () => { this.network++; this.reconnected = true; }, { signal });
     const loaded = this.load(first, signal);
     for (const c of this.cards) if (c !== first) void this.load(c, signal);
     return Promise.race([loaded, new Promise<void>(done => setTimeout(done, 2500))]);
@@ -192,6 +195,7 @@ export class Line implements LineScene {
     this.pictures.abort();
     for (const c of this.cards) {
       this.dropFine(c);
+      c.missing = undefined;
       const u = c.mesh.material.uniforms;
       for (const key of ['tMap', 'tShape']) {
         const map = u[key].value as THREE.Texture;
@@ -212,8 +216,16 @@ export class Line implements LineScene {
     this.ready = this.loadPictures(first);
     if (this.on && (this.riding || this.in > 0 || Math.abs(first.i - this.s) < 0.6)) this.sharpen(first);
   }
+  // A request from the previous network can fail after the reconnect
+  // frame. Only that request gets a second chance on the new network.
+  private missed(c: Card, network: number, part: 'card' | 'depth' | 'fine', ground?: DepthRange) {
+    if (part === 'fine') { c.fine = 'missed'; c.missedFineOn = network; }
+    else c.missing = { network, part, ground };
+    if (network !== this.network) this.reconnected = true;
+  }
   private async load(c: Card, signal: AbortSignal) {
-    c.missing = false;
+    const network = this.network;
+    c.missing = undefined;
     const u = c.mesh.material.uniforms;
     // The thumbnail is a complete picture. It also supplies the framing
     // if the metadata or depth map is unavailable.
@@ -225,22 +237,32 @@ export class Line implements LineScene {
       c.tint = tint;
       c.mesh.visible = true;
     } catch (e) {
-      if (!signal.aborted) { c.missing = true; console.warn('picture', c.id, e); }
+      if (!signal.aborted) { this.missed(c, network, 'card'); console.warn('picture', c.id, e); }
       return;
     }
-    void this.depth(c, signal).catch(e => { if (!signal.aborted) console.warn('depth', c.id, e); });
+    void this.depth(c, signal);
   }
-  private async depth(c: Card, signal: AbortSignal) {
-    const meta = await (await get(file(`${c.id}/place.json`), signal)).json() as { aspect: number; ground?: { lo: number; hi: number } };
-    signal.throwIfAborted();
+  private async depth(c: Card, signal: AbortSignal, ground?: DepthRange) {
+    const network = this.network;
+    c.missing = undefined;
     const u = c.mesh.material.uniforms;
-    c.aspect = u.uAspect.value = meta.aspect;
-    if (!meta.ground) return;
-    const shape = await bitmap(file(`${c.id}/relief.webp`), signal);
-    const rows = shape.height;
-    u.tShape.value = this.texture(shape, signal, false);
-    u.uDeep.value.set(meta.ground.lo, meta.ground.hi);
-    u.uRows.value = rows;
+    try {
+      if (!ground) {
+        const meta = await (await get(file(`${c.id}/place.json`), signal)).json() as { aspect: number; ground?: DepthRange };
+        signal.throwIfAborted();
+        c.aspect = u.uAspect.value = meta.aspect;
+        if (!meta.ground) return;
+        ground = meta.ground;
+      }
+      const shape = await bitmap(file(`${c.id}/relief.webp`), signal);
+      const rows = shape.height;
+      u.tShape.value = this.texture(shape, signal, false);
+      u.uDeep.value.set(ground.lo, ground.hi);
+      u.uRows.value = rows;
+    } catch (e) {
+      // Keep the working photograph and any metadata already loaded.
+      if (!signal.aborted) { this.missed(c, network, 'depth', ground); console.warn('depth', c.id, e); }
+    }
   }
   private texture(b: ImageBitmap, signal: AbortSignal, mips = true) {
     const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
@@ -250,6 +272,7 @@ export class Line implements LineScene {
   private sharpen(c: Card) {
     if (c.fine !== 'no' || this.pictures.signal.aborted) return;
     c.fine = 'asked';
+    const network = this.network;
     const request = c.request = new AbortController();
     bitmap(file(`${c.id}/picture.webp`), request.signal).then((b) => {
       if (request.signal.aborted) { b.close(); return; }
@@ -270,7 +293,7 @@ export class Line implements LineScene {
       }
       for (const o of this.cards) if (o !== c && Math.abs(o.i - this.s) > 0.6) this.dropFine(o);
       c.mesh.material.uniforms.tFine.value = fine; c.fine = 'in';
-    }).catch(() => { if (!request.signal.aborted) c.fine = 'missed'; })
+    }).catch(() => { if (!request.signal.aborted) this.missed(c, network, 'fine'); })
       .finally(() => { if (c.request === request) c.request = undefined; });
   }
 
@@ -452,8 +475,11 @@ export class Line implements LineScene {
     if (this.reconnected && this.on && !globalThis.document?.hidden && !this.pictures.signal.aborted) {
       this.reconnected = false;
       for (const c of this.cards) {
-        if (c.missing) void this.load(c, this.pictures.signal);
-        if (c.fine === 'missed') c.fine = 'no';
+        if (c.missing && c.missing.network !== this.network) {
+          if (c.missing.part === 'card') void this.load(c, this.pictures.signal);
+          else void this.depth(c, this.pictures.signal, c.missing.ground);
+        }
+        if (c.fine === 'missed' && c.missedFineOn !== this.network) c.fine = 'no';
       }
     }
     // Glides and dives sample a fixed path by time. Only dragging needs

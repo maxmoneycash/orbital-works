@@ -339,13 +339,41 @@ sender.navigator = {
 assert.equal(await sender.shareDesign(unicode.name, url, true), 'native');
 assert.equal(await sender.shareDesign(unicode.name, url, false), 'clipboard');
 assert.deepEqual(writes, [{ title: 'Héron ١ — Orbital Works', url }, url]);
-sender.navigator.share = async () => { throw new DOMException('Dismissed', 'AbortError'); };
-assert.equal(await sender.shareDesign(unicode.name, url, true), 'cancelled');
+// A phone can expose native sharing but reject this particular payload.
+// Keep both paths in the tap handler so they have the user's activation.
+writes.length = 0;
+let checked;
+sender.navigator.canShare = value => { checked = value; return false; };
+const unsupported = sender.shareDesign(unicode.name, url, true);
+assert.deepEqual(copy(checked), { title: 'Héron ١ — Orbital Works', url });
+assert.deepEqual(writes, [url]);
+assert.equal(await unsupported, 'clipboard');
+sender.navigator.canShare = value => { checked = value; return true; };
+sender.navigator.share = async value => { writes.push(value); };
+const supported = sender.shareDesign(unicode.name, url, true);
+assert.equal(writes[1], checked);
+assert.equal(await supported, 'native');
+
+// Once a share sheet has opened, neither dismissal nor denial may copy.
+for (const cancelled of [new DOMException('Dismissed', 'AbortError'), { name: 'AbortError' }]) {
+  sender.navigator.share = async () => { throw cancelled; };
+  assert.equal(await sender.shareDesign(unicode.name, url, true), 'cancelled');
+}
 sender.navigator.share = async () => { throw new DOMException('Disabled', 'NotAllowedError'); };
 assert.equal(await sender.shareDesign(unicode.name, url, true), 'manual');
+sender.navigator.canShare = () => { throw new Error('Blocked'); };
+assert.equal(await sender.shareDesign(unicode.name, url, true), 'manual');
+assert.equal(writes.length, 2);
+
+// A failed clipboard attempt should expose a selectable link, even when
+// the failure has the same name as a native share-sheet dismissal.
+sender.navigator = { clipboard: { writeText: async () => { throw new DOMException('Interrupted', 'AbortError'); } } };
+assert.equal(await sender.shareDesign(unicode.name, url, true), 'manual');
+assert.equal(await sender.shareDesign(unicode.name, url, false), 'manual');
 sender.navigator = {};
 assert.equal(await sender.shareDesign(unicode.name, url, false), 'manual');
-assert.equal(writes.length, 2);
+assert.equal(await sender.shareDesign(unicode.name, url, true), 'manual');
+console.log('Designer native sharing, unsupported payloads, cancellation and manual copying passed.');
 
 // Never remove another design's URL after a deferred save.
 sender.location = new URL(url + '&story=0#craft');

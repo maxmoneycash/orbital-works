@@ -14,6 +14,8 @@
   import { HeldControls, gamepadReader } from '../voyage/hands';
   import { catchStore, today } from '../stores/catch.svelte';
   import { soundStore } from '../stores/sound.svelte';
+  import CopyLink from './shared/CopyLink.svelte';
+  import { ShareFeedback } from './shared/share-feedback.svelte';
   import { ICON_SOUND_OFF, ICON_SOUND_ON } from './shared/icons';
 
   let { frame, ready, lift = 0, leave }: { frame: HTMLIFrameElement | undefined; /** The launch site is there to be drawn on. */ ready: boolean; /** Leaving: how far the camera has climbed away, 0 to 1. */ lift?: number; leave: () => void } = $props();
@@ -29,7 +31,7 @@
 
   // ── A run: flight after flight, until three are lost ──
   let stage = $state<'wait' | 'fly' | 'end'>('wait'), n = $state(1), left = $state(LIVES), got = $state(0), day = $state(false), dark = $state(true), title = $state(''), cue = $state(''), progress = $state(0);
-  let end = $state<{ how: End; off: number; fast: number; pay: number } | null>(null), burning = $state(false), copied = $state(false), kept = $state(false), boosts = $state(false);
+  let end = $state<{ how: End; off: number; fast: number; pay: number } | null>(null), burning = $state(false), kept = $state(false), boosts = $state(false);
   const over = $derived(stage === 'end' && !day && left <= 0);
   let g: Craft | null = null, wrecks: Wreck[] = [], acc = 0, since = 0, bang: [number, number, number] | null = null, gone = false, sway = 0, passed: { at: number; got: boolean }[] = [], rung = 0, cut = true, lit = false, out = false, pop = 0, picture: HTMLCanvasElement | null = null;
 
@@ -164,7 +166,7 @@
     if (document.hidden) release();
   }
   function onKey(e: KeyboardEvent) {
-    e.stopImmediatePropagation(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return; if (e.key === 'Escape') { e.preventDefault(); leave(); return; }
+    e.stopImmediatePropagation(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (links.manual || e.metaKey || e.ctrlKey || e.altKey) return; if (e.key === 'Escape') { e.preventDefault(); leave(); return; }
     const button = e.target instanceof HTMLButtonElement;
     if (e.code in WAYS || (e.code === 'Space' && (!button || (e.target as HTMLButtonElement).classList.contains('burn')))) {
       e.preventDefault();
@@ -191,9 +193,14 @@
     const b = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.92)); if (!b) return; const file = new File([b], 'catch-orbital-works.jpg', { type: 'image/jpeg' });
     try { if (touch && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: words() }); else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); kept = true; setTimeout(() => (kept = false), 1800); } } catch { /* they changed their mind */ }
   }
+  const links = new ShareFeedback(2000);
+  $effect(() => {
+    if (stage === 'end' && !lift) return () => links.clear();
+  });
   async function send() {
+    if (stage !== 'end' || !end || lift) return;
     const url = `${location.origin}/catch`, what = g?.ship ? 'the Starship' : 'the booster', date = new Date(`${today()}T12:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }), text = day ? (end?.how === 'caught' ? `I caught ${what} of ${date}, ${end.off < 0.15 ? 'dead centre' : `${end.off.toFixed(1)} m off the middle`}. One try each.` : `I lost ${what} of ${date}: ${SAY[end!.how].toLowerCase()} at ${end!.fast.toFixed(0)} m/s. One try each.`) : `I caught ${got} in one run. Your turn.`;
-    try { if (touch && navigator.share) await navigator.share({ title: 'Catch', text, url }); else { await navigator.clipboard.writeText(`${text} ${url}`); copied = true; setTimeout(() => (copied = false), 2000); } } catch { /* they changed their mind */ }
+    await links.send({ title: 'Catch', text, url }, touch);
   }
 
   onMount(() => { raf = requestAnimationFrame(loop); if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__catch = { get g() { return g; }, fly: (k: number) => { day = false; n = k; left = LIVES; begin(sortie(k)); }, get stage() { return stage; } }; return () => { cancelAnimationFrame(raf); clearTimeout(timer); site()?.catchSound(false); }; });
@@ -235,7 +242,8 @@
 
   <div class="tl">{@render bit('Back', I.close, leave)}</div>
   <div class="tr">{#if !day && begun}<div class="lives" role="img" aria-label="{left} left to lose">{#each Array(LIVES) as _, i}<i class:gone={i >= left}></i>{/each}</div>{/if}{#if stage !== 'fly'}{@render bit(soundStore.on ? 'Sound off' : 'Sound on', soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF, sound)}{/if}</div>
-  {#if kept || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{kept ? 'Saved' : 'Copied'}</p>{/if}
+  {#if links.manual}<CopyLink text={links.manual} onclose={() => links.clear()} />{/if}
+  {#if kept || links.copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{kept ? 'Saved' : 'Copied'}</p>{/if}
 </div>
 
 <style>

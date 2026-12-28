@@ -57,7 +57,7 @@ console.log('ok   interrupted mouse takeover releases aim without dropping indep
   const page = exercise([
     part('worldStore.place = {', '// ── By herself'),
     part('function give(', 'function togglePilot('),
-    part('/** The address is the view', 'async function share('),
+    part('/** The address is the view', '$effect('),
     part('function fly()', '/** A star'),
     '({ remember, give, fly, visibilityChanged, pictureSearch, viewFrom, place: worldStore.place })',
   ].join('\n'), {
@@ -109,6 +109,8 @@ console.log('ok   save the last settled camera on departure without overwriting 
 const textures = new Set<THREE.Texture>();
 let uploads = 0, bitmaps = 0, treeRequests = 0;
 let missing = false, readback = true;
+let partial = false, metadata = 0, oldRequests = 0;
+const pendingMeta = Promise.withResolvers<Response>();
 let fault: 'before' | 'after' | 'depth' | null = null;
 let teardown: (() => void) | null = null, held: Promise<void> | null = null;
 const events = new EventTarget();
@@ -137,7 +139,7 @@ Object.assign(globalThis, {
     async decode() {
       if (!this.src.includes('/tree/')) return;
       treeRequests++;
-      if (missing) throw Error('offline');
+      if (missing || (partial && this.src.includes('/relief.webp'))) throw Error('offline');
     }
   },
   createImageBitmap: async () => {
@@ -145,7 +147,14 @@ Object.assign(globalThis, {
     if (held) await held;
     return { width: 48, height: 32, close() { bitmaps--; } };
   },
-  fetch: async () => ({ ok: true, json: async () => ({ aspect: 1.5, ground: { lo: 0, hi: 1 } }) }),
+  fetch: async (url: string) => {
+    metadata++;
+    if (partial && url.includes('/orion/')) {
+      if (++oldRequests === 3) return pendingMeta.promise;
+      throw Error('offline');
+    }
+    return { ok: true, json: async () => ({ aspect: 1.5, ground: { lo: 0, hi: 1 } }) };
+  },
   document: { hidden: false, createElement: () => ({ getContext: () => !readback ? null : ({
     drawImage() {},
     getImageData: () => ({ data: new Uint8ClampedArray(48 * 32 * 4) }),
@@ -259,6 +268,41 @@ try {
   console.log('ok   selected picture recovers on reconnect without a 2D canvas');
 
   const uploadWarnings = mock.method(console, 'warn', () => {});
+  // Both cards are cached. Only Orion lacks its metadata, while Tree
+  // already has its framing and lacks just the relief image.
+  partial = true;
+  gallery.restorePictures();
+  await turn();
+  for (const delay of [500, 1000]) {
+    mock.timers.tick(delay);
+    await turn();
+  }
+  const orion = gallery['cards'].find(c => c.id === 'orion')!;
+  const rows = () => [tree, orion].map(c => c.mesh.material.uniforms.uRows.value);
+  assert.deepEqual(rows(), [2, 2]);
+  assert(tree.mesh.visible && orion.mesh.visible);
+  const flat = uploads, reads = metadata;
+  partial = false;
+  gallery.frame(0.1);
+  await turn();
+  assert.equal(uploads, flat, 'no depth retries per frame');
+  events.dispatchEvent(new Event('online'));
+  gallery.frame(0.1);
+  await turn();
+  assert.deepEqual(rows(), [32, 2], 'wait for an existing request without duplicating it');
+  pendingMeta.reject(Error('previous network'));
+  await turn();
+  assert.equal(metadata, reads, 'defer even late failures until the next visible frame');
+  gallery.frame(0.1);
+  await turn();
+  assert.deepEqual(rows(), [32, 32], 'cached cards regain depth after a late offline error');
+  assert.equal(uploads, flat + 2, 'only the two missing relief textures');
+  assert.equal(metadata, reads + 1, 'keep any existing metadata');
+  gallery.releasePictures();
+  assert.equal(textures.size, 0);
+  assert.equal(bitmaps, 0);
+  console.log('ok   partial offline cards recover metadata and depth without reloading photographs');
+
   for (const when of ['before', 'after', 'depth'] as const) {
     const n = uploads;
     fault = when;

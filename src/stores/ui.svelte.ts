@@ -491,11 +491,11 @@ class UIStore {
   skipSheetTransition = $state(false);
 
   // Only the visible panel owns the camera offset during a sheet swap.
-  private mobileSheetSize = { id: '', height: 0 };
-  measureMobileSheet(id: string, height: number) {
+  private mobileSheetSize = { id: '', height: 0, side: 0 };
+  measureMobileSheet(id: string, height: number, side = 0) {
     if (height > 0 && id !== this.activeMobileSheet) return;
     if (!height && id !== this.mobileSheetSize.id) return;
-    this.mobileSheetSize = { id, height };
+    this.mobileSheetSize = { id, height: side ? 0 : height, side };
   }
 
   get mobileSheetHeight() {
@@ -504,9 +504,19 @@ class UIStore {
     return id === this.activeMobileSheet ? height : 0;
   }
 
+  get mobileSheetWidth() {
+    if (!this.isMobile || !this.activeMobileSheet) return 0;
+    const { id, side } = this.mobileSheetSize;
+    return id === this.activeMobileSheet ? side : 0;
+  }
+
   get mobileFreeFraction() {
     if (!this.isMobile) return 1;
-    return Math.max(0, 1 - (this.mobileSheetHeight || 66) / Math.max(1, window.innerHeight));
+    const h = Math.max(1, window.innerHeight);
+    const free = 1 - (this.mobileSheetHeight || 66) / h;
+    // The flight cameras size a shot in units of viewport height. On a
+    // short phone the space beside Command can be narrower than it is tall.
+    return Math.max(0, this.mobileSheetWidth ? Math.min(free, (window.innerWidth - this.mobileSheetWidth) / h) : free);
   }
 
   toggleSpacecraftTool(tool: 'anatomy' | 'designer') {

@@ -24,6 +24,8 @@
   import { VisibleFrames } from '../world/visible-frames';
   import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
+  import CopyLink from './shared/CopyLink.svelte';
+  import { ShareFeedback } from './shared/share-feedback.svelte';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
   import { isLite } from '../lite';
 
@@ -75,7 +77,7 @@
   // A canvas can be reclaimed while its About dialog is still in use.
   let restoreView: View | null = null;
   let restoreControl: { group: string; index: number } | null = null;
-  let copied = $state(false);
+  const links = new ShareFeedback();
   /** Nobody has moved for a while: only the picture is left. */
   let quiet = $state(false);
   let stirredAt = 0;
@@ -266,9 +268,14 @@
     visible = !document.hidden;
     if (!visible) { remember(); releaseControls(); }
   }
+  $effect(() => {
+    // Leaving About or the lap result invalidates even a pending reply.
+    void place; void won; void sheet; void worldStore.going;
+    return () => links.clear();
+  });
   async function share() {
     if (!engine || !place) return; const url = location.origin + (engine.stage === 'explore' ? address(engine) : `${home}/${place.id}`);
-    try { if (touch && navigator.share) await navigator.share({ title: `${place.name}, from the inside`, url }); else { await navigator.clipboard.writeText(url); copied = true; setTimeout(() => (copied = false), 2200); } } catch { /* they changed their mind */ }
+    await links.send({ title: `${place.name}, from the inside`, url }, touch);
   }
 
   // ── A lap ──
@@ -300,7 +307,7 @@
   }
   async function dare() {
     if (!won || !place) return; const url = `${location.origin}/sky/${place.id}?lap=${won.code}`, text = `I flew through the ${place.name.replace(/^The /, '')} in ${clock(won.t)}. My Starship is waiting for you there.`;
-    try { if (touch && navigator.share) await navigator.share({ title: `Race me through the ${place.name.replace(/^The /, '')}`, text, url }); else { await navigator.clipboard.writeText(`${text} ${url}`); copied = true; setTimeout(() => (copied = false), 2200); } } catch { /* they changed their mind */ }
+    await links.send({ title: `Race me through the ${place.name.replace(/^The /, '')}`, text, url }, touch);
   }
 
   // ── A picture to keep ──
@@ -480,7 +487,7 @@
     // running animation, controls, and engine sound. Context recovery and
     // the ready signal remain independent of this pause.
     $effect(() => {
-      if (!ready || !worldStore.shown.place || away || sheet) return;
+      if (!ready || !worldStore.shown.place || away || sheet || links.manual) return;
       // Preserve fractions of a visible frame across short tab switches.
       // A deliberate pause or a new scene gets a fresh clock.
       frames = new VisibleFrames(document);
@@ -779,7 +786,7 @@
     // Release before looking at modifiers, focus or changes of destination.
     e.stopImmediatePropagation();
     if (e.type === 'keyup') { keys.delete(e.code); return; }
-    if (!enteringPicture() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (links.manual || !enteringPicture() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     stir();
     const k = e.key.toLowerCase();
     if (sheet) {
@@ -966,7 +973,7 @@
           {/if}
         </div>
         {#if flash}<div class="flash" out:fade={{ duration: 500 }}></div>{/if}
-        {#if savedMessage || copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{savedMessage || 'Copied'}</p>{/if}
+        {#if savedMessage || links.copied}<p class="kept" role="status" transition:fade={{ duration: 200 }}>{savedMessage || 'Copied'}</p>{/if}
       {/if}
 
       <!-- Preserve the dialog, its scroll position and its focus target
@@ -986,12 +993,13 @@
               {#if place.finds.some((f) => f.near)}<p>Each thing is at its own place in the picture. Up close it is the finder’s own.</p>{/if}
             {:else}<p>{place.far}. {place.model}</p>{/if}
             <p>{touch ? 'Drag to look round, pinch to go closer, tap anything to go there. Flying: drag to steer, hold the disc to boost. Tap Autopilot to let Starship fly. There is no edge: it goes on in copies of itself, and a steep dive or climb goes through the clouds.' : 'Drag to look round, scroll to go closer, click anything to go there. F flies: steer with the mouse, the arrow keys or a controller, hold the button or space to boost, R starts again. Z switches autopilot on or off. There is no edge: it goes on in copies of itself, and a steep dive or climb goes through the clouds.'}</p>
-            <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button>{#if placeById(place.id) && ROMANS.includes(place.id)}<button onclick={swap}>{@html I.next}{people ? 'What NASA points out here' : 'What people found here'}</button>{/if}</p>
+            <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{links.copied ? 'Copied' : 'Share this view'}</button>{#if placeById(place.id) && ROMANS.includes(place.id)}<button onclick={swap}>{@html I.next}{people ? 'What NASA points out here' : 'What people found here'}</button>{/if}</p>
             <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. {people ? `Discoveries: Skydex contributors, CC BY 4.0, as of ${new Date(`${book?.asOf}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. How deep things are is modelled.` : ''} NASA does not endorse this game.</p>
           </div>
         </dialog>
       {/if}
     {/if}
+    {#if links.manual}<CopyLink text={links.manual} onclose={() => links.clear()} />{/if}
     {#if !open}<div class="tl">{@render bit('Back out', I.back, leave)}</div>{/if}
   </div>
 {/if}

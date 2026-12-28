@@ -17,10 +17,10 @@ import type { Marker, Satellite } from '../types';
 import { timeStore } from './time.svelte';
 import { uiStore } from './ui.svelte';
 import { programStore } from './program.svelte';
-import { romanStore } from './roman.svelte';
+import { romanStore, type RomanResume } from './roman.svelte';
 import { ROMAN_START } from '../game/roman';
 import { preferences } from '../data/preferences';
-import { forgetFlight, keepFlight, readFlight, type TrackerClock } from '../game/flight';
+import { forgetFlight, keepFlight, readFlight, ROMAN_KEY, type TrackerClock } from '../game/flight';
 
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
 export const LOOKOUT_NORAD = 99001;
@@ -135,7 +135,8 @@ function trackerClock(): TrackerClock {
   return { epoch, now, multiplier, paused };
 }
 
-export type Phase = 'off' | 'build' | 'ops' | 'over';
+type SavedLookout = NonNullable<ReturnType<typeof readFlight>>;
+export type Phase = 'off' | 'choose' | 'build' | 'ops' | 'over';
 export const SPEEDS = [1, 60, 600] as const;
 
 export interface Snapshot {
@@ -231,6 +232,11 @@ class GameStore {
   private savedClock: TrackerClock | null = null;
   private flightLink: string | null = null;
   private firstSavePending = false;
+  private choice = $state.raw<{ lookout: SavedLookout; roman: NonNullable<RomanResume['restore']> } | null>(null);
+  get savedMission() {
+    const saved = this.choice?.lookout;
+    return saved && `${saved.sim.scenario.name} · ${saved.craft.id === STANDARD.id ? LOOKOUT_NAME : saved.craft.name}`;
+  }
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.buildIncDeg, stations: [...this.stations] }; }
@@ -259,7 +265,7 @@ class GameStore {
   /** Roman: flown by its own rules, on its own path (roman.svelte.ts). */
   get isFlagship() { return this.scenario.kind === 'flagship'; }
   /** Restoring is a live flight even before its trajectory is ready. */
-  get inFlight() { return this.phase === 'ops' || romanStore.restoring; }
+  get inFlight() { return this.phase === 'ops' || this.phase === 'choose' || romanStore.restoring; }
   get canFlyDesign() { return !this.inFlight && (this.phase === 'off' || !this.fair); }
   /** The plane the build launches into: the mission's, for a rendezvous. */
   get buildIncDeg() { return this.isRendezvous ? this.scenario.incDeg ?? this.incDeg : this.incDeg; }
@@ -267,7 +273,7 @@ class GameStore {
   /** Open the Command window; with no mission under way, start planning one (the first, or the one named). */
   open(id?: string) { void this.showCommand(id); }
 
-  private showCommand(id?: string, resume?: string) {
+  private showCommand(id?: string, resume?: RomanResume) {
     // Unnamed, it means a mission for LOOKOUT-1: the flagship is always asked for by name.
     if (!id && this.isFlagship && (this.phase === 'off' || this.phase === 'build')) id = SCENARIOS[0].id;
     this.showMission();
@@ -288,29 +294,58 @@ class GameStore {
     // The player can already have started a different mission while the globe loaded.
     if (this.phase !== 'off') return;
     const kept = challenge ? null : romanStore.kept;
-    const link = challenge && JSON.stringify(challenge);
-    // Browsing a Roman plan can leave its placeholder beside a live flight.
-    const saved = (!kept || kept === 'planning') && readFlight(link, programStore.fleet, appEnv);
-    if (saved) {
-      this.savedClock = saved.clock;
-      this.flightLink = link;
-      this.invitedAt = saved.invitedAt;
-      this.challenged = challenge?.id ?? null;
-      this.challengeT = challenge?.t ?? null;
-      this.challengeTime = !!challenge?.t;
-      this.scenario = saved.sim.scenario;
-      this.buildT0 = saved.sim.t0;
-      this.altKm = saved.config.altKm;
-      this.incDeg = saved.config.incDeg;
-      this.stations = saved.config.stations;
-      this.tuned = true;
-      this.flown = { craft: saved.craft, levels: saved.levels };
+    const roman = kept ? romanStore.readFlight(kept) : null;
+    const saved = readFlight(challenge && JSON.stringify(challenge), programStore.fleet, appEnv);
+    // Old tabs could hold two real flights at /command. Neither record says
+    // which was flown last. Leave both and the clock untouched until chosen.
+    if (saved && roman) {
+      this.choice = { lookout: saved, roman };
+      this.phase = 'choose';
       this.showMission();
-      this.startFlight(saved.sim, saved.speed, true);
       return;
     }
+    if (saved) { this.resumeLookout(saved, challenge); return; }
     if (challenge) { this.openChallenge(challenge); return; }
-    await this.showCommand(kept ? FLAGSHIP.id : undefined, kept ?? undefined);
+    if (kept) await this.resumeRoman(roman);
+    else this.open();
+  }
+
+  /** Retire the other flight only after the selected one actually opens. */
+  async chooseFlight(which: 'lookout' | 'roman') {
+    const choice = this.choice;
+    if (!choice || this.phase !== 'choose') return;
+    this.choice = null;
+    this.phase = 'off';
+    if (which === 'roman') await this.resumeRoman(choice.roman, true);
+    else {
+      this.resumeLookout(choice.lookout, null);
+      forgetFlight(ROMAN_KEY);
+    }
+  }
+
+  private resumeRoman(restore: RomanResume['restore'], retireLookout = false) {
+    return this.showCommand(FLAGSHIP.id, { restore, start: sim => {
+      this.flyRoman(sim, true);
+      if (retireLookout && romanStore.sim === sim) forgetFlight();
+    } });
+  }
+
+  private resumeLookout(saved: SavedLookout, challenge: Challenge | null) {
+    this.savedClock = saved.clock;
+    this.flightLink = challenge && JSON.stringify(challenge);
+    this.invitedAt = saved.invitedAt;
+    this.challenged = challenge?.id ?? null;
+    this.challengeT = challenge?.t ?? null;
+    this.challengeTime = !!challenge?.t;
+    this.scenario = saved.sim.scenario;
+    this.buildT0 = saved.sim.t0;
+    this.altKm = saved.config.altKm;
+    this.incDeg = saved.config.incDeg;
+    this.stations = saved.config.stations;
+    this.tuned = true;
+    this.flown = { craft: saved.craft, levels: saved.levels };
+    this.showMission();
+    this.startFlight(saved.sim, saved.speed, true);
   }
 
   /** Whether a mission waits on the career: its level, or missions to win first. One already won stays open. */
@@ -327,11 +362,11 @@ class GameStore {
     if (this.phase === 'build' || this.phase === 'over') this.close();
   }
 
-  private toBuild(resume?: string) {
+  private toBuild(resume?: RomanResume) {
     this.clearFlight();
     if (this.isFlagship) {
       // Nothing to build: Roman is waiting where the rocket left it.
-      const loading = romanStore.enter(resume ? { text: resume, start: sim => this.flyRoman(sim, true) } : null);
+      const loading = romanStore.enter(resume);
       this.buildT0 = ROMAN_START;
       this.forecast = null;
       this.phase = 'build';
@@ -436,7 +471,7 @@ class GameStore {
   /** End the game: its satellites leave the catalogue and its markers come off the globe. */
   close() {
     // A pending restore can only be discarded through Abandon.
-    if (this.phase === 'off' || romanStore.restoring) return;
+    if (this.phase === 'off' || this.phase === 'choose' || romanStore.restoring) return;
     this.clearFlight();
     this.phase = 'off';
     this.tuned = false;
@@ -462,7 +497,7 @@ class GameStore {
    * mission, locked or not: it is an invitation.
    */
   openChallenge(c: Challenge) {
-    if (romanStore.restoring) return;
+    if (this.phase === 'choose' || romanStore.restoring) return;
     timeStore.cancelMotion();
     const prior = this.savedClock ?? trackerClock();
     // Ending a mission under way here must not start a jump back to now: the clock is about to be set.
@@ -730,7 +765,7 @@ class GameStore {
     this.publish(true);
   }
   /** Give up the mission under way and plan a new one. */
-  abandon() { if (this.inFlight || this.phase === 'over') this.toBuild(); }
+  abandon() { if (this.phase !== 'choose' && (this.inFlight || this.phase === 'over')) this.toBuild(); }
   cancelOrder(i: number) {
     if (!this.sim || this.phase !== 'ops') return;
     this.stopForOrder(this.sim);

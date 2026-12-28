@@ -122,6 +122,44 @@
   #ui-overlay > :global(*) {
     pointer-events: auto;
   }
+
+  /* Keep the flight, its clock and navigation visible next to the mission.
+     Other sheets (including the keyboard layout) use the whole width. */
+  @media (min-width: 560px) and (max-height: 500px) {
+    #ui-overlay:has(> :global(.sheet.mission:not(.keyboard))) {
+      --left: env(safe-area-inset-left, 0px);
+      --panel: calc(clamp(320px, 46vw, 435px) + env(safe-area-inset-right, 0px));
+
+      & > :global(.sheet.mission) {
+        left: auto;
+        right: 0;
+        width: var(--panel);
+        padding-left: 0;
+        --under: calc(8px + env(safe-area-inset-bottom, 0px));
+        --compact: calc(100dvh - 54px - env(safe-area-inset-top, 0px));
+        --limit: calc(100dvh - 8px - env(safe-area-inset-top, 0px));
+      }
+      & > :global(.mobile-nav) {
+        left: calc(var(--left) + 5px);
+        right: calc(var(--panel) + 5px);
+        max-width: 370px;
+      }
+      & > :global(.top-panel) {
+        left: calc(var(--left) + 12px);
+        top: calc(env(safe-area-inset-top, 0px) + 14px);
+        text-shadow: 0 1px 3px #000, 0 0 9px #000;
+      }
+      & > :global(.stats-panel.phone) {
+        right: calc(var(--panel) + 4px);
+        filter: drop-shadow(0 1px 3px #000);
+      }
+    }
+  }
+  @media (min-width: 560px) and (max-width: 749px) and (max-height: 500px) {
+    #ui-overlay:has(> :global(.sheet.mission:not(.keyboard))) > :global(.stats-panel.phone) {
+      top: calc(34px + env(safe-area-inset-top, 0px));
+    }
+  }
   #ui-overlay > :global(*:not([data-world], .starship, .deep, .roman-story)) { transition: opacity 0.45s; }
   #ui-overlay.elsewhere > :global(*:not([data-world], .starship, .deep, .roman-story)) { opacity: 0 !important; pointer-events: none !important; visibility: hidden; transition: opacity 0.45s, visibility 0s 0.45s; }
 </style>

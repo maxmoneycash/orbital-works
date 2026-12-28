@@ -2074,9 +2074,11 @@ export class App {
     uiStore.lockTarget = lockLabels[this.activeLock] ?? 'Earth';
 
     if (uiStore.isMobile) {
-      const sheetOffset = uiStore.mobileSheetHeight / 2;
-      // In the story the words sit low: frame the scene above them.
-      this.camera.setViewOffset(0, uiStore.romanStoryActive || worldStore.stop === 'roman' ? window.innerHeight * 0.16 : worldStore.stop === 'earth' ? sheetOffset : 0);
+      // Frame the active target beside or above the tools. The story has
+      // its own framing even if a panel is still open beneath it.
+      if (uiStore.romanStoryActive || worldStore.stop === 'roman') this.camera.setViewOffset(0, window.innerHeight * 0.16);
+      else if (worldStore.stop === 'earth') this.camera.setViewOffset(uiStore.mobileSheetWidth / 2, uiStore.mobileSheetHeight / 2);
+      else this.camera.setViewOffset(0, 0);
     } else {
       // On a wide screen the story's words sit left: frame the scene right of
       // centre. The census window sits right: frame it left of centre.

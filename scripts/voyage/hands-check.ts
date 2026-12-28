@@ -31,7 +31,7 @@ Object.assign(sky, {
 });
 const context = {
   HeldControls, Keys, gamepadReader, navigator: {}, engine: sky as Voyage | null, stage: 'explore',
-  touch: true, open: true, sheet: false, quiet: false, stick: null,
+  touch: true, open: true, sheet: false, quiet: false, stick: null, links: { manual: '' },
   worldStore: { scene: 'place', going: false, galleryGoal: null as null | { at: string; people: boolean } },
   mode: 'lmc', people: true, failed: null, sent: null as string | null, onto: false, auto: false,
   uiStore: {}, finishPassage() {}, HTMLButtonElement: class {}, HTMLAnchorElement: class {},
@@ -199,7 +199,7 @@ console.log('ok   pending gallery changes, catalog loading and challenge links')
   `, { loader: 'ts', define: { 'import.meta.env.DEV': 'false' } });
   let reads = 0, focused = true;
   const env = {
-    HeldControls, gamepadReader, innerWidth: 390, innerHeight: 844,
+    HeldControls, gamepadReader, innerWidth: 390, innerHeight: 844, ShareFeedback: class { manual = ''; },
     $props: () => ({}), $state: (v: unknown) => v, $derived: (v: unknown) => v, $effect() {}, onMount() {},
     HTMLButtonElement: class {}, matchMedia: (q: string) => ({ matches: q.includes('coarse') }),
     document: { hidden: false, hasFocus: () => focused },

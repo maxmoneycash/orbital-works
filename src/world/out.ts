@@ -118,6 +118,8 @@ export class Out {
     const count = Math.min(1, 0.65 / this.cam.aspect);
     this.dust.geometry.setDrawRange(0, 2 * Math.round(count * this.dust.geometry.attributes.position.count / 2));
   }
+  private reconnected = false;
+  private reconnect = () => { this.reconnected = true; };
   /** From here on: the Earth, or whichever she is to set out from. */
   enter(from = 'earth') {
     this.chart(); this.way = null; this.hurry = 0; this.haste = 1; this.homeView = false;
@@ -128,6 +130,7 @@ export class Out {
     // Back can arrive before the first draw. The return path needs a real
     // departure position and view even then, as do the flight instruments.
     this.fly(0); this.pose(0, false); this.report();
+    globalThis.addEventListener?.('online', this.reconnect);
     void this.fetch();
   }
   /** On, past all of them. Done once the last is behind her and the pictures are ahead; false if somebody goes elsewhere first. */
@@ -149,7 +152,11 @@ export class Out {
       if (this.calm) this.way.t = 1;
     });
   }
-  leave() { this.on = false; this.halt(); this.way?.done(); this.releaseMaps(); }
+  leave() {
+    globalThis.removeEventListener?.('online', this.reconnect);
+    this.reconnected = false;
+    this.on = false; this.halt(); this.way?.done(); this.releaseMaps();
+  }
   releaseMaps() {
     this.shone = false;
     for (const b of this.balls.values()) b.drop();
@@ -164,13 +171,14 @@ export class Out {
   /** The maps of what is next, in good time; and what is behind her gives its own back. */
   private async fetch() {
     if (this.renderer.getContext().isContextLost()) return;
-    const i = this.leg;
+    const i = this.leg, reconnect = this.reconnected;
+    this.reconnected = false;
     for (const [id, ball] of this.balls) {
       if (this.stops.findIndex(s => s.id === id) < i) ball.drop();
     }
     for (const stop of this.stops.slice(i, i + 3)) {
       if (!this.on || i !== this.leg || this.renderer.getContext().isContextLost()) break;
-      await this.balls.get(stop.id)?.load(this.renderer);
+      await this.balls.get(stop.id)?.load(this.renderer, reconnect);
     }
   }
 
@@ -202,7 +210,9 @@ export class Out {
       this.fly(step);
       this.pose(step, i + 1 === steps);
     }
-    if (first !== this.leg) void this.fetch();
+    // Coalesce reconnects until this scene is visible again. Never
+    // restart maps for planets we have already passed.
+    if (first !== this.leg || (this.reconnected && !document.hidden)) void this.fetch();
     this.draw(dt);
     this.report();
   }
