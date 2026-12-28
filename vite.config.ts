@@ -44,17 +44,19 @@ function buttplugWasmPlugin() {
 }
 
 // The Moon base (moon/, see its README) is another project taken in whole: a page of its own in this
-// build, at /moon/index.html, which the app shows in a frame as the ground under the Moon's pole. /moon is
+// build, at /moon/base.html, which the app shows in a frame as the ground under the Moon's pole. /moon is
 // the app. It needs a newer three.js than the app, which is installed as three-moon.
 const root = import.meta.dirname;
 const isMoon = (file: string) => file.startsWith(`${root}/moon/`) || /\/node_modules\/(three-moon|simplex-noise)\//.test(file);
 const moonDir = (files: string[]) => (files.some((f) => isMoon(path.resolve(root, f))) ? 'assets/moon' : 'assets');
 
 function moonPage(): Plugin {
-  // /moon, with a slash after it or without, is the app. On Vercel vercel.json sees to it.
-  const serve = ({ middlewares }: ViteDevServer | PreviewServer) => {
+  // Match the public routes in vercel.json, including frames in already open tabs.
+  const serve = (preview: boolean) => ({ middlewares }: ViteDevServer | PreviewServer) => {
     middlewares.use((req, _res, next) => {
-      req.url = req.url?.replace(/^\/moon\/?(?=\?|$)/, '/index.html');
+      req.url = req.url
+        ?.replace(/^\/moon\/?(?=\?|$)/, preview ? '/moon.html' : '/index.html')
+        .replace(/^\/moon\/(?:base|index)\.html(?=\?|$)/, preview ? '/moon/base.html' : '/moon/index.html');
       next();
     });
   };
@@ -71,8 +73,13 @@ function moonPage(): Plugin {
     async load(id) {
       if (id.startsWith('\0moon/')) return (await this.load({ id: id.replace('moon', 'vite') })).code;
     },
-    configureServer: serve,
-    configurePreviewServer: serve,
+    configureServer: serve(false),
+    configurePreviewServer: serve(true),
+    // A static directory index takes precedence over the /moon and /moon/
+    // rewrites on Vercel and would open the base outside the world.
+    writeBundle({ dir = 'dist' }) {
+      fs.renameSync(path.join(dir, 'moon/index.html'), path.join(dir, 'moon/base.html'));
+    },
     // Everybody's licence goes along with what they made.
     generateBundle() {
       const licences = {
@@ -94,30 +101,43 @@ const appNavigation = ({ request, url }: { request: Request; url: URL }) => {
   const { pathname, searchParams } = url;
   // /s normally redirects to the app. Offline the same design can be decoded in place.
   if (pathname === '/s') return !!searchParams.get('d');
-  return /^\/(index\.html|command(?:\.html|\/)?|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/.test(pathname)
+  return /^\/(index\.html|command(?:\.html|\/)?|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/i.test(pathname)
     || /^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname);
 };
 
+// Workbox serializes the hooks independently. Share a lazy lookup through
+// its per-request state so successful navigations never open the precache.
+type NavigationState = { state?: { shell?: () => Promise<Response | undefined> } };
 const offlinePages = {
+  handlerWillStart: async ({ request, state }: NavigationState & { request: Request }) => {
+    if (!state) return;
+    state.shell = async () => {
+      const command = /^\/command/i.test(new URL(request.url).pathname);
+      // Limit ignoreSearch to this worker's precache. Workbox stores the
+      // revision in the query and removes old revisions on activation.
+      const scope = new URL('./', location.href).href;
+      const cacheName = (await caches.keys()).find(name =>
+        name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
+      if (!cacheName) return;
+      const shell = command ? '/offline/command.html' : '/offline/index.html';
+      return caches.match(shell, { cacheName, ignoreSearch: true });
+    };
+  },
+  // NetworkFirst only falls back for rejected fetches and timeouts. Check
+  // the final response too, including the browser's navigation preload.
+  handlerWillRespond: async ({ response, state }: NavigationState & { response: Response }) => {
+    if (response.status < 500 && response.status !== 408 && response.status !== 429) return response;
+    return (await state?.shell?.().catch(() => undefined)) ?? response;
+  },
   // A unique design or mission link otherwise stores yet another copy of
   // the same HTML. Keep the installed shells as the only offline app pages.
   cacheWillUpdate: async ({ response }: { response: Response }) =>
     response.status === 200 && !response.headers.get('content-type')?.includes('text/html') ? response : null,
   // On first install there is no pages-cache entry. On an update an older
   // one can reference deleted assets. Prefer the current shell in either case.
-  cachedResponseWillBeUsed: async ({ request, cachedResponse }: {
-    request: Request; cachedResponse?: Response;
-  }) => {
+  cachedResponseWillBeUsed: async ({ state, cachedResponse }: NavigationState & { cachedResponse?: Response }) => {
     if (cachedResponse && !cachedResponse.headers.get('content-type')?.includes('text/html')) return cachedResponse;
-    const command = new URL(request.url).pathname.startsWith('/command');
-    // Limit ignoreSearch to this worker's precache. Workbox stores the
-    // revision in the query and removes old revisions on activation.
-    const scope = new URL('./', location.href).href;
-    const cacheName = (await caches.keys()).find(name =>
-      name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
-    if (!cacheName) return;
-    const shell = command ? '/offline/command.html' : '/offline/index.html';
-    return caches.match(shell, { cacheName, ignoreSearch: true });
+    return state?.shell?.();
   },
 };
 
@@ -297,7 +317,6 @@ export default defineConfig({
     buttplugWasmPlugin(),
     svelte(),
     VitePWA({
-      registerType: 'autoUpdate',
       injectRegister: false,
       manifest: {
         name: 'Orbital Works',
@@ -315,7 +334,9 @@ export default defineConfig({
       },
       workbox: {
         clientsClaim: true,
-        skipWaiting: true,
+        // Activation retires the previous build's lazy modules. Let the
+        // browser wait until the tabs using those modules have closed.
+        skipWaiting: false,
         globPatterns: [
           '**/*.{js,css,png,jpg,ttf,json}', 'offline/*.html',
           'starship-pad*.webp', 'places.webp', 'fonts/{geist-var,instrument-serif-*}-latin.woff2',
@@ -351,6 +372,23 @@ export default defineConfig({
         navigationPreload: true,
         navigateFallback: null,
         runtimeCaching: [
+          {
+            // Network HTML in a newer tab can already use a waiting build.
+            // Its hashed chunks live in the same precache but aren't in the
+            // active worker's manifest. Match only exact, immutable URLs.
+            urlPattern: ({ request, url, sameOrigin }) => sameOrigin && request.mode !== 'navigate'
+              && !url.search && /^\/assets\/[^/]+-[\w-]{8}\.(js|css)$/.test(url.pathname),
+            handler: async ({ request }) => {
+              try {
+                const scope = new URL('./', location.href).href;
+                const cacheName = (await caches.keys()).find(name =>
+                  name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
+                const cached = cacheName && await caches.match(request, { cacheName });
+                if (cached) return cached;
+              } catch { /* Storage can become unavailable while the tab is open. */ }
+              return fetch(request);
+            },
+          },
           {
             // The Moon base, in its frame, has no copy here: always the network, and no answer without one.
             urlPattern: ({ request, url }) => request.mode === 'navigate' && /^\/moon\/./.test(url.pathname),

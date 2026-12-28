@@ -325,6 +325,21 @@ class Fake extends Ways {
     await arrived;
     return first;
   }
+  for (const direct of [true, false]) {
+    const moon = { stop: 'moon', at: 'land' } as const;
+    const w = new Fake(direct ? moon : { stop: 'earth' }, () => 0, false);
+    let ready!: (ok: boolean) => void;
+    const loading = new Promise<void>(done => {
+      w.base!.ready = () => new Promise<boolean>(finish => { ready = finish; done(); });
+    });
+    const arrived = new Promise<Spot>(done => w.onArrive = done);
+    if (direct) w.begin(); else w.go(moon);
+    await loading;
+    w.go({ stop: 'earth' });
+    const first = await beforeLoad(arrived, () => ready(true));
+    is(first?.stop === 'earth' && !w.steps.includes('base down') && !w.steps.includes('base open land'), 'leave a pending Moon base without a late landing');
+    is(!w.baseless && !w.said.length && w.where === 'earth', 'cancelling a landing keeps the next trip available');
+  }
   for (const scene of ['out', 'line', 'pad'] as const) {
     const w = new Fake({ stop: scene === 'line' ? 'deep' : 'pad' }, () => 0, false);
     w.wantLine!();
@@ -374,6 +389,23 @@ class Fake extends Ways {
     is(first?.stop === 'earth' && !w.steps.includes('past planets') && !w.said.length, `${scene} can cancel a pending gallery load`);
   }
   part('turn back during a slow transfer without waiting for the abandoned scene', was);
+}
+{
+  const was = bad;
+  const moon = { stop: 'moon', at: 'land' } as const;
+  const w = new Fake(moon, () => 0, true);
+  const fallback = new Promise<Spot>(done => w.onArrive = done);
+  w.begin();
+  await fallback;
+  is(w.baseless && w.scene === 'space' && !w.shown.base && !w.B.st.there && w.addr.now === '/moon?land', 'failed direct landing keeps the Moon in view and the link intact');
+  is(w.where === 'moon', 'show the whole Moon when the base and its close-up are unavailable');
+  is(w.steps.filter(step => step === 'base load').length === 1, 'no automatic retry of an unavailable base');
+  w.B.st.fail = false;
+  const landed = new Promise<Spot>(done => w.onArrive = done);
+  w.go(w.at, false);
+  await landed;
+  is(!w.baseless && w.scene === 'base' && w.B.st.open === 'land' && !w.history.length && !w.said.length, 'retry the same landing without reloading or adding a history step');
+  part('Moon fallback and explicit retry', was);
 }
 {
   const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);

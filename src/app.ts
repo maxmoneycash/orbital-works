@@ -700,11 +700,23 @@ export class App {
     this.pole.update(high < 2 && off.dot(this.southward) > high * 0.8 ? (high - MOON_R) * DRAW_SCALE : 1e9, sun, 1);
   }
   private _off = new THREE.Vector3();
+  private get travelWidth() { return Math.min(1, (innerWidth / innerHeight) * 1.25); }
+  /** A failed direct landing and a flight from Earth share the same view. */
+  private moonView() {
+    const turn = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
+    const x = this.lit(Math.atan2(-this.moonAt.x, -this.moonAt.z) - turn);
+    return { x, y: -0.42, distance: MOON_R + 1.35 / this.travelWidth };
+  }
   /** The camera at once to where another scene hands over. */
-  private put(where: 'pad' | 'pole' | 'far' | 'orbit') {
+  private put(where: 'pad' | 'moon' | 'pole' | 'far' | 'orbit') {
     this.trip = null; this.plain(); this.catchUp(); this.timeSystem.currentEpoch = timeStore.epoch;
-    if (where === 'pole') {
+    if (where === 'moon' || where === 'pole') {
       this.moonScene.update(timeStore.epoch); this.hold(TargetLock.MOON); this.camera.snapTarget3d(this.moonAt);
+      if (where === 'moon') {
+        const { x, y, distance } = this.moonView();
+        this.camera.snapAngles(x, y); this.camera.snapDistance(distance);
+        return;
+      }
       this.camera.snapAngles(...this.overPole()); this.camera.snapDistance(MOON_R + 0.022);
       return;
     }
@@ -724,12 +736,15 @@ export class App {
     // The first look at the globe, when nothing has been seen of it yet, is at its sunlit side.
     if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') this.camera.snapAngles(this.lit(this.camera.angleX), this.camera.angleY);
     this.landedOnce = true; this.plain(); this.trip?.done(); this.trip = null;
-    const wide = Math.min(1, (innerWidth / innerHeight) * 1.25), low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
-    const turn = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
+    const wide = this.travelWidth, low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
     if (to === 'coast') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); void this.prepare('pad'); this.hold(TargetLock.EARTH); return this.travel(() => zero, EARTH_R + 1.7 / wide, x, y, 0.6, { f0, f1: EARTH_R, soon: 0.82, then: () => void this.travel(() => zero, EARTH_R + 0.95 / wide, x, y, 0.5, { f0: EARTH_R, f1: EARTH_R, ease: DRIFT, dur: 16 }) }); }
     if (to === 'pad') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); this.hold(TargetLock.EARTH); this.overPad = true; void this.prepare('pad'); return this.travel(() => zero, EARTH_R + 0.008, x, y, 0, { ease: DIVE, dur: 2.8, f0, f1: EARTH_R, soon: 0.8 }); }
     if (to === 'pole') { this.hold(TargetLock.MOON); const [x, y] = this.overPole(); return this.travel(() => this.moonAt, MOON_R + 0.012, x, y, 2, { ease: DIVE, dur: 2.3, f0, f1: MOON_R, soon: 0.8 }); }
-    if (to === 'moon') { void this.prepare('pole'); this.hold(TargetLock.MOON); const x = this.lit(Math.atan2(-this.moonAt.x, -this.moonAt.z) - turn); return this.travel(() => this.moonAt, MOON_R + 1.35 / wide, x, -0.42, 2, { f0, f1: MOON_R, ease: low ? LEAVE : glide, soon: 0.86, then: () => void this.travel(() => this.moonAt, MOON_R + 0.95 / wide, x + 0.10, -0.72, 2, { f0: MOON_R, f1: MOON_R, ease: DRIFT, dur: 18 }) }); }
+    if (to === 'moon') {
+      void this.prepare('pole'); this.hold(TargetLock.MOON);
+      const { x, y, distance } = this.moonView();
+      return this.travel(() => this.moonAt, distance, x, y, 2, { f0, f1: MOON_R, ease: low ? LEAVE : glide, soon: 0.86, then: () => void this.travel(() => this.moonAt, MOON_R + 0.95 / wide, x + 0.10, -0.72, 2, { f0: MOON_R, f1: MOON_R, ease: DRIFT, dur: 18 }) });
+    }
     if (to === 'far') { const same = from === TargetLock.EARTH; this.hold(TargetLock.EARTH); return this.travel(() => zero, FAR, same ? this.camera.angleX + 0.5 : this.camera.angleX, 0.42, 3.4, { f0, f1: EARTH_R, ease: low ? LEAVE : glide }).then(() => { this.farPose = { x: this.camera.angleX, y: this.camera.angleY }; this.line?.meet(this.camera3d.quaternion, this.skyTurn); }); }
     if (to === 'roman') { this.hold(TargetLock.ROMAN); const p = this.romanShot(), { x, y } = RomanStory.anglesOf(p.dir); return this.travel(() => this.romanShot().target, p.dist, x, y, 3, { f0, f1: 0, ease: low ? LEAVE : settle }); }
     const here = from === TargetLock.EARTH && this.camera.distance < 40; this.hold(TargetLock.EARTH);

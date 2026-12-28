@@ -34,12 +34,11 @@ const caches = {
   async match(key, options) { return (await this.open(options.cacheName)).match(key, options); },
 };
 
-const listeners = {};
 class WorkerEvent {
   pending = [];
   waitUntil(promise) { this.pending.push(promise); }
   respondWith(promise) { this.response = promise; }
-  async dispatch(type) {
+  async dispatch(type, listeners) {
     this.type = type;
     for (const listener of listeners[type] ?? []) listener(this);
     while (this.pending.length) await Promise.all(this.pending.splice(0));
@@ -48,30 +47,40 @@ class WorkerEvent {
 }
 
 let network = request => new Response(file(request));
-const worker = createContext({
-  URL, URLSearchParams, Request, Response, Headers, FetchEvent: WorkerEvent, ExtendableEvent: WorkerEvent,
-  setTimeout, clearTimeout, location, caches,
-  addEventListener(type, listener) { (listeners[type] ??= []).push(listener); },
-  registration: { scope: location.origin + '/', navigationPreload: { async enable() {} } },
-  clients: { claim() {} },
-  skipWaiting() {},
-  fetch: async request => network(request),
-  importScripts: name => runInContext(file(name).toString(), worker),
-});
-worker.self = worker;
-worker.importScripts('sw.js');
-await new Promise(resolve => setImmediate(resolve));
-await new WorkerEvent().dispatch('install');
-await new WorkerEvent().dispatch('activate');
-
-async function get(path, navigate = true, preload) {
-  const event = new WorkerEvent();
-  event.request = new Request(url(path));
-  if (navigate) Object.defineProperty(event.request, 'mode', { value: 'navigate' });
-  if (preload) event.preloadResponse = Promise.resolve(preload);
-  return event.dispatch('fetch');
+const script = file('sw.js').toString();
+// Two workers on one origin have independent listeners but share CacheStorage.
+async function install(source) {
+  const listeners = {};
+  let skipped = false;
+  const worker = createContext({
+    URL, URLSearchParams, Request, Response, Headers, FetchEvent: WorkerEvent, ExtendableEvent: WorkerEvent,
+    setTimeout, clearTimeout, location, caches,
+    addEventListener(type, listener) { (listeners[type] ??= []).push(listener); },
+    registration: { scope: location.origin + '/', navigationPreload: { async enable() {} } },
+    clients: { claim() {} },
+    skipWaiting() { skipped = true; },
+    fetch: async request => network(request),
+    importScripts: name => runInContext(file(name).toString(), worker),
+  });
+  worker.self = worker;
+  runInContext(source, worker);
+  await new Promise(resolve => setImmediate(resolve));
+  await new WorkerEvent().dispatch('install', listeners);
+  return {
+    worker, skipped,
+    activate: () => new WorkerEvent().dispatch('activate', listeners),
+    get(path, navigate = true, preload) {
+      const event = new WorkerEvent();
+      event.request = new Request(url(path));
+      if (navigate) Object.defineProperty(event.request, 'mode', { value: 'navigate' });
+      if (preload) event.preloadResponse = Promise.resolve(preload);
+      return event.dispatch('fetch', listeners);
+    },
+  };
 }
 
+const { worker, activate, get } = await install(script);
+await activate();
 const installed = stores.get((await caches.keys()).find(name => name.startsWith('workbox-precache-')));
 assert(installed?.size, 'No app assets installed');
 for (const key of installed.keys()) {
@@ -87,14 +96,14 @@ network = offline;
 const app = file('index.html').toString();
 const command = file('command.html').toString();
 assert.notEqual(app, command);
-for (const path of ['/', '/index.html', '/earth?fresh', '/?story=0', '/?d=design', '/?command', '/moon?land', '/roman',
+for (const path of ['/', '/index.html', '/earth?fresh', '/?story=0', '/?d=design', '/?command', '/moon?land', '/Moon/', '/roman',
   '/catch', '/starship', '/sky/orion', '/found/lmc', '/s?d=encoded-design']) {
   assert.equal(await (await get(path)).text(), app, path);
 }
-for (const path of ['/command', '/command/', '/command.html', '/command?m=mission']) {
+for (const path of ['/command', '/command/', '/command.html', '/command?m=mission', '/Command/?m=assembly']) {
   assert.equal(await (await get(path)).text(), command, path);
 }
-for (const path of ['/moon/index.html', '/starship-evolution/index.html', '/s', '/s?d=', '/api/design',
+for (const path of ['/moon/base.html?world', '/moon/index.html', '/starship-evolution/index.html', '/s', '/s?d=', '/api/design',
   '/unknown', '/assets/missing.js', '/earth/missing.png', '/sky/script.js', 'https://elsewhere.test/earth']) {
   await assert.rejects(get(path), error => error.name === 'no-response' || error.name === 'TypeError', path);
 }
@@ -156,9 +165,74 @@ assert.equal(await (await get('/command?m=mission&t=1')).text(), command);
 assert.equal(await (await get('/starship-evolution/index.html')).text(), '/starship-evolution/index.html');
 assert.equal(await (await get('/earth')).text(), 'preload', 'Preserve cached non-HTML responses');
 
+// An HTTP failure is a fulfilled fetch. Chromium also bypasses fetchDidSucceed
+// when navigation preload supplies the response. Neither should strand a flight.
+for (const status of [408, 429, 500, 502, 503, 504]) {
+  const unavailable = () => new Response('temporarily unavailable', { status });
+  network = unavailable;
+  for (const [path, expected] of [['/command?m=assembly&t=1798718400', command], ['/moon/?land', app],
+    ['/found/orion?at=0.2,0.1,0', app], ['/s?d=example', app]]) {
+    const result = await get(path);
+    assert.equal(result.status, 200, path + ' failed on ' + status);
+    assert.equal(await result.text(), expected);
+    assert.equal(await (await get(path, true, unavailable())).text(), expected);
+  }
+  for (const path of ['/moon/base.html?world', '/s', '/api/telemetry', '/unknown']) {
+    assert.equal((await get(path)).status, status, path);
+  }
+}
+for (const status of [401, 403, 404]) {
+  network = () => new Response('not available', { status });
+  assert.equal((await get('/command')).status, status);
+}
+network = offline;
+assert.equal(await (await get('/command', true, Promise.reject(new TypeError('lost preload')))).text(), command);
+
 // Compress the five-second navigation timeout without changing timer order.
 worker.setTimeout = (callback, delay) => setTimeout(callback, delay === 5000 ? 1 : delay);
 network = () => new Promise(resolve => setTimeout(() => resolve(new Response('late')), 40));
 assert.equal(await (await get('/command?slow')).text(), command);
 console.log('Passed offline startup, exclusions, assets, network, preload and timeout checks.');
 await checkTravel({ worker, get, stores, dir, file });
+
+// A release between opening a tab and opening its first lazy panel. Change
+// only one chunk and one HTML revision, as if Vite emitted a new bundle.
+const panel = assets.find(path => /^SettingsWindow-.*\.js$/.test(path));
+const replacement = 'SettingsWindow-newBuild.js';
+assert(panel && script.includes(panel));
+const revision = url([...installed.keys()].find(key => url(key).pathname === '/offline/index.html'))
+  .searchParams.get('__WB_REVISION__');
+assert(revision && script.includes(revision));
+const update = script.replace(panel, replacement).replace(revision, 'new-shell');
+network = () => new Response('partial deployment', { status: 503 });
+await assert.rejects(install(update), error => error.name === 'bad-precaching-response');
+worker.fetch = offline;
+assert.equal(await (await get('/moon?land')).text(), app, 'An interrupted install leaves the current build intact');
+network = request => {
+  if (url(request).pathname === '/offline/index.html') return html('new shell');
+  assert.equal(url(request).pathname, '/assets/' + replacement);
+  return new Response('new panel');
+};
+const next = await install(update);
+assert(!next.skipped, 'Do not activate a new worker over an open tab and evict its lazy panels');
+worker.fetch = offline;
+network = offline;
+assert.equal(await (await get('/moon?land')).text(), app, 'Use the active shell during an update');
+assert.deepEqual(Buffer.from(await (await get('/assets/' + panel, false)).arrayBuffer()), file('assets/' + panel));
+// A second tab can already have received newer network HTML.
+assert.equal(await (await get('/assets/' + replacement, false)).text(), 'new panel');
+for (const path of ['/assets/' + replacement + '?v=other', '/assets/moon/' + replacement,
+  'https://elsewhere.test/assets/' + replacement]) {
+  assert.equal(await get(path, false), undefined, 'No match for ' + path);
+}
+const list = caches.keys;
+caches.keys = async () => { throw new DOMException('Storage unavailable', 'SecurityError'); };
+worker.fetch = async () => new Response('online chunk');
+assert.equal(await (await get('/assets/' + replacement, false)).text(), 'online chunk');
+worker.fetch = async () => new Response('gateway', { status: 502 });
+assert.equal((await get('/command')).status, 502, 'Keep the actual error if there is no fallback');
+caches.keys = list;
+await next.activate();
+assert.equal(await (await next.get('/moon?land')).text(), 'new shell');
+assert(!installed.has(url('/assets/' + panel).href), 'Retire old code once its clients have gone');
+console.log('Passed update, concurrent panel loading and retirement.');

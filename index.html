@@ -10,7 +10,11 @@
        catch their own import errors and keep work in progress intact. -->
   <script id="asset-recovery">
     (function () {
-      var marker = 'orbitalEntryRetry', failed = false;
+      var marker = 'orbitalEntryRetry', failed = false, retriedStyle = false;
+      function markRetry() {
+        var pending = window.__door && window.__door.pick;
+        history.replaceState(Object.assign({}, history.state, { [marker]: pending || true }), '');
+      }
       function offerReload() {
         var notice = document.getElementById('load-retry');
         if (!notice) {
@@ -18,25 +22,39 @@
           return;
         }
         notice.hidden = false;
-        notice.querySelector('button').onclick = function () { location.reload(); };
+        notice.querySelector('button').onclick = function () {
+          if (failed) { try { markRetry(); } catch (_) {} }
+          location.reload();
+        };
       }
-      addEventListener('error', function (event) {
-        var script = event.target;
-        if (failed || !script || script.tagName !== 'SCRIPT' || script.type !== 'module' || !/\/assets\//.test(script.src)) return;
+      function recoverEntry(event) {
+        var asset = event.target;
+        if (failed || !asset) return;
+        // Vite's entry sheet is separate from the optional tools' styles.
+        // Replace it once in the same cascade position without restarting the app.
+        if (asset.tagName === 'LINK' && asset.rel === 'stylesheet' && /^\/assets\/index-[\w-]+\.css$/.test(asset.getAttribute('href'))) {
+          if (retriedStyle || navigator.onLine === false) return offerReload();
+          retriedStyle = true;
+          asset.replaceWith(asset.cloneNode());
+          return;
+        }
+        if (asset.tagName !== 'SCRIPT' || asset.type !== 'module' || !/^\/assets\/index-[\w-]+\.js$/.test(asset.getAttribute('src'))) return;
         failed = true;
         // One attempt per navigation, even with browser storage blocked.
         // Updating only this history entry keeps the address and other tabs intact.
         try {
           var state = history.state || {};
           if (navigator.onLine !== false && !state[marker]) {
-            history.replaceState(Object.assign({}, state, { [marker]: true }), '');
+            markRetry();
             location.reload();
             return;
           }
         } catch (_) {}
         offerReload();
-      }, true);
+      }
+      addEventListener('error', recoverEntry, true);
       addEventListener('load', function () {
+        removeEventListener('error', recoverEntry, true);
         if (failed) return;
         try {
           if (!history.state || !history.state[marker]) return;
@@ -197,7 +215,7 @@
     /* ── The launch pad ── data-door on <html>: open (its picture and its words), back (only the words, over the live scene), go (pressed, the 3D still on its way), catch, flying, or none. */
     #pad-still, #front-door, #door-wait { position: fixed; visibility: hidden; opacity: 0; transition: opacity 0.4s ease-out, visibility 0s 0.4s; }
     html:is([data-door="open"], [data-door="back"]) #front-door,
-    html:is([data-door="open"], [data-door="go"], [data-door="catch"]) #pad-still { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out; }
+    html:is([data-door="open"], [data-door="go"], [data-door="catch"], [data-door="still"]) #pad-still { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out; }
     #pad-still {
       inset: 0; z-index: 2999; background: #14161d;
       background-image: linear-gradient(#1b2740 0%, #3d4a68 38%, #8a7680 60%, #c79a78 72%, #1b1816 72.4%, #0b0a0a 100%);
@@ -358,15 +376,28 @@
     (function () {
       var html = document.documentElement, cred = document.querySelector('#front-door details'), now = document.querySelector('#strip a[data-go="' + html.dataset.at + '"]');
       if (now) now.setAttribute('aria-current', 'location');
+      // The app is still loading: remember the choice, and show it was heard.
+      function queue(pick) {
+        window.__door.pick = pick;
+        window.__door.at = Date.now();
+        if (pick === 'launch') html.dataset.door = 'go'; else if (pick === 'catch') html.dataset.door = 'catch'; else html.dataset.at = pick;
+      }
+      // Consume an early choice before it can push a new history entry.
+      // Keep the retry limit on this one, so Back never repeats the action.
+      try {
+        var pending = history.state && history.state.orbitalEntryRetry;
+        if (['pad', 'earth', 'moon', 'roman', 'deep', 'launch', 'catch'].includes(pending)) {
+          history.replaceState(Object.assign({}, history.state, { orbitalEntryRetry: true }), '');
+          queue(pending);
+        }
+      } catch (_) {}
       document.addEventListener('click', function (e) {
         var t = e.target.closest('[data-go]'), d = window.__door;
         if (cred.open && !cred.contains(e.target)) cred.open = false;
         if (!t || !d || e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
         if (d.on) { d.on(t.dataset.go); return; }
-        // The app is still loading: remember the choice, and show it was heard.
-        d.pick = t.dataset.go; d.at = Date.now();
-        if (d.pick === 'launch') html.dataset.door = 'go'; else if (d.pick === 'catch') html.dataset.door = 'catch'; else html.dataset.at = d.pick;
+        queue(t.dataset.go);
       });
     })();
   </script>

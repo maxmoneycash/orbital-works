@@ -11,6 +11,7 @@ const bundle = await build({
     contents: compileModule(`
       export { flushSync } from 'svelte';
       export { uiStore as ui } from './src/stores/ui.svelte';
+      export { worldStore as world, earthAddress } from './src/stores/world.svelte';
       export { romanStore as roman } from './src/stores/roman.svelte';
       export { FLAGSHIP } from './src/game/sim';
       export { boardMission } from './src/front-door';
@@ -54,13 +55,14 @@ export const craft = {
 
 export function fixture(mobile, blocked = false, { data = new Map(), session = new Map(), path = '/earth', now } = {}) {
   const timers = new Map(), intervals = new Map();
+  const events = new EventTarget();
   let serial = 0;
   const page = {
     module: { exports: {} }, innerWidth: mobile ? 390 : 1366,
     location: new URL(path, 'https://test.local'), URL, URLSearchParams, performance: now ? { now } : performance, queueMicrotask, console,
     history: { state: {}, replaceState(_, __, path) { if (path) page.location = new URL(path, page.location); } },
     document: Object.assign(new EventTarget(), { hidden: false, querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {} } }),
-    navigator: { userAgent: '' }, Element: class {}, addEventListener() {}, matchMedia: () => ({ matches: true }),
+    navigator: { userAgent: '' }, Element: class {}, addEventListener: events.addEventListener.bind(events), matchMedia: () => ({ matches: true }),
     setTimeout(fn, delay) { timers.set(++serial, { fn, delay }); return serial; },
     clearTimeout(id) { timers.delete(id); },
     setInterval(fn, delay) { intervals.set(++serial, { fn, delay }); return serial; },
@@ -90,7 +92,7 @@ export function fixture(mobile, blocked = false, { data = new Map(), session = n
     flushSync();
   }
   return {
-    ...s, page, get tabs() { return tabs; },
+    ...s, page, events, get tabs() { return tabs; },
     loadCommand() {
       unmount = mount(() => { tabs = s.createCommandTabs(); });
       flushSync();

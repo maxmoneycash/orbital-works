@@ -48,7 +48,8 @@
   $effect(() => { void w.stop; void w.going; said = false; clearTimeout(sayer); if (!w.going && w.stop === 'earth') sayer = window.setTimeout(() => (said = true), 1400); });
   const words = $derived(!away && !w.riding && w.scene !== 'out' && !!title && w.scene !== 'place' && w.scene !== 'pad' && !(w.stop === 'earth' && said) && !(w.stop === 'earth' && uiStore.isMobile && !w.going));
   /** What can be done here now. */
-  const here = $derived(!w.going && ((w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
+  const missingBase = $derived(w.stop === 'moon' && w.scene === 'space' && w.baseless);
+  const here = $derived(!w.going && (missingBase || (w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
 
   function on() { if (deep && near) w.go({ stop: 'deep', at: near.id, people: w.people }); else if (w.stop === 'moon') w.go({ stop: 'moon', at: 'land' }); else if (w.stop === 'roman') w.go({ stop: 'roman', at: 'story' }); }
 
@@ -195,8 +196,11 @@
       {#key title}<h1 in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 120 }}>{title}</h1>{/key}
       {#if deep && w.scene === 'line' && near}{#key near.id}<p in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 200 }}>{near.far}{#if !w.people && voyageStore.best[near.id]}<b class={voyageStore.medal(near.id)}>{clock(voyageStore.best[near.id].t)}</b>{/if}</p>{/key}{/if}
       {#if here}
+        {#if missingBase}<p role="status">Couldn’t load the base.</p>{/if}
         <div class="pl-acts" in:fade={{ duration: still ? 0 : 420, delay: still ? 0 : 160 }}>
-          {#if w.stop === 'moon'}
+          {#if missingBase}
+            <button class="pl-go" onclick={() => w.go(w.at, false)}>Try again</button>
+          {:else if w.stop === 'moon'}
             <button class="pl-go" onclick={on}>{@html LAND}Land</button>
             <button class="pl-glass" onclick={() => w.base?.open('explore')}>Explore</button>
           {:else if w.stop === 'roman'}

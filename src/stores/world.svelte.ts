@@ -10,11 +10,21 @@
  * space, and comes down into the next, and each scene hands over at the same view.
  * How that goes, leg by leg, is src/world/ways.ts.
  */
-import { firstInLine, order, spotOf, type Spot, type StopId } from '../world/stops';
+import { addressOf, firstInLine, order, spotOf, type Spot, type StopId } from '../world/stops';
 import { Ways, type LineScene, type SceneId } from '../world/ways';
+import { gameStore } from './game.svelte';
 import { uiStore } from './ui.svelte';
 
 export type { LineScene, SceneId };
+
+/** A flight keeps running away from Earth. The strip and the pad's Continue
+ * button both need its launch link to match this tab's checkpoint on reload. */
+export function earthAddress() {
+  if (!gameStore.inFlight) return '/earth';
+  if (!gameStore.fair) return '/command';
+  const { pathname, search } = new URL(gameStore.challengeUrl());
+  return pathname + search;
+}
 
 const visit = () => spotOf(location.pathname, location.search, history.state?.gallery);
 const here = typeof location !== 'undefined' ? visit() : ({ stop: 'earth' } as Spot);
@@ -37,7 +47,9 @@ class WorldStore extends Ways {
   startupFailed = false;
   near = $state(here.at && here.stop === 'deep' ? here.at : here.near ?? firstInLine(here.people));
   people = $state(!!here.people);
-  shown = $state({ pad: here.stop === 'pad', base: here.stop === 'moon', place: here.stop === 'deep' && !!here.at });
+  // Even a direct Moon link waits for base.down() to reveal the frame.
+  // Otherwise a browser error document covers the world during recovery.
+  shown = $state({ pad: here.stop === 'pad', base: false, place: here.stop === 'deep' && !!here.at });
   baseless = $state(false);
   riding = $state(false);
 
@@ -61,8 +73,14 @@ class WorldStore extends Ways {
 
   constructor() {
     super({
-      address: () => location.pathname + location.search,
-      setAddress: (next, push) => { if (push) history.pushState({ world: true }, '', next); else history.replaceState({ world: true }, '', next); },
+      // Compare destinations. Selecting this one again keeps the invitation,
+      // camera or race in its URL and leaves the Back stack alone.
+      address: () => addressOf(visit()),
+      setAddress: (next, push) => {
+        if (next === '/earth') next = earthAddress();
+        if (push) history.pushState({ world: true }, '', next);
+        else history.replaceState({ world: true }, '', next);
+      },
       release: () => uiStore.releaseTracker(),
       wake: () => uiStore.wakeRenderer(),
       storyOn: () => uiStore.romanStoryActive,

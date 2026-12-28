@@ -26,8 +26,8 @@ interface Guest {
 export interface SpaceScene {
   /** Everything of it has loaded. */
   ready: Promise<void>;
-  /** The camera at once to where a scene hands over: low over the pad, over the Moon's pole, or far out. */
-  put(where: 'pad' | 'pole' | 'far' | 'orbit'): void;
+  /** Place the camera at the handover, or at the Moon if the landing failed. */
+  put(where: 'pad' | 'moon' | 'pole' | 'far' | 'orbit'): void;
   /** Over the coast, or in front of the Moon, it is there before it has quite stopped, and goes on drifting closer until the next leg. */
   fly(to: 'earth' | 'moon' | 'roman' | 'coast' | 'pad' | 'pole' | 'far'): Promise<void>;
   /** Stop where it is: it is wanted somewhere else. */
@@ -178,6 +178,8 @@ export abstract class Ways {
   /** Go somewhere. */
   go(to: Spot, push = true) {
     if (push && this.scene === 'place' && !this.going) this.place?.remember?.();
+    // A failed frame lasts for one visit. An explicit return can try again.
+    if (to.stop === 'moon') this.baseless = false;
     if (to.stop === 'deep') { const near = closest(to.at ?? to.near ?? this.near, to.people); to = { ...to, near, at: to.at && near === to.at ? to.at : undefined }; this.people = !!to.people; }
     // Along the pictures the address stays the same: nothing to go back through.
     if (push && addressOf(to) !== this.host.address()) this.host.setAddress(addressOf(to), true);
@@ -468,11 +470,18 @@ export abstract class Ways {
     if (s === 'base') {
       // Straight here, from a link: it comes up out of the dark, and the view down to it.
       this.base!.load();
-      if (await this.patient(this.base!.ready())) { await this.base!.down(); await this.base!.open(g.at); return there(); }
+      const ready = await this.patient(this.waitForScene(this.base!.ready()));
+      if (!there()) return false;
+      if (ready) {
+        await this.base!.down();
+        if (there()) await this.base!.open(g.at);
+        return there();
+      }
       this.baseless = true;
       this.host.release();
       await this.patient(this.spaceUp());
-      this.space!.put('pole');
+      // The close-up at the pole requires terrain that may be offline too.
+      this.space!.put('moon');
       this.scene = 'space';
       this.at = { stop: 'moon' };
       await this.fade('base', false);
@@ -523,13 +532,13 @@ export abstract class Ways {
       if (!there()) return false;
       this.at = { stop: 'moon' };
       if (this.baseless) return true;
-      const ok = await this.patient(this.base!.ready());
+      const ok = await this.patient(this.waitForScene(this.base!.ready()));
       if (!there()) return false;
       if (!ok) { this.baseless = true; this.base!.off(); return true; }
       await space.fly('pole');
       if (!there()) return false;
       await Promise.all([this.fade('base', true), this.base!.down()]);
-      await this.base!.open(this.goal?.stop === 'moon' ? this.goal.at : undefined);
+      if (there()) await this.base!.open(g.at);
       return there();
     }
     void this.lineUp();

@@ -6,7 +6,11 @@ import { runInNewContext } from 'node:vm';
 
 const html = readFileSync(join(process.argv[2] || 'dist', 'index.html'), 'utf8');
 const script = html.match(/<script id="asset-recovery">([\s\S]*?)<\/script>/)?.[1];
-assert(script && html.includes('id="load-retry"'), 'Missing entry recovery script or retry control');
+const strip = html.match(/<\/nav>\s*<script>([\s\S]*?)<\/script>/)?.[1];
+assert(script && strip && html.includes('id="load-retry"'), 'Missing entry recovery script, strip or retry control');
+const entry = html.match(/<script type="module"[^>]* src="([^"]+)"/)?.[1];
+const stylesheet = html.match(/<link rel="stylesheet"[^>]* href="([^"]+)"/)?.[1];
+assert(entry && stylesheet, 'Missing Vite entry script or stylesheet');
 const lostChunk = new TypeError('Failed to fetch dynamically imported module: /assets/Tool-retired.js');
 const route = 'https://offline.test/s?d=shared-design#part';
 const saved = JSON.stringify([{ id: 'A', design: { name: 'A', libraryParts: [], customParts: [] } }]);
@@ -33,16 +37,26 @@ function page({ state = { world: true }, online = true, noHistory = false, full 
     getItem() { if (!full) throw new Error('Storage denied'); },
     setItem() { throw new Error('Quota exceeded'); },
   };
+  const door = { pick: null, at: 0, on: null };
+  let click;
   const context = {
-    document: { getElementById: () => notice },
+    __door: door,
+    document: {
+      documentElement: { dataset: { at: 'earth' } }, getElementById: () => notice,
+      querySelector: () => ({ setAttribute() {} }),
+      addEventListener(type, fn) { if (type === 'click') click = fn; },
+    },
     history, navigator, location, sessionStorage, localStorage, caches,
     addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+    removeEventListener(type, fn) { listeners[type] = listeners[type].filter(listener => listener !== fn); },
   };
   context.window = context;
   runInNewContext(script, context);
+  runInNewContext(strip, context);
+  const choose = go => click({ target: { closest: () => ({ dataset: { go } }) }, preventDefault() {} });
   function send(type, event = {}) { for (const listener of listeners[type] ?? []) listener(event); }
-  const fail = () => send('error', { target: { tagName: 'SCRIPT', type: 'module', src: '/assets/index-retired.js' } });
-  return { button, notice, location, history, navigator, send, fail };
+  const fail = (src = entry) => send('error', { target: { tagName: 'SCRIPT', type: 'module', src, getAttribute: key => key === 'src' && src } });
+  return { button, notice, location, history, navigator, send, fail, door, choose };
 }
 
 // Only the affected history entry retries. Another open tab keeps its own state.
@@ -73,10 +87,61 @@ for (const opts of [{ online: false }, { noHistory: true }]) {
   assert.equal(tab.location.attempts, 1);
 }
 
+// Carry the latest choice through a startup retry without replaying it on Back.
+const interrupted = page();
+interrupted.choose('moon');
+interrupted.choose('deep');
+interrupted.fail();
+const retry = page({ state: interrupted.history.state });
+assert.equal(retry.door.pick, 'deep');
+assert.equal(page({ state: retry.history.state }).door.pick, null);
+retry.fail();
+assert.equal(retry.location.attempts, 0);
+retry.choose('roman');
+retry.button.onclick();
+const resumed = page({ state: retry.history.state });
+assert.equal(resumed.door.pick, 'roman');
+resumed.send('load');
+assert.deepEqual({ ...resumed.history.state }, { world: true });
+assert.equal(resumed.location.href, route);
+
+// A dropped stylesheet can be replaced in place, even if the entry module
+// already finished. Give up after one attempt and leave reloading to the user.
+for (const online of [true, false]) {
+  const tab = page({ online });
+  const retries = [];
+  const sheet = {
+    tagName: 'LINK', rel: 'stylesheet', href: stylesheet, crossOrigin: 'anonymous',
+    getAttribute(key) { return this[key]; },
+    cloneNode() { return { ...this }; },
+    replaceWith(node) { retries.push(node); },
+  };
+  tab.send('error', { target: { ...sheet, href: '/assets/Tool-retired.css' } });
+  tab.send('error', { target: { ...sheet, rel: 'preload' } });
+  assert.equal(retries.length, 0);
+  assert(tab.notice.hidden);
+  tab.send('error', { target: sheet });
+  if (online) {
+    assert.deepEqual(retries, [sheet]);
+    assert.notEqual(retries[0], sheet);
+    assert(tab.notice.hidden);
+    tab.send('error', { target: retries[0] });
+  }
+  assert.equal(retries.length, online ? 1 : 0);
+  assert(!tab.notice.hidden);
+  assert.equal(tab.location.attempts, 0);
+  tab.button.onclick();
+  assert.equal(tab.location.attempts, 1);
+}
+
 // Canceling this event tells Vite to swallow a failed import. It must reject
 // for the panel's own retry UI, including on an offline tab after deployment.
 const live = page();
 const other = page();
+live.fail('/assets/Tool-retired.js');
+live.send('load');
+live.fail();
+assert.equal(live.location.attempts, 0);
 for (const online of [true, false, true]) {
   live.navigator.onLine = online;
   for (const error of [lostChunk, new Error('Unable to preload CSS for /assets/Tool-retired.css')]) {

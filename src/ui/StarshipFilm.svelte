@@ -18,7 +18,7 @@
   import { afterVisible } from '../world/visible-time';
   import { fade } from 'svelte/transition';
   import { uiStore, type DoorWay } from '../stores/ui.svelte';
-  import { worldStore, BLEND } from '../stores/world.svelte';
+  import { worldStore, earthAddress, BLEND } from '../stores/world.svelte';
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
   import { isLite } from '../lite';
@@ -49,13 +49,14 @@
   let catching = $state(false);
   /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
   let failed = $state(false);
+  const retryable = $derived(failed && (mode === 'free' || (mode === 'pad' && catching)));
   let handedOff = false;
   let phase = $state('');
   // A blocked frame cannot send 'fail'. Bound visible waiting per phase,
   // including a countdown or staging interrupted by graphics loss.
   $effect(() => {
     const target = frame, current = mode, step = phase;
-    if (!target || !current || current === 'free' || step === 'done' || step === 'fail') return;
+    if (!target || !current || step === 'ready' || step === 'done' || step === 'fail') return;
     if (current === 'pad' && (failed || (live && !pressed))) return;
     // A working pad can take longer than the initial deadline to upload
     // its models. A deliberate Launch press keeps its own shorter limit.
@@ -63,8 +64,7 @@
       : !step ? PATIENCE : step === 'warming' ? 2 * PATIENCE : LONGEST;
     return afterVisible(document, delay, () => {
       if (target !== frame || current !== mode || step !== phase) return;
-      if (current === 'pad') onPad('fail');
-      else leave();
+      frameFailed();
     });
   });
   let cancelLaunch: () => void = () => {}, quiet = 0;
@@ -81,7 +81,7 @@
   interface Site { lift(k: number): void; catchEnd(): void; pause(on: boolean): void }
   const site = () => { try { return (frame?.contentWindow as unknown as { __starship?: Site } | null)?.__starship ?? null; } catch { return null; } };
   /** What of the pad is on screen over the 3D: its picture and its words ('open'), only the words ('back', once the 3D is there), or neither. */
-  const door = (d: 'open' | 'back' | 'go' | 'catch' | 'flying' | null) => { if (d) html().dataset.door = d; else delete html().dataset.door; };
+  const door = (d: 'open' | 'back' | 'go' | 'catch' | 'still' | 'flying' | null) => { if (d) html().dataset.door = d; else delete html().dataset.door; };
 
   // ── Up off the pad, and down to it ──
   let climb = $state(0);
@@ -148,9 +148,12 @@
       resting = true; site()?.pause(true); clearTimeout(gone); gone = window.setTimeout(end, KEEP);
     },
     async open(at) {
-      if (at === 'free') { door(null); fresh(); uiStore.starship = 'free'; return; }
+      if (at === 'free') {
+        if (uiStore.starship !== 'free') { door('still'); fresh(); uiStore.starship = 'free'; }
+        return;
+      }
       if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
-      if (at === 'catch') { if (failed) { worldStore.go({ stop: 'pad' }); return; } clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
+      if (at === 'catch') { clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
       if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
       if (pressed) { if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close(); cancelLaunch(); fresh(); take++; door('open'); return; }
       door(live ? 'back' : 'open'); name(); settle();
@@ -198,7 +201,7 @@
     // A mission already under way, and somebody who wants to go on with it: back to that. Otherwise she goes out, past the planets (src/world/out.ts). Back returns to the pad.
     const continuing = gameStore.inFlight && !outward;
     outward ||= !continuing && !launchOff() && !still;
-    history.pushState({ world: true }, '', outward ? '/' : continuing ? '/command' : '/earth');
+    history.pushState({ world: true }, '', outward ? '/' : earthAddress());
     pressed = true; clearTimeout(quiet); if (outward) { worldStore.toFly = true; uiStore.wakeRenderer(); } else uiStore.releaseTracker();
     // (Without a second launch; and someone who turned the launch off in the Command window gets none.)
     if (failed || continuing || launchOff() || still) { arrive(false); return; }
@@ -226,7 +229,7 @@
   function onPad(phase: string) {
     if (handedOff) return;
     if (phase === 'fail') {
-      failed = true; live = false; tell(false); if (catching) { worldStore.go({ stop: 'pad' }); return; }
+      failed = true; live = false; tell(false); if (catching) return;
       if (pressed) arrive(false);
       else if (worldStore.scene === 'pad') {
         door('open');
@@ -276,9 +279,28 @@
   });
 
   // ── Every way in ──
+  // An error document also fires load, but it never sets up the inline
+  // Starship API. Keep the pad in view and retry only the failed frame.
+  function frameLoaded(event: Event) {
+    if (!mode || !frame || frame !== event.currentTarget || frame.contentDocument?.URL === 'about:blank') return;
+    if (!site()) { frameFailed(); return; }
+    if (mode === 'free') { phase = 'ready'; door(null); }
+  }
+  function frameFailed() {
+    if (mode === 'pad') onPad('fail');
+    else if (mode === 'free') failed = true;
+    else if (mode === 'launch') leave();
+  }
+  function retryFrame() {
+    failed = false;
+    phase = '';
+    take++;
+  }
+
   /** Skip, Escape, or the end of the flight. */
   function leave(flown = false) {
     const m = uiStore.starship;
+    if (m === 'pad' && catching) { worldStore.go({ stop: 'pad' }); return; }
     if (m === 'pad') { arrive(false); return; }
     if (m === 'free') { worldStore.go({ stop: 'pad' }); return; }
     if (m !== 'launch') return;
@@ -299,10 +321,10 @@
     else if (e.data.phase === 'fail' && mode === 'launch') leave();
   }
   function onKey(e: KeyboardEvent) {
-    if (!mode || catching || (mode === 'pad' && worldStore.scene !== 'pad')) return;
+    if (!mode || (catching && !failed) || (mode === 'pad' && worldStore.scene !== 'pad')) return;
     // On the pad the tracker's shortcuts are not there to press.
     if (mode === 'pad') e.stopImmediatePropagation();
-    if (e.key === 'Escape' && (mode !== 'pad' || pressed)) leave();
+    if (e.key === 'Escape' && (mode !== 'pad' || pressed || retryable)) leave();
   }
 
   /** Nothing under a full screen can be reached by the keyboard or a screen reader, but the strip of places can. */
@@ -328,14 +350,22 @@
 <svelte:window onmessage={onMessage} onkeydowncapture={onKey} />
 
 {#if mode}
-  <div class="starship" class:door={shown === 'pad'} class:live class:rest={resting} class:up={shown === 'launch' || worldStore.shown.pad} style="--blend: {BLEND}ms" bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
+  <div class="starship" class:door={shown === 'pad' || (shown === 'free' && phase !== 'ready')} class:live class:rest={resting} class:up={shown === 'launch' || worldStore.shown.pad} style="--blend: {BLEND}ms" bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
     aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still || shown === 'pad' ? 0 : 450 }}>
-    {#key take}
-      <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
-        src={address(shown)}></iframe>
-    {/key}
-    {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} lift={climb} leave={() => worldStore.go({ stop: 'pad' })} />{/if}
-    {#if shown === 'free'}
+    {#if retryable}
+      <div class="pl unavailable">
+        <h1>{catching ? 'Catch' : 'Starship'}</h1>
+        <p role="status">Couldn’t load the 3D view.</p>
+        <button class="pl-go" onclick={retryFrame}>Try again</button>
+      </div>
+    {:else}
+      {#key take}
+        <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
+          src={address(shown)} onload={frameLoaded}></iframe>
+      {/key}
+      {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} lift={climb} leave={() => worldStore.go({ stop: 'pad' })} />{/if}
+    {/if}
+    {#if shown === 'free' || retryable}
       <button class="leave" class:away={inside} aria-label="Back to the launch pad" title="Back to the launch pad" onclick={() => leave()}>{@html CLOSE}</button>
     {:else if shown !== 'pad' || (pressed && worldStore.scene === 'pad')}
       <button class="leave" bind:this={skip} aria-label="Skip to orbit" title="Skip to orbit" onclick={() => leave()}>{@html SKIP}</button>
@@ -355,6 +385,11 @@
   .door iframe { opacity: 0; }
   .door.live iframe { opacity: 1; transition: opacity 0.9s ease-out; }
   .door.live:not(.up) iframe { transition: none; }
+  .unavailable {
+    position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 16px;
+    padding: 22px calc(22px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(22px + env(safe-area-inset-left));
+    color: white; font: 400 16px/1.4 'Geist', system-ui, sans-serif; background: linear-gradient(transparent, rgba(0,0,0,0.78));
+  }
   /* Nothing on the picture but a way on: bare, like the rest of the ways out. */
   .leave { position: absolute; top: calc(18px + env(safe-area-inset-top)); right: calc(26px + env(safe-area-inset-right)); width: 48px; height: 48px; padding: 0; display: grid; place-items: center; background: none; border: 0; color: #fff; opacity: 0.88; filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.6)); cursor: pointer; transition: opacity 0.2s, transform 0.2s; }
   .leave :global(svg) { width: 25px; height: 25px; }
