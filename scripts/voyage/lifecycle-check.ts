@@ -8,11 +8,38 @@ import { transformSync } from 'esbuild';
 import { mock } from 'node:test';
 import * as THREE from 'three';
 import { loadDeadline } from '../../src/voyage/deadline';
-import { Voyage } from '../../src/voyage/engine';
+import { Voyage, type View } from '../../src/voyage/engine';
 import { Ground } from '../../src/voyage/ground';
 import { IdleTimer } from '../../src/voyage/hands';
 import { loadPlace, type PlaceData } from '../../src/voyage/load';
 import type { PlaceDef } from '../../src/voyage/places';
+import { Ship, Ghost } from '../../src/voyage/ship';
+
+// Cancelling an incoming picture should never delete buffers from the
+// gallery, even if its WebGL context has just been restored.
+{
+  const gradient = { addColorStop() {} };
+  Object.assign(globalThis, { document: { createElement: () => ({
+    getContext: () => ({ createRadialGradient: () => gradient, fillRect() {} }),
+  }) } });
+  const gallery = new THREE.Sprite(), ship = new Ship(), ghost = new Ghost(ship);
+  Reflect.deleteProperty(globalThis, 'document');
+  // The model loader normally mounts the engines here.
+  ship.group.add(ship['frame']);
+  const glow = ship['glows'][0].geometry;
+  let local = 0, shared = 0;
+  const disposed = () => shared++;
+  gallery.geometry.addEventListener('dispose', disposed);
+  glow.addEventListener('dispose', () => local++);
+  ghost.dispose();
+  ship.dispose();
+  gallery.geometry.removeEventListener('dispose', disposed);
+  assert.equal(shared, 0, 'leave the gallery sprite buffers alone');
+  assert.equal(local, 1, 'release the engine glow buffers exactly once');
+  assert.equal(ghost['spark'].geometry, glow, 'the rival uses the same local quad');
+  gallery.material.dispose();
+}
+console.log('ok   cancelling a flight leaves the restored gallery buffers intact');
 
 // Both the discovery catalog and the 3D assets get a progress deadline.
 const page = Object.assign(new EventTarget(), { hidden: false });
@@ -56,7 +83,7 @@ console.log('ok   foreground deadlines, failed imports and stale results');
 const viewer = readFileSync('src/ui/VoyageView.svelte', 'utf8');
 const handlers = viewer.slice(viewer.indexOf('const recover ='), viewer.indexOf('const loop ='));
 const loss = transformSync(handlers + '\nlost(event);', { loader: 'ts', target: 'es2022' }).code;
-for (const auto of [false, true]) {
+function loseCanvas(v: Pick<Voyage, 'stage'>, auto = false) {
   const tab = Object.assign(new EventTarget(), { hidden: true });
   const idle = new IdleTimer();
   idle.tick(0);
@@ -64,9 +91,10 @@ for (const auto of [false, true]) {
   const passage = auto ? { seconds: 26 } : null;
   const state = {
     document: tab, performance, event: new Event('webglcontextlost', { cancelable: true }),
-    v: { stage: 'fly' }, stage: 'fly', load: new AbortController(), dead: false,
+    v, stage: v.stage, restoreView: null as View | null, load: new AbortController(), dead: false,
+    restoreControl: null,
     lostAt: -Infinity, lostTimes: 0, again: 0,
-    auto, passage, resume: !auto, secondsLeft: auto ? 0 : 8, idle,
+    auto, passage, resume: v.stage === 'fly' && !auto, secondsLeft: auto ? 0 : 8, idle,
     releaseControls() { idle.pause(); }, stir() {}, dispose() {},
   };
   runInNewContext(loss, state);
@@ -80,8 +108,43 @@ for (const auto of [false, true]) {
   tab.hidden = false;
   tab.dispatchEvent(new Event('visibilitychange'));
   assert.equal(state.again, 1);
+  return state.restoreView;
 }
+for (const auto of [false, true]) assert.equal(loseCanvas({ stage: 'fly' }, auto), null);
 console.log('ok   graphics recovery clears a borrowed flight timer and preserves a tour');
+
+// The canvas and its buttons are new. Next may now have a different
+// label, and the user may already have tabbed away during the reload.
+{
+  const buttons = [{}, {}];
+  let focused = 0;
+  const document = { activeElement: buttons[1], body: {} };
+  const state = {
+    document, sheet: false, worldStore: { going: false }, restoreControl: null,
+    root: {
+      contains: (el: object) => buttons.includes(el),
+      querySelectorAll: (group: string) => group === '.ui .act button' ? buttons : [],
+    },
+  };
+  const focus = transformSync(handlers + '\n({ save() { restoreControl = focusedControl(); }, refocus })', { loader: 'ts', target: 'es2022' }).code;
+  const { save, refocus } = runInNewContext(focus, state);
+  save();
+  buttons[1] = { focus({ preventScroll }: FocusOptions) { assert(preventScroll); focused++; } };
+  document.activeElement = document.body;
+  refocus();
+  refocus();
+  assert.equal(focused, 1, 'restore the same button once');
+  document.activeElement = buttons[1];
+  save();
+  document.activeElement = {};
+  refocus();
+  assert.equal(focused, 1, 'leave the user on the new control');
+  document.activeElement = buttons[1];
+  state.sheet = true;
+  save();
+  assert.equal(state.restoreControl, null, 'the About dialog keeps its native focus');
+}
+console.log('ok   keyboard focus after a replacement canvas');
 
 const decoded = new Map<string, number>();
 const waiting = new Map<Picture, { done: () => void; fail: (e: Error) => void }>();
@@ -150,11 +213,44 @@ assert.equal(decoded.get('relief.webp'), 1);
 assert.equal(decoded.get('free.webp'), 1);
 assert.equal(decoded.get('ground.webp'), 0);
 assert.equal(decoded.get('lift.webp'), 0);
+// A shared camera can name a star or galaxy by its one-based position.
+// An absent object falls back to the address's coordinates in restore().
+const lookup: Voyage = Object.assign(Object.create(Voyage.prototype), { data: place, finds: [] });
+assert.equal(lookup.byId('s1')?.kind, 'star');
+assert.equal(lookup.byId('g0'), null, 'never put an invalid galaxy position into the camera');
 place.picture.onUpdate();
 place.picture.dispose();
 place.cuts!.sheet.dispose(); // dismounted before the first upload
 allClosed(4);
 console.log('ok   map ownership before and after GPU upload');
+
+// The model parser can stay busy after the fetch has finished. Abandoning
+// this renderer must free its decoded maps before the replacement starts.
+{
+  const request = new AbortController();
+  let finishModel!: () => void, settled = false;
+  const sky: Voyage = Object.create(Voyage.prototype);
+  Object.assign(sky, {
+    found: new Set(), renderer, onStage() {},
+    ship: { load: () => new Promise<void>(done => { finishModel = done; }) },
+  });
+  const entering = sky.enter({ id: 'tree' } as PlaceDef, null, undefined, false, false, request.signal)
+    .then(() => { settled = true; });
+  await turn();
+  finishRows!(new ArrayBuffer(40));
+  await turn();
+  assert.equal(decoded.get('ground.webp'), 0);
+  assert.equal(decoded.get('lift.webp'), 0);
+  request.abort();
+  await turn();
+  assert(settled, 'the abandoned scene does not wait for a stalled model');
+  allClosed(4);
+  finishModel();
+  await entering;
+  await turn();
+  allClosed(0);
+}
+console.log('ok   abandoning a model decode releases both maps before the next scene');
 
 // Slow first visit. The maps finish quickly, then the model loader makes
 // real progress across three windows before the shader's first draw.
@@ -198,6 +294,42 @@ try {
   sky['ground']!.dispose();
   sky['data']!.picture.dispose();
   allClosed(1);
+
+  // Lose the canvas just after choosing a close-up from a wide view. The
+  // interrupted camera is still too far away for the discovery caption.
+  const found: string[] = [], arrived: string[] = [];
+  const scene: Voyage = Object.create(Voyage.prototype);
+  Object.assign(scene, {
+    found: new Set(), renderer, scene: {}, clock: 0, cam: new THREE.PerspectiveCamera(),
+    sun: new THREE.Vector3(), anchor: new THREE.Vector3(), pos: new THREE.Vector3(),
+    u: { uOpen: {}, uFade: {} }, ring: { setFrame() {} }, look() {}, draw() {}, onStage() {},
+    ship: { ready: true, group: {}, surround: () => ({ dispose() {} }) },
+    onFind(id: string) { found.push(id); },
+    onArrive(t: { id: string } | null) { if (t) arrived.push(t.id); },
+  });
+  const discovery = { ...demo, finds: ['one', 'two'].map((id, i) => ({
+    id, title: id, text: '', x: 0.2 + i * 0.5, y: 0.4, z: 0, w: 0.01, from: 0.08,
+  })) };
+  await scene.enter(discovery, { ...view, d: 3.3, on: 'one' });
+  scene.travel(scene.byId('two')!);
+  assert.equal(scene.view.d, 3.3);
+  const destination = loseCanvas(scene);
+  assert(destination);
+  scene['clear']();
+  allClosed(1);
+  await scene.enter(discovery, destination, undefined, false, true, undefined, found);
+  assert.equal(scene.view.d, 0.08, 'restore the chosen close-up at its own distance');
+  assert.deepEqual(scene.view, destination, 'the camera also keeps the destination angle and anchor');
+  assert.deepEqual(scene.recoveryView, scene.view, 'a settled camera comes back unchanged');
+  assert.deepEqual([...scene.found], ['one', 'two'], 'retain earlier discoveries');
+  scene['clear']();
+  allClosed(1);
+  await scene.enter(discovery, destination, undefined, false, true, undefined, found);
+  assert.deepEqual(found, ['one', 'two'], 'no second reward or chime after recovery');
+  assert.deepEqual(arrived, ['one', 'two', 'two'], 're-open the same caption after recovery');
+  scene['clear']();
+  allClosed(1);
+  console.log('ok   a lost canvas keeps the destination, caption and discovery progress');
 } finally {
   mock.timers.reset();
   globalThis.fetch = readPlace;

@@ -26,12 +26,17 @@
   const away = $derived(w.busy || (w.riding && !stirred) || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
   // The Moon base, pad and individual photographs have their own canvases.
   const interrupted = $derived(w.graphicsLost && (w.scene === 'space' || w.scene === 'out' || w.scene === 'line'));
+  let recovery = $state<HTMLDialogElement>();
   let restoring = $state(false), canReload = $state(false);
   $effect(() => {
-    if (!interrupted) { restoring = canReload = false; return; }
+    const dialog = recovery;
+    if (!interrupted || !dialog) { restoring = canReload = false; return; }
+    // Keep keyboard focus off the covered controls. Close while the dialog
+    // is still mounted so the browser can return focus to the same photo.
+    dialog.showModal();
     const notice = setTimeout(() => { restoring = true; }, 600);
     const offer = setTimeout(() => { canReload = true; }, 8000);
-    return () => { clearTimeout(notice); clearTimeout(offer); };
+    return () => { clearTimeout(notice); clearTimeout(offer); dialog.close(); };
   });
   const pictures = $derived(line(w.people));
   const deep = $derived(w.stop === 'deep');
@@ -75,11 +80,30 @@
     spin = performance.now(); the()?.nudge(d * 0.0024); if ((the()?.lag ?? 0) < -0.55) home();
   }
   function home() { w.go({ stop: 'earth' }); }
-  function step(by: 1 | -1) { const id = the()?.next(by); if (id) w.go({ stop: 'deep', near: id, people: w.people }); else if (by < 0) home(); }
+  function step(by: 1 | -1, target?: EventTarget | null) {
+    // Tabbing can put the focus label ahead of the camera. Navigate from
+    // that thumbnail, keeping the next Enter on the picture it names.
+    if (target instanceof HTMLButtonElement && target.dataset.picture) {
+      const next = by > 0 ? target.nextElementSibling : target.previousElementSibling;
+      if (next instanceof HTMLButtonElement && next.dataset.picture) {
+        next.focus({ preventScroll: true });
+        w.go({ stop: 'deep', near: next.dataset.picture, people: w.people });
+      }
+      return;
+    }
+    // A loading camera can still be at Earth or passing a different photo.
+    // Follow the last request until the gallery is in the visitor's hands.
+    const requested = w.galleryGoal?.near;
+    const id = requested ? pictures[pictures.findIndex(p => p.id === requested) + by]?.id : the()?.next(by);
+    if (id) w.go({ stop: 'deep', near: id, people: w.people });
+    else if (by < 0) home();
+  }
   function cancelDrag() {
     hot = false;
     if (from.id < 0) return;
+    const id = from.id;
     from.id = -1;
+    if (hands?.hasPointerCapture(id)) hands.releasePointerCapture(id);
     const l = the();
     l?.look(0, 0);
     // Settle at a picture. An interrupted drag is never a flick home.
@@ -88,7 +112,10 @@
   $effect(() => { if (!free()) cancelDrag(); });
 
   function down(e: PointerEvent) {
-    if (!free() || e.button !== 0 || from.id >= 0) return;
+    if (!free() || e.button !== 0) return;
+    // A second finger cancels the single-finger gesture, even when the
+    // first never moves. Neither release should fly into the picture.
+    if (from.id >= 0 || e.isPrimary === false) { cancelDrag(); return; }
     hands!.setPointerCapture(e.pointerId);
     from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId };
     lastY = e.clientY;
@@ -96,9 +123,9 @@
     speed = 0;
   }
   function move(e: PointerEvent) {
-    const l = the(); if (!l || w.scene !== 'line') return;
-    if (e.pointerType === 'mouse' && from.id < 0) { l.look((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); const h = free() && !!l.pick(e.clientX, e.clientY); if (h !== hot) hot = h; return; }
-    if (e.pointerId !== from.id || !free()) return; const dy = e.clientY - lastY; from.far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
+    const l = the(); if (!l || !free()) return;
+    if (e.pointerType === 'mouse' && from.id < 0 && !e.buttons) { l.look((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); const h = !!l.pick(e.clientX, e.clientY); if (h !== hot) hot = h; return; }
+    if (e.pointerId !== from.id) return; const dy = e.clientY - lastY; from.far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
     if (from.far < 8) return; if (e.pointerType === 'mouse') { l.look(((e.clientX - from.x) / innerWidth) * 3, ((e.clientY - from.y) / innerHeight) * 3); return; }
     l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0); l.nudge(-dy / (innerHeight * 0.62), true); speed = speed * 0.5 + (-dy / Math.max(1, e.timeStamp - lastT)) * 0.5; lastY = e.clientY; lastT = e.timeStamp;
   }
@@ -110,7 +137,8 @@
     if (!l) return;
     if (e.pointerType !== 'mouse') l.look(0, 0);
     if (from.far >= 8) { if (l.release(e.timeStamp - lastT > 90 ? 0 : speed * 2.2)) home(); return; }
-    if (e.timeStamp - from.t > 600) return; const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
+    if (e.timeStamp - from.t > 600 || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 8) return;
+    const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
   }
   function key(e: KeyboardEvent) {
     if (w.riding || w.scene !== 'line') return;
@@ -119,18 +147,28 @@
     if (deep) {
       if (e.code === 'KeyZ' && !w.people && !w.going) {
         if (!e.repeat) void w.ride();
-      } else if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1);
-      else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1);
-      else if (e.key === 'Escape') { if (!e.repeat) home(); }
-      else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) on();
-      else return;
+      } else if (/^(ArrowUp|ArrowRight|PageDown)$/.test(e.key)) step(1, e.target);
+      else if (/^(ArrowDown|ArrowLeft|PageUp)$/.test(e.key)) step(-1, e.target);
+      else if (e.key === 'Escape') {
+        const pending = w.galleryGoal?.at;
+        if (!e.repeat) {
+          if (pending) w.go({ stop: 'deep', near: pending, people: w.people });
+          else home();
+        }
+      } else if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) {
+        const goal = w.galleryGoal;
+        if (!e.repeat && !goal?.at) {
+          if (goal?.near) w.go({ stop: 'deep', at: goal.near, people: w.people });
+          else if (!w.going) on();
+        }
+      } else return;
       e.preventDefault();
     }
   }
 </script>
 
 <svelte:document onvisibilitychange={() => { if (document.hidden) cancelDrag(); }} />
-<svelte:window onkeydowncapture={key} onblur={cancelDrag} />
+<svelte:window onkeydowncapture={key} onblur={cancelDrag} onresize={cancelDrag} onpagehide={cancelDrag} />
 
 {#if w.scene === 'line' && !w.riding}
   {#if !w.going && !w.people && !away}
@@ -146,7 +184,7 @@
   <!-- The pictures, each a little further: up from the strip. -->
   <nav class="further" class:riding={w.riding} data-world aria-label="Deep space" transition:fade={{ duration: still ? 0 : 400 }}>
     {#each pictures as p, i (p.id)}
-      <button class:now={at === i} aria-label={PLACES.find((x) => x.id === p.id)?.name} aria-current={at === i ? 'location' : undefined} onclick={() => w.go({ stop: 'deep', at: w.scene === 'place' ? p.id : undefined, near: p.id, people: w.people })}><i style="background-image: url('{base}{p.id}/card.webp')"></i><span>{PLACES.find((x) => x.id === p.id)?.name}</span></button>
+      <button class:now={at === i} data-picture={p.id} aria-label={PLACES.find((x) => x.id === p.id)?.name} aria-current={at === i ? 'location' : undefined} onclick={() => w.go({ stop: 'deep', at: w.scene === 'place' ? p.id : undefined, near: p.id, people: w.people })}><i style="background-image: url('{base}{p.id}/card.webp')"></i><span>{PLACES.find((x) => x.id === p.id)?.name}</span></button>
     {/each}
   </nav>
 {/if}
@@ -172,19 +210,19 @@
     </div>
   </div>
 {/if}
-{#if interrupted}
-  <div class="restore" data-world>
-    {#if restoring}<span role="status">Restoring the view…</span>{/if}
-    {#if canReload}<button class="pl-go" onclick={() => location.reload()}>Reload page</button>{/if}
-  </div>
-{:else if w.slow}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
+<dialog class="restore" data-world aria-label="Graphics recovery" bind:this={recovery} oncancel={(e) => e.preventDefault()}>
+  {#if restoring}<span role="status">Restoring the view…</span>{/if}
+  {#if canReload}<button class="pl-go" onclick={() => location.reload()}>Reload page</button>{/if}
+</dialog>
+{#if !interrupted && w.slow}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
 
 <style>
-  .restore {
-    position: fixed; z-index: 3005; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px;
+  .restore[open] {
+    position: fixed; inset: 0; margin: auto; border: none; display: grid; place-content: center; justify-items: center; gap: 16px;
     font: 500 16px/1.5 Geist, system-ui, sans-serif; color: white; text-shadow: 0 1px 6px black;
     background: #030405; color-scheme: dark;
   }
+  .restore::backdrop { background: #030405; }
   .restore button { min-height: 44px; padding-inline: 22px; }
   .restore button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
   .hands { position: fixed; inset: 0; z-index: 2; touch-action: none; }

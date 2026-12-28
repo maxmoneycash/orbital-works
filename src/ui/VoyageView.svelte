@@ -74,6 +74,7 @@
   let sheet = $state(false);
   // A canvas can be reclaimed while its About dialog is still in use.
   let restoreView: View | null = null;
+  let restoreControl: { group: string; index: number } | null = null;
   let copied = $state(false);
   /** Nobody has moved for a while: only the picture is left. */
   let quiet = $state(false);
@@ -117,8 +118,34 @@
   const track = $derived.by(() => { const w = place?.lap?.way; if (!w) return null; const p = w.map(([x, y]) => [x * shape, y]), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]), l = Math.min(...xs) - 0.05, t = Math.min(...ys) - 0.05; return { line: p.map((q) => q.map((n) => n.toFixed(3)).join()).join(' '), box: `${l.toFixed(3)} ${t.toFixed(3)} ${(Math.max(...xs) + 0.05 - l).toFixed(3)} ${(Math.max(...ys) + 0.05 - t).toFixed(3)}` }; });
 
   // ── Coming and going ──
+  // A tap can arrive before either the discovery catalog or the renderer.
+  // Carry just the request to shorten the entrance, never a held control.
+  let hurryOnArrival = false;
+  function enteringPicture() {
+    const goal = worldStore.galleryGoal;
+    return !worldStore.going || (goal?.at === mode && !!goal.people === people);
+  }
+  function hurry() {
+    if (failed || sheet || sent || onto || worldStore.riding || !enteringPicture()) return;
+    if (stage === 'loading') hurryOnArrival = true;
+    else engine?.hurry();
+  }
+  function beginVisit(v: Voyage) {
+    if (auto) startPilot(v);
+    else if (!sent && !onto && !worldStore.riding) {
+      v.goOn();
+      if (hurryOnArrival && v.stage === 'picture' && enteringPicture()) v.hurry();
+    }
+    hurryOnArrival = false;
+  }
   /** Another picture: nothing of the last one may still be on screen when it changes. */
-  function to(id: string | null) { restoreView = null; finishPassage(false); quiet = false; savedMessage = ''; auto = resume = false; stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false; stick = null; won = null; sent = null; onto = false; uiStore.voyage = id; }
+  function to(id: string | null) {
+    hurryOnArrival = false;
+    restoreControl = null;
+    restoreView = null; finishPassage(false); quiet = false; savedMessage = ''; auto = resume = false;
+    stage = 'loading'; progress = 0; chosen = null; here = []; pay = 0; sheet = false;
+    stick = null; won = null; sent = null; onto = false; uiStore.voyage = id;
+  }
   function show(id: string) { if (id !== mode) worldStore.go({ stop: 'deep', at: id, people }); }
   /** The same picture with what people found in it, or back to NASA's. */
   function swap() { worldStore.go({ stop: 'deep', at: mode!, people: !people }); }
@@ -333,7 +360,8 @@
     const p = place, c = canvas; void again; if (!p || !c) return;
     let dead = false, raf = 0, v: Voyage | null = null;
     let frames: VisibleFrames | null = null;
-    releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; savedAt = -Infinity;
+    // A new visit clears the finds in to(). A replacement canvas stays on this visit.
+    releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; pay = 0; stick = null; won = null; lapping = false; split = null; savedAt = -Infinity;
     // The gallery preloads a picture before its address changes. Never
     // carry the previous picture's camera or lap across that handoff.
     const search = pictureSearch(p.id) ?? '';
@@ -371,6 +399,8 @@
       dispose();
       stage = 'loading';
       failed = reason;
+      restoreControl = null;
+      hurryOnArrival = false;
       sheet = false;
       auto = resume = false;
       finishPassage(false);
@@ -388,6 +418,23 @@
       if (document.hidden) document.addEventListener('visibilitychange', recover, { once: true });
       else again += 1;
     };
+    // The buttons remount with the canvas. Keep a position within a stable
+    // group, never a detached element or a changing label such as Next.
+    function focusedControl() {
+      const active = document.activeElement;
+      if (!active || !root?.contains(active) || sheet) return null;
+      for (const group of ['.ui .act button', '.tl button', '.tr button', '.say .who', '.over .name']) {
+        const index = Array.from(root.querySelectorAll(group)).indexOf(active);
+        if (index >= 0) return { group, index };
+      }
+      return null;
+    }
+    function refocus() {
+      const target = restoreControl;
+      restoreControl = null;
+      if (!target || sheet || worldStore.going || document.activeElement !== document.body) return;
+      root?.querySelectorAll<HTMLElement>(target.group)[target.index]?.focus({ preventScroll: true });
+    }
     const lost = (e: Event) => {
       e.preventDefault();
       if (dead || load.signal.aborted) return;
@@ -398,7 +445,10 @@
       resume = false;
       secondsLeft = 0;
       idle.reset();
-      if (v?.stage === 'explore') restoreView = v.view;
+      if (v?.stage === 'explore') {
+        restoreView = v.recoveryView;
+        restoreControl = focusedControl();
+      }
       stage = 'loading';
       // dispose also releases anyone waiting for the last frame of a fold.
       if (v?.stage === 'leaving') { dispose(); return; }
@@ -463,18 +513,21 @@
       };
       v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
-      await v.enter(p, sent ? null : restoreView ?? viewFrom(search), advanced, !!sent || onto || worldStore.riding, seen || !!restoreView, load.signal);
+      await v.enter(p, sent ? null : restoreView ?? viewFrom(search), advanced, !!sent || onto || worldStore.riding, seen || !!restoreView, load.signal, here);
       if (load.signal.aborted) return;
       deadline.stop();
-      if (auto) startPilot(v);
-      else if (!sent && !onto && !worldStore.riding) v.goOn();
+      beginVisit(v);
       if (seen || restoreView) v.frame(1 / 60);
       restoreView = null;
       held = !!sent;
       shape = v.aspect;
       if (!p.people) voyageStore.enter(p.id);
       ready = true;
-      firstFrame = requestAnimationFrame(() => { if (!dead && !load.signal.aborted) tell(true); });
+      firstFrame = requestAnimationFrame(() => {
+        if (dead || load.signal.aborted) return;
+        refocus();
+        tell(true);
+      });
       if (onto) { onto = false; if (v.way) restart(); else v.goOn(); }
     })().catch((e) => {
       if (load.signal.aborted) return;
@@ -543,7 +596,8 @@
   // nor activate a link that appears under the finger before click.
   let wakeTap = false;
   function beginTap(e: PointerEvent) {
-    wakeTap = quiet && stage === 'explore' && (e.target as Element).classList.contains('hands');
+    const onPicture = (e.target as Element).classList.contains('hands');
+    wakeTap = (!open && onPicture) || (stage === 'explore' && (fingers.size > 0 || (quiet && onPicture)));
   }
   function guardClick(e: MouseEvent) {
     if (!wakeTap || !e.detail) return; // Keyboard and assistive activation.
@@ -572,6 +626,7 @@
   function hands(v: Voyage, dt: number) {
     let x = 0, y = 0; for (const k of keys) { const a = ARROWS[k]; if (a) { x += a[0]; y += a[1]; } }
     if (v.stage === 'explore') {
+      if (fingers.size === 2) twoFingers(v);
       const fast = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.6 : 1; if (x || y) { v.drag(-x * dt * 230 * fast, y * dt * 190 * fast, dt); was = true; } else if (was) { was = false; v.release(false); }
       const m = [0, 0, 0]; for (const k of keys) { const a = MOVES[k]; if (a) for (let i = 0; i < 3; i++) m[i] += a[i] * fast; } v.slide(m[0], m[1], m[2]);
       if (keys.has('Equal') || keys.has('NumpadAdd')) v.zoom(Math.exp(-dt * 1.5 * fast)); if (keys.has('Minus') || keys.has('NumpadSubtract')) v.zoom(Math.exp(dt * 1.5 * fast)); return;
@@ -588,23 +643,22 @@
     v.steer = { ...push, boost, active: on || boost || Math.abs(push.x) > 0.02 || Math.abs(push.y) > 0.02 };
   }
   function startBoost(e: PointerEvent) {
-    if (e.button !== 0) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (e.button !== 0 || !input.capture(e)) return;
     input.boost(e.pointerId);
     idle.reset();
   }
   function down(e: PointerEvent) {
-    if (!engine) return;
+    if (sheet) return;
     stir();
-    if (!open) { engine.hurry(); return; }
-    if (sheet) { sheet = false; return; }
+    if (!open) { if (e.button === 0) hurry(); return; }
+    if (!engine || worldStore.going) return;
     if (stage === 'fly' && e.pointerType === 'mouse') {
       if (e.button !== 0) return;
       startBoost(e);
-      if (auto) { take(); aim = { x: e.clientX, y: e.clientY }; moved = true; }
+      if (auto && input.hasBoost(e.pointerId)) { take(); aim = { x: e.clientX, y: e.clientY }; moved = true; }
       return;
     }
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (!input.capture(e)) return;
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (stage === 'fly') {
       idle.reset();
@@ -612,10 +666,39 @@
       if (auto && fingers.size > 1) take();
       return;
     }
-    from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: fingers.size > 1 ? 99 : 0, button: e.button }; lastMove = e.timeStamp; engine.point(null);
+    engine.point(null);
+    engine.release(true);
+    pulled = 0;
+    if (fingers.size === 2) twoFingers(engine, true);
+    from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, button: e.button };
+    lastMove = e.timeStamp;
+  }
+  // Read both contacts together before drawing. Treating each half of a
+  // pinch as a pan would immediately drop the discovery and its light curve.
+  let pair: { x: number; y: number; d: number; mode?: 'zoom' | 'pan' };
+  function twoFingers(v: Voyage, start = false) {
+    const [a, b] = fingers.values();
+    const x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (start || d <= 8 || pair.d <= 8) { pair = { x, y, d }; return; }
+    const dx = x - pair.x, dy = y - pair.y;
+    if (!pair.mode) {
+      const span = Math.abs(d - pair.d), shift = Math.hypot(dx, dy);
+      if (span <= 5 && shift <= 5) return;
+      pair.mode = span > shift ? 'zoom' : 'pan';
+    }
+    if (pair.mode === 'pan') {
+      if (dx || dy) v.nudge(dx, dy);
+    } else if (d !== pair.d) {
+      const scale = pair.d / d;
+      pull(Math.log(scale) * 1.6);
+      v.zoom(scale);
+    }
+    pair.x = x; pair.y = y; pair.d = d;
   }
   function move(e: PointerEvent) {
-    if (!engine) return; stir(); if (e.pointerType === 'mouse') put(cross, e.clientX, e.clientY);
+    if (!engine || !open || sheet || worldStore.going) return;
+    stir();
+    if (e.pointerType === 'mouse') put(cross, e.clientX, e.clientY);
     if (stage === 'fly') {
       if (e.pointerType !== 'mouse' && fingers.has(e.pointerId)) {
         fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -625,13 +708,17 @@
       else if (e.pointerType === 'mouse' && (!e.buttons || input.hasBoost(e.pointerId))) { const was = aim; aim = { x: e.clientX, y: e.clientY }; if (!auto && was && Math.hypot(aim.x - was.x, aim.y - was.y) > 1.5) { moved = true; idle.reset(); } }
       return;
     }
-    const f = fingers.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse') engine.point({ x: e.clientX, y: e.clientY }); return; }
+    const f = fingers.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse' && !e.buttons) engine.point({ x: e.clientX, y: e.clientY }); return; }
     const dx = e.clientX - f.x, dy = e.clientY - f.y;
-    if (fingers.size > 1) {
-      const o = [...fingers].find(([id]) => id !== e.pointerId)![1], d0 = Math.hypot(f.x - o.x, f.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y); if (d0 > 8 && d1 > 8) { engine.zoom(d0 / d1); pull(Math.log(d0 / d1) * 1.6); } engine.nudge(dx / 2, dy / 2);
-    } else if (from.button === 2) engine.nudge(dx, dy);
-    else { from.far += Math.hypot(dx, dy); if (from.far > 160) tried(); if (from.far > (touch ? 9 : 4)) engine.drag(dx, dy, (e.timeStamp - lastMove) / 1000); }
-    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); lastMove = e.timeStamp;
+    f.x = e.clientX; f.y = e.clientY;
+    if (fingers.size > 1) return;
+    if (from.button === 2) engine.nudge(dx, dy);
+    else {
+      from.far = Math.max(from.far, Math.hypot(f.x - from.x, f.y - from.y));
+      if (from.far > 160) tried();
+      if (from.far > (touch ? 9 : 4)) engine.drag(dx, dy, (e.timeStamp - lastMove) / 1000);
+    }
+    lastMove = e.timeStamp;
   }
   function clearAim() {
     aim = null;
@@ -640,7 +727,11 @@
   }
   // A drag or aim belongs to one viewport. Keep independent key presses.
   function releasePointers() {
-    if (fingers.size && stage === 'explore') engine?.release(true);
+    if (fingers.size && stage === 'explore') {
+      engine?.release(true);
+      wakeTap = true;
+      pulled = 0;
+    }
     input.clearPointers();
     stick = null;
     clearAim();
@@ -649,22 +740,46 @@
     // A cancelled mouse takeover loses both aim and thrust. Normal release
     // also sends lostpointercapture, after lift has removed that contact.
     if (e.type !== 'pointerup' && e.pointerType === 'mouse' && input.hasBoost(e.pointerId)) clearAim();
+    if (stage === 'explore' && fingers.has(e.pointerId)) {
+      if (e.type !== 'pointerup' || sheet || worldStore.going) { releasePointers(); return; }
+      if (engine && fingers.size === 2) twoFingers(engine);
+    }
     if (!input.lift(e.pointerId)) return;
     if (stick) stick = drag(fingers, stick);
     if (!engine || stage !== 'explore') return;
-    engine.release(e.type !== 'pointerup' || e.timeStamp - lastMove > 90);
-    if (!wakeTap && e.type === 'pointerup' && from.far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) { const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16); if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); } }
+    pulled = 0;
+    if (fingers.size === 2) twoFingers(engine, true);
+    if (fingers.size > 1) return;
+    if (fingers.size === 1) {
+      // The remaining finger may start an orbit, never a new tap.
+      from = { ...fingers.values().next().value!, t: e.timeStamp, far: 0, button: -1 };
+      lastMove = e.timeStamp;
+      return;
+    }
+    engine.release(e.timeStamp - lastMove > 90);
+    const far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
+    if (!wakeTap && far <= (touch ? 9 : 4) && e.timeStamp - from.t < 500 && from.button === 0) {
+      const t = engine.pick(e.clientX, e.clientY, touch ? 28 : 16);
+      if (t && t.id !== chosen?.id) { tried(); tapped = e.timeStamp; engine.travel(t); }
+    }
   }
   /** Pulled back as far as it goes, and still pulling: out of the picture, to where it hangs. */
   let pulled = 0;
   function pull(by: number) { if (by <= 0 || stage !== 'explore' || !engine || engine.view.d < 7.3) { pulled = 0; return; } pulled += by; if (pulled > 0.5) { pulled = 0; leave(); } }
-  function wheel(e: WheelEvent) { e.preventDefault(); stir(); const k = e.deltaMode === 1 ? 32 : 1; pull(e.deltaY * k * (e.ctrlKey ? 0.009 : 0.0016)); engine?.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009))); }
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    stir();
+    if (!engine || stage !== 'explore' || sheet || worldStore.going) return;
+    const k = e.deltaMode === 1 ? 32 : 1;
+    pull(e.deltaY * k * (e.ctrlKey ? 0.009 : 0.0016));
+    engine.zoom(Math.exp(Math.max(-260, Math.min(260, e.deltaY * k)) * (e.ctrlKey ? 0.009 : 0.0009)));
+  }
   function onKey(e: KeyboardEvent) {
     if (!mode || worldStore.scene !== 'place') return;
     // Release before looking at modifiers, focus or changes of destination.
     e.stopImmediatePropagation();
     if (e.type === 'keyup') { keys.delete(e.code); return; }
-    if (worldStore.going || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (!enteringPicture() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     stir();
     const k = e.key.toLowerCase();
     if (sheet) {
@@ -677,19 +792,19 @@
       if (!e.repeat) { if (stage === 'fly') fly(); else leave(); }
       return;
     }
-    if (!place) return;
     const button = e.target instanceof HTMLButtonElement;
     const link = e.target instanceof HTMLAnchorElement;
-    const boostButton = button && (e.target as HTMLButtonElement).classList.contains('boost');
-    const boostKey = (e.code === 'Space' && !button && !link) ||
-      (boostButton && (e.code === 'Space' || e.key === 'Enter'));
     if (!open) {
       if (!button && !link && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
-        engine?.hurry();
+        if (!e.repeat) hurry();
       }
       return;
     }
+    if (worldStore.going || !place) return;
+    const boostButton = button && (e.target as HTMLButtonElement).classList.contains('boost');
+    const boostKey = (e.code === 'Space' && !button && !link) ||
+      (boostButton && (e.code === 'Space' || e.key === 'Enter'));
     if (e.code in ARROWS || e.code in MOVES || /^(Shift|Equal|Minus|Numpad(Add|Subtract))/.test(e.code) || boostKey) {
       if (!e.code.startsWith('Shift')) e.preventDefault();
       if (e.repeat) return;
@@ -761,7 +876,8 @@
     onpointerdowncapture={beginTap} onclickcapture={guardClick} onfocusin={stir}
     role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
     {#if !place}
-      <div class="behind" style="background-image: url('{file(mode + '/picture.webp')}')"></div>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="behind hands" onpointerdown={down} style="background-image: url('{file(mode + '/picture.webp')}')"></div>
       <div class="title">
         <h2>{placeById(mode)?.name ?? 'Deep space'}</h2>
         {#if failed === 'catalog'}
@@ -858,8 +974,10 @@
       {#if stage === 'explore' || (sheet && stage === 'loading')}<div class="tr" transition:fade={{ duration: still ? 0 : 400 }}>{@render bit('Save a picture', I.camera, snap)}{@render bit('About', I.info, () => (sheet = !sheet))}</div>{/if}
 
       {#if sheet}
-        <dialog class="sheet" aria-label="About {place.name}" use:showAbout onclose={() => sheet = false}
+        <dialog class="sheet" aria-label="About {place.name}" use:showAbout
+          oncancel={(e) => { e.preventDefault(); sheet = false; }} onoutroend={(e) => e.currentTarget.close()}
           transition:fade={{ duration: still ? 0 : 200 }}>
+          {@render bit('Close', I.close, () => (sheet = false))}
           <div>
             <h2>{place.name}</h2>
             {#if people && book}
@@ -871,7 +989,6 @@
             <p class="set"><button onclick={() => soundStore.toggle()}>{@html soundStore.on ? ICON_SOUND_ON : ICON_SOUND_OFF}{soundStore.on ? 'Sound on' : 'Sound off'}</button><button onclick={share}>{@html I.send}{copied ? 'Copied' : 'Share this view'}</button>{#if placeById(place.id) && ROMANS.includes(place.id)}<button onclick={swap}>{@html I.next}{people ? 'What NASA points out here' : 'What people found here'}</button>{/if}</p>
             <p class="small">Picture: {place.credit}, {place.when ?? 'December 2026'}. {people ? `Discoveries: Skydex contributors, CC BY 4.0, as of ${new Date(`${book?.asOf}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. How deep things are is modelled.` : ''} NASA does not endorse this game.</p>
           </div>
-          {@render bit('Close', I.close, () => (sheet = false))}
         </dialog>
       {/if}
     {/if}
@@ -1012,14 +1129,17 @@
 
   .sheet::backdrop { background: transparent; }
   .sheet[open] { display: grid; }
+  /* Only the reading area scrolls. Close stays within reach on a short phone. */
   .sheet { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
-    margin: 0; border: 0; color: inherit; font: inherit; place-items: center; padding: 72px 28px; overflow-y: auto; background: rgba(0, 0, 0, 0.66); -webkit-backdrop-filter: blur(34px) saturate(1.3); backdrop-filter: blur(34px) saturate(1.3); }
-  .sheet > div { max-width: 520px; }
+    margin: 0; border: 0; color: inherit; font: inherit; place-items: center; grid-template-rows: minmax(0, 1fr);
+    padding: calc(72px + env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    overflow: hidden; background: rgba(0, 0, 0, 0.66); -webkit-backdrop-filter: blur(34px) saturate(1.3); backdrop-filter: blur(34px) saturate(1.3); }
+  .sheet > div { max-width: 576px; max-height: 100%; padding: 6px 28px calc(72px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
   .sheet p { margin-top: 18px; color: rgba(255, 255, 255, 0.78); text-wrap: pretty; }
   .sheet .small { font-size: 13px; color: rgba(255, 255, 255, 0.52); }
   .set { display: flex; flex-wrap: wrap; gap: 8px 28px; }
   .set button { min-height: 44px; display: inline-flex; align-items: center; gap: 10px; color: #fff; } .set :global(svg) { width: 20px; height: 20px; }
-  .sheet > :global(.bit) { position: absolute; right: calc(var(--edge) - 14px); top: calc(18px + env(safe-area-inset-top)); }
+  .sheet > :global(.bit) { position: absolute; right: calc(var(--edge) - 14px + env(safe-area-inset-right)); top: calc(18px + env(safe-area-inset-top)); }
   .flash { position: absolute; inset: 0; background: #fff; opacity: 0.85; pointer-events: none; }
   .kept { position: absolute; left: 0; right: 0; top: 46%; text-align: center; font-size: 22px; pointer-events: none; text-shadow: 0 0 20px #000; }
 
@@ -1050,10 +1170,46 @@
     .won { display: block; } .won b { font-size: 92px; } .won .act { margin-top: 30px; } .won .go { margin-left: auto; } .won .bit { margin-left: -8px; }
   }
   @media (max-width: 760px) and (max-height: 740px) { .theirs h2 { font-size: 37px; } .theirs p { margin-top: 6px; font-size: 15px; line-height: 1.4; } .theirs .line { margin-bottom: 6px; } .theirs .line svg { height: 28px; } .theirs .who { margin-top: 3px; } }
-  /* A phone on its side */
-  @media (max-height: 480px) {
-    .deep { --edge: 30px; --low: calc(18px + env(safe-area-inset-bottom)); }
-    .say h2 { font-size: 36px; } .say p { margin-top: 6px; font-size: 15px; } .theirs { max-width: 33vw; } .theirs .who { margin-top: 4px; font-size: 13px; }
+  @media (max-width: 359px) {
+    .ui .go { padding-inline: 16px 20px; }
+  }
+  /* A bright ring can reach the words. Let the shade follow the caption. */
+  @media (max-width: 760px) and (max-height: 810px) and (orientation: portrait), (max-height: 480px) and (orientation: landscape) {
+    .say { isolation: isolate; }
+    .say::before { content: ''; position: absolute; z-index: -1; left: calc(-1 * (var(--edge) + env(safe-area-inset-left))); }
+  }
+  @media (max-width: 760px) and (max-height: 810px) and (orientation: portrait) {
+    .say { right: calc(58px + env(safe-area-inset-right)); }
+    .say::before {
+      top: -56px; bottom: -38px; width: 100vw;
+      background: linear-gradient(transparent, rgba(0, 0, 0, 0.62) 56px, rgba(0, 0, 0, 0.4) 65%, transparent);
+    }
+    .say h2 { font-size: clamp(30px, 9.5vw, 37px); }
+    .line svg { width: min(55%, 176px); height: auto; }
+  }
+  /* Keep the discovery and its light curve beside the star. The controls
+     have their own corner, clear of the strip and the report link. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    .deep { --edge: 20px; --low: calc(12px + env(safe-area-inset-bottom)); }
+    .tl, .tr { top: calc(6px + env(safe-area-inset-top)); }
+    .say { bottom: var(--low); right: auto; width: calc(38vw - env(safe-area-inset-left)); max-width: 420px; }
+    .say::before {
+      right: -44px; bottom: calc(-1 * var(--low)); height: 100vh;
+      background: linear-gradient(90deg, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0.5) 70%, transparent);
+    }
+    .say h2 { font-size: clamp(27px, 5vw, 36px); }
+    .say p { margin-top: 6px; font-size: 14px; line-height: 1.35; text-wrap: pretty; }
+    .theirs .who { font-size: 12px; margin-top: 2px; }
+    .theirs .line { gap: 8px; margin-bottom: 6px; font-size: 12px; }
+    .theirs .line svg { width: min(56%, 176px); height: auto; }
+    .ui > .act { left: auto; right: calc(62px + env(safe-area-inset-right)); display: grid; grid-template-columns: auto auto; gap: 2px 10px; }
+    .which, .dots { grid-column: 1 / -1; justify-self: center; margin: 0; }
+    .dots button { height: 44px; }
+    .ui .go, .ui .round { height: 46px; }
+    .ui .round { width: 46px; }
+    .ui .go { padding-inline: 16px 20px; }
+    .title h2 { font-size: clamp(36px, 7.5vw, 60px); }
+    .title { padding-right: calc(64px + env(safe-area-inset-right)); }
     .clock b { font-size: 38px; } .track { width: 90px; height: 60px; } .won b { font-size: 84px; }
   }
   /* The time and both bonuses can be wider than a phone. */

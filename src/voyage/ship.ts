@@ -25,6 +25,7 @@ export class Ship {
   private body = new THREE.Group();
   private plume: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private glows: THREE.Sprite[] = [];
+  private glowGeometry?: THREE.BufferGeometry;
   private frame = new THREE.Group();
   private key = new THREE.DirectionalLight(0xffffff, 2.4);
   private fill = new THREE.HemisphereLight(0xffffff, 0x222233, 0.5);
@@ -42,9 +43,20 @@ export class Ship {
     this.plume = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: FLAME_V, fragmentShader: FLAME_F, uniforms: { uK: { value: 0 }, uT: { value: 0 }, uLong: { value: 1 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, toneMapped: false }));
     this.plume.frustumCulled = false; this.plume.renderOrder = 3; this.frame.add(this.plume); this.frame.name = 'engines';
     const c = document.createElement('canvas'); c.width = c.height = 64; const q = c.getContext('2d')!, r = q.createRadialGradient(32, 32, 0, 32, 32, 32);
-    r.addColorStop(0, 'rgba(225,235,255,1)'); r.addColorStop(0.22, 'rgba(150,175,255,.55)'); r.addColorStop(1, 'rgba(110,110,255,0)'); q.fillStyle = r; q.fillRect(0, 0, 64, 64); this.dot = new THREE.CanvasTexture(c); const dot = this.dot;
-    for (const [x, z, w] of ENGINES) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false })); s.position.set(x, 0.1, z); s.userData.w = w; s.renderOrder = 4; this.glows.push(s); this.frame.add(s); }
+    r.addColorStop(0, 'rgba(225,235,255,1)'); r.addColorStop(0.22, 'rgba(150,175,255,.55)'); r.addColorStop(1, 'rgba(110,110,255,0)'); q.fillStyle = r; q.fillRect(0, 0, 64, 64); this.dot = new THREE.CanvasTexture(c);
+    for (const [x, z, w] of ENGINES) { const s = this.glow(); s.position.set(x, 0.1, z); s.userData.w = w; s.renderOrder = 4; this.glows.push(s); this.frame.add(s); }
     this.lights.add(this.key, this.key.target, this.fill, this.front, this.front.target);
+  }
+
+  // Three shares one quad across all sprites. Give this ship and its rival
+  // a local quad so disposing a picture cannot touch the gallery's buffers.
+  glow(color = 0xffffff) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.dot, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false,
+    }));
+    this.glowGeometry ??= sprite.geometry.clone();
+    sprite.geometry = this.glowGeometry;
+    return sprite;
   }
 
   async load(signal?: AbortSignal, progress?: (k: number) => void): Promise<void> {
@@ -95,7 +107,13 @@ export class Ship {
     this.key.position.copy(this.group.position).addScaledVector(sun.clone().sub(this.group.position).normalize(), 1); this.key.target.position.copy(this.group.position);
     const m = Math.max(tint.r, tint.g, tint.b, 0.05); this.key.intensity = 2.8; this.key.color.setRGB(0.55 + (0.45 * tint.r) / m, 0.55 + (0.45 * tint.g) / m, 0.55 + (0.45 * tint.b) / m); this.fill.color.copy(tint).multiplyScalar(1 / m); this.fill.intensity = 0.7 + 0.8 * Math.min(1, m * 2);
   }
-  dispose() { this.group.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); }); this.plume.material.dispose(); this.dot.dispose(); for (const s of this.glows) s.material.dispose(); }
+  dispose() {
+    this.group.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.glowGeometry?.dispose();
+    this.plume.material.dispose();
+    this.dot.dispose();
+    for (const s of this.glows) s.material.dispose();
+  }
 }
 
 const LIGHT_V = /* glsl */ `varying vec3 vN, vV; void main() { vec4 e = modelViewMatrix * vec4(position, 1.); vN = normalMatrix * normal; vV = -e.xyz; gl_Position = projectionMatrix * e; }`;
@@ -106,7 +124,7 @@ export class Ghost {
   private static TAIL = 30;
   constructor(private ship: Ship) {
     this.mat = new THREE.ShaderMaterial({ vertexShader: LIGHT_V, fragmentShader: LIGHT_F, uniforms: { uHue: { value: new THREE.Color(0.62, 0.86, 1) }, uK: { value: 0 } }, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, toneMapped: false });
-    this.spark = new THREE.Sprite(new THREE.SpriteMaterial({ map: ship.dot, color: 0x9fd4ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false })); this.spark.position.z = LENGTH * 0.5; this.spark.scale.setScalar(LENGTH * 0.9); this.group.add(this.bank, this.spark); this.group.rotation.order = 'YXZ';
+    this.spark = ship.glow(0x9fd4ff); this.spark.position.z = LENGTH * 0.5; this.spark.scale.setScalar(LENGTH * 0.9); this.group.add(this.bank, this.spark); this.group.rotation.order = 'YXZ';
     const n = Ghost.TAIL, g = new THREE.BufferGeometry(), k = new Float32Array(n * 3); for (let i = 0; i < n; i++) { const f = (1 - i / (n - 1)) ** 1.6; k.set([0.35 * f, 0.62 * f, 0.85 * f], i * 3); } g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(k, 3));
     this.tail = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false })); this.tail.frustumCulled = false; this.group.visible = this.tail.visible = false;
   }

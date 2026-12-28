@@ -157,6 +157,8 @@ export abstract class Ways {
   out: OutScene | null = null;
   place: PlaceScene | null = null;
   protected goal: Spot | null = null;
+  /** A second key press steps from the requested picture, even before the gallery loads. */
+  get galleryGoal(): Readonly<Spot> | null { return this.goal?.stop === 'deep' ? this.goal : null; }
   private running = false;
   /** A scene may keep loading for later. A change of course should release
    * the flight that's waiting to enter it immediately. */

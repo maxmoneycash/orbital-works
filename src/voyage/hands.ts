@@ -22,20 +22,35 @@ export class HeldControls {
   readonly keys = new Set<string>();
   readonly fingers = new Map<number, Point>();
   private thrust = new Set<number>();
+  private captures = new Map<number, HTMLElement>();
 
   press({ code, repeat }: Pick<KeyboardEvent, 'code' | 'repeat'>) {
     if (!repeat) this.keys.add(code);
+  }
+  /** The picture and boost button can both own a finger when a dialog
+   * opens, the viewport turns or a new canvas takes over. */
+  capture({ currentTarget, pointerId }: PointerEvent) {
+    const target = currentTarget as HTMLElement;
+    try { target.setPointerCapture(pointerId); }
+    catch { return false; } // The contact already ended.
+    this.captures.set(pointerId, target);
+    return true;
   }
   boost(id: number) { this.thrust.add(id); }
   hasBoost(id: number) { return this.thrust.has(id); }
   get boosting() { return this.thrust.size > 0 || this.keys.has('Space') || this.fingers.size > 1; }
   lift(id: number) {
+    this.captures.delete(id);
     this.thrust.delete(id);
     return this.fingers.delete(id);
   }
   clearPointers() {
     this.fingers.clear();
     this.thrust.clear();
+    for (const [id, target] of this.captures) {
+      if (target.hasPointerCapture?.(id)) target.releasePointerCapture(id);
+    }
+    this.captures.clear();
   }
   clear() {
     this.keys.clear();

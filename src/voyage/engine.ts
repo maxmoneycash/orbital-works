@@ -99,15 +99,34 @@ export class Voyage {
   private fit() { const most = this.lite ? 2.2e6 : 4.2e6; this.renderer.setPixelRatio(Math.min(this.dpr, 2, Math.max(0.75, Math.sqrt(most / (this.w * this.h)))) * this.res); this.renderer.setSize(this.w, this.h, false); }
 
   // ── Arriving ──
-  async enter(place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {}, /** Stay on the picture until told: race(), or goOn(). */ hold = false, /** The picture is on the screen already, drawn by somebody else (src/world/line.ts): go on from there. */ seen = false, signal?: AbortSignal) {
+  // Parsing a downloaded model cannot be stopped. Release the maps waiting
+  // alongside it as soon as the visit ends, even if the parser is stuck.
+  private async loadShip(signal: AbortSignal | undefined, progress: (k: number) => void) {
+    if (this.ship.ready || signal?.aborted) return;
+    let cancel!: () => void;
+    const cancelled = new Promise<void>(done => { cancel = done; });
+    signal?.addEventListener('abort', cancel);
+    try { await Promise.race([this.ship.load(signal, progress), cancelled]); }
+    catch (e) { if (!signal?.aborted) console.warn('starship', e); }
+    finally { signal?.removeEventListener('abort', cancel); }
+  }
+
+  async enter(
+    place: PlaceDef, view: View | null = null, onProgress: (k: number) => void = () => {},
+    /** Stay on the picture until told: race(), or goOn(). */ hold = false,
+    /** The gallery has already drawn the picture. Go on from there. */ seen = false,
+    signal?: AbortSignal,
+    /** Finds from this same visit survive a replacement canvas. */ visited: readonly string[] = [],
+  ) {
     this.stage = 'loading'; this.onStage('loading'); this.place = place; this.chosen = null; this.found.clear();
+    for (const id of visited) this.found.add(id);
     // Map preparation and the model loader advance independently. Leave
     // the last tenth for scene construction and the initial shader draws.
     let maps = 0, model = this.ship.ready ? 1 : 0;
     const progress = () => onProgress(0.8 * maps + 0.1 * model);
     const [d] = await Promise.all([
       loadPlace(place.id, this.renderer, k => { maps = k; progress(); }, place.people?.stars, signal),
-      this.ship.ready ? null : this.ship.load(signal, k => { model = k; progress(); }).catch((e) => { if (!signal?.aborted) console.warn('starship', e); }),
+      this.loadShip(signal, k => { model = k; progress(); }),
     ]);
     if (signal?.aborted || this.place !== place) { d.picture.dispose(); d.cuts?.sheet.dispose(); return; }
     this.clear(); this.data = d; if (d.glare) { this.glare = new Glare(d.glare, this.u); this.scene.add(this.glare.mesh); } else { this.ground = new Ground(d, this.u, this.lite); if (d.cuts) this.standing = new Standing(d, d.cuts, this.u); }
@@ -143,7 +162,15 @@ export class Voyage {
     this.fade = 0; this.open = 1; this.trip = null; this.chase = 0; this.anchor.set(v.at[0], v.at[1], v.at[2]); this.now = { az: v.az, el: v.el, d: clamp(v.d, this.close, FAR) }; this.want = { ...this.now }; this.chosen = this.byId(v.on) ?? { kind: 'spot', id: 'spot', n: 0, p: this.anchor.clone(), deep: -this.anchor.z, u: 0.5, v: 0.5, color: [1, 0.8, 0.6] };
     if (this.chosen.kind !== 'spot') this.anchor.copy(this.chosen.p); this.pos.copy(this.berth()); this.ship.group.visible = true; this.finer(this.chosen.kind === 'find' ? this.chosen.id : null); this.set('explore'); this.arrived();
   }
-  get view(): View { const r = (x: number) => +x.toFixed(4); return { at: [r(this.anchor.x), r(this.anchor.y), r(this.anchor.z)], d: r(this.want.d), az: r(wrap(this.want.az)), el: r(this.want.el), on: this.chosen && this.chosen.kind !== 'spot' && this.chosen.kind !== 'home' ? this.chosen.id : null }; }
+  private snapshot(at: THREE.Vector3, camera: Pick<View, 'd' | 'az' | 'el'>): View {
+    const r = (x: number) => +x.toFixed(4);
+    const on = this.chosen && this.chosen.kind !== 'spot' && this.chosen.kind !== 'home' ? this.chosen.id : null;
+    return { at: [r(at.x), r(at.y), r(at.z)], d: r(camera.d), az: r(wrap(camera.az)), el: r(camera.el), on };
+  }
+  get view() { return this.snapshot(this.anchor, this.want); }
+  /** A replacement canvas has no trip to finish. Pair the chosen find with
+   * its own distance and angle even if the old camera was still en route. */
+  get recoveryView() { return this.trip ? this.snapshot(this.trip.to.a, this.trip.to) : this.view; }
   private set(s: Stage) { if (this.stage !== s) { this.stage = s; this.onStage(s); } }
 
   // ── Laid out for flying, and as it was taken ──
@@ -166,6 +193,7 @@ export class Voyage {
   // ── Choosing ──
   byId(id: string | null): Thing | null {
     if (!id || !this.data) return null; const f = this.finds.find((x) => x.id === id); if (f) return f; const m = id.match(/^([sgb])(\d+)$/); if (!m) return null; const i = +m[2] - 1;
+    if (i < 0) return null;
     if (m[1] === 'b') { const s = this.lights?.star(i); if (!s) return null; const deep = deepAt(this.data.relief, s.u, s.v); return { kind: 'beat', id, n: i, p: this.spot(s.u, s.v, deep), deep, u: s.u, v: s.v, color: this.colorAt(s.u, s.v), from: BESIDE }; }
     const c = this.data.cuts; if (c && i < c.n) { const o = i * 10, r = c.rows, star = r[o + 9] === 0; if (star === (m[1] === 's')) return { kind: star ? 'star' : 'galaxy', id, n: i, p: this.spot(r[o], r[o + 1], r[o + 2]), deep: r[o + 2], u: r[o], v: r[o + 1], color: this.colorAt(r[o], r[o + 1]) }; }
     return null;
