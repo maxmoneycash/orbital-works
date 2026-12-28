@@ -9,11 +9,12 @@ export class PassForecasts {
   readonly nearby = new PassPredictor();
   readonly selectedClock = new ForecastClock(3);
   readonly nearbyClock = new ForecastClock(1);
-  private locationTimer: ReturnType<typeof setTimeout> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private pending = false;
 
   constructor(private ui: typeof uiStore) {}
 
-  get moving() { return this.locationTimer !== null; }
+  get moving() { return this.pending; }
 
   clearSelected() {
     this.selected.dispose();
@@ -22,7 +23,7 @@ export class PassForecasts {
     this.ui.passesComputing = false;
     this.ui.passesFailed = false;
     this.ui.passesProgress = 0;
-    if (this.ui.passesTab === 'selected') this.clearLive();
+    if (this.ui.passesTab === 'selected') this.ui.clearPolarTrack();
   }
 
   clearNearby() {
@@ -31,33 +32,41 @@ export class PassForecasts {
     this.ui.nearbyPasses = [];
     this.ui.nearbyComputing = false;
     this.ui.nearbyProgress = 0;
+    this.ui.nearbyFilteredCount = this.ui.nearbyTotalCount = 0;
     this.ui.nearbyPhase = 'idle';
-    if (this.ui.passesTab === 'nearby') this.clearLive();
+    if (this.ui.passesTab === 'nearby') this.ui.clearPolarTrack();
   }
 
-  private clearLive() {
-    this.ui.livePassAzEl = null;
-    this.ui.livePassMag = null;
-  }
-
-  watchLocation(previous: ObserverLocation, refresh: () => void) {
+  /** A new site or viewing limit invalidates both scans at once. Delay only
+   * the replacement job, including when a second input changes mid-drag. */
+  watchInputs(previous: ObserverLocation, refresh: () => void) {
+    const changed = () => {
+      if (this.timer !== null) clearTimeout(this.timer);
+      this.timer = null;
+      if (!this.pending) {
+        this.pending = true;
+        this.clearSelected();
+        this.clearNearby();
+        this.ui.passesComputing = this.ui.selectedSatCount > 0;
+        if (this.ui.nearbyForecastVisible) {
+          this.ui.nearbyComputing = true;
+          this.ui.nearbyPhase = 'computing';
+        }
+      }
+      if (this.ui.passFilterInteracting) return;
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.pending = false;
+        refresh();
+      }, 500);
+    };
+    this.ui.onFiltersChanged = changed;
+    this.ui.onFilterInteractionEnd = () => { if (this.pending) changed(); };
     return (next: ObserverLocation) => {
       if (next.lat === previous.lat && next.lon === previous.lon && next.alt === previous.alt) return;
       previous = next;
-      // Drop obsolete results immediately, including queued partials. Only
-      // starting work for the new site waits for the observer drag to settle.
-      if (this.locationTimer !== null) {
-        clearTimeout(this.locationTimer);
-      } else {
-        this.clearSelected();
-        this.clearNearby();
-        this.ui.selectedPassIdx = -1;
-        this.ui.passesComputing = this.ui.selectedSatCount > 0;
-      }
-      this.locationTimer = setTimeout(() => {
-        this.locationTimer = null;
-        refresh();
-      }, 500);
+      this.ui.selectedPassIdx = -1;
+      changed();
     };
   }
 }

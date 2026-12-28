@@ -5,7 +5,9 @@
   import Input from './shared/Input.svelte';
   import Button from './shared/Button.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { worldStore } from '../stores/world.svelte';
   import { beginFilterDrag } from '../passes/filter-drag';
+  import { elevationLimit, filterValue, frequencyBand, horizonAt, maskPoints, MASK_AZIMUTHS } from '../passes/pass-filters';
   import { ICON_FILTER } from './shared/icons';
   import { palette } from './shared/theme';
   import { initHiDPICanvas } from './shared/canvas';
@@ -19,7 +21,6 @@
   const HANDLE_R = chart.handle;
 
   const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
-  const DIR_AZ = [0, 45, 90, 135, 180, 225, 270, 315];
 
   const AZ_PRESETS: { label: string; from: number; to: number }[] = [
     { label: 'N', from: 315, to: 45 },
@@ -31,42 +32,36 @@
 
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let ctx: CanvasRenderingContext2D | null = null;
-  let isOpen = $derived(uiStore.passFilterWindowOpen || uiStore.activeMobileSheet === 'pass-filters');
+  // Leaving Earth hides the overlay without unmounting its windows.
+  const isOpen = $derived(
+    (uiStore.isMobile ? uiStore.activeMobileSheet === 'pass-filters' : uiStore.passFilterWindowOpen)
+      && !uiStore.covered && !uiStore.romanStoryActive && worldStore.stop === 'earth' && worldStore.scene !== 'out',
+  );
   let mobileTab = $state<'chart' | 'settings'>('chart');
 
-  // Local working copies synced to store on change
-  let azFrom = $state(uiStore.passAzFrom);
-  let azTo = $state(uiStore.passAzTo);
-  let minEl = $state(uiStore.passMinEl);
-  let maxEl = $state(uiStore.passMaxEl);
-  let horizonMask = $state<number[]>(
-    uiStore.passHorizonMask.length === 8
-      ? uiStore.passHorizonMask.map(p => p.minEl)
-      : [0, 0, 0, 0, 0, 0, 0, 0]
-  );
+  // Drafts stay in their fields. Never feed a half-typed number to the canvas
+  // (an unbounded azimuth can produce millions of points) or the pass worker.
+  const azFrom = $derived(uiStore.passAzFrom);
+  const azTo = $derived(uiStore.passAzTo);
+  const minEl = $derived(uiStore.passMinEl);
+  const maxEl = $derived(uiStore.passMaxEl);
+  const horizonMask = $derived(MASK_AZIMUTHS.map((_, i) => uiStore.passHorizonMask[i]?.minEl ?? 0));
 
-  function syncToStore() {
-    uiStore.setPassAzRange(azFrom, azTo);
-    if (minEl !== uiStore.passMinEl) uiStore.setPassMinEl(minEl);
-    uiStore.setPassMaxEl(maxEl);
-    const mask = horizonMask.some(v => v > 0)
-      ? DIR_AZ.map((az, i) => ({ az, minEl: horizonMask[i] }))
-      : [];
-    uiStore.setPassHorizonMask(mask);
+  function readField(e: Event, empty = 0, elevationEdge?: 'min' | 'max') {
+    const field = e.currentTarget as HTMLInputElement;
+    const n = field.step === '1' ? Math.round(field.valueAsNumber) : field.valueAsNumber;
+    let value = filterValue(n, Number(field.min), Number(field.max), empty);
+    if (elevationEdge) value = elevationLimit(elevationEdge, value, elevationEdge === 'min' ? maxEl : minEl);
+    // Reflect the correction even when the stored value doesn't change.
+    field.value = String(value);
+    return value;
   }
 
-  // Sync from store when window opens or store values change externally
-  $effect(() => {
-    if (isOpen) {
-      azFrom = uiStore.passAzFrom;
-      azTo = uiStore.passAzTo;
-      minEl = uiStore.passMinEl;
-      maxEl = uiStore.passMaxEl;
-      horizonMask = uiStore.passHorizonMask.length === 8
-        ? uiStore.passHorizonMask.map(p => p.minEl)
-        : [0, 0, 0, 0, 0, 0, 0, 0];
-    }
-  });
+  function setHorizon(index: number, value: number) {
+    const heights = [...horizonMask];
+    heights[index] = value;
+    uiStore.setPassHorizonMask(maskPoints(heights));
+  }
 
   // Coordinate helpers
   function azElToXY(az: number, el: number): { x: number; y: number } {
@@ -108,28 +103,27 @@
   let stopDragging: (() => void) | null = null;
 
   function hitTest(mx: number, my: number): DragTarget | null {
-    const azFromPt = azHandleXY(azFrom);
-    const hh = chart.handleHit;
-    if (Math.hypot(mx - azFromPt.x, my - azFromPt.y) < hh) return 'azFrom';
-    const azToPt = azHandleXY(azTo === 360 ? 0 : azTo);
-    if (Math.hypot(mx - azToPt.x, my - azToPt.y) < hh) return 'azTo';
-    for (let i = 0; i < 8; i++) {
-      const p = azElToXY(DIR_AZ[i], horizonMask[i]);
-      if (Math.hypot(mx - p.x, my - p.y) < hh) return `horizon${i}`;
+    // High horizon points and narrow elevation bands share hit areas.
+    // Pick the closest handle, so each remains reachable at its own center.
+    let target: DragTarget | null = null;
+    let distance: number = chart.handleHit;
+    function consider(name: DragTarget, point: { x: number; y: number }) {
+      const d = Math.hypot(mx - point.x, my - point.y);
+      if (d < distance) { target = name; distance = d; }
     }
-    const minElPt = elHandleXY(minEl);
-    if (Math.hypot(mx - minElPt.x, my - minElPt.y) < hh) return 'minEl';
-    const maxElPt = elHandleXY(maxEl);
-    if (Math.hypot(mx - maxElPt.x, my - maxElPt.y) < hh) return 'maxEl';
-    return null;
+    consider('azFrom', azHandleXY(azFrom));
+    consider('azTo', azHandleXY(azTo === 360 ? 0 : azTo));
+    consider('minEl', elHandleXY(minEl));
+    consider('maxEl', elHandleXY(maxEl));
+    MASK_AZIMUTHS.forEach((az, i) => consider(`horizon${i}`, azElToXY(az, horizonMask[i])));
+    return target;
   }
 
   function onPointerDown(e: PointerEvent) {
-    if (!canvasEl) return;
+    if (!canvasEl || !isOpen) return;
     const rect = canvasEl.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    const mx = (e.clientX - rect.left) * (canvasEl.width / dpr) / rect.width;
-    const my = (e.clientY - rect.top) * (canvasEl.height / dpr) / rect.height;
+    const mx = (e.clientX - rect.left) * SIZE / rect.width;
+    const my = (e.clientY - rect.top) * SIZE / rect.height;
     const target = hitTest(mx, my);
     if (!target || stopDragging) return;
     stopDragging = beginFilterDrag(canvasEl, e, uiStore, onPointerMove, () => {
@@ -142,32 +136,25 @@
   function onPointerMove(e: PointerEvent) {
     if (!dragging || !canvasEl) return;
     const rect = canvasEl.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    const mx = (e.clientX - rect.left) * (canvasEl.width / dpr) / rect.width;
-    const my = (e.clientY - rect.top) * (canvasEl.height / dpr) / rect.height;
+    const mx = (e.clientX - rect.left) * SIZE / rect.width;
+    const my = (e.clientY - rect.top) * SIZE / rect.height;
     const { az, el } = xyToAzEl(mx, my);
 
     if (dragging === 'azFrom') {
-      azFrom = Math.round(az);
-      syncToStore();
+      uiStore.setPassAzRange(Math.round(az) % 360, azTo);
     } else if (dragging === 'azTo') {
-      azTo = Math.round(az);
-      syncToStore();
+      uiStore.setPassAzRange(azFrom, Math.round(az) || 360);
     } else if (dragging === 'minEl') {
-      minEl = Math.round(Math.max(0, Math.min(maxEl - 1, el)));
-      syncToStore();
+      uiStore.setPassMinEl(elevationLimit('min', Math.round(el), maxEl));
     } else if (dragging === 'maxEl') {
-      maxEl = Math.round(Math.max(minEl + 1, Math.min(90, el)));
-      syncToStore();
+      uiStore.setPassMaxEl(elevationLimit('max', Math.round(el), minEl));
     } else if (dragging.startsWith('horizon')) {
       const idx = parseInt(dragging.slice(7));
-      horizonMask[idx] = Math.round(Math.max(0, Math.min(80, el)));
-      horizonMask = [...horizonMask];
-      syncToStore();
+      setHorizon(idx, Math.min(80, Math.round(el)));
     }
   }
 
-  let passes = $derived(uiStore.passesTab === 'selected' ? uiStore.passes : uiStore.nearbyPasses);
+  const passes = $derived(uiStore.activePassList);
 
   // Precomputed heatmap offscreen canvas — rebuilt only when passes/filters change
   let heatmapCanvas = $state<HTMLCanvasElement | null>(null);
@@ -181,9 +168,10 @@
     let peak = 0;
     const hasAz = !(azFrom === 0 && azTo === 360);
     for (const pass of passes) {
+      if (uiStore.passHiddenSats.has(pass.satNoradId)) continue;
       for (const p of pass.skyPath) {
         if (p.el < minEl || p.el > maxEl) continue;
-        if (p.el < interpolateHorizon(p.az)) continue;
+        if (p.el < horizonAt(p.az, horizonMask)) continue;
         if (hasAz) {
           const inAz = azFrom <= azTo
             ? p.az >= azFrom && p.az <= azTo
@@ -244,18 +232,19 @@
     heatmapCanvas = offscreen;
   }
 
-  // Rebuild heatmap when passes or filter values change (skip during computation or drag)
-  let computing = $derived(uiStore.passesComputing || uiStore.nearbyComputing);
-  let heatmapPending = 0;
+  // Retire the old source immediately. Only the visible, settled forecast
+  // needs a heatmap. Cancel queued work when switching tabs or closing.
+  const computing = $derived(uiStore.passesTab === 'selected' ? uiStore.passesComputing : uiStore.nearbyComputing);
   $effect(() => {
-    // Touch reactive deps
-    void passes; void azFrom; void azTo; void minEl; void maxEl; void horizonMask;
-    if (!computing && !dragging) {
-      const cic = window.cancelIdleCallback ?? clearTimeout;
-      const ric = window.requestIdleCallback ?? ((cb: IdleRequestCallback) => setTimeout(cb, 0) as unknown as number);
-      cic(heatmapPending);
-      heatmapPending = ric(() => rebuildHeatmap(), { timeout: 200 });
+    heatmapCanvas = null;
+    if (!isOpen || !canvasEl || computing || dragging || !passes.length) return;
+    void uiStore.passHiddenSats; void azFrom; void azTo; void minEl; void maxEl; void horizonMask;
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(rebuildHeatmap, { timeout: 200 });
+      return () => window.cancelIdleCallback(id);
     }
+    const timer = setTimeout(rebuildHeatmap, 0);
+    return () => clearTimeout(timer);
   });
 
   // Drawing
@@ -304,11 +293,6 @@
     // Observable region shading
     drawObservableRegion();
 
-    // Pass density heatmap (precomputed offscreen)
-    if (heatmapCanvas) {
-      ctx.drawImage(heatmapCanvas, 0, 0, SIZE, SIZE);
-    }
-
     // Horizon mask handles (drawn first so azimuth dots paint on top)
     {
       const hasMask = horizonMask.some(v => v > 0);
@@ -319,7 +303,7 @@
         ctx.setLineDash([]);
         ctx.beginPath();
         for (let a = 0; a <= 360; a += 2) {
-          const el = interpolateHorizon(a);
+          const el = horizonAt(a, horizonMask);
           const { x, y } = azElToXY(a, el);
           if (a === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
@@ -327,7 +311,7 @@
         ctx.stroke();
       }
       for (let i = 0; i < 8; i++) {
-        const { x, y } = azElToXY(DIR_AZ[i], horizonMask[i]);
+        const { x, y } = azElToXY(MASK_AZIMUTHS[i], horizonMask[i]);
         const isActive = dragging === `horizon${i}`;
         ctx.globalAlpha = (hasMask || isActive) ? 1 : 0.3;
         ctx.fillStyle = isActive ? palette.handleHzActive : palette.handleHz;
@@ -339,7 +323,7 @@
           ctx.font = `bold 9px ${font}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(`${horizonMask[i]}`, x, y + 1);
+          ctx.fillText(`${horizonMask[i]}`, x, y + 1, 2 * HANDLE_R);
         }
         ctx.globalAlpha = 1;
       }
@@ -366,7 +350,7 @@
         ctx.font = `bold 9px ${font}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`${minEl}`, hx, hy + 1);
+        ctx.fillText(`${minEl}`, hx, hy + 1, 2 * HANDLE_R);
       }
       ctx.globalAlpha = 1;
       ctx.strokeStyle = palette.handleEl;
@@ -386,7 +370,7 @@
         ctx.font = `bold 9px ${font}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`${maxEl}`, hx, hy + 1);
+        ctx.fillText(`${maxEl}`, hx, hy + 1, 2 * HANDLE_R);
       }
       ctx.globalAlpha = 1;
     }
@@ -410,8 +394,8 @@
         ctx.font = `bold 9px ${font}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`${azFrom}`, fromHandle.x, fromHandle.y + 1);
-        ctx.fillText(`${azTo === 360 ? 0 : azTo}`, toHandle.x, toHandle.y + 1);
+        ctx.fillText(`${azFrom}`, fromHandle.x, fromHandle.y + 1, 2 * HANDLE_R);
+        ctx.fillText(`${azTo === 360 ? 0 : azTo}`, toHandle.x, toHandle.y + 1, 2 * HANDLE_R);
       }
       ctx.globalAlpha = 1;
     }
@@ -419,80 +403,51 @@
     ctx.restore();
   }
 
-  function interpolateHorizon(az: number): number {
-    if (!horizonMask.some(v => v > 0)) return 0;
-    for (let i = 0; i < 8; i++) {
-      const next = (i + 1) % 8;
-      let a0 = DIR_AZ[i], a1 = DIR_AZ[next];
-      if (a1 <= a0) a1 += 360;
-      let a = az;
-      if (a < a0) a += 360;
-      if (a >= a0 && a <= a1) {
-        const frac = a1 === a0 ? 0 : (a - a0) / (a1 - a0);
-        return horizonMask[i] + frac * (horizonMask[next] - horizonMask[i]);
-      }
-    }
-    return horizonMask[0];
-  }
-
   function drawObservableRegion() {
     if (!ctx) return;
     ctx.fillStyle = 'rgba(0, 170, 255, 0.06)';
-    const hasAz = !(azFrom === 0 && azTo === 360);
-    const startAz = hasAz ? azFrom : 0;
-    const endAz = hasAz ? azTo : 360;
-    const step = 2;
-    const outerPoints: { x: number; y: number }[] = [];
-    const innerPoints: { x: number; y: number }[] = [];
-    const totalDeg = hasAz ? (endAz >= startAz ? endAz - startAz : 360 - startAz + endAz) : 360;
-    for (let d = 0; d <= totalDeg; d += step) {
-      const a = (startAz + d) % 360;
-      const hEl = interpolateHorizon(a);
-      const effectiveMinEl = Math.max(minEl, hEl);
-      outerPoints.push(azElToXY(a, effectiveMinEl));
-      innerPoints.push(azElToXY(a, maxEl));
+    const span = azTo >= azFrom ? azTo - azFrom : 360 - azFrom + azTo;
+    const steps = Math.min(360, Math.ceil(span));
+    if (!steps) return;
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const a = azFrom + span * i / steps;
+      // A mask above the upper limit closes the band rather than inverting it.
+      const floor = Math.min(maxEl, Math.max(minEl, horizonAt(a, horizonMask)));
+      const { x, y } = azElToXY(a, floor);
+      ctx.lineTo(x, y);
     }
-    if (outerPoints.length > 1) {
-      ctx.beginPath();
-      ctx.moveTo(outerPoints[0].x, outerPoints[0].y);
-      for (let i = 1; i < outerPoints.length; i++) ctx.lineTo(outerPoints[i].x, outerPoints[i].y);
-      for (let i = innerPoints.length - 1; i >= 0; i--) ctx.lineTo(innerPoints[i].x, innerPoints[i].y);
-      ctx.closePath();
-      ctx.fill();
+    for (let i = steps; i >= 0; i--) {
+      const { x, y } = azElToXY(azFrom + span * i / steps, maxEl);
+      ctx.lineTo(x, y);
     }
-  }
-
-  function applyAzPreset(p: { from: number; to: number }) {
-    azFrom = p.from;
-    azTo = p.to;
-    syncToStore();
+    ctx.closePath();
+    ctx.fill();
+    // Keep the edges of the 5° heatmap bins inside the same viewing band.
+    if (heatmapCanvas) {
+      ctx.save();
+      ctx.clip();
+      ctx.drawImage(heatmapCanvas, 0, 0, SIZE, SIZE);
+      ctx.restore();
+    }
   }
 
   // ─── Frequency filter ──────────────────────────────────────
 
-  let freqMin = $state(uiStore.passFreqMinMHz);
-  let freqMax = $state(uiStore.passFreqMaxMHz);
+  const freqMin = $derived(uiStore.passFreqMinMHz);
+  const freqMax = $derived(uiStore.passFreqMaxMHz);
 
-  function syncFreqToStore() {
-    uiStore.setPassFreqRange(freqMin, freqMax);
+  function setFrequency(e: Event, side: 'min' | 'max') {
+    const value = readField(e);
+    const [min, max] = side === 'min' ? frequencyBand(value, freqMax) : frequencyBand(freqMin, value);
+    (e.currentTarget as HTMLInputElement).value = String(side === 'min' ? min : max);
+    uiStore.setPassFreqRange(min, max);
   }
 
   function applyFreqPreset(p: { min: number; max: number }) {
-    if (freqMin === p.min && freqMax === p.max) {
-      freqMin = 0; freqMax = 0;
-    } else {
-      freqMin = p.min; freqMax = p.max;
-    }
-    syncFreqToStore();
+    if (freqMin === p.min && freqMax === p.max) uiStore.setPassFreqRange(0, 0);
+    else uiStore.setPassFreqRange(p.min, p.max);
   }
-
-  // Sync freq from store when window opens
-  $effect(() => {
-    if (isOpen) {
-      freqMin = uiStore.passFreqMinMHz;
-      freqMax = uiStore.passFreqMaxMHz;
-    }
-  });
 
   function reset() {
     stopDragging?.();
@@ -511,7 +466,7 @@
   $effect(() => {
     if (!canvasEl || !isOpen) return;
     initCanvas();
-    return () => stopDragging?.();
+    return () => { stopDragging?.(); ctx = null; };
   });
 
   // Redraw when any visual state changes
@@ -519,15 +474,15 @@
     // Touch all reactive deps that affect the canvas
     void azFrom; void azTo; void minEl; void maxEl; void horizonMask;
     void dragging; void heatmapCanvas;
-    if (ctx && isOpen) drawFrame();
+    if (canvasEl && isOpen) drawFrame();
   });
 </script>
 
 {#snippet headerExtra()}
   {#if uiStore.isMobile}
     <div class="pf-tab-bar">
-      <Button size="xs" variant="ghost" active={mobileTab === 'chart'} onclick={() => mobileTab = 'chart'}>El/Az/Hor</Button>
-      <Button size="xs" variant="ghost" active={mobileTab === 'settings'} onclick={() => mobileTab = 'settings'}>Other</Button>
+      <Button size="xs" variant="ghost" active={mobileTab === 'chart'} aria-pressed={mobileTab === 'chart'} onclick={() => mobileTab = 'chart'}>Sky</Button>
+      <Button size="xs" variant="ghost" active={mobileTab === 'settings'} aria-pressed={mobileTab === 'settings'} onclick={() => mobileTab = 'settings'}>Other</Button>
     </div>
   {/if}
   {#if uiStore.hasActivePassFilters}
@@ -540,16 +495,18 @@
 {#snippet topRow()}
   <div class="pf-row pf-row-top">
     <span class="pf-label">Show</span>
-    <Select value={uiStore.passVisibility}
+    <Select aria-label="Pass visibility" value={uiStore.passVisibility}
       onchange={(e) => uiStore.setPassVisibility((e.target as HTMLSelectElement).value as 'all' | 'observable' | 'visible')}>
       <option value="all">All Passes</option>
       <option value="observable">Observable</option>
       <option value="visible">Visible (mag ≤ 5)</option>
     </Select>
-    <span class="pf-label" style="margin-left:6px">Min view</span>
-    <Input class="pf-num-top" type="number" min="0" max="3600" value={uiStore.passMinDuration}
-      onchange={(e) => uiStore.setPassMinDuration(Math.max(0, parseInt((e.target as HTMLInputElement).value) || 0))} />
-    <span class="pf-unit">s</span>
+    <div class="pf-duration">
+      <span class="pf-label">Min view</span>
+      <Input class="pf-num-top" type="number" min="0" max="3600" step="1" inputmode="numeric" aria-label="Minimum viewing time in seconds"
+        value={uiStore.passMinDuration} onchange={(e) => uiStore.setPassMinDuration(readField(e))} />
+      <span class="pf-unit">s</span>
+    </div>
   </div>
 {/snippet}
 
@@ -563,24 +520,24 @@
 {#snippet chartControls()}
   <div class="pf-row">
     <span class="pf-label"><span class="pf-dot" style="background:var(--handle-el)"></span>Elevation</span>
-    <Input class="pf-num" size="xs" type="number" min="0" max="90" bind:value={minEl}
-      onchange={() => syncToStore()} />
+    <Input class="pf-num" size="xs" type="number" min="0" max={maxEl} value={minEl}
+      aria-label="Minimum elevation in degrees" inputmode="decimal" step="any" onchange={(e) => uiStore.setPassMinEl(readField(e, 0, 'min'))} />
     <span class="pf-sep">&mdash;</span>
-    <Input class="pf-num" size="xs" type="number" min="0" max="90" bind:value={maxEl}
-      onchange={() => syncToStore()} />
+    <Input class="pf-num" size="xs" type="number" min={minEl} max="90" value={maxEl}
+      aria-label="Maximum elevation in degrees" inputmode="decimal" step="any" onchange={(e) => uiStore.setPassMaxEl(readField(e, 90, 'max'))} />
     <span class="pf-unit">°</span>
   </div>
   <div class="pf-row">
     <span class="pf-label"><span class="pf-dot" style="background:var(--handle-az)"></span>Azimuth</span>
-    <Input class="pf-num" size="xs" type="number" min="0" max="360" bind:value={azFrom}
-      onchange={() => syncToStore()} />
+    <Input class="pf-num" size="xs" type="number" min="0" max="360" value={azFrom}
+      aria-label="Start azimuth in degrees" inputmode="decimal" step="any" onchange={(e) => uiStore.setPassAzRange(readField(e), azTo)} />
     <span class="pf-sep">&mdash;</span>
-    <Input class="pf-num" size="xs" type="number" min="0" max="360" bind:value={azTo}
-      onchange={() => syncToStore()} />
+    <Input class="pf-num" size="xs" type="number" min="0" max="360" value={azTo}
+      aria-label="End azimuth in degrees" inputmode="decimal" step="any" onchange={(e) => uiStore.setPassAzRange(azFrom, readField(e, 360))} />
     <span class="pf-unit">°</span>
     <div class="pf-presets">
       {#each AZ_PRESETS as p}
-        <Button size="xs" active={azFrom === p.from && azTo === p.to} onclick={() => applyAzPreset(p)}>{p.label}</Button>
+        <Button size="xs" active={azFrom === p.from && azTo === p.to} onclick={() => uiStore.setPassAzRange(p.from, p.to)}>{p.label}</Button>
       {/each}
     </div>
   </div>
@@ -590,8 +547,8 @@
       {#each DIRS as dir, i}
         <div class="pf-hz-cell">
           <span class="pf-dir">{dir}</span>
-          <Input class="pf-num-hz" size="xs" type="number" min="0" max="80" bind:value={horizonMask[i]}
-            onchange={() => { horizonMask = [...horizonMask]; syncToStore(); }} />
+          <Input class="pf-num-hz" size="xs" type="number" min="0" max="80" value={horizonMask[i]}
+            aria-label="{dir} horizon in degrees" inputmode="decimal" step="any" onchange={(e) => setHorizon(i, readField(e))} />
           <span class="pf-unit">°</span>
         </div>
       {/each}
@@ -602,11 +559,11 @@
 {#snippet freqRow()}
   <div class="pf-row pf-row-freq">
     <span class="pf-label">Frequency</span>
-    <Input class="pf-num-freq" type="number" min="0" max="50000" bind:value={freqMin}
-      onchange={syncFreqToStore} placeholder="Min" />
+    <Input class="pf-num-freq" type="number" min="0" max="50000" value={freqMin}
+      aria-label="Minimum frequency in MHz" inputmode="decimal" step="any" onchange={(e) => setFrequency(e, 'min')} placeholder="Min" />
     <span class="pf-sep">&mdash;</span>
-    <Input class="pf-num-freq" type="number" min="0" max="50000" bind:value={freqMax}
-      onchange={syncFreqToStore} placeholder="Max" />
+    <Input class="pf-num-freq" type="number" min="0" max="50000" value={freqMax}
+      aria-label="Maximum frequency in MHz" inputmode="decimal" step="any" onchange={(e) => setFrequency(e, 'max')} placeholder="Max" />
     <span class="pf-unit">MHz</span>
     <div class="pf-presets">
       {#each FREQ_PRESETS as p}
@@ -646,7 +603,7 @@
     {@render mobileContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="pass-filters" title="Pass Filters" icon={pfIcon} {headerExtra} bind:open={uiStore.passFilterWindowOpen} initialX={9999} initialY={150}>
+  <DraggableWindow clearTools id="pass-filters" title="Pass Filters" icon={pfIcon} {headerExtra} bind:open={uiStore.passFilterWindowOpen} initialX={10} initialY={150}>
     {@render windowContent()}
   </DraggableWindow>
 {/if}
@@ -655,12 +612,17 @@
   .pf {
     width: 330px;
   }
-  @media (max-width: 767px) {
-    .pf { width: 100%; }
-    .pf-row-freq { margin-top: 4px; padding-top: 0; border-top: none; }
+  :global(.draggable-window) .pf {
+    max-height: calc(100dvh - 144px);
+    overflow-y: auto;
   }
   .pf-row-top {
     margin-bottom: 8px;
+  }
+  .pf-duration {
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
   .pf-canvas-wrap {
     display: flex;
@@ -700,12 +662,14 @@
   }
   :global(.pf-num) { width: 48px; }
   :global(.pf-num-top) { width: 56px; }
+  .pf :global(input[type="number"]) { appearance: textfield; }
+  .pf :global(input::-webkit-inner-spin-button) { appearance: none; }
   .pf-sep { color: var(--text-ghost); font-size: 10px; }
   .pf-unit { color: var(--text-ghost); font-size: 10px; }
   .pf-presets {
     display: flex;
-    gap: 1px;
-    margin-left: 2px;
+    flex-wrap: wrap;
+    gap: 4px;
   }
 
   .pf-row-hz { align-items: flex-start; }
@@ -733,7 +697,12 @@
     padding-top: 10px;
     border-top: 1px solid var(--border);
   }
-  :global(.pf-num-freq) { width: 56px; }
+  :global(.pf-num-freq) { width: 76px; }
+  .pf-row-freq .pf-presets {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 
   :global(.pf-reset) {
     margin-left: auto;
@@ -745,5 +714,30 @@
     display: flex;
     align-items: center;
     gap: 1px;
+  }
+
+  :global(.sheet) .pf { width: 100%; }
+  :global(.sheet) .pf-row-freq { margin-top: 8px; padding-top: 0; border-top: none; }
+  :global(.sheet) .pf-label { font-size: 12px; min-width: 68px; }
+  :global(.sheet) .pf-controls { gap: 8px; }
+  :global(.sheet) .pf :global(.inp),
+  :global(.sheet) .pf :global(.sel) { min-height: 36px; font-size: 16px; }
+  :global(.sheet) .pf :global(.pf-num),
+  :global(.sheet) .pf :global(.pf-num-top) { width: 68px; }
+  :global(.sheet) .pf :global(.pf-num-freq) { width: 81px; }
+  :global(.sheet) .pf-presets { width: 100%; }
+  :global(.sheet) .pf-presets :global(.btn) { flex: 1; min-height: 36px; font-size: 12px; }
+  :global(.sheet) .pf-horizon { width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  :global(.sheet) .pf-hz-cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  :global(.sheet) .pf-dir { grid-column: 1 / -1; font-size: 12px; text-align: center; padding-right: 8px; }
+  :global(.sheet) .pf-hz-cell :global(.pf-num-hz) { width: 100%; text-align: center; }
+  .pf-tab-bar :global(.btn), :global(.sheet .pf-reset) { min-height: 32px; min-width: 40px; }
+
+  @media (min-width: 560px) and (max-height: 500px) {
+    :global(.sheet) .pf:has(.pf-canvas-wrap) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 12px;
+    }
   }
 </style>

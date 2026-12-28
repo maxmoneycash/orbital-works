@@ -6,11 +6,11 @@
   import { uiStore } from '../stores/ui.svelte';
   import { observerStore } from '../stores/observer.svelte';
   import { timeStore } from '../stores/time.svelte';
-  import { ICON_PASSES, ICON_DOPPLER, ICON_ECLIPSE, ICON_SUN, ICON_FILTER } from './shared/icons';
-  import { formatMHz, formatMHzRange, fmtDuration, formatTimeTz, dayKeyTz, nextDayKeyTz, getDateComponentsTz } from '../format';
+  import { ICON_PASSES, ICON_DOPPLER, ICON_ECLIPSE, ICON_SUN, ICON_FILTER, ICON_EDIT } from './shared/icons';
+  import { formatMHz, formatMHzRange, fmtDuration, dayKeyTz, nextDayKeyTz, getDateComponentsTz } from '../format';
   import { satColorCss } from '../constants';
   import { epochToUnix } from '../astro/epoch';
-  import { passEpoch } from '../passes/pass-time';
+  import { passEpoch, passTimeRange } from '../passes/pass-time';
   import { passTableScroll } from '../passes/pass-scroll';
   import { settingsStore } from '../stores/settings.svelte';
   import { sunLabel } from '../astro/eclipse';
@@ -19,8 +19,9 @@
   const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  function dayKey(epoch: number): string {
-    return dayKeyTz(epochToUnix(epoch), settingsStore.timezone);
+  function dayGroup(epoch: number): string {
+    const unix = epochToUnix(epoch);
+    return dayKeyTz(unix, settingsStore.timezone) + settingsStore.timezoneAbbrAt(unix);
   }
 
   function dayLabel(epoch: number): string {
@@ -36,10 +37,6 @@
     if (key === todayKey) return `Today \u2014 ${weekday} ${dateStr}`;
     if (key === tomorrowKey) return `Tomorrow \u2014 ${weekday} ${dateStr}`;
     return `${weekday} ${dateStr}`;
-  }
-
-  function formatTime(epoch: number): string {
-    return formatTimeTz(epochToUnix(epoch), settingsStore.timezone);
   }
 
   function elClass(maxEl: number): string {
@@ -65,8 +62,8 @@
     if (pass.sunAlt > 0) tip += '\nSky too bright for observation';
     else if (pass.eclipsed) tip += '\nSatellite in Earth\u2019s shadow';
     else if (pass.peakMag !== null) {
-      if (isActive(pass) && pass === uiStore.selectedPass && uiStore.livePassMag !== null) {
-        tip += `\nMagnitude: ${uiStore.livePassMag.toFixed(1)} / ${pass.peakMag.toFixed(1)} peak`;
+      if (isActive(pass) && pass === uiStore.selectedPass && uiStore.livePass?.mag != null) {
+        tip += `\nMagnitude: ${uiStore.livePass.mag.toFixed(1)} / ${pass.peakMag.toFixed(1)} peak`;
       } else {
         tip += `\nPeak magnitude: ${pass.peakMag.toFixed(1)}`;
       }
@@ -93,37 +90,33 @@
     }
   }
 
-  function openPolar(pass: SatellitePass, idx: number) {
+  function openPolar(pass: SatellitePass, idx: number, skip = false) {
     autoSelect(pass);
+    if (skip) timeStore.warpToEpoch(pass.aosEpoch - (30 / 86400));
     uiStore.selectedPassIdx = idx;
-    uiStore.polarPlotOpen = true;
     if (uiStore.isMobile) uiStore.openMobileSheet('polar-plot');
-  }
-
-  function skipTo(pass: SatellitePass, idx: number) {
-    autoSelect(pass);
-    const target = pass.aosEpoch - (30 / 86400);
-    timeStore.warpToEpoch(target);
-    uiStore.selectedPassIdx = idx;
-    uiStore.polarPlotOpen = true;
-    if (uiStore.isMobile) uiStore.openMobileSheet('polar-plot');
+    else {
+      uiStore.polarPlotOpen = true;
+      uiStore.polarPlotFocus++;
+    }
   }
 
   function openDoppler(pass: SatellitePass, idx: number) {
     autoSelect(pass);
     uiStore.selectedPassIdx = idx;
-    uiStore.dopplerWindowOpen = true;
-    uiStore.dopplerWindowFocus++;
     if (uiStore.isMobile) uiStore.openMobileSheet('doppler');
+    else {
+      uiStore.dopplerWindowOpen = true;
+      uiStore.dopplerWindowFocus++;
+    }
   }
 
   function openObserver() {
-    uiStore.observerWindowOpen = true;
     if (uiStore.isMobile) uiStore.openMobileSheet('observer');
-  }
-
-  function satColor(colorIndex: number): string {
-    return satColorCss(colorIndex);
+    else {
+      uiStore.observerWindowOpen = true;
+      uiStore.observerWindowFocus++;
+    }
   }
 
   // When restored from localStorage on nearby tab, trigger computation
@@ -198,13 +191,12 @@
 
   // Live elapsed time during computation
   let elapsedMs = $state(0);
-  let elapsedTimer: ReturnType<typeof setInterval> | null = null;
   $effect(() => {
-    if (computing) {
+    if (computing && uiStore.passesVisible && !uiStore.isMobile) {
       const start = performance.now();
       elapsedMs = 0;
-      elapsedTimer = setInterval(() => { elapsedMs = performance.now() - start; }, 200);
-      return () => { if (elapsedTimer) clearInterval(elapsedTimer); };
+      const elapsedTimer = setInterval(() => { elapsedMs = performance.now() - start; }, 200);
+      return () => clearInterval(elapsedTimer);
     }
   });
   let displayTime = $derived(computing ? elapsedMs : (isNearby ? uiStore.nearbyComputeTime : uiStore.passesComputeTime));
@@ -260,17 +252,18 @@
       {@const i = winStart + j}
       {@const sourceIndex = uiStore.passHiddenSats.size ? uiStore.activePassList.indexOf(pass) : i}
       {@const selected = uiStore.selectedPass === pass}
-      {@const start = formatTime(pass.aosEpoch)}
-      {#if j === 0 || dayKey(pass.aosEpoch) !== dayKey(passes[i - 1].aosEpoch)}
-        <div class="day-header" style="top:{headerH}px">{dayLabel(pass.aosEpoch)}</div>
+      {@const times = passTimeRange(pass, settingsStore.timezone)}
+      {@const active = isActive(pass)}
+      {#if j === 0 || dayGroup(pass.aosEpoch) !== dayGroup(passes[i - 1].aosEpoch)}
+        <div class="day-header" style="top:{headerH}px">{dayLabel(pass.aosEpoch)} · {settingsStore.timezoneAbbrAt(epochToUnix(pass.aosEpoch))}</div>
       {/if}
-      <div class="pass-row" class:active={isActive(pass)} class:selected>
-        <button type="button" class="pass-plot" title="Show polar plot" aria-pressed={selected} onclick={() => openPolar(pass, sourceIndex)}>
+      <div class="pass-row" class:active class:selected>
+        <button type="button" class="pass-plot" title="Show polar plot" aria-pressed={selected} aria-current={active ? 'time' : undefined} onclick={() => openPolar(pass, sourceIndex)}>
           <span class="td td-sat">
-            <svg class="color-dot" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="{satColor(pass.satColorIndex)}"/></svg>
+            <svg class="color-dot" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill={satColorCss(uiStore.passColorIndex(pass))}/></svg>
             <span class="sat-name" title={pass.satName}>{pass.satName}</span>
           </span>
-          <span class="td td-time">{start} <span class="arrow">&rarr;</span> {formatTime(pass.losEpoch)}</span>
+          <span class="td td-time" title={times.detail}>{times.start} <span class="arrow">&rarr;</span> {times.end}{times.suffix}</span>
           <span class="td td-dur">{fmtDuration(pass.durationSec)}</span>
           <span class="td td-el {elClass(pass.maxEl)}">{#if uiStore.isMobile}Max&nbsp;{/if}{pass.maxEl.toFixed(1)}&deg;</span>
           <span class="td td-mag {magClass(pass)}" title={magTooltip(pass)}>
@@ -280,10 +273,10 @@
           </span>
         </button>
         <span class="td td-actions">
-          <button class="action-icon" onclick={() => openDoppler(pass, sourceIndex)} title="Doppler analysis" aria-label="Doppler analysis for {pass.satName} at {start}">{@html ICON_DOPPLER}</button>
-          <button class="action-icon" onclick={() => skipTo(pass, sourceIndex)} title="Skip to pass" aria-label="Skip to pass of {pass.satName} at {start}">&#9654;</button>
+          <button class="action-icon" onclick={() => openDoppler(pass, sourceIndex)} title="Doppler analysis" aria-label="Doppler analysis for {pass.satName} at {times.detail}">{@html ICON_DOPPLER}</button>
+          <button class="action-icon" onclick={() => openPolar(pass, sourceIndex, true)} title="Skip to pass" aria-label="Skip to pass of {pass.satName} at {times.detail}">&#9654;</button>
         </span>
-        {#if isActive(pass)}
+        {#if active}
           <div class="pass-progress" style="width:{progress(pass) * 100}%"></div>
         {/if}
       </div>
@@ -295,8 +288,8 @@
 {#snippet headerTabs()}
   {#if observerStore.isSet}
     <div class="tab-bar">
-      <Button size="xs" variant="ghost" active={!isNearby} onclick={() => switchTab('selected')}>Selected</Button>
-      <Button size="xs" variant="ghost" active={isNearby} onclick={() => switchTab('nearby')}>All Nearby</Button>
+      <Button size="xs" variant="ghost" active={!isNearby} aria-pressed={!isNearby} onclick={() => switchTab('selected')}>Selected</Button>
+      <Button size="xs" variant="ghost" active={isNearby} aria-pressed={isNearby} onclick={() => switchTab('nearby')}>All Nearby</Button>
     </div>
   {/if}
 {/snippet}
@@ -311,13 +304,23 @@
         {@const pct = isNearby ? uiStore.nearbyProgress : uiStore.passesProgress}
         <span class="stats-progress"><span class="stats-progress-fill" style="width:{pct}%"></span></span>
       {/if}
-      <span class="stats-label">{fmtMs(displayTime)} · {count}{count !== rawCount ? ` of ${rawCount}` : ''} passes</span>
+      <span class="stats-label">{#if !uiStore.isMobile}{fmtMs(displayTime)} · {/if}{count}{count !== rawCount ? ` of ${rawCount}` : ''} {rawCount === 1 ? 'pass' : 'passes'}</span>
     </span>
   {/if}
 {/snippet}
 
+{#snippet observerBar()}
+  {@const location = observerStore.displayName + (observerStore.location.alt ? ', ' + observerStore.location.alt + 'm' : '')}
+  <div class="top-bar">
+    <button class="observer-loc" onclick={openObserver} title={location} aria-label="Edit observer, {location}">
+      <span>{location}</span>{@html ICON_EDIT}
+    </button>
+    {@render passStats()}
+  </div>
+{/snippet}
+
 {#snippet windowContent()}
-  <div class="pw">
+  <div class="pw" class:sharing={uiStore.selectionWindowOpen && !uiStore.isMobile}>
     {#if !observerStore.isSet}
       <div class="prompt">
         <p>Set your observer location to predict satellite passes.</p>
@@ -334,13 +337,7 @@
         {#if !hasSelectedSats}
           <div class="prompt"><p>Select satellites to predict passes.</p></div>
         {:else}
-          <div class="top-bar">
-            <span class="observer-loc">
-              {observerStore.displayName}{#if observerStore.location.alt > 0}, {observerStore.location.alt}m{/if}
-              <button class="edit-btn" onclick={openObserver} title="Edit observer">&#9998;</button>
-            </span>
-            {@render passStats()}
-          </div>
+          {@render observerBar()}
           {@render filterBar()}
           {#if passCount > 0}
             {@render passTable(filteredSelectedPasses)}
@@ -358,13 +355,7 @@
         {#if uiStore.nearbyPhase === 'idle'}
           <div class="prompt"><p>Loading...</p></div>
         {:else}
-          <div class="top-bar">
-            <span class="observer-loc">
-              {observerStore.displayName}{#if observerStore.location.alt > 0}, {observerStore.location.alt}m{/if}
-              <button class="edit-btn" onclick={openObserver} title="Edit observer">&#9998;</button>
-            </span>
-            {@render passStats()}
-          </div>
+          {@render observerBar()}
           {@render filterBar()}
           {#if nearbyCount > 0}
             {@render passTable(filteredNearbyPasses)}
@@ -386,7 +377,7 @@
     {@render windowContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="passes" title="Passes" icon={passesIcon} headerExtra={headerTabs} bind:open={uiStore.passesWindowOpen} initialX={9999} initialY={450}>
+  <DraggableWindow clearTools id="passes" title="Passes" icon={passesIcon} headerExtra={headerTabs} bind:open={uiStore.passesWindowOpen} focus={uiStore.passesWindowFocus} expandOnFocus initialX={9999} initialY={450}>
     {@render windowContent()}
   </DraggableWindow>
 {/if}
@@ -397,8 +388,16 @@
     max-width: 520px;
   }
   :global(.sheet) .pw { min-width: unset; max-width: unset; width: 100%; }
-  /* Leave the first forecast in view on a short phone. */
+  /* Reserve one complete row above the navigation bar, even at 320 × 568. */
+  @media (max-height: 640px) {
+    :global(.sheet:not(.keyboard)):has(.pw .table-wrap) {
+      --compact: min(var(--limit), calc(max(35dvh, 220px) + var(--under)));
+    }
+  }
   @media (min-width: 520px) and (max-height: 500px) {
+    :global(.sheet:not(.keyboard)):has(.pw .table-wrap) {
+      --compact: min(var(--limit), calc(max(50dvh, 184px) + var(--under)));
+    }
     :global(.sheet) .pw:has(.top-bar) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -472,25 +471,32 @@
     margin-bottom: 8px;
   }
   .observer-loc {
+    background: none;
+    border: none;
+    cursor: pointer;
+    min-width: 0;
+    padding: 0;
+    font: inherit;
     font-size: 11px;
     color: var(--text-ghost);
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 6px;
   }
-  .edit-btn {
-    background: none;
-    border: none;
-    color: var(--text-ghost);
-    cursor: pointer;
-    font-size: 12px;
-    padding: 0 2px;
-  }
-  .edit-btn:hover { color: var(--text-dim); }
-  .pass-count {
-    font-size: 11.5px;
-    color: var(--text-ghost);
-  }
+  .observer-loc span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .observer-loc :global(svg) { width: 12px; height: 12px; flex: none; }
+  .observer-loc:hover { color: var(--text-dim); }
+  .top-bar { min-width: 0; gap: 8px; }
+  .top-stats { flex: none; }
+  .pass-row.active .td-time { color: var(--live); }
+  :global(.sheet) .tab-bar :global(.btn) { font-size: 11px; min-height: 32px; }
+  :global(.sheet) .observer-loc { min-height: 32px; font-size: 12px; color: var(--text-muted); }
+  :global(.sheet) .filter-window-btn { min-height: 34px; font-size: 12px; gap: 5px; }
+  :global(.sheet) .filter-window-btn :global(svg) { width: 13px; height: 13px; }
+  :global(.sheet) .filter-bar-row :global(.sel) { min-height: 34px; font-size: 12px; }
+  :global(.sheet) .top-bar { margin-bottom: 0; }
+  :global(.sheet) .filter-bar { margin-bottom: 4px; min-width: 0; }
+
   /* Filter bar (compact inline) */
   .filter-bar {
     margin-bottom: 8px;
@@ -545,6 +551,12 @@
     max-height: 370px;
     overflow-y: auto;
   }
+  :global(.draggable-window) .table-wrap {
+    max-height: clamp(100px, calc(100dvh - 204px), var(--table-limit, 370px));
+  }
+  /* The default Selection window starts at 200px. Leave its search field
+     and two satellite rows available above the forecast on a laptop. */
+  .pw.sharing { --table-limit: clamp(160px, calc(100dvh - 540px), 370px); }
   .table-header[hidden] { display: none; }
   .table-header {
     display: flex;
@@ -567,7 +579,8 @@
     font-size: 11.5px;
     color: var(--text-dim);
     padding: 5px 8px 4px;
-    background: var(--ui-bg);    position: sticky;
+    background: var(--ui-bg);
+    position: sticky;
     z-index: 1;
   }
 
@@ -694,6 +707,18 @@
       font-size: 12px;
     }
     .action-icon :global(svg) { width: 16px; height: 16px; }
+  }
+
+  @media (max-width: 389px) {
+    .pass-plot {
+      grid-template-areas: "sat dur mag" "time time el";
+      column-gap: 4px;
+      padding-inline: 6px;
+    }
+    .td-sat { gap: 4px; }
+    .sat-name { font-size: 11.5px; }
+    .td-time { text-align: left; font-size: 10.5px; }
+    .td-dur { text-align: right; }
   }
 
   .pass-progress {

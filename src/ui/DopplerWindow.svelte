@@ -111,7 +111,7 @@
   // never retune the chart to a different satellite while it stays open.
   let pickOnOpen = true;
   $effect(() => {
-    if (!uiStore.dopplerWindowOpen) { pickOnOpen = true; return; }
+    if (!uiStore.dopplerVisible) { pickOnOpen = true; return; }
     if (!pickOnOpen) return;
     if (selectedPass) { pickOnOpen = false; return; }
     if (uiStore.passChoicePending) return;
@@ -173,7 +173,7 @@
       ctx.textBaseline = 'middle';
       ctx.fillText('Select a pass to analyze', CANVAS_W / 2, CANVAS_H / 2);
       ctx.restore();
-      if (uiStore.dopplerWindowOpen) animFrameId = requestAnimationFrame(drawFrame);
+      if (uiStore.dopplerVisible) animFrameId = requestAnimationFrame(drawFrame);
       return;
     }
 
@@ -187,7 +187,7 @@
       const msg = (!baseFreqHz || baseFreqHz <= 0) ? 'Enter a base frequency' : 'Unable to compute Doppler curve';
       ctx.fillText(msg, CANVAS_W / 2, CANVAS_H / 2);
       ctx.restore();
-      if (uiStore.dopplerWindowOpen) animFrameId = requestAnimationFrame(drawFrame);
+      if (uiStore.dopplerVisible) animFrameId = requestAnimationFrame(drawFrame);
       return;
     }
 
@@ -259,7 +259,7 @@
     ctx.rect(gx, gy, gw, gh);
     ctx.clip();
 
-    const satColor = satColorCss(pass.satColorIndex);
+    const satColor = satColorCss(uiStore.passColorIndex(pass));
     ctx.strokeStyle = satColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -391,7 +391,7 @@
     }
 
     ctx.restore();
-    if (uiStore.dopplerWindowOpen) animFrameId = requestAnimationFrame(drawFrame);
+    if (uiStore.dopplerVisible) animFrameId = requestAnimationFrame(drawFrame);
   }
 
   function formatFreq(hz: number): string {
@@ -847,7 +847,7 @@
     {@render windowContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="doppler" title="Doppler Shift" icon={dopplerIcon} bind:open={uiStore.dopplerWindowOpen} focus={uiStore.dopplerWindowFocus} initialX={200} initialY={150} {headerExtra} {footer} footerPadding="8px 14px" noPad>
+  <DraggableWindow clearTools id="doppler" title="Doppler Shift" icon={dopplerIcon} bind:open={uiStore.dopplerWindowOpen} focus={uiStore.dopplerWindowFocus} expandOnFocus initialX={200} initialY={150} {headerExtra} {footer} footerPadding="8px 14px" noPad>
     {@render windowContent()}
   </DraggableWindow>
 {/if}

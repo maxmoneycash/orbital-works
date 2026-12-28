@@ -55,9 +55,10 @@ import { getMapCoordinates, latLonToSurface, observerFrame, observerFrameInto } 
 import { calculateSunPosition } from './astro/sun';
 import { warmupTLEWorkers, evictExpiredTLECaches } from './data/tle-loader';
 import { SourceLoader } from './data/source-loader';
+import { refreshSelection } from './data/selection';
 import { cleanupLocalStorage } from './data/cache-db';
 import { getSatellitesByFreqRange } from './data/satnogs';
-import { loadStdmag, loadSatnogs, applyStdmag, onStdmagRefresh } from './data/catalog';
+import { loadStdmag, loadSatnogs, applyStdmag, onCatalogRefresh } from './data/catalog';
 import { sourcesStore } from './stores/sources.svelte';
 import { timeStore } from './stores/time.svelte';
 import { uiStore } from './stores/ui.svelte';
@@ -416,9 +417,14 @@ export class App {
 
     // The brightness catalogue is optional. Backfill whichever arrives last,
     // the magnitude data or the orbital elements, without blocking the controls.
-    const updateMagnitudes = () => applyStdmag(this.satellites);
-    onStdmagRefresh(updateMagnitudes);
-    void loadStdmag().then(updateMagnitudes);
+    onCatalogRefresh(name => {
+      const affected = name === 'stdmag' ? applyStdmag(this.satellites)
+        : uiStore.passFreqMinMHz > 0 || uiStore.passFreqMaxMHz > 0;
+      if (affected && (this.selectedSats.size || uiStore.nearbyPhase !== 'idle')) {
+        uiStore.onFiltersChanged?.();
+      }
+    });
+    void loadStdmag();
     void loadSatnogs();
 
     // Start texture downloads first (network I/O, non-blocking)
@@ -1021,23 +1027,14 @@ export class App {
     applyStdmag(deduped);
     const dupsRemoved = total - (deduped.length - this.gameSats.length);
 
-    // Preserve selection by NORAD ID
-    const oldSelectedNorads = new Set<number>();
-    for (const sat of this.selectedSats) {
-      oldSelectedNorads.add(sat.noradId);
-    }
-    this.selectedSats.clear();
-    for (const sat of deduped) {
-      if (oldSelectedNorads.has(sat.noradId)) {
-        this.selectedSats.add(sat);
-      }
-    }
+    this.selectedSats = refreshSelection(this.selectedSats, byNorad);
     this.selectedSatsVersion++;
     this.hoveredSat = null;
 
     this.satellites = deduped;
     uiStore.satelliteList = this.satellites;
     this.satByNorad = byNorad;
+    uiStore.forgetRemovedPass(byNorad);
     if (this.lockedSat) {
       const next = byNorad.get(this.lockedSat.noradId);
       if (next) this.lockedSat = next;
@@ -1475,37 +1472,9 @@ export class App {
       uiStore.nearbyProgress = pct;
     };
     uiStore.onRequestNearbyPasses = () => this.requestNearbyPasses();
-    let filterDebounce: ReturnType<typeof setTimeout> | null = null;
-    let filterDirty = false;
-    const fireFilterRecompute = () => {
-      filterDirty = false;
-      if (filterDebounce) clearTimeout(filterDebounce);
-      filterDebounce = null;
-      this.requestPasses();
-      this.refreshNearbyPasses();
-    };
-    uiStore.onFiltersChanged = () => {
-      if (!uiStore.passesVisible) return;
-      if (uiStore.passFilterInteracting) {
-        // Pointer held — just mark dirty, recompute on release
-        filterDirty = true;
-        if (filterDebounce) clearTimeout(filterDebounce);
-        filterDebounce = null;
-        return;
-      }
-      filterDirty = false;
-      if (filterDebounce) clearTimeout(filterDebounce);
-      filterDebounce = setTimeout(fireFilterRecompute, 500);
-    };
-    uiStore.onFilterInteractionEnd = () => {
-      if (filterDirty) {
-        if (filterDebounce) clearTimeout(filterDebounce);
-        filterDebounce = setTimeout(fireFilterRecompute, 500);
-      }
-    };
     uiStore.onSelectSatFromNearbyPass = uiStore.onSelectSatellite;
 
-    const locationChanged = this.forecasts.watchLocation(observerStore.location, () => {
+    const locationChanged = this.forecasts.watchInputs(observerStore.location, () => {
       this.requestPasses();
       this.refreshNearbyPasses();
     });
@@ -1649,8 +1618,7 @@ export class App {
   // the full nearby scan until its results are actually on screen.
   private refreshNearbyPasses() {
     this.forecasts.clearNearby();
-    if (uiStore.passesTab === 'nearby' &&
-        (uiStore.passesVisible || uiStore.polarPlotOpen || uiStore.dopplerWindowOpen)) {
+    if (uiStore.nearbyForecastVisible) {
       this.requestNearbyPasses();
     }
   }
@@ -1932,14 +1900,16 @@ export class App {
     uiStore.satelliteList = this.satellites;
     for (const id of GAME_NORADS) this.satByNorad.delete(id);
     for (const s of list) this.satByNorad.set(s.noradId, s);
+    uiStore.forgetRemovedPass(this.satByNorad);
     this.tracker.replaceSatellites(this.satByNorad);
     let changed = false;
     for (const prev of old.values()) {
       const next = list.find((s) => s.noradId === prev.noradId);
-      if (this.selectedSats.delete(prev)) { changed = true; if (next) this.selectedSats.add(next); }
+      if (this.selectedSats.has(prev)) changed = true;
       if (this.lockedSat === prev) { if (next) this.lockedSat = next; else this.exitSatLock(); }
       if (this.hoveredSat === prev) this.hoveredSat = null;
     }
+    if (changed) this.selectedSats = refreshSelection(this.selectedSats, this.satByNorad);
     for (const s of list) if (!old.has(s.noradId)) { this.selectedSats.add(s); uiStore.lastAddedSatNoradId = s.noradId; changed = true; }
     if (changed) this.selectedSatsVersion++;
     this.gameSats = list;
@@ -2606,13 +2576,11 @@ export class App {
     }
 
     // Pass predictor: compute sky path on-demand + live az/el for polar plot
-    if (uiStore.polarPlotOpen && uiStore.selectedPassIdx >= 0 && uiStore.selectedPassIdx < uiStore.activePassList.length) {
-      const pass = uiStore.activePassList[uiStore.selectedPassIdx];
-      // Lazy sky path: enrich with per-point shadow + magnitude for polar plot bloom
-      // Worker provides ~60 points with shadowFactor but no mag; recompute with mag on first view
-      // Use rangeKm as sentinel — worker doesn't provide it, so undefined means not yet enriched
-      const needsMag = pass.skyPath.length === 0 || pass.skyPath[0].rangeKm === undefined;
-      if (needsMag) {
+    if (uiStore.polarPlotVisible && uiStore.selectedPass) {
+      const pass = uiStore.selectedPass;
+      // Keep a single enriched track for the plot. Never overwrite the
+      // worker samples used for the horizon heatmap and visibility filter.
+      if (uiStore.polarTrack?.source !== pass) {
         const sat = this.satByNorad.get(pass.satNoradId);
         if (sat) {
           const pathStep = (pass.losEpoch - pass.aosEpoch) / 99;
@@ -2624,9 +2592,9 @@ export class App {
             const sunDir = sunDirectionECI(midEpoch);
             const moonEci = moonPositionECI(midEpoch);
             const checkSolarEcl = solarEclipsePossible(moonEci, sunDir);
-            let bestMag = Infinity;
-            for (let k = 0; k < 100; k++) {
-              const pt = pass.aosEpoch + k * pathStep;
+            const useSamples = pass.skyPath.length >= 100;
+            for (let k = 0; k < (useSamples ? pass.skyPath.length : 100); k++) {
+              const pt = useSamples ? pass.skyPath[k].t : pass.aosEpoch + k * pathStep;
               const date = new Date(epochToUnix(pt) * 1000);
               const result = propagate(sat.satrec, date);
               if (result) {
@@ -2643,56 +2611,38 @@ export class App {
                 if (sf > 0 && sat.stdMag !== null) {
                   const phase = computePhaseAngle(eci, sunDir, obsPos);
                   mag = estimateVisualMagnitude(sat.stdMag, rangeKm, phase, ae.el);
-                  if (mag < bestMag) bestMag = mag;
                 }
                 path.push({ az: ae.az, el: ae.el, t: pt, shadowFactor: sf, mag, rangeKm });
               }
             }
-            pass.skyPath = path;
-            // Update peakMag with true brightest point
-            if (bestMag < Infinity) pass.peakMag = Math.round(bestMag * 100) / 100;
+            uiStore.polarTrack = { source: pass, skyPath: path };
           }
         }
       }
       const plotEpoch = passEpoch(epoch, pass.aosEpoch);
-      if (plotEpoch >= pass.aosEpoch && plotEpoch <= pass.losEpoch) {
-        const sat = this.satByNorad.get(pass.satNoradId);
-        if (sat) {
-          const date = new Date(epochToUnix(epoch) * 1000);
-          const result = propagate(sat.satrec, date);
-          if (result) {
-            const eci = result.position;
-            const gmstRad = gmstDeg * DEG2RAD;
-            const obs = observerStore.location;
-            const ae = getAzEl(eci.x, eci.y, eci.z, gmstRad, obs.lat, obs.lon, obs.alt);
-            uiStore.livePassAzEl = ae;
-            // Live magnitude for active pass
-            if (sat.stdMag !== null) {
-              const sunDir = sunDirectionECI(epoch);
-              const sf = earthShadowFactor(eci.x, eci.y, eci.z, sunDir);
-              if (sf > 0) {
-                const obsPos = observerEci(obs.lat, obs.lon, obs.alt, gmstRad);
-                const phase = computePhaseAngle(eci, sunDir, obsPos);
-                const range = slantRange(eci, obsPos);
-                uiStore.livePassMag = estimateVisualMagnitude(sat.stdMag, range, phase, ae.el);
-              } else {
-                uiStore.livePassMag = null; // eclipsed
-              }
-            } else {
-              uiStore.livePassMag = null;
-            }
-          } else {
-            uiStore.livePassAzEl = null;
-            uiStore.livePassMag = null;
-          }
-        } else {
-          uiStore.livePassAzEl = null;
-          uiStore.livePassMag = null;
-        }
+      const active = plotEpoch >= pass.aosEpoch && plotEpoch <= pass.losEpoch;
+      const sat = active && this.satByNorad.get(pass.satNoradId);
+      const result = sat && propagate(sat.satrec, new Date(epochToUnix(epoch) * 1000));
+      if (sat && result) {
+        const eci = result.position;
+        const gmstRad = gmstDeg * DEG2RAD;
+        const obs = observerStore.location;
+        const ae = getAzEl(eci.x, eci.y, eci.z, gmstRad, obs.lat, obs.lon, obs.alt);
+        const obsPos = observerEci(obs.lat, obs.lon, obs.alt, gmstRad);
+        const rangeKm = slantRange(eci, obsPos);
+        const sunDir = sunDirectionECI(epoch);
+        const sf = earthShadowFactor(eci.x, eci.y, eci.z, sunDir);
+        const moon = moonPositionECI(epoch);
+        const eclipsed = sf <= 0 || (sf >= 1 && solarEclipsePossible(moon, sunDir) &&
+          isSolarEclipsed(eci.x, eci.y, eci.z, moon, sunDir));
+        const mag = eclipsed || sat.stdMag === null ? null :
+          estimateVisualMagnitude(sat.stdMag, rangeKm, computePhaseAngle(eci, sunDir, obsPos), ae.el);
+        uiStore.livePass = { ...ae, rangeKm, mag, eclipsed };
       } else {
-        uiStore.livePassAzEl = null;
-        uiStore.livePassMag = null;
+        uiStore.livePass = null;
       }
+    } else if (uiStore.polarTrack || uiStore.livePass) {
+      uiStore.clearPolarTrack();
     }
 
     this.uiUpdater.update({

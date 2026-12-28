@@ -82,6 +82,7 @@
     open = $bindable(true),
     focus = 0,
     expandOnFocus = false,
+    clearTools = false,
     initialX = 10,
     initialY = 50,
     modal = false,
@@ -99,6 +100,8 @@
     focus?: number;
     /** External actions that need the contents, even after a collapsed session. */
     expandOnFocus?: boolean;
+    /** Keep the right-hand Places strip and bottom toolbar usable alongside this window. */
+    clearTools?: boolean;
     initialX?: number;
     initialY?: number;
     modal?: boolean;
@@ -108,6 +111,11 @@
     rememberOpen?: boolean;
     children: any;
   } = $props();
+
+  // Places is 44px wide, inset 16px. The tools dock is 44px high, inset 12px.
+  // Keep the usual 10px gap inside those controls, including on a restored layout.
+  const rightGap = $derived(clearTools ? 70 : 10);
+  const bottomGap = $derived(clearTools ? 66 : 10);
 
   let x = $state(0);
   let y = $state(0);
@@ -196,12 +204,12 @@
     let ny = e.clientY - dragOffY;
 
     // Clamp to viewport
-    nx = Math.max(10, Math.min(window.innerWidth - w - 10, nx));
+    nx = Math.max(10, Math.min(window.innerWidth - w - rightGap, nx));
     ny = Math.max(10, Math.min(window.innerHeight - 30, ny));
 
     // Edge snapping
-    const vTargets: number[] = [10, window.innerWidth - 10];
-    const hTargets: number[] = [10, window.innerHeight - 10];
+    const vTargets: number[] = [10, window.innerWidth - rightGap];
+    const hTargets: number[] = [10, window.innerHeight - bottomGap];
     for (const [k, rect] of openWindows) {
       if (k === winKey) continue;
       vTargets.push(rect.x, rect.x + rect.w);
@@ -227,16 +235,17 @@
     if (!dragging) return;
     dragging = false;
     snapV = null; snapH = null;
-    // Detect right-edge anchoring: window's right edge near viewport right - 10
+    // Keep a snapped window anchored on resize.
     const w = windowEl?.offsetWidth ?? 200;
     const distFromRight = window.innerWidth - (x + w);
-    if (distFromRight <= SNAP_THRESHOLD) {
+    if (distFromRight <= Math.max(SNAP_THRESHOLD, rightGap)) {
       rightAnchored = true;
       rightOffset = distFromRight;
     } else {
       rightAnchored = false;
     }
-    savePosition();
+    if (clearTools) clampToViewport();
+    else savePosition();
     updateRegistry();
   }
 
@@ -244,11 +253,11 @@
     if (!windowEl || dragging) return;
     const w = windowEl.offsetWidth;
     const h = windowEl.offsetHeight;
-    const maxX = window.innerWidth - w - 10;
-    const maxY = window.innerHeight - h - 10;
+    const maxX = window.innerWidth - w - rightGap;
+    const maxY = window.innerHeight - h - bottomGap;
     if (rightAnchored) {
       // Keep window pinned to the right edge
-      x = Math.max(10, window.innerWidth - w - rightOffset);
+      x = Math.max(10, window.innerWidth - w - Math.max(rightOffset, rightGap));
     } else if (x > maxX) {
       x = Math.max(10, maxX);
     }
@@ -319,11 +328,11 @@
         // Resolve right-aligned windows (initialX >= 9000) and find free spot
         const isRightAligned = initialX >= 9000;
         const resolvedX = isRightAligned
-          ? Math.max(10, window.innerWidth - (el.offsetWidth || 250) - 10)
+          ? Math.max(10, window.innerWidth - (el.offsetWidth || 250) - rightGap)
           : initialX;
         if (isRightAligned) {
           rightAnchored = true;
-          rightOffset = 10;
+          rightOffset = rightGap;
         }
         const resolvedY = Math.max(10, Math.min(window.innerHeight - 30, initialY));
         const estW = el.offsetWidth || 250;

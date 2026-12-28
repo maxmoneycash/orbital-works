@@ -1,5 +1,21 @@
 import { epochToUnix } from '../astro/epoch';
+import { formatDatetimeTz, timezoneAbbrTz } from '../format';
 import type { SatellitePass } from './pass-types';
+
+/** The group heading gives the rise date and zone. Only a change during
+ * contact needs a second label in the row, even over New Year or a DST fold. */
+export function passTimeRange(pass: Pick<SatellitePass, 'aosEpoch' | 'losEpoch'>, zone: string) {
+  const rise = epochToUnix(pass.aosEpoch), set = epochToUnix(pass.losEpoch);
+  const from = formatDatetimeTz(rise, zone), to = formatDatetimeTz(set, zone);
+  const fromZone = timezoneAbbrTz(rise, zone), toZone = timezoneAbbrTz(set, zone);
+  const fromDate = from.slice(0, 10), toDate = to.slice(0, 10);
+  const days = fromDate === toDate ? 0 : (Date.parse(toDate) - Date.parse(fromDate)) / 86400000;
+  return {
+    start: from.slice(11), end: to.slice(11),
+    suffix: (days ? ` +${days}` : '') + (fromZone === toZone ? '' : ' ' + toZone),
+    detail: `${from} ${fromZone} → ${to} ${toZone}`,
+  };
+}
 
 /**
  * A scan advances continuously from its starting TLE year. Its January 1 can

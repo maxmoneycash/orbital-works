@@ -2,7 +2,7 @@
  * Runtime catalog data loader.
  * Fetches satnogs + stdmag from the data mirror, caches in IndexedDB.
  */
-import { getMirrorCatalogUrl } from './tle-sources';
+import { getMirrorCatalogUrl, type CatalogName } from './tle-sources';
 import { cacheGet, cachePut, type CacheEntry } from './cache-db';
 
 const CACHE_PREFIX = 'threescope_catalog_';
@@ -25,11 +25,11 @@ async function catalogCacheWrite(name: string, text: string) {
 
 let _stdmagMap: Map<number, number> | null = null;
 let _stdmagPromise: Promise<Map<number, number>> | null = null;
-let _onStdmagRefresh: (() => void) | null = null;
+let _onRefresh: ((name: CatalogName) => void) | null = null;
 
-/** Register a callback invoked when stdmag data is refreshed in the background. */
-export function onStdmagRefresh(cb: () => void) {
-  _onStdmagRefresh = cb;
+/** Cached or newly fetched metadata can arrive after the first prediction. */
+export function onCatalogRefresh(cb: (name: CatalogName) => void) {
+  _onRefresh = cb;
 }
 
 /** Get the stdmag map (synchronous — returns null if not yet loaded). */
@@ -62,6 +62,7 @@ export async function loadStdmag(): Promise<Map<number, number>> {
     if (cached && cached.age < CACHE_MAX_AGE_MS) {
       try {
         _stdmagMap = parseStdmag(cached.text);
+        _onRefresh?.('stdmag');
         // Refresh in background if older than 1 day
         if (cached.age > REFRESH_AGE_MS) {
           fetchAndCacheStdmag().catch(() => {});
@@ -84,7 +85,7 @@ async function fetchAndCacheStdmag(): Promise<Map<number, number>> {
     const text = await resp.text();
     _stdmagMap = parseStdmag(text);
     catalogCacheWrite('stdmag', text);
-    _onStdmagRefresh?.();
+    _onRefresh?.('stdmag');
     return _stdmagMap;
   } catch {
     // If fetch fails and we have no data, return empty map
@@ -98,12 +99,16 @@ async function fetchAndCacheStdmag(): Promise<Map<number, number>> {
  * Call after loadStdmag() resolves.
  */
 export function applyStdmag(satellites: { noradId: number; stdMag: number | null }[]) {
-  if (!_stdmagMap) return;
+  if (!_stdmagMap) return false;
+  let changed = false;
   for (const sat of satellites) {
-    if (sat.stdMag === null) {
-      sat.stdMag = _stdmagMap.get(sat.noradId) ?? null;
+    const magnitude = _stdmagMap.get(sat.noradId);
+    if (magnitude != null && magnitude !== sat.stdMag) {
+      sat.stdMag = magnitude;
+      changed = true;
     }
   }
+  return changed;
 }
 
 // ── satnogs (satellite metadata + transmitters) ──
@@ -128,6 +133,7 @@ export async function loadSatnogs(): Promise<RawSatnogsData> {
     if (cached && cached.age < CACHE_MAX_AGE_MS) {
       try {
         _satnogsData = JSON.parse(cached.text) as RawSatnogsData;
+        _onRefresh?.('satnogs');
         if (cached.age > REFRESH_AGE_MS) {
           fetchAndCacheSatnogs().catch(() => {});
         }
@@ -148,6 +154,7 @@ async function fetchAndCacheSatnogs(): Promise<RawSatnogsData> {
     const text = await resp.text();
     _satnogsData = JSON.parse(text) as RawSatnogsData;
     catalogCacheWrite('satnogs', text);
+    _onRefresh?.('satnogs');
     return _satnogsData;
   } catch {
     if (!_satnogsData) _satnogsData = {};

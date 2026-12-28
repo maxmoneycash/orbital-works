@@ -17,14 +17,19 @@
 
   const SIZE = 280;
   const CX = SIZE / 2;
-  const CY = SIZE / 2 + 12;
+  const CY = SIZE / 2;
   const R_MAX = (SIZE - 50) / 2;
 
   let canvasEl: HTMLCanvasElement | undefined = $state();
   let ctx: CanvasRenderingContext2D | null = null;
   let animFrameId = 0;
+  let plotWidth = $state(SIZE);
 
-  const selectedPass = $derived(uiStore.selectedPass);
+  const selectedPass = $derived.by(() => {
+    const pass = uiStore.selectedPass;
+    const track = uiStore.polarTrack;
+    return pass && track?.source === pass ? { ...pass, skyPath: track.skyPath } : pass;
+  });
 
   function azElToXY(az: number, el: number): { x: number; y: number } {
     const r = R_MAX * (90 - Math.max(0, el)) / 90;
@@ -51,7 +56,7 @@
   function canvasToLogical(clientX: number, clientY: number): { lx: number; ly: number } {
     const rect = canvasEl!.getBoundingClientRect();
     const scaleX = SIZE / rect.width;
-    const scaleY = (SIZE + 48) / rect.height;
+    const scaleY = SIZE / rect.height;
     return { lx: (clientX - rect.left) * scaleX, ly: (clientY - rect.top) * scaleY };
   }
 
@@ -80,7 +85,7 @@
     if (!e.isPrimary || e.button !== 0 || !selectedPass?.skyPath.length) return;
     const { lx, ly } = canvasToLogical(e.clientX, e.clientY);
     const hit = findNearestSkyPoint(lx, ly);
-    if (!hit || hit.dist > pointerHitRadius(e)) return;
+    if (!hit || hit.dist * plotWidth / SIZE > pointerHitRadius(e)) return;
     canvasEl!.setPointerCapture(e.pointerId);
     scrubPointer = e.pointerId;
     scrubToPoint(e.clientX, e.clientY);
@@ -96,7 +101,7 @@
     if (selectedPass && selectedPass.skyPath.length > 0) {
       const { lx, ly } = canvasToLogical(e.clientX, e.clientY);
       const hit = findNearestSkyPoint(lx, ly);
-      canvasEl.style.cursor = hit && hit.dist < chart.hitRadius ? 'grab' : '';
+      canvasEl.style.cursor = hit && hit.dist * plotWidth / SIZE < chart.hitRadius ? 'grab' : '';
     }
   }
 
@@ -109,6 +114,9 @@
     ctx.scale(dpr, dpr);
 
     const font = '"Geist", system-ui, sans-serif';
+
+    // Labels and markers remain readable when the sheet shrinks the grid.
+    const scale = Math.min(1.8, SIZE / (plotWidth || SIZE));
 
     // Grid rings
     ctx.strokeStyle = palette.grid;
@@ -127,7 +135,7 @@
 
     // Cardinal labels
     ctx.fillStyle = palette.textFaint;
-    ctx.font = `12px ${font}`;
+    ctx.font = `${11 * scale}px ${font}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.fillText('N', CX, CY - R_MAX - 4);
@@ -141,7 +149,7 @@
 
     // Elevation labels
     ctx.fillStyle = palette.gridDim;
-    ctx.font = `9px ${font}`;
+    ctx.font = `${9 * scale}px ${font}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText('60°', CX + 3, CY - R_MAX * 0.333 + 2);
@@ -149,8 +157,8 @@
 
     if (selectedPass) {
       const pass = selectedPass;
-      const c = SAT_COLORS[pass.satColorIndex % SAT_COLORS.length];
-      const cssColor = satColorCss(pass.satColorIndex);
+      const colorIndex = uiStore.passColorIndex(pass);
+      const c = SAT_COLORS[colorIndex % SAT_COLORS.length];
 
       // Sky track — per-segment shadow + magnitude bloom via shadowBlur
       if (pass.skyPath.length > 1) {
@@ -186,7 +194,7 @@
 
         // AOS marker (cyan square)
         const aos = azElToXY(pass.skyPath[0].az, pass.skyPath[0].el);
-        const mk = chart.marker;
+        const mk = chart.marker * scale;
         ctx.fillStyle = palette.markerAos;
         ctx.fillRect(aos.x - mk, aos.y - mk, mk * 2, mk * 2);
 
@@ -210,14 +218,14 @@
 
       // Live dot during active pass (pulsating)
       const epoch = passEpoch(timeStore.epoch, pass.aosEpoch);
-      const live = uiStore.livePassAzEl;
+      const live = uiStore.livePass;
       const pulse = 0.5 + 0.5 * Math.sin(Date.now() / 250);
       if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch && live) {
         const { x, y } = azElToXY(live.az, live.el);
         ctx.fillStyle = palette.live;
         ctx.globalAlpha = 0.6 + pulse * 0.4;
         ctx.beginPath();
-        ctx.arc(x, y, chart.dotLarge, 0, 2 * Math.PI);
+        ctx.arc(x, y, chart.dotLarge * scale, 0, 2 * Math.PI);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -258,132 +266,6 @@
           }
         }
       }
-
-      // Legend (top-left)
-      ctx.font = `9px ${font}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      let ly = 8;
-      ctx.fillStyle = palette.markerAos;
-      ctx.fillRect(6, ly, 5, 5);
-      ctx.fillStyle = palette.textGhost;
-      ctx.fillText('AOS', 14, ly + 3);
-      ly += 10;
-      ctx.fillStyle = palette.markerLos;
-      ctx.fillRect(6, ly, 5, 5);
-      ctx.fillStyle = palette.textGhost;
-      ctx.fillText('LOS', 14, ly + 3);
-      ly += 10;
-      ctx.fillStyle = palette.markerTca;
-      const dlx = 8.5, dly = ly + 2.5, dr = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(dlx, dly - dr);
-      ctx.lineTo(dlx + dr, dly);
-      ctx.lineTo(dlx, dly + dr);
-      ctx.lineTo(dlx - dr, dly);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = palette.textGhost;
-      ctx.fillText('TCA', 14, ly + 3);
-
-      // Sunlit / eclipsed legend (top-right, only if pass has mixed segments)
-      const hasEcl = pass.skyPath.some(p => (p.shadowFactor ?? 1.0) < 1.0);
-      const hasSun = pass.skyPath.some(p => (p.shadowFactor ?? 1.0) > 0.0);
-      if (hasEcl) {
-        ctx.textAlign = 'right';
-        let ry = 8;
-        ctx.strokeStyle = cssColor;
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.8;
-        ctx.beginPath(); ctx.moveTo(SIZE - 6, ry + 3); ctx.lineTo(SIZE - 11, ry + 3); ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = palette.textGhost;
-        ctx.fillText('Sunlit', SIZE - 14, ry + 3);
-        ry += 10;
-        ctx.strokeStyle = cssColor;
-        ctx.lineWidth = 2;
-        ctx.globalAlpha = 0.25;
-        ctx.beginPath(); ctx.moveTo(SIZE - 6, ry + 3); ctx.lineTo(SIZE - 11, ry + 3); ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = palette.textGhost;
-        ctx.fillText('Eclipsed', SIZE - 14, ry + 3);
-        ctx.textAlign = 'left';
-      }
-
-      if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch) {
-        ly += 10;
-        ctx.fillStyle = palette.live;
-        ctx.beginPath();
-        ctx.arc(8, ly + 3, chart.dotSmall, 0, 2 * Math.PI);
-        ctx.fill();
-        ctx.fillStyle = palette.textGhost;
-        ctx.fillText('Live', 14, ly + 3);
-      }
-
-      // --- Info panel below plot ---
-      const infoY = CY + R_MAX + 14;
-      ctx.textBaseline = 'top';
-      ctx.font = `11px ${font}`;
-
-      // Row 1: sat name (left) + max el (right)
-      ctx.fillStyle = cssColor;
-      ctx.beginPath();
-      ctx.arc(12, infoY + 4, chart.dotSmall, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.fillStyle = palette.textMuted;
-      ctx.textAlign = 'left';
-      ctx.fillText(pass.satName, 20, infoY);
-      ctx.fillStyle = palette.textGhost;
-      ctx.textAlign = 'right';
-      ctx.fillText(`Max ${pass.maxEl.toFixed(0)}\u00B0`, SIZE - 8, infoY);
-
-      // Row 2: status + live az/el
-      const row2Y = infoY + 16;
-      ctx.textAlign = 'left';
-
-      if (epoch >= pass.aosEpoch && epoch <= pass.losEpoch) {
-        const secToLos = Math.round((pass.losEpoch - epoch) * 86400);
-        const m = Math.floor(secToLos / 60);
-        const s = secToLos % 60;
-        ctx.fillStyle = palette.live;
-        ctx.fillText(`LIVE`, 8, row2Y);
-        ctx.fillStyle = palette.textFaint;
-        ctx.fillText(`LOS ${m}:${String(s).padStart(2, '0')}`, 42, row2Y);
-        if (live) {
-          ctx.textAlign = 'right';
-          ctx.fillStyle = palette.textMuted;
-          ctx.fillText(`${live.az.toFixed(1)}\u00B0 az  ${live.el.toFixed(1)}\u00B0 el`, SIZE - 8, row2Y);
-        }
-        // Row 3: range + magnitude at current time
-        const row3Y = row2Y + 14;
-        const nearest = pass.skyPath.length ? pass.skyPath.reduce((best, p) =>
-          Math.abs(p.t - epoch) < Math.abs(best.t - epoch) ? p : best
-        ) : null;
-        ctx.textAlign = 'left';
-        if (nearest?.rangeKm !== undefined) {
-          ctx.fillStyle = palette.textFaint;
-          ctx.fillText(`Range ${Math.round(nearest.rangeKm)} km`, 8, row3Y);
-        }
-        ctx.textAlign = 'right';
-        if (nearest?.mag !== undefined) {
-          ctx.fillStyle = palette.textMuted;
-          const peakStr = pass.peakMag !== null ? ` / ${pass.peakMag.toFixed(1)} peak` : '';
-          ctx.fillText(`mag ${nearest.mag.toFixed(1)}${peakStr}`, SIZE - 8, row3Y);
-        } else if ((nearest?.shadowFactor ?? 1) < 1) {
-          ctx.fillStyle = palette.textGhost;
-          ctx.fillText('eclipsed', SIZE - 8, row3Y);
-        }
-      } else if (epoch < pass.aosEpoch) {
-        const sec = Math.round((pass.aosEpoch - epoch) * 86400);
-        const h = Math.floor(sec / 3600);
-        const m = Math.floor((sec % 3600) / 60);
-        const s = sec % 60;
-        ctx.fillStyle = palette.textFaint;
-        ctx.fillText(`AOS in ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`, 8, row2Y);
-      } else {
-        ctx.fillStyle = palette.textGhost;
-        ctx.fillText('Pass complete', 8, row2Y);
-      }
     } else {
       ctx.fillStyle = palette.textGhost;
       ctx.font = `11px ${font}`;
@@ -394,14 +276,22 @@
 
     ctx.restore();
 
-    if (uiStore.polarPlotOpen) {
+    if (uiStore.polarPlotVisible) {
       animFrameId = requestAnimationFrame(drawFrame);
     }
   }
 
+  function countdown(seconds: number) {
+    const total = Math.max(0, Math.round(seconds));
+    const minutes = String(Math.floor(total / 60) % 60).padStart(2, '0');
+    return `${Math.floor(total / 3600)}:${minutes}:${String(total % 60).padStart(2, '0')}`;
+  }
+
   function initCanvas() {
     if (!canvasEl) return;
-    ctx = initHiDPICanvas(canvasEl, SIZE, SIZE + 48);
+    ctx = initHiDPICanvas(canvasEl, SIZE, SIZE);
+    canvasEl.style.removeProperty('width');
+    canvasEl.style.removeProperty('height');
   }
 
   $effect(() => {
@@ -422,11 +312,54 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <canvas
       bind:this={canvasEl}
+      bind:clientWidth={plotWidth}
+      aria-label={selectedPass ? `Sky track of ${selectedPass.satName}` : 'Select a pass'}
       style="touch-action:none"
       onpointerdown={onCanvasPointerDown}
       onpointermove={onCanvasPointerMove}
       onlostpointercapture={(e) => { if (scrubPointer === e.pointerId) scrubPointer = null; }}
     ></canvas>
+    {#if selectedPass}
+      {@const pass = selectedPass}
+      {@const now = passEpoch(timeStore.epoch, pass.aosEpoch)}
+      <div class="readout" style:--track={satColorCss(uiStore.passColorIndex(pass))}>
+        <div class="legend">
+          <div>
+            <span class="aos" title="Acquisition of signal">AOS</span>
+            <span class="los" title="Loss of signal">LOS</span>
+            <span class="tca" title="Time of closest approach">TCA</span>
+            {#if now >= pass.aosEpoch && now <= pass.losEpoch}<span class="dot">Live</span>{/if}
+          </div>
+          {#if pass.skyPath.some(p => (p.shadowFactor ?? 1) < 1)}
+            <div><span class="sunlit">Sunlit</span><span class="shadow">Eclipsed</span></div>
+          {/if}
+        </div>
+        <div class="line">
+          <span class="name" title={pass.satName}><i></i>{pass.satName}</span>
+          <span>Max {pass.maxEl.toFixed(0)}°</span>
+        </div>
+        {#if now < pass.aosEpoch}
+          <div>AOS in {countdown((pass.aosEpoch - now) * 86400)}</div>
+        {:else if now > pass.losEpoch}
+          <div>Pass complete</div>
+        {:else}
+          {@const live = uiStore.livePass}
+          <div class="line">
+            <span><span class="live">LIVE</span> LOS {countdown((pass.losEpoch - now) * 86400)}</span>
+            {#if live}<span>{live.az.toFixed(1)}° az &nbsp;{live.el.toFixed(1)}° el</span>{/if}
+          </div>
+          {#if live}
+            <div class="line">
+              <span>Range {Math.round(live.rangeKm)} km</span>
+              {#if live.eclipsed}<span>Eclipsed</span>
+              {:else if live.mag !== null}
+                <span>mag {live.mag.toFixed(1)}{#if pass.peakMag !== null} / {pass.peakMag.toFixed(1)} peak{/if}</span>
+              {/if}
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
   </div>
 {/snippet}
 
@@ -435,17 +368,76 @@
     {@render windowContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="polar-plot" title="Polar Plot" icon={polarIcon} bind:open={uiStore.polarPlotOpen} initialX={9999} initialY={100}>
+  <DraggableWindow clearTools id="polar-plot" title="Polar Plot" icon={polarIcon} bind:open={uiStore.polarPlotOpen} focus={uiStore.polarPlotFocus} expandOnFocus initialX={10} initialY={100}>
     {@render windowContent()}
   </DraggableWindow>
 {/if}
 
 <style>
   .pp {
+    position: relative;
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    width: 280px;
+    max-width: 100%;
+    margin: auto;
+    font-size: 11px;
   }
+  :global(.draggable-window) .pp { --plot-size: clamp(110px, calc(100dvh - 200px), 280px); }
   .pp canvas {
     display: block;
+    width: min(100%, var(--plot-size, 280px));
+    aspect-ratio: 1;
+  }
+  .readout {
+    width: 100%;
+    min-width: 0;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+    min-height: 54px;
+  }
+  .legend {
+    position: absolute;
+    inset: 0 2px auto;
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    line-height: 12px;
+    color: var(--text-faint);
+    pointer-events: none;
+  }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .legend span::before { content: ''; width: 6px; height: 6px; }
+  .legend .aos::before { background: var(--marker-aos); }
+  .legend .los::before { background: var(--marker-los); }
+  .legend .tca::before { background: var(--marker-tca); transform: rotate(45deg); }
+  .legend .dot::before { background: var(--live); border-radius: 50%; }
+  .legend .sunlit::before, .legend .shadow::before { height: 2px; background: var(--track); }
+  .legend .shadow::before { opacity: 0.3; }
+  .line { display: flex; gap: 6px; justify-content: space-between; white-space: nowrap; }
+  .name { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+  .name i { background: var(--track); display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; }
+  .live { color: var(--live); margin-right: 4px; }
+
+  /* The chart captures touch for scrubbing. Keep its readout outside that
+     surface and fit both above the nav, even with a bottom safe area. */
+  :global(.sheet):has(.pp) { --compact: var(--limit); }
+  :global(.sheet) .pp {
+    --plot-size: clamp(132px, calc(var(--limit) - var(--under) - 126px), 280px);
+    font-size: 12px;
+  }
+  @media (min-width: 480px) and (max-height: 500px) {
+    :global(.sheet) .pp {
+      --plot-size: clamp(110px, calc(var(--limit) - var(--under) - 70px), min(36vw, 280px));
+      width: 100%;
+      flex-direction: row;
+      justify-content: center;
+      gap: 18px;
+    }
+    .readout { width: 280px; }
+    :global(.sheet) .legend, :global(.sheet) .legend > div { display: flex; gap: 8px; flex-wrap: wrap; }
+    :global(.sheet) .legend { position: static; margin-bottom: 8px; }
   }
 </style>

@@ -10,11 +10,13 @@ import { sunDirectionECI } from '../astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible, sunAltitude, solarElongation } from '../astro/eclipse';
 import { moonPositionECI } from '../astro/moon-observer';
 import { computePhaseAngle, observerEci, slantRange, estimateVisualMagnitude } from '../astro/magnitude';
+import { horizonAt, MASK_AZIMUTHS } from './pass-filters';
 import type { PassRequest, PassResponse, PassPartial, SatellitePass, PassProgress } from './pass-types';
 
 const DEG2RAD = Math.PI / 180;
 
 const EARTH_RATE = 360.98564736629 * DEG2RAD / 86400; // derivative of GMST in rad/s
+const EDGE_DAYS = 1; // allow long passes, but bound searches for continuously visible satellites
 
 function stateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {
   return propagate(satrec, new Date(epochToUnix(epoch) * 1000));
@@ -54,49 +56,55 @@ interface PassFilters {
   visibility: 'all' | 'observable' | 'visible';
   azFrom: number;
   azTo: number;
-  horizonMask: { az: number; minEl: number }[];
+  horizon: number[];
+  azEdges: number[];
   minDuration: number;
 }
 
-function interpolateHorizonMask(az: number, mask: { az: number; minEl: number }[]): number {
-  if (mask.length === 0) return 0;
-  const n = mask.length;
-  let a = ((az % 360) + 360) % 360;
-  for (let i = 0; i < n; i++) {
-    const cur = mask[i];
-    const nxt = mask[(i + 1) % n];
-    const az0 = cur.az;
-    let az1 = nxt.az;
-    if (az1 <= az0) az1 += 360;
-    let testAz = a;
-    if (testAz < az0) testAz += 360;
-    if (testAz >= az0 && testAz <= az1) {
-      const frac = (az1 === az0) ? 0 : (testAz - az0) / (az1 - az0);
-      return cur.minEl + frac * (nxt.minEl - cur.minEl);
-    }
-  }
-  return 0;
+function azDelta(from: number, to: number) {
+  return (to - from + 540) % 360 - 180;
 }
 
-/** Test the same elevation band, azimuth sector and local horizon shown
- * on the filter plot. Interpolate elevation where a segment crosses a limit,
- * so even a narrow band between two 10-second samples can be counted. */
+/** Clip each sky segment to the elevation band, then split it at the
+ * sector edges and horizon handles. Within each part, the clearance
+ * above the sloping horizon is linear and can cross zero at most once. */
 function inViewingWindow(
   path: { az: number; el: number; t: number }[], minEl: number, filters: PassFilters,
 ): boolean {
-  const { azFrom, azTo, horizonMask, maxElevation, minDuration } = filters;
+  const { azFrom, azTo, azEdges, horizon, maxElevation, minDuration } = filters;
+  const cuts: number[] = [];
   let seconds = 0;
   for (let i = 1; i < path.length; i++) {
     const p = path[i - 1], q = path[i];
-    const inAz = azFrom <= azTo ? p.az >= azFrom && p.az <= azTo : p.az >= azFrom || p.az <= azTo;
-    if (!inAz) continue;
-    const low = Math.min(p.el, q.el), high = Math.max(p.el, q.el);
-    const floor = Math.max(low, minEl, interpolateHorizonMask(p.az, horizonMask));
-    const ceiling = Math.min(high, maxElevation);
-    if (floor > ceiling) continue;
-    const fraction = high > low ? (ceiling - floor) / (high - low) : 1;
-    seconds += (q.t - p.t) * 86400 * fraction;
-    if (seconds + 1e-5 >= minDuration) return true;
+    if (Math.max(p.el, q.el) < minEl || Math.min(p.el, q.el) > maxElevation) continue;
+    const rise = q.el - p.el;
+    const lo = rise ? (minEl - p.el) / rise : 0;
+    const hi = rise ? (maxElevation - p.el) / rise : 1;
+    const start = Math.max(0, Math.min(lo, hi)), end = Math.min(1, Math.max(lo, hi));
+    const sweep = azDelta(p.az, q.az);
+    cuts.length = 0;
+    cuts.push(start, end);
+    if (sweep) {
+      for (const edge of azEdges) {
+        const f = azDelta(p.az, edge) / sweep;
+        if (f > start && f < end) cuts.push(f);
+      }
+    }
+    if (cuts.length > 2) cuts.sort((a, b) => a - b);
+    for (let j = 1; j < cuts.length; j++) {
+      const a = cuts[j - 1], b = cuts[j];
+      const az = (p.az + sweep * (a + b) / 2 + 360) % 360;
+      if (azFrom <= azTo ? az < azFrom || az > azTo : az < azFrom && az > azTo) continue;
+      let fraction = b - a;
+      if (horizon.length) {
+        const left = p.el + rise * a - horizonAt(p.az + sweep * a, horizon);
+        const right = p.el + rise * b - horizonAt(p.az + sweep * b, horizon);
+        if (left < 0 && right < 0) continue;
+        if (left < 0 || right < 0) fraction *= Math.max(left, right) / Math.abs(right - left);
+      }
+      seconds += (q.t - p.t) * 86400 * fraction;
+      if (seconds + 1e-5 >= minDuration) return true;
+    }
   }
   return false;
 }
@@ -119,24 +127,6 @@ function computePassesForSat(
 
   let t = startEpoch;
 
-  // If currently in a pass, back up to find the true AOS
-  {
-    const pos = propagateAtEpoch(satrec, t);
-    if (pos) {
-      const gmst = epochToGmst(t) * DEG2RAD;
-      let { el } = getAzEl(pos.x, pos.y, pos.z, gmst, obsLat, obsLon, obsAlt);
-      if (el > 0) {
-        for (let i = 0; i < 30 && el > 0; i++) {
-          t -= minuteStep;
-          const p2 = propagateAtEpoch(satrec, t);
-          if (!p2) break;
-          const g2 = epochToGmst(t) * DEG2RAD;
-          ({ el } = getAzEl(p2.x, p2.y, p2.z, g2, obsLat, obsLon, obsAlt));
-        }
-      }
-    }
-  }
-
   let inPass = false;
   let currentMaxEl = -90;
   let currentMaxElEpoch = t;
@@ -146,10 +136,35 @@ function computePassesForSat(
 
   function beginPass(below: number, above: number, sample: { az: number; el: number }) {
     inPass = true;
-    currentAosEpoch = refineCrossing(satrec, below, above, obsLat, obsLon, obsAlt, true);
+    currentAosEpoch = above === startEpoch ? NaN
+      : refineCrossing(satrec, below, above, obsLat, obsLon, obsAlt, true);
     currentAosAz = currentMaxElAz = sample.az;
     currentMaxEl = sample.el;
     currentMaxElEpoch = above;
+  }
+
+  function updatePeak(epoch: number, sample: { az: number; el: number }) {
+    if (sample.el <= currentMaxEl) return;
+    currentMaxEl = sample.el;
+    currentMaxElEpoch = epoch;
+    currentMaxElAz = sample.az;
+  }
+
+  // A scan starting in contact has no rise bracket yet. Wait until a set
+  // is found before searching backward, so a stationary satellite never
+  // needs a second scan. Include the peak even when it already happened.
+  function activeRise() {
+    const earliest = startEpoch - EDGE_DAYS;
+    for (let above = startEpoch; above > earliest;) {
+      const below = Math.max(earliest, above - minuteStep);
+      const pos = propagateAtEpoch(satrec, below);
+      if (!pos) break;
+      const sample = getAzEl(pos.x, pos.y, pos.z, epochToGmst(below) * DEG2RAD, obsLat, obsLon, obsAlt);
+      if (sample.el < 0) return refineCrossing(satrec, below, above, obsLat, obsLon, obsAlt, true);
+      updatePeak(below, sample);
+      above = below;
+    }
+    return NaN; // No horizon crossing. Never report the search limit as a rise.
   }
 
   // Project onto the observer's geodetic vertical. Its sign gives the same
@@ -163,7 +178,7 @@ function computePassesForSat(
 
   // Include the last partial interval. Finish an active pass past the end,
   // with a bound for objects that remain continuously visible.
-  while (previousEpoch < endEpoch || (inPass && t < endEpoch + 30 * minuteStep)) {
+  while (previousEpoch < endEpoch || (inPass && t < endEpoch + EDGE_DAYS)) {
     if (!inPass && t > endEpoch) t = endEpoch;
     const before = previousEpoch;
     previousEpoch = t;
@@ -178,11 +193,7 @@ function computePassesForSat(
     if (sample && sample.el >= 0) {
       previousRate = 0;
       if (!inPass) beginPass(before, t, sample);
-      if (sample.el > currentMaxEl) {
-        currentMaxEl = sample.el;
-        currentMaxElEpoch = t;
-        currentMaxElAz = sample.az;
-      }
+      else updatePeak(t, sample);
     } else {
       // A short pass can rise and set between two negative samples. Include
       // Earth's rotation in the vertical speed, then probe its zero crossing.
@@ -202,6 +213,10 @@ function computePassesForSat(
         }
       }
       previousRate = rate;
+      if (inPass && Number.isNaN(currentAosEpoch)) {
+        currentAosEpoch = activeRise();
+        if (Number.isNaN(currentAosEpoch)) inPass = false;
+      }
       if (inPass) {
         inPass = false;
         const losEpoch = refineCrossing(satrec, lastAbove, t, obsLat, obsLon, obsAlt, false);
@@ -215,33 +230,30 @@ function computePassesForSat(
             const p = propagateAtEpoch(satrec, test);
             if (!p) continue;
             const ae = getAzEl(p.x, p.y, p.z, epochToGmst(test) * DEG2RAD, obsLat, obsLon, obsAlt);
-            if (ae.el > currentMaxEl) {
-              currentMaxEl = ae.el;
-              currentMaxElEpoch = test;
-              currentMaxElAz = ae.az;
-            }
+            updatePeak(test, ae);
           }
         }
 
         if (currentAosEpoch < endEpoch && currentMaxEl >= minEl) {
-          // Re-sample sky path at ~10s intervals for accurate filtering
           // Sun/Moon barely move during a pass — compute once at midpoint
           const midEpoch = (currentAosEpoch + losEpoch) / 2;
           const passSunDir = sunDirectionECI(midEpoch);
           const passMoonPos = moonPositionECI(midEpoch);
           const passSolarEcl = solarEclipsePossible(passMoonPos, passSunDir);
-          // Re-sample sky path at ~10s intervals AND compute per-point magnitude.
-          // We track the best (brightest = lowest) magnitude across the pass.
           let bestMag = Infinity;
           let anySunlit = false;
-          const subStep = 10 / 86400;
+          // Use ten-second samples for short passes and limit the points
+          // kept for multi-hour orbits. Refine quick turns for azimuth cuts.
+          const subStep = Math.max(10 / 86400, (losEpoch - currentAosEpoch) / 240);
           const currentSkyPath: SatellitePass['skyPath'] = [];
           // Include the refined peak and exact horizon crossings.
           for (let st = currentAosEpoch; ; ) {
+            let step = subStep;
             const sp = propagateAtEpoch(satrec, st);
             if (sp) {
               const sg = epochToGmst(st) * DEG2RAD;
               const sae = getAzEl(sp.x, sp.y, sp.z, sg, obsLat, obsLon, obsAlt);
+              if (filters?.azEdges.length && sae.el > 45) step /= 3;
               let sf = earthShadowFactor(sp.x, sp.y, sp.z, passSunDir);
               if (sf >= 1.0 && passSolarEcl && isSolarEclipsed(sp.x, sp.y, sp.z, passMoonPos, passSunDir)) sf = 0.0;
               currentSkyPath.push({ az: sae.az, el: sae.el, t: st, shadowFactor: sf });
@@ -258,7 +270,7 @@ function computePassesForSat(
               }
             }
             if (st >= losEpoch) break;
-            const next = Math.min(st + subStep, losEpoch);
+            const next = Math.min(st + step, losEpoch);
             st = st < currentMaxElEpoch && currentMaxElEpoch < next ? currentMaxElEpoch : next;
           }
           currentAosAz = currentSkyPath[0]?.az ?? currentAosAz;
@@ -324,17 +336,19 @@ self.onmessage = (e: MessageEvent<PassRequest>) => {
   if (req.type !== 'compute') return;
 
   const step = req.stepMinutes ?? 1;
+  const azFrom = req.azFrom ?? 0, azTo = req.azTo ?? 360;
+  const horizon = (req.horizonMask ?? []).slice().sort((a, b) => a.az - b.az).map(point => point.minEl);
+  const edges = new Set(azFrom === 0 && azTo === 360 ? [] : [azFrom % 360, azTo % 360]);
+  if (horizon.length > 1) for (const az of MASK_AZIMUTHS) edges.add(az);
   const filters: PassFilters = {
     maxElevation: req.maxElevation ?? 90,
     visibility: req.visibility ?? 'all',
-    azFrom: req.azFrom ?? 0,
-    azTo: req.azTo ?? 360,
-    horizonMask: req.horizonMask ?? [],
+    azFrom, azTo, horizon, azEdges: [...edges],
     minDuration: req.minDuration ?? 0,
   };
   const hasFilters = filters.maxElevation < 90 || filters.visibility !== 'all' ||
     filters.azFrom !== 0 || filters.azTo !== 360 ||
-    filters.horizonMask.length > 0 || filters.minDuration > 0;
+    filters.horizon.length > 0 || filters.minDuration > 0;
   let batch: SatellitePass[] = [];
   let previousCount = 0;
   let lastFlush = performance.now();

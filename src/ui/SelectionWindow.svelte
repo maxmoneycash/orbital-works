@@ -264,7 +264,7 @@
     {@render windowContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="selection" title="Selection" icon={selIcon} {headerExtra} footer={selFooter} bind:open={uiStore.selectionWindowOpen} focus={uiStore.selectionWindowFocus} initialX={9999} initialY={200}>
+  <DraggableWindow clearTools id="selection" title="Selection" icon={selIcon} {headerExtra} footer={selFooter} bind:open={uiStore.selectionWindowOpen} focus={uiStore.selectionWindowFocus} initialX={9999} initialY={200}>
     {@render windowContent()}
   </DraggableWindow>
 {/if}
@@ -375,7 +375,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-height: 300px;
+    max-height: clamp(80px, calc(100dvh - 245px), 300px);
     overflow-y: auto;
   }
   .sat-row {

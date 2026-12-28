@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { ui } from '../world/ui-fixture';
-import { defaultDopplerPassIndex } from '../../src/passes/pass-time';
+import { defaultDopplerPassIndex, passTimeRange } from '../../src/passes/pass-time';
+import { dateToEpoch } from '../../src/astro/epoch';
+import { refreshSelection } from '../../src/data/selection';
 import { beginFilterDrag } from '../../src/passes/filter-drag';
 import { PassForecasts } from '../../src/passes/pass-forecasts';
 import { PassPredictor } from '../../src/passes/pass-predictor';
@@ -102,7 +104,18 @@ assert.equal(ui.selectedPass, null, 'adding a deselected satellite back must not
 ui.selectedPassIdx = 0;
 ui.forgetDeselectedPass([]);
 assert.equal(ui.selectedPass, null);
-console.log('ok   removing one or all selected satellites ends the old pass choice');
+ui.setPassesTab('nearby');
+ui.nearbyPasses = [iss];
+ui.selectedPassIdx = 0;
+ui.forgetRemovedPass(new Map([[iss.satNoradId, {}]]));
+assert.equal(ui.selectedPassIdx, 0);
+ui.forgetRemovedPass(new Map([[early.satNoradId, {}]]));
+ui.nearbyPasses = [];
+ui.nearbyPasses = [iss];
+assert.equal(ui.selectedPassIdx, -1, 'restoring a removed source must not reopen its old pass');
+ui.nearbyPasses = [];
+ui.setPassesTab('selected');
+console.log('ok   removing a satellite from Selection or its source ends the old pass choice');
 
 ui.passes = [early, iss, next];
 const openingIndex = (epoch: number) => defaultDopplerPassIndex(ui.activePassList, epoch, ui.passHiddenSats);
@@ -128,6 +141,34 @@ assert.equal(ui.selectedPassIdx, 0, 'year-end results can be encoded in either e
 ui.activeMobileSheet = 'pass-filters';
 assert.equal(ui.passesVisible, true, 'mobile pass filters must trigger a new prediction');
 console.log('ok   year rollover and phone filter visibility');
+
+const west = 'America/Los_Angeles';
+function range(from: string, to: string) {
+  return passTimeRange({ aosEpoch: dateToEpoch(new Date(from)), losEpoch: dateToEpoch(new Date(to)) }, west);
+}
+assert.deepEqual(range('2027-01-01T07:57:00Z', '2027-01-01T08:04:00Z'), {
+  start: '23:57:00', end: '00:04:00', suffix: ' +1',
+  detail: '2026-12-31 23:57:00 PST → 2027-01-01 00:04:00 PST',
+});
+assert.equal(passTimeRange({ aosEpoch: 26365.999, losEpoch: 26366.001 }, west).suffix, '',
+  'midnight UTC does not change a Pacific calendar day');
+assert.deepEqual(range('2026-11-01T08:55:00Z', '2026-11-01T09:05:00Z'), {
+  start: '01:55:00', end: '01:05:00', suffix: ' PST',
+  detail: '2026-11-01 01:55:00 PDT → 2026-11-01 01:05:00 PST',
+});
+assert.equal(range('2026-03-08T09:55:00Z', '2026-03-08T10:05:00Z').suffix, ' PDT');
+console.log('ok   rise and set use their local dates and offsets across midnight and both clock changes');
+
+const old = [{ noradId: 20580, name: 'Hubble' }, { noradId: 25544, name: 'ISS' }, { noradId: 42, name: 'Gone' }];
+const updated = [{ noradId: 25544, name: 'New ISS' }, { noradId: 20580, name: 'New Hubble' }];
+ui.selectedSatellites = refreshSelection(new Set(old), new Map(updated.map(s => [s.noradId, s])));
+assert.deepEqual([...ui.selectedSatellites], [updated[1], updated[0]]);
+assert.ok(ui.selectedSatellites.has(updated[0]) && !ui.selectedSatellites.has(old[1]));
+assert.equal(ui.passColorIndex(iss), 1, 'catalogue row zero is the second selected satellite');
+ui.selectedSatellites = new Set([updated[0]]);
+assert.equal(ui.passColorIndex(iss), 0);
+assert.equal(ui.passColorIndex({ ...early, satColorIndex: 3 }), 3);
+console.log('ok   source replacements preserve selection order, new elements and matching plot colors');
 
 predictor.compute(request);
 const stale = TestWorker.latest;
@@ -177,12 +218,12 @@ ui.selectedSatCount = 1;
 ui.passes = [iss];
 oldNearby.reply({ type: 'partial', passes: [iss] });
 ui.selectedPassIdx = 0;
-ui.livePassMag = 3;
-ui.livePassAzEl = { az: 100, el: 25 };
+ui.livePass = { az: 100, el: 25, rangeKm: 900, mag: 3, eclipsed: false };
+ui.polarTrack = { source: iss, skyPath: [] };
 
 const site = { name: 'Greenwich', lat: 51.4769, lon: 0, alt: 46 };
 let refreshes = 0;
-const moved = forecasts.watchLocation(site, () => { refreshes++; });
+const moved = forecasts.watchInputs(site, () => { refreshes++; });
 mock.timers.enable({ apis: ['setTimeout'] });
 try {
   moved({ ...site, name: 'Home' });
@@ -197,8 +238,8 @@ try {
   assert.equal(ui.passes.length, 0);
   assert.equal(ui.nearbyPasses.length, 0);
   assert.equal(ui.selectedPassIdx, -1);
-  assert.equal(ui.livePassMag, null);
-  assert.equal(ui.livePassAzEl, null);
+  assert.equal(ui.livePass, null);
+  assert.equal(ui.polarTrack, null);
   mock.timers.tick(400);
   moved({ name: 'Awarua', lat: -46.53, lon: 168.38, alt: 5 });
   mock.timers.tick(499);
@@ -228,6 +269,58 @@ forecasts.clearNearby();
 assert.equal(ui.selectedPass?.aosEpoch, refined.aosEpoch, 'the other tab can refresh independently');
 forecasts.clearSelected();
 console.log('ok   updated elements replace old worker results and preserve the matching pass');
+
+ui.isMobile = true;
+ui.setPassesTab('nearby');
+ui.switchMobileSheet('passes');
+ui.openMobileSheet('polar-plot');
+assert.ok(ui.nearbyForecastVisible && ui.polarPlotVisible);
+ui.closeMobileSheet();
+assert.ok(ui.nearbyForecastVisible && !ui.polarPlotVisible);
+ui.openMobileSheet('doppler');
+assert.ok(ui.nearbyForecastVisible && ui.dopplerVisible);
+ui.switchMobileSheet('sources');
+ui.polarPlotOpen = ui.dopplerWindowOpen = true; // a desktop layout restored on a phone
+assert.equal(ui.nearbyForecastVisible, false);
+ui.polarPlotOpen = ui.dopplerWindowOpen = false;
+ui.switchMobileSheet('pass-filters');
+ui.passes = [iss];
+ui.nearbyPasses = [early, iss];
+ui.selectedPassIdx = 1;
+forecasts.nearby.compute(request);
+const obsolete = TestWorker.latest;
+mock.timers.enable({ apis: ['setTimeout'] });
+try {
+  ui.setPassVisibility('visible');
+  assert.ok(obsolete.terminated && forecasts.moving);
+  obsolete.reply({ type: 'result', passes: [early, iss] });
+  assert.equal(ui.nearbyPasses.length + ui.passes.length, 0);
+  assert.ok(ui.passChoicePending && ui.nearbyComputing && ui.passesComputing);
+  mock.timers.tick(250);
+  ui.passFilterInteracting = true;
+  ui.setPassHorizonMask([{ az: 0, minEl: 10 }]);
+  mock.timers.tick(1000);
+  assert.equal(refreshes, 1, 'the previous timer must not interrupt a drag');
+  ui.passFilterInteracting = false;
+  ui.onFilterInteractionEnd?.();
+  mock.timers.tick(499);
+  assert.equal(refreshes, 1);
+  mock.timers.tick(1);
+  assert.equal(refreshes, 2);
+  ui.nearbyPasses = [refined];
+  assert.equal(ui.selectedPass, refined, 'matching pass reappears without deep proxying sky samples');
+  ui.setPassMinEl(25);
+  moved(site);
+  mock.timers.tick(500);
+  assert.equal(refreshes, 3, 'filter and location edits share one replacement job');
+  ui.nearbyPasses = [refined];
+  assert.equal(ui.selectedPass, null, 'a changed observer ends the old choice even during a filter edit');
+} finally {
+  mock.timers.reset();
+  ui.onFiltersChanged = null;
+  ui.resetPassFilters();
+}
+console.log('ok   mobile chart visibility, immediate invalidation and one replacement per group of edits');
 
 class FilterChart extends EventTarget {
   captured: number | null = null;

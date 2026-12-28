@@ -10,56 +10,62 @@
   import { ICON_OBSERVER, ICON_RADAR } from './shared/icons';
   import { getElevation, isElevationLoaded } from '../astro/elevation';
   import { sunAltitude, sunLabel } from '../astro/eclipse';
-  import { epochToGmst, epochToUnix } from '../astro/epoch';
+  import { epochToGmst } from '../astro/epoch';
   import { settingsStore } from '../stores/settings.svelte';
-  import { formatTimeShortTz } from '../format';
+  import { inTwilight, observationTimes, observationWindow } from '../passes/observer';
+  import { untrack } from 'svelte';
   import { moonPositionECI, moonIllumination } from '../astro/moon-observer';
   import { getAzEl } from '../astro/az-el';
   import { DEG2RAD } from '../constants';
 
   // --- Observer location ---
-  let obsLat = $state(String(observerStore.location.lat));
-  let obsLon = $state(String(observerStore.location.lon));
-  let obsAlt = $state(String(observerStore.location.alt));
-  let obsName = $state(observerStore.location.name);
+  let draft = $state({ ...observerStore.location });
+  let locationHint = $state('');
 
-  function applyObserver() {
-    const lat = Math.max(-90, Math.min(90, Number(obsLat) || 0));
-    const lon = Math.max(-180, Math.min(180, Number(obsLon) || 0));
-    const alt = Math.max(0, Number(obsAlt) || 0);
-    observerStore.setLocation({ name: obsName, lat, lon, alt });
-  }
+  $effect(() => {
+    draft = { ...observerStore.location };
+    locationHint = '';
+  });
+
+  const editLocation = {
+    oninput() {
+      observerStore.cancelLocationRequest();
+      locationHint = '';
+    },
+    onkeydown(e: KeyboardEvent) {
+      if (e.key === 'Enter' && !e.isComposing) (e.currentTarget as HTMLInputElement).blur();
+    },
+    onblur() {
+      const { lat, lon, alt, name } = observerStore.location;
+      if (lat === draft.lat && lon === draft.lon && alt === draft.alt && name === draft.name) return;
+      // An empty number input binds to null. Never turn a cleared field into
+      // a trip to the equator or prime meridian.
+      if ((draft.alt !== alt && draft.alt < 0) || !observerStore.setLocation(draft)) {
+        draft = { ...observerStore.location };
+        locationHint = 'Invalid coordinates. Kept the previous location.';
+      }
+    },
+  };
 
   function lookupAlt() {
-    if (!isElevationLoaded()) return;
-    const lat = Number(obsLat) || 0;
-    const lon = Number(obsLon) || 0;
-    obsAlt = String(getElevation(lat, lon));
-    applyObserver();
+    if (!isElevationLoaded()) {
+      locationHint = 'Elevation data unavailable.';
+      return;
+    }
+    const { lat, lon } = observerStore.location;
+    observerStore.setLocation({ alt: getElevation(lat, lon) });
   }
 
   function useMyLocation() {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        obsLat = pos.coords.latitude.toFixed(4);
-        obsLon = pos.coords.longitude.toFixed(4);
-        obsAlt = String(Math.round(pos.coords.altitude ?? 0));
-        obsName = '';
-        applyObserver();
-      },
-      () => { /* user denied or error */ },
-      { enableHighAccuracy: true },
-    );
+    locationHint = '';
+    observerStore.requestLocation(({ coords }) => {
+      observerStore.setFromLatLon(
+        Number(coords.latitude.toFixed(4)),
+        Number(coords.longitude.toFixed(4)),
+        Math.max(0, Math.round(coords.altitude ?? 0)),
+      );
+    });
   }
-
-  // Sync back when store changes externally
-  $effect(() => {
-    obsLat = String(observerStore.location.lat);
-    obsLon = String(observerStore.location.lon);
-    obsAlt = String(observerStore.location.alt);
-    obsName = observerStore.location.name;
-  });
 
   // --- Beam width ---
   let inputBW = $state(beamStore.beamWidth.toFixed(1));
@@ -94,111 +100,47 @@
   let sunTracking = $derived(beamStore.locked && beamStore.lockedBodyType === 'sun');
   let moonTracking = $derived(beamStore.locked && beamStore.lockedBodyType === 'moon');
 
-  // --- Observation window (tonight) ---
-  // Find when sun crosses -6° and -18° thresholds
-  function findSunCrossing(startEpoch: number, threshold: number, direction: 'down' | 'up', maxHours: number): number | null {
-    const obs = observerStore.location;
-    const step = 5 / 1440; // 5 minute steps in TLE epoch days
-    const maxSteps = Math.round(maxHours * 12);
-    let t = startEpoch;
-    let prevAlt = sunAltitude(t, obs.lat, obs.lon, obs.alt, epochToGmst(t) * DEG2RAD);
-
-    for (let i = 0; i < maxSteps; i++) {
-      t += step;
-      const alt = sunAltitude(t, obs.lat, obs.lon, obs.alt, epochToGmst(t) * DEG2RAD);
-      const crossed = direction === 'down'
-        ? (prevAlt >= threshold && alt < threshold)
-        : (prevAlt <= threshold && alt > threshold);
-      if (crossed) {
-        // Binary search for precision
-        let lo = t - step, hi = t;
-        for (let j = 0; j < 10; j++) {
-          const mid = (lo + hi) / 2;
-          const midAlt = sunAltitude(mid, obs.lat, obs.lon, obs.alt, epochToGmst(mid) * DEG2RAD);
-          if ((direction === 'down' && midAlt >= threshold) || (direction === 'up' && midAlt <= threshold)) {
-            lo = mid;
-          } else {
-            hi = mid;
-          }
-        }
-        return (lo + hi) / 2;
-      }
-      prevAlt = alt;
-    }
-    return null;
-  }
-
-  function formatTzTime(epoch: number): string {
-    return formatTimeShortTz(epochToUnix(epoch), settingsStore.timezone);
-  }
-
-  // Cache observation window — recompute only when epoch changes significantly
-  let lastWindowEpoch = $state(0);
-  let obsWindow = $state<{ start: number | null; end: number | null } | null>(null);
-
-  $effect(() => {
-    if (!observerStore.isSet) { obsWindow = null; return; }
-    const epoch = timeStore.epoch;
-    // Recompute every 10 minutes of sim time
-    if (Math.abs(epoch - lastWindowEpoch) < 10 / 1440) return;
-    lastWindowEpoch = epoch;
-
-    const currentSunAlt = sunEl;
-    if (currentSunAlt === null) return;
-
-    let start: number | null = null;
-    let end: number | null = null;
-
-    if (currentSunAlt > -6) {
-      // Sun is above civil twilight threshold — find when it drops below -6°
-      start = findSunCrossing(epoch, -6, 'down', 24);
-      if (start !== null) {
-        end = findSunCrossing(start, -6, 'up', 24);
-      }
-    } else if (currentSunAlt > -18) {
-      // We're in the observation window right now
-      start = epoch;
-      // Find when sun drops below -18° (end of window, most LEO sats eclipsed)
-      const astroEnd = findSunCrossing(epoch, -18, 'down', 12);
-      // Or find when sun rises back above -6° (dawn)
-      const civilEnd = findSunCrossing(epoch, -6, 'up', 24);
-      end = astroEnd ?? civilEnd;
-    } else {
-      // Deep night — find next rise above -18° (morning window)
-      start = findSunCrossing(epoch, -18, 'up', 24);
-      if (start !== null) {
-        end = findSunCrossing(start, -6, 'up', 12);
-      }
-    }
-
-    obsWindow = { start, end };
+  // Scan only while the panel is in use. A new location, minute or crossing
+  // of either twilight edge invalidates the previous result, even on pause.
+  const minute = $derived(Math.floor(timeStore.epoch * 1440));
+  const active = $derived(sunEl !== null && inTwilight(sunEl));
+  const obsWindow = $derived.by(() => {
+    void minute;
+    void active;
+    return observationWindow(untrack(() => timeStore.epoch), observerStore.location);
   });
+  const times = $derived(obsWindow && observationTimes(obsWindow, settingsStore.timezone));
 </script>
 
 {#snippet obsIcon()}<span class="title-icon">{@html ICON_OBSERVER}</span>{/snippet}
 {#snippet windowContent()}
-  <div class="ow">
+  <div class="ow" class:phone={uiStore.isMobile}>
     <!-- Location -->
-    <h4 class="section-header">Location</h4>
+    {#if !uiStore.isMobile}<h4 class="section-header">Location</h4>{/if}
     <div class="obs-name-row">
       <label for="observer-name">Name</label>
-      <Input id="observer-name" class="obs-input" type="text" bind:value={obsName} onblur={applyObserver} placeholder="Home" />
+      <Input id="observer-name" class="obs-input" type="text" bind:value={draft.name} {...editLocation} placeholder="Home" />
     </div>
     <div class="obs-coord-row">
       <div class="obs-field">
         <label for="observer-latitude">Lat</label>
-        <Input id="observer-latitude" aria-label="Latitude" class="obs-input" type="number" min="-90" max="90" step="0.01" bind:value={obsLat} onblur={applyObserver} />
+        <Input id="observer-latitude" aria-label="Latitude" class="obs-input" type="number" min="-90" max="90" step="0.0001" bind:value={draft.lat} {...editLocation} />
       </div>
       <div class="obs-field">
         <label for="observer-longitude">Lon</label>
-        <Input id="observer-longitude" aria-label="Longitude" class="obs-input" type="number" min="-180" max="180" step="0.01" bind:value={obsLon} onblur={applyObserver} />
+        <Input id="observer-longitude" aria-label="Longitude" class="obs-input" type="number" min="-180" max="180" step="0.0001" bind:value={draft.lon} {...editLocation} />
       </div>
       <div class="obs-field">
         <div class="alt-label"><label for="observer-altitude">Alt (m)</label> <button aria-label="Look up altitude from coordinates" class="alt-auto" onclick={lookupAlt} title="Auto-detect from coordinates">&#8635;</button></div>
-        <Input id="observer-altitude" aria-label="Altitude in metres" class="obs-input" type="number" min="0" step="1" bind:value={obsAlt} onblur={applyObserver} />
+        <Input id="observer-altitude" aria-label="Altitude in metres" class="obs-input" type="number" min="0" step="1" bind:value={draft.alt} {...editLocation} />
       </div>
     </div>
-    <Button class="geo-btn" onclick={useMyLocation}>Use my location</Button>
+    <Button class="geo-btn" onclick={useMyLocation} disabled={observerStore.locating}>
+      {observerStore.locating ? 'Locating…' : 'Use my location'}
+    </Button>
+    {#if locationHint || observerStore.locationFailed}
+      <div class="window-hint" role="status">{locationHint || 'Location unavailable. Enter coordinates above.'}</div>
+    {/if}
 
     <!-- Antenna -->
     <h4 class="section-header">Antenna</h4>
@@ -234,25 +176,15 @@
         >{@html ICON_RADAR} {moonTracking ? 'Untrack' : 'Track'}</Button>
       </div>
 
-      <!-- Tonight -->
-      <h4 class="section-header">Observation Window</h4>
-      {#if obsWindow && obsWindow.start !== null && obsWindow.end !== null}
-        {@const startZone = settingsStore.timezoneAbbrAt(epochToUnix(obsWindow.start))}
-        {@const endZone = settingsStore.timezoneAbbrAt(epochToUnix(obsWindow.end))}
+      <h4 class="section-header">Observation window</h4>
+      {#if times}
         <div class="window-row">
-          <span class="window-times">{formatTzTime(obsWindow.start)}{startZone !== endZone ? ' ' + startZone : ''} — {formatTzTime(obsWindow.end)} {endZone}</span>
+          <span>{times.start}</span>{#if times.end}<span>— {times.end}</span>{/if}
         </div>
         <div class="window-hint">Sun between &minus;6&deg; and &minus;18&deg;</div>
-        <div class="window-hint">Satellites sunlit, sky dark enough to observe</div>
-      {:else if obsWindow && obsWindow.start !== null}
-        <div class="window-row">
-          <span class="window-times">From {formatTzTime(obsWindow.start)} {settingsStore.timezoneAbbrAt(epochToUnix(obsWindow.start))}</span>
-        </div>
-        <div class="window-hint">End not found in the next 24h</div>
-      {:else if sunEl !== null && sunEl <= -18}
-        <div class="window-hint">Deep night &mdash; most LEO satellites eclipsed</div>
+        {#if !times.end}<div class="window-hint">No end in the next 24h</div>{/if}
       {:else}
-        <div class="window-hint">No window found in the next 24h</div>
+        <div class="window-hint">No window in the next 24h</div>
       {/if}
     {/if}
   </div>
@@ -263,7 +195,7 @@
     {@render windowContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow id="observer" title="Observer" icon={obsIcon} bind:open={uiStore.observerWindowOpen} initialX={10} initialY={490}>
+  <DraggableWindow clearTools id="observer" title="Observer" icon={obsIcon} bind:open={uiStore.observerWindowOpen} focus={uiStore.observerWindowFocus} expandOnFocus initialX={10} initialY={490}>
     {@render windowContent()}
   </DraggableWindow>
 {/if}
@@ -273,21 +205,34 @@
     min-width: 260px;
     max-width: 320px;
   }
-  @media (max-width: 767px) {
-    .ow { max-width: unset; width: 100%; }
+  .ow:not(.phone) { max-height: calc(100dvh - 144px); overflow-y: auto; }
+  .ow.phone { max-width: unset; min-width: 0; width: 100%; }
+  .phone .obs-field :global(.obs-input),
+  .phone .obs-name-row :global(.obs-input),
+  .phone .bw-row :global(.bw-input) {
+    min-height: 44px;
+    font-size: 16px;
+    padding-inline: 6px;
   }
+  .phone .obs-field :global(.obs-input)::-webkit-inner-spin-button { appearance: none; }
+  .phone .obs-field > label, .phone .alt-label { display: flex; align-items: center; min-height: 24px; }
+  .phone .obs-field label, .phone .window-hint { font-size: 12px; }
+  .phone .alt-auto { font-size: 16px; min-width: 32px; height: 24px; }
+  .ow.phone :global(.geo-btn) { font-size: 14px; min-height: 44px; }
 
   .section-header {
     font-size: 12px;
     color: var(--text-ghost);
     font-weight: normal;
     margin: 12px 0 8px;
-    padding-bottom: 4px;  }
+    padding-bottom: 4px;
+  }
   .section-header:first-child { margin-top: 0; }
 
-  /* Location fields (same as former SettingsWindow observer section) */
+  /* Location fields */
   .obs-coord-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1.2fr 1.3fr 1fr;
     gap: 8px;
     margin-bottom: 10px;
   }
@@ -295,7 +240,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    flex: 1;
+    min-width: 0;
   }
   .obs-field label {
     font-size: 10px;
@@ -329,6 +274,7 @@
   }
   .obs-name-row :global(.obs-input) {
     flex: 1;
+    min-width: 0;
   }
   :global(.geo-btn) { width: 100%; }
 
@@ -354,17 +300,19 @@
 
   /* Observation window */
   .window-row {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 4px;
     margin-bottom: 4px;
-  }
-  .window-times {
     font-size: 13px;
     color: var(--text-dim);
-    letter-spacing: 0.5px;
   }
+  .window-row span { white-space: nowrap; }
   .window-hint {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--text-ghost);
   }
+  .window-hint[role="status"] { margin-top: 4px; }
   .bw-row {
     display: flex;
     align-items: center;

@@ -3,6 +3,7 @@ import type { Satellite, SelectedSatInfo } from '../types';
 import type { CensusPick } from '../scene/census-layer';
 import type { TelemetryObservation } from '../data/telemetry';
 import type { SatellitePass } from '../passes/pass-types';
+import { normalizePassFilters } from '../passes/pass-filters';
 import { ViewMode } from '../types';
 import { MOBILE_BREAKPOINT } from '../constants';
 import { epochToUnix } from '../astro/epoch';
@@ -114,6 +115,7 @@ class UIStore {
   infoModalOpen = $state(false);
   settingsOpen = $state(false);
   observerWindowOpen = $state(false);
+  observerWindowFocus = $state(0);
   timeWindowOpen = $state(false);
   // Rendering toggles: in the dock, not open by default. Command, Selection and Time are.
   viewWindowOpen = $state(false);
@@ -158,6 +160,7 @@ class UIStore {
   // Pass predictor
   selectedSatCount = $state(0);
   private _passesWindowOpen = $state(false);
+  passesWindowFocus = $state(0);
   private _filterWasOpen = false;
   get passesWindowOpen() { return this._passesWindowOpen; }
   set passesWindowOpen(v: boolean) {
@@ -175,18 +178,35 @@ class UIStore {
       this.activeMobileSheet === 'pass-filters';
   }
 
+  get polarPlotVisible() {
+    return this.isMobile ? this.activeMobileSheet === 'polar-plot' : this.polarPlotOpen;
+  }
+
+  get dopplerVisible() {
+    return this.isMobile ? this.activeMobileSheet === 'doppler' : this.dopplerWindowOpen;
+  }
+
+  get nearbyForecastVisible() {
+    return this.passesTab === 'nearby' && (this.passesVisible || this.polarPlotVisible || this.dopplerVisible);
+  }
+
   /** The shortcut inside Satellites is specifically for the current selection. */
   toggleSelectionPasses() {
+    const close = this.passesWindowOpen && this.passesTab === 'selected';
+    this.setPassesTab('selected');
     if (this.isMobile) {
-      this.setPassesTab('selected');
       this.openMobileSheet('passes');
       return; // Selection changes already refresh the forecast.
     }
-    this.passesWindowOpen = !this.passesWindowOpen;
-    if (this.passesWindowOpen) this.onRequestPasses?.();
+    this.passesWindowOpen = !close;
+    if (this.passesWindowOpen) {
+      this.passesWindowFocus++;
+      this.onRequestPasses?.();
+    }
   }
 
   polarPlotOpen = $state(false);
+  polarPlotFocus = $state(0);
   rotatorOpen = $state(false);
   dopplerWindowOpen = $state(false);
   dopplerWindowFocus = $state(0);
@@ -305,19 +325,21 @@ class UIStore {
   designerFocus = $state(0);
   linkBudgetOpen = $state(false);
   linkBudgetFocus = $state(0);
-  passes = $state<SatellitePass[]>([]);
+  // Worker batches replace the whole list. Keep the thousands of sky
+  // points traversed by the horizon heatmap out of Svelte's deep proxies.
+  passes = $state.raw<SatellitePass[]>([]);
   passesComputing = $state(false);
   passesFailed = $state(false);
   passesProgress = $state(0);
-  livePassAzEl = $state<{ az: number; el: number } | null>(null);
-  livePassMag = $state<number | null>(null);
+  livePass = $state.raw<{ az: number; el: number; rangeKm: number; mag: number | null; eclipsed: boolean } | null>(null);
+  polarTrack = $state.raw<{ source: SatellitePass; skyPath: SatellitePass['skyPath'] } | null>(null);
 
   // Time window tab
   timeTab = $state<'datetime' | 'epoch'>('datetime');
 
   // Nearby passes tab
   passesTab = $state<'selected' | 'nearby'>('selected');
-  nearbyPasses = $state<SatellitePass[]>([]);
+  nearbyPasses = $state.raw<SatellitePass[]>([]);
   nearbyComputing = $state(false);
   nearbyProgress = $state(0);
   nearbyPhase = $state<'idle' | 'computing' | 'done' | 'failed'>('idle');
@@ -347,6 +369,18 @@ class UIStore {
     return this.passesTab === 'selected' ? this.passes : this.nearbyPasses;
   }
 
+  // The Nearby worker numbers the catalogue. Once a satellite is selected,
+  // its dot and both charts should match its color on the globe.
+  private selectionColors = $derived.by(() => {
+    const colors = new Map<number, number>();
+    for (const sat of this.selectedSatellites) colors.set(sat.noradId, colors.size);
+    return colors;
+  });
+
+  passColorIndex(pass: SatellitePass) {
+    return this.selectionColors.get(pass.satNoradId) ?? pass.satColorIndex;
+  }
+
   // A worker can insert earlier passes or refine the rise time on a new
   // scan. Keep the satellite and its time window instead of a row number.
   // Unix seconds also match a December forecast to a January recalculation.
@@ -366,8 +400,16 @@ class UIStore {
       rise: epochToUnix(pass.aosEpoch),
       set: epochToUnix(pass.losEpoch),
     } : null;
-    this.livePassAzEl = null;
-    this.livePassMag = null;
+    this.clearPolarTrack();
+  }
+
+  clearPolarTrack() {
+    this.polarTrack = null;
+    this.livePass = null;
+  }
+
+  forgetRemovedPass(catalogue: ReadonlyMap<number, unknown>) {
+    if (this.passChoice && !catalogue.has(this.passChoice.noradId)) this.selectedPassIdx = -1;
   }
 
   get selectedPass(): SatellitePass | null {
@@ -598,14 +640,9 @@ class UIStore {
     this.passFreqMinMHz = num('orbital_pass_freq_min_mhz', 0);
     this.passFreqMaxMHz = num('orbital_pass_freq_max_mhz', 0);
     const mask = preferences.getItem('orbital_pass_horizon_mask');
-    if (mask) {
-      try {
-        const points: unknown = JSON.parse(mask);
-        if (Array.isArray(points) && points.every(p => Number.isFinite(p?.az) && Number.isFinite(p?.minEl))) {
-          this.passHorizonMask = points;
-        }
-      } catch { /* use default */ }
-    }
+    let points: unknown = [];
+    try { if (mask) points = JSON.parse(mask); } catch { /* use default */ }
+    Object.assign(this, normalizePassFilters(this, points));
   }
 
   savePassFilter(key: string, value: string | number) {

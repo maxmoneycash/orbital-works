@@ -638,7 +638,7 @@ export class OrbitRenderer {
       const passList = uiStore.activePassList;
       if (passIdx >= 0 && passIdx < passList.length) {
         const pass = passList[passIdx];
-        const arcKey = `${passIdx}:${pass.satNoradId}:${pass.aosEpoch}`;
+        const arcKey = `${selectedSatsVersion}:${pass.satNoradId}:${pass.aosEpoch}:${pass.losEpoch}`;
         if (arcKey !== this.lastPassArcKey) {
           this.lastPassArcKey = arcKey;
           // Find matching satellite index in highlightSats

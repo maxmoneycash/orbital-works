@@ -86,15 +86,10 @@
 
     // Observer
     actions.push({ id: 'obs-geolocation', category: 'Observer', label: 'Use My Location', keywords: 'gps geolocation browser position', execute: () => {
-      if (!navigator.geolocation) return;
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const alt = isElevationLoaded() ? getElevation(pos.coords.latitude, pos.coords.longitude) : Math.round(pos.coords.altitude ?? 0);
-          observerStore.setFromLatLon(pos.coords.latitude, pos.coords.longitude, alt);
-        },
-        () => {},
-        { enableHighAccuracy: true },
-      );
+      observerStore.requestLocation(({ coords }) => {
+        const alt = isElevationLoaded() ? getElevation(coords.latitude, coords.longitude) : Math.round(coords.altitude ?? 0);
+        observerStore.setFromLatLon(coords.latitude, coords.longitude, alt);
+      });
       close();
     } });
 

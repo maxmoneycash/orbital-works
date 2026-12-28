@@ -11,6 +11,7 @@ const { outputFiles } = await build({
     export { SourceLoader } from './data/source-loader';
     export { sourcesStore } from './stores/sources.svelte';
     export { evictExpiredTLECaches } from './data/tle-loader';
+    export { applyStdmag, onCatalogRefresh, loadSatnogs, loadStdmag } from './data/catalog';
     export { cache } from './data/cache-db';
   `, resolveDir: 'src' },
   bundle: true, platform: 'node', format: 'esm', write: false,
@@ -32,7 +33,8 @@ const { outputFiles } = await build({
     ` }));
   } }],
 });
-const { getEpochAgeInfo, SourceLoader, sourcesStore: store, evictExpiredTLECaches, cache } =
+const { getEpochAgeInfo, SourceLoader, sourcesStore: store, evictExpiredTLECaches, cache,
+  applyStdmag, onCatalogRefresh, loadSatnogs, loadStdmag } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 let now = Date.UTC(2026, 11, 26, 12);
@@ -256,3 +258,21 @@ respond = host => host === 'mirror.test' ? fail() : new Response(tle('Back'));
 assert.equal(await firstName(visual, true), 'Back');
 requested('mirror.test', 'direct.test');
 console.log('ok   a direct 403 imposes a one-hour cooldown without blocking the mirror');
+
+const selected = [{ noradId: 25544, stdMag: null }];
+const metadata: string[] = [];
+onCatalogRefresh((name: string) => {
+  metadata.push(name);
+  if (name === 'stdmag') assert.equal(applyStdmag(selected), true);
+});
+assert.equal(applyStdmag(selected), false);
+cache.set('threescope_catalog_stdmag', { ts: now, data: '{"25544":-1.3}' });
+await loadStdmag();
+assert.equal(selected[0].stdMag, -1.3);
+assert.equal(applyStdmag(selected), false, 'unchanged brightness should not require a new prediction');
+respond = () => new Response('{"25544":{"tx":[["FM",145825000,"FM","Amateur"]]}}');
+await loadSatnogs();
+await loadSatnogs();
+assert.deepEqual(metadata, ['stdmag', 'satnogs']);
+requested('mirror.test');
+console.log('ok   late cached brightness and fetched frequency data each notify prediction consumers once');
