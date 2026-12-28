@@ -1,3 +1,4 @@
+import { gamepadReader } from '../gamepads';
 import type { DriveInput } from './physics';
 
 export type DriveCommand =
@@ -116,6 +117,7 @@ export class DriveControls {
   private listeners: AbortController | null = null;
   private pads: TouchPads | null = null;
   private readonly held = new Set<string>();
+  private readonly gamepads = gamepadReader();
   /** The finger on the stick (-1: none), where it came down, and how far (px) full lock is from there. */
   private readonly thumb = { id: -1, x: 0, reach: 1 };
   /** Which pedal every finger on the pedals holds down. */
@@ -142,7 +144,7 @@ export class DriveControls {
     window.addEventListener('keyup', (e) => this.onKeyUp(e), { capture: true, signal });
     window.addEventListener('blur', () => this.release(), { signal });
     window.addEventListener('gamepadconnected', () => (this.pad.connected = true), { signal });
-    this.pad.connected = navigator.getGamepads?.().some((p) => p !== null) ?? false;
+    this.pad.connected = this.gamepads().some((p) => p?.connected);
     this.bindLook(signal);
     this.pads = pads;
     if (pads) this.bindPads(pads, signal);
@@ -398,11 +400,11 @@ export class DriveControls {
   // Gamepad
 
   private readGamepad(dt: number) {
-    const gamepad = navigator.getGamepads().find((p) => p !== null && p.mapping === 'standard');
+    const gamepad = this.gamepads().find((p) => p?.connected && p.mapping === 'standard');
     const { pad } = this;
     if (!gamepad) {
       // Unplugged or out of battery: nothing it was holding may stay held.
-      pad.steer = pad.go = pad.brake = 0;
+      pad.steer = pad.go = pad.brake = pad.taps = 0;
       pad.boost = pad.handbrake = false;
       this.usesPad = false;
       return;

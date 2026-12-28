@@ -1,3 +1,4 @@
+import { gamepadReader } from '../gamepads';
 import type { Hand } from './flight';
 
 const WAYS: Record<string, [number, number]> = {
@@ -18,6 +19,7 @@ export class Hands {
   /** Where the thumb rests and how far it has been pushed, for the stick on screen. */
   stick: { x: number; y: number; dx: number; dy: number } | null = null;
   private readonly keys = new Set<string>();
+  private readonly gamepads = gamepadReader();
   private readonly fingers = new Set<number>();
   private readonly aim = { x: 0, y: 0 };
   private lead: number | null = null;
@@ -96,7 +98,7 @@ export class Hands {
         y += way[1];
       }
     }
-    const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p?.connected && p.axes.length > 1);
+    const pad = this.gamepads().find((p) => p?.connected && p.axes.length > 1);
     if (pad) {
       const axis = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86);
       x += axis(pad.axes[0]);
