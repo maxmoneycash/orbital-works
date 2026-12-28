@@ -147,7 +147,7 @@
 {/if}
 
 {#if words}
-  <div class="pl words" data-world out:fade={{ duration: still ? 0 : 260 }}>
+  <div class="pl words" class:aboveNav={w.stop === 'earth' && uiStore.isMobile} data-world out:fade={{ duration: still ? 0 : 260 }}>
     <div>
       {#key title}<h1 in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 120 }}>{title}</h1>{/key}
       {#if deep && w.scene === 'line' && near}{#key near.id}<p in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 200 }}>{near.far}{#if !w.people && voyageStore.best[near.id]}<b class={voyageStore.medal(near.id)}>{clock(voyageStore.best[near.id].t)}</b>{/if}</p>{/key}{/if}
@@ -200,6 +200,7 @@
     padding: 160px calc(var(--side) + env(safe-area-inset-right, 0px)) calc(var(--side) + env(safe-area-inset-bottom, 0px)) calc(var(--side) + env(safe-area-inset-left, 0px));
     font: 400 17px/1.4 'Geist', ui-sans-serif, system-ui, sans-serif; background: linear-gradient(0deg, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.16) 52%, rgba(0, 0, 0, 0));
   }
+  .words.aboveNav { bottom: var(--mobile-nav-footprint); }
   .words > div { pointer-events: none; }
   .words :global(button) { pointer-events: auto; }
   h1 { margin: 0; text-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }

@@ -128,7 +128,6 @@ export class App {
   private gameMarkersRev = -1;
   private commandFocus = 0;
   private censusWasOn = false;
-  private censusDown: { x: number; y: number; t: number } | null = null;
   private censusHoverAt = 0;
   /** The lock last frame, to convert the camera's angle on entering or leaving Roman's inertial frame. */
   private prevLock = TargetLock.EARTH;
@@ -456,7 +455,7 @@ export class App {
       getMinZoom: () => (this.activeLock === TargetLock.ROMAN ? 0.1 : getMinZoom(this.activeLock)),
       clearTargetLock: () => { if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; },
       // A press that ended a close shot was for that, not for what lay under it.
-      onSelect: () => { if (!this.encounter.swallowing) this.handleClick(); },
+      onSelect: (e) => { if (!this.encounter.swallowing) this.handleClick(e); },
       onDoubleClick3D: () => { if (!this.encounter.swallowing) this.handleDoubleClickLock(); },
       onDoubleClick2D: () => { if (this.hitTestObserver()) { this.enterSkyView(); return; } if (!this.hoveredSat && this.selectedSats.size > 0) this.clearSelection(); this.activeLock = TargetLock.EARTH; },
       onDoubleClickSky: () => this.skyHud.handleDoubleClick(this.hoveredSat),
@@ -1025,6 +1024,7 @@ export class App {
     this.hoveredSat = null;
 
     this.satellites = deduped;
+    uiStore.satelliteList = this.satellites;
     this.satByNorad = byNorad;
     if (this.lockedSat) {
       const next = byNorad.get(this.lockedSat.noradId);
@@ -1365,18 +1365,9 @@ export class App {
     } catch { /* no address to read */ }
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
 
-    // Command palette: get satellite list for search
-    uiStore.getSatelliteList = () => {
-      return this.satellites.map(s => ({ noradId: s.noradId, name: s.name }));
-    };
     uiStore.getSatelliteByIndex = (i: number) => {
       const s = this.satellites[i];
       return s ? { name: s.name, noradId: s.noradId } : null;
-    };
-
-    // Command palette: get selected satellite list
-    uiStore.getSelectedSatelliteList = () => {
-      return [...this.selectedSats].map(s => ({ noradId: s.noradId, name: s.name }));
     };
 
     // Command palette: select satellite by NORAD ID (adds to selection)
@@ -1844,9 +1835,18 @@ export class App {
   }
 
   /** Handle click/tap satellite selection */
-  private handleClick() {
-    // On touch, mouseNDC updates in touchstart but detectHover3D() may not
-    // have run yet — do a fresh raycast if hoveredSat is still null
+  private handleClick(e: Touch | MouseEvent) {
+    // Use the same completed tap for census dots. A raw pointerup can be
+    // the stationary finger of a pinch or the end of a cancelled gesture.
+    if (this.census.group.visible) {
+      const pick = this.pickCensus(e, 'pointerType' in e && e.pointerType === 'mouse' ? 10 : 22);
+      uiStore.censusPick = pick;
+      this.census.marked = pick?.index ?? null;
+      return;
+    }
+    // A tap can start and finish between frames, before hover has moved
+    // away from the previous satellite.
+    if (this.input.touchCount) this.hoveredSat = null;
     if (!this.hoveredSat) {
       if (this.viewMode === ViewMode.VIEW_SKY) {
         this.detectHoverSky();
@@ -1918,6 +1918,7 @@ export class App {
   private setGameSatellites(list: Satellite[]) {
     const old = new Map(this.gameSats.map((s) => [s.noradId, s]));
     this.satellites = this.satellites.filter((s) => !GAME_NORADS.has(s.noradId)).concat(list);
+    uiStore.satelliteList = this.satellites;
     for (const id of GAME_NORADS) this.satByNorad.delete(id);
     for (const s of list) this.satByNorad.set(s.noradId, s);
     this.tracker.replaceSatellites(this.satByNorad);
@@ -2036,6 +2037,7 @@ export class App {
     }
     if (this.prevSelVersion !== this.selectedSatsVersion) {
       this.prevSelectedSats = new Set(this.selectedSats);
+      uiStore.selectedSatellites = this.prevSelectedSats;
       this.prevSelVersion = this.selectedSatsVersion;
     }
 
@@ -2829,29 +2831,19 @@ export class App {
     if (this.activeLock === TargetLock.EARTH) this.camera.setTargetDistance(12);
   }
 
-  /** A tap or click names the dot under it; a mouse over a dot shows its name. */
+  private pickCensus(e: Touch | MouseEvent, reach: number) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    return this.census.pick(e.clientX - r.left, e.clientY - r.top, reach, epochToUnix(timeStore.epoch) * 1000, this.camera3d, r.width, r.height);
+  }
+
   private hookCensusInput() {
     const el = this.renderer.domElement;
-    const on = () => this.census.group.visible;
-    const pickAt = (e: PointerEvent, reach: number) => {
-      const r = el.getBoundingClientRect();
-      return this.census.pick(e.clientX - r.left, e.clientY - r.top, reach, epochToUnix(timeStore.epoch) * 1000, this.camera3d, r.width, r.height);
-    };
-    el.addEventListener('pointerdown', (e) => { this.censusDown = on() ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; });
-    el.addEventListener('pointerup', (e) => {
-      const d = this.censusDown;
-      this.censusDown = null;
-      if (!on() || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8 || performance.now() - d.t > 600) return;
-      const p = pickAt(e, e.pointerType === 'mouse' ? 10 : 22);
-      uiStore.censusPick = p;
-      this.census.marked = p?.index ?? null;
-    });
     el.addEventListener('pointermove', (e) => {
-      if (!on() || e.pointerType !== 'mouse' || e.buttons) { this.census.setHover(null); return; }
+      if (!this.census.group.visible || e.pointerType !== 'mouse' || e.buttons) { this.census.setHover(null); return; }
       const now = performance.now();
       if (now - this.censusHoverAt < 80) return;
       this.censusHoverAt = now;
-      const p = pickAt(e, 8);
+      const p = this.pickCensus(e, 8);
       this.census.setHover(p);
       el.style.cursor = p ? 'pointer' : '';
     });

@@ -79,9 +79,8 @@
   });
 
   let searchResults = $derived.by((): (SatnogsSearchEntry & { inTle: boolean })[] => {
-    void sourcesStore.totalSats; // re-evaluate when sources reload
     const index = getSatnogsSearchIndex();
-    const tleSet = new Set((uiStore.getSatelliteList?.() ?? []).map(s => s.noradId));
+    const tleSet = new Set(uiStore.satelliteList.map(s => s.noradId));
     const q = searchQuery ? searchQuery.toLowerCase() : '';
     const matches: (SatnogsSearchEntry & { inTle: boolean })[] = [];
     for (const s of index) {
@@ -135,16 +134,13 @@
 
   let isInTle = $derived.by(() => {
     if (!selectedId) return false;
-    void sourcesStore.totalSats; // re-evaluate when sources reload
-    const list = uiStore.getSatelliteList?.() ?? [];
-    return list.some(s => s.noradId === selectedId);
+    return uiStore.satelliteList.some(s => s.noradId === selectedId);
   });
 
   let isSelected = $derived.by(() => {
     if (!selectedId) return false;
-    void sourcesStore.totalSats;
-    const list = uiStore.getSelectedSatelliteList?.() ?? [];
-    return list.some(s => s.noradId === selectedId);
+    for (const sat of uiStore.selectedSatellites) if (sat.noradId === selectedId) return true;
+    return false;
   });
 
   // Find disabled TLE sources that have this satellite cached

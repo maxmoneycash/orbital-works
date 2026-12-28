@@ -1,48 +1,87 @@
 import { ui } from './ui-fixture';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { SheetGesture } from '../../src/ui/shared/sheet-gesture';
 
-const drag = new SheetGesture();
-assert.equal(drag.begin(1, 350), true);
-assert.equal(drag.move(1, 348), 0);
-assert.equal(drag.end(1, 349, 300, false), 'stay');
+let coarse = true;
+const screen = Object.assign(new EventTarget(), {
+  innerWidth: 390, innerHeight: 844, matchMedia: (q: string) => ({ matches: coarse && q === '(pointer: coarse)' }),
+});
+const page = Object.assign(new EventTarget(), { hidden: false });
+Object.assign(globalThis, { window: screen, document: page });
+let captured: number | null = null;
+const handle: EventTarget = Object.assign(new EventTarget(), {
+  setPointerCapture(id: number) { captured = id; },
+  hasPointerCapture(id: number) { return captured === id; },
+  releasePointerCapture() { captured = null; },
+});
+function press(pointerId: number, clientY: number, clientX = 160, isPrimary = true) {
+  return { pointerId, clientY, clientX, isPrimary, button: 0, currentTarget: handle } as PointerEvent;
+}
+let releases = 0;
+const drag = new SheetGesture(() => { releases++; });
+assert.equal(drag.begin(press(3, 40, 140, false)), false, 'a second finger cannot start a gesture');
+assert.equal(drag.begin(press(1, 350)), true);
+assert.equal(drag.move(press(1, 348)), 0);
+assert.equal(drag.end(press(1, 349), 300, false), 'stay');
 assert.equal(drag.acceptsClick(1), true, 'tap toggles sheet size');
+assert.equal(drag.acceptsClick(1), false, 'one activation per tap');
 
-assert.equal(drag.begin(2, 350), true);
-assert.equal(drag.begin(3, 40), false, 'a second touch cannot steal a drag');
-assert.equal(drag.move(3, 500), null);
-assert.equal(drag.end(3, 500, 300, false), null);
+assert.equal(drag.begin(press(2, 350)), true);
+assert.equal(drag.begin(press(3, 40)), false, 'a second touch cannot steal a drag');
+assert.equal(drag.move(press(3, 500)), null);
+assert.equal(drag.end(press(3, 500), 300, false), null);
 assert.equal(drag.cancel(3), false);
-assert.equal(drag.move(2, 285), -65);
-assert.equal(drag.end(2, 285, 300, false), 'expand');
+assert.equal(drag.acceptsClick(1, 3), false, 'a second pointer cannot toggle during a press');
+assert.equal(captured, 2);
+assert.equal(drag.move(press(2, 285)), -65);
+assert.equal(drag.end(press(2, 285), 300, false), 'expand');
 assert.equal(drag.cancel(2), false, 'lost capture after release is harmless');
 assert.equal(drag.acceptsClick(1), false, 'the click after a drag cannot toggle it back');
 assert.equal(drag.acceptsClick(0), true, 'keyboard activation remains available');
 
-drag.begin(4, 50);
-assert.equal(drag.end(4, 400, 600, true), 'collapse', 'pulling down from full height keeps the tool open');
-drag.begin(5, 300);
-assert.equal(drag.end(5, 347, 350, false), 'stay');
+drag.begin(press(4, 50));
+assert.equal(drag.end(press(4, 400), 600, true), 'collapse', 'pulling down from full height keeps the tool open');
+drag.begin(press(5, 300));
+assert.equal(drag.end(press(5, 347), 350, false), 'stay');
 assert.equal(drag.acceptsClick(1), false);
-drag.begin(6, 300);
-assert.equal(drag.end(6, 420, 350, false), 'close');
+drag.begin(press(6, 300));
+assert.equal(drag.end(press(6, 420), 350, false), 'close');
 
-for (const reason of ['pointercancel', 'lost capture', 'window blur', 'panel change']) {
-  drag.begin(7, 350);
-  drag.move(7, 660);
-  assert.equal(drag.cancel(reason === 'window blur' || reason === 'panel change' ? undefined : 7), true);
-  assert.equal(drag.end(7, 660, 300, false), null, reason);
+for (const reason of ['pointercancel', 'lost capture', 'panel change', 'blur', 'resize', 'pagehide', 'visibilitychange']) {
+  const before = releases;
+  drag.begin(press(7, 180));
+  drag.move(press(7, 215));
+  if (reason === 'visibilitychange') {
+    page.hidden = true;
+    page.dispatchEvent(new Event(reason));
+    page.hidden = false;
+  } else if (reason === 'panel change') drag.cancel();
+  else if (reason === 'pointercancel' || reason === 'lost capture') {
+    if (reason === 'lost capture') captured = null;
+    drag.cancel(7);
+  } else screen.dispatchEvent(new Event(reason));
+  assert.equal(captured, null, reason);
+  assert.equal(drag.end(press(7, 299), 180, false), null, reason);
+  assert.equal(releases, before + 1, reason);
   assert.equal(drag.acceptsClick(1), false);
 }
 
-drag.begin(8, 350);
-drag.move(8, 290);
-assert.equal(drag.end(8, 350, 300, false), 'stay');
+drag.begin(press(8, 350));
+drag.move(press(8, 290));
+assert.equal(drag.end(press(8, 350), 300, false), 'stay');
 assert.equal(drag.acceptsClick(1), false, 'returning to the start is still a drag');
-console.log('Sheet expansion, collapse, dismissal, cancellation and keyboard activation passed.');
+drag.begin(press(9, 350));
+assert.equal(drag.end(press(9, 351, 255), 300, false), 'stay');
+assert.equal(drag.acceptsClick(1, 9), false, 'a sideways swipe is not a tap');
+drag.begin(press(10, 350));
+assert.equal(drag.end(press(10, 350), 300, false), 'stay');
+assert.equal(drag.acceptsClick(1, 7), false, 'a late click cannot consume another tap');
+assert.equal(drag.acceptsClick(1, 10), true, 'the next fresh tap still works');
+for (const type of ['blur', 'resize', 'pagehide']) assert.equal(getEventListeners(screen, type).length, 0);
+assert.equal(getEventListeners(page, 'visibilitychange').length, 0);
+console.log('Sheet expansion, collapse, dismissal, interruption, pointer ownership and keyboard activation passed.');
 
-const screen = { innerWidth: 390, innerHeight: 844 };
-Object.assign(globalThis, { window: screen });
 ui.updateMobileState();
 ui.switchMobileSheet('more');
 ui.measureMobileSheet('more', 344);
@@ -75,3 +114,52 @@ ui.updateMobileState();
 assert.equal(ui.mobileSheetHeight, 0);
 assert.equal(ui.mobileFreeFraction, 1);
 console.log('Nested reading positions, stale measurements, mobile framing and rotation passed.');
+
+screen.innerWidth = 390;
+ui.updateMobileState();
+ui.switchMobileSheet('selection');
+ui.mobileSheetPosition.expanded = true;
+ui.mobileSheetPosition.scrollTop = 40;
+ui.setPassesTab('nearby');
+ui.toggleSelectionPasses();
+assert.equal(ui.activeMobileSheet, 'passes');
+assert.equal(ui.passesTab, 'selected');
+assert.equal(ui.passesWindowOpen, false, 'the desktop window should stay closed');
+const visit = ui.mobileSheetPosition;
+screen.innerWidth = 844;
+screen.innerHeight = 390;
+ui.updateMobileState();
+assert.equal(ui.isMobile, true, 'a phone rotated past the width breakpoint still has touch controls');
+assert.equal(ui.activeMobileSheet, 'passes');
+assert.equal(ui.mobileSheetPosition, visit);
+ui.closeMobileSheet();
+assert.equal(ui.activeMobileSheet, 'selection');
+assert.equal(ui.mobileSheetPosition.expanded, true);
+assert.equal(ui.mobileSheetPosition.scrollTop, 40);
+assert.equal(ui.passesVisible, false);
+coarse = false;
+ui.updateMobileState();
+assert.equal(ui.isMobile, false, 'a short desktop window keeps its dock');
+let requested = 0;
+ui.onRequestPasses = () => { requested++; };
+ui.toggleSelectionPasses();
+assert.equal(ui.passesWindowOpen, true);
+ui.toggleSelectionPasses();
+assert.equal(ui.passesWindowOpen, false);
+assert.equal(requested, 1);
+console.log('Satellite selection, forecast handoff and landscape Back navigation passed.');
+
+const station = { name: 'ISS (ZARYA)', noradId: 25544 };
+const other = { name: 'ISS test', noradId: 26001 };
+const last = { name: 'Last', noradId: 26002 };
+ui.satelliteList = [station, other, last];
+ui.selectedSatellites = new Set([station]);
+assert.deepEqual(ui.satelliteMatches('iss', 10, true), [other]);
+assert.deepEqual(ui.satelliteMatches('ISS', 20), [station, other], 'palette includes selected objects');
+assert.equal(ui.satelliteMatches('', 1, true)[0], other, 'keep catalogue order and reuse the match');
+assert.deepEqual(ui.satelliteMatches('2600', 1, true), [other]);
+ui.selectedSatellites = new Set([other]);
+assert.deepEqual(ui.satelliteMatches('25544', 10, true), [station], 'single selection changed at the same count');
+ui.satelliteList = [station, other, { ...last, name: 'New ISS' }];
+assert.deepEqual(ui.satelliteMatches('iss', 10, true).map(s => s.noradId), [25544, 26002]);
+console.log('Satellite search, selection changes and same-size catalogue replacement passed.');

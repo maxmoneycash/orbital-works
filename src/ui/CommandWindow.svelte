@@ -750,8 +750,8 @@
 <style>
   .mw { width: 300px; font-size: 11px; }
   /* The planning view can outgrow a short screen: it scrolls, so Launch stays in reach and the clock above it in view. */
-  @media (min-width: 768px) { .mw { max-height: calc(100vh - 134px); overflow-y: auto; } }
-  @media (max-width: 767px) { .mw { width: 100%; font-size: 13px; } }
+  .mw:not(.phone) { max-height: calc(100vh - 134px); overflow-y: auto; }
+  .mw.phone { width: 100%; font-size: 13px; }
   /* A mission under way: what to do comes first (the outcome, the news, the threat, the
      courses, the orders), then the readout, the targets and the log, so the choices are on
      screen without scrolling. */
@@ -789,7 +789,7 @@
   .mw.phone .craft :global(button), .mw.phone .buy :global(button), .mw.phone .sale :global(button) { min-height: 44px; padding: 0 12px; font-size: 12px; }
   .mw.phone .sale { min-height: 48px; }
   .mw.phone .row.check { min-height: 44px; }
-  @media (max-width: 767px) { .foot :global(button) { min-height: 44px; padding: 0 14px; } }
+  :global(.sheet) .foot :global(button) { min-height: 44px; padding: 0 14px; }
   .mw.phone .stat { padding: 4px 0; }
   .buildline {
     display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%;
@@ -836,7 +836,8 @@
   .snd.off { color: var(--text-ghost); }
   .snd:hover { color: var(--text); }
   .snd:focus-visible { outline: 1px solid var(--accent); }
-  @media (max-width: 767px) { .snd { width: 40px; height: 40px; margin: -10px -6px -10px 0; } .snd :global(svg) { width: 17px; height: 17px; } }
+  :global(.sheet) .snd { width: 40px; height: 40px; margin: -10px -6px -10px 0; }
+  :global(.sheet) .snd :global(svg) { width: 17px; height: 17px; }
   .hdr { margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
   .level { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

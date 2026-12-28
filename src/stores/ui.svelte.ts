@@ -8,6 +8,8 @@ import { MOBILE_BREAKPOINT } from '../constants';
 import { epochToUnix } from '../astro/epoch';
 import { spotOf } from '../world/stops';
 
+type SatelliteChoice = Readonly<Pick<Satellite, 'noradId' | 'name'>>;
+
 /** Roman's live numbers for the story's words (set by the app a few times a second). */
 export interface RomanView {
   distKm: number;
@@ -124,6 +126,24 @@ class UIStore {
   lastAddedSatNoradId = $state<number | null>(null);
   singleSelectMode = $state(false);
   selectedSatData = $state<SelectedSatInfo[]>([]);
+  // Reuse App's catalogue and selection snapshots. Search only depends on
+  // membership and names, not the telemetry in selectedSatData on each frame.
+  satelliteList = $state.raw<readonly SatelliteChoice[]>([]);
+  selectedSatellites = $state.raw<ReadonlySet<SatelliteChoice>>(new Set());
+
+  satelliteMatches(query: string, limit: number, excludeSelected = false) {
+    const q = query.toLowerCase();
+    const matches: SatelliteChoice[] = [];
+    const selected = excludeSelected ? this.selectedSatellites : null;
+    for (const sat of this.satelliteList) {
+      if (selected?.has(sat)) continue;
+      if (q && !sat.name.toLowerCase().includes(q) && !String(sat.noradId).includes(q)) continue;
+      matches.push(sat);
+      if (matches.length >= limit) break;
+    }
+    return matches;
+  }
+
   hiddenSelectedSats = $state(new Set<number>());
   hiddenSelectedSatsVersion = $state(0);
 
@@ -151,8 +171,19 @@ class UIStore {
   }
   /** True when passes UI is visible (desktop window or mobile sheet). */
   get passesVisible(): boolean {
-    return this._passesWindowOpen || this.activeMobileSheet === 'passes' ||
+    return (!this.isMobile && this._passesWindowOpen) || this.activeMobileSheet === 'passes' ||
       this.activeMobileSheet === 'pass-filters';
+  }
+
+  /** The shortcut inside Satellites is specifically for the current selection. */
+  toggleSelectionPasses() {
+    if (this.isMobile) {
+      this.setPassesTab('selected');
+      this.openMobileSheet('passes');
+      return; // Selection changes already refresh the forecast.
+    }
+    this.passesWindowOpen = !this.passesWindowOpen;
+    if (this.passesWindowOpen) this.onRequestPasses?.();
   }
 
   polarPlotOpen = $state(false);
@@ -437,7 +468,10 @@ class UIStore {
   }
 
   updateMobileState() {
-    this.isMobile = window.innerWidth < MOBILE_BREAKPOINT;
+    // Most phones cross 768px on rotation. Keep the mounted sheet (including
+    // focus and its Back stack) on short touch screens in either orientation.
+    this.isMobile = window.innerWidth < MOBILE_BREAKPOINT ||
+      (window.innerHeight <= 500 && window.matchMedia('(pointer: coarse)').matches);
     if (!this.isMobile) {
       this.activeMobileSheet = null;
       this._mobileSheetStack = [];
@@ -485,9 +519,7 @@ class UIStore {
   onToggleViewMode: (() => void) | null = null;
   onToggleSkyView: (() => void) | null = null;
   onResetCamera: (() => void) | null = null;
-  getSatelliteList: (() => { noradId: number; name: string }[]) | null = null;
   getSatelliteByIndex: ((index: number) => { name: string; noradId: number } | null) | null = null;
-  getSelectedSatelliteList: (() => { noradId: number; name: string }[]) | null = null;
   onSelectSatellite: ((noradId: number) => void) | null = null;
   onLockCameraToSat: ((noradId: number) => void) | null = null;
   /** Where a satellite is on screen in the 3D view, in CSS pixels, or null when it is hidden or behind the Earth (the career guide rings it). */

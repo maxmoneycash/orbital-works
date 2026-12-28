@@ -29,8 +29,10 @@ export class CameraController {
   private _panVelY = 0;
   private _pan2dVelX = 0;
   private _pan2dVelY = 0;
+  private _coasting = false;
+  private _throwWindow = 0;
 
-  // ---- View offset (center earth above mobile sheet) ----
+  // ---- View offsets in normalized device coordinates, shared by both cameras ----
   private _viewOffsetY = 0;
   private _targetViewOffsetY = 0;
   // ---- Horizontal view offset (center the globe beside a docked pane) ----
@@ -178,24 +180,29 @@ export class CameraController {
   /** Apply orbit delta with velocity tracking (for touch inertia). */
   orbitWithVelocity(dx: number, dy: number): void {
     this.orbit(dx, dy);
+    this.trackDrag();
     // Exponential moving average so fast swipes build momentum
     this._orbitVelX = this._orbitVelX * 0.3 + dx * 0.7;
     this._orbitVelY = this._orbitVelY * 0.3 + dy * 0.7;
   }
 
   /** Apply 3D pan (shift+drag or two-finger) to targetTarget3d. */
-  pan3d(dx: number, dy: number): void {
+  pan3d(dx: number, dy: number, perPixel = 0.001): void {
     this._panFwd.subVectors(this._target3d, this.camera3d.position).normalize();
     this._panRight.crossVectors(this._panFwd, this.camera3d.up).normalize();
     this._panUp.crossVectors(this._panRight, this._panFwd).normalize();
-    const panSpeed = this._targetCamDistance * 0.001;
+    const panSpeed = this._targetCamDistance * perPixel;
     this._targetTarget3d.add(this._panRight.multiplyScalar(-dx * panSpeed));
     this._targetTarget3d.add(this._panUp.multiplyScalar(dy * panSpeed));
   }
 
   /** Apply 3D pan with velocity tracking (for touch inertia). */
   pan3dWithVelocity(dx: number, dy: number): void {
-    this.pan3d(dx, dy);
+    // Match the finger on the plane through the target. Keep mouse and
+    // release speed independent of the viewport, especially in landscape.
+    const perPixel = 2 / (Math.max(1, window.innerHeight) * this.camera3d.projectionMatrix.elements[5]);
+    this.pan3d(dx, dy, perPixel);
+    this.trackDrag();
     this._panVelX = this._panVelX * 0.3 + dx * 0.7;
     this._panVelY = this._panVelY * 0.3 + dy * 0.7;
   }
@@ -209,7 +216,9 @@ export class CameraController {
 
   /** Apply 2D pan with velocity tracking (for touch inertia). */
   pan2dWithVelocity(dx: number, dy: number): void {
-    this.pan2d(dx, dy);
+    const scale = MAP_H / Math.max(1, window.innerHeight);
+    this.pan2d(dx * scale, dy * scale);
+    this.trackDrag();
     this._pan2dVelX = this._pan2dVelX * 0.3 + dx * 0.7;
     this._pan2dVelY = this._pan2dVelY * 0.3 + dy * 0.7;
   }
@@ -226,16 +235,17 @@ export class CameraController {
     this._targetCam2dZoom = Math.max(0.1, this._targetCam2dZoom);
   }
 
-  /** Apply pinch-zoom scale to 3D distance with min-zoom clamping. */
+  /** InputHandler already distinguishes a pinch from a pan. Keep even small
+   * changes once the gesture has started so slow spreads accumulate. */
   pinchZoom3d(scale: number, minZoom: number): void {
-    if (Math.abs(scale - 1.0) < 0.01) return;
+    if (scale <= 0 || !Number.isFinite(scale)) return;
     this._targetCamDistance /= scale;
     this._targetCamDistance = Math.max(minZoom, this._targetCamDistance);
   }
 
   /** Apply pinch-zoom scale to 2D zoom with clamping. */
   pinchZoom2d(scale: number): void {
-    if (Math.abs(scale - 1.0) < 0.01) return;
+    if (scale <= 0 || !Number.isFinite(scale)) return;
     this._targetCam2dZoom *= scale;
     this._targetCam2dZoom = Math.max(0.1, this._targetCam2dZoom);
   }
@@ -309,16 +319,23 @@ export class CameraController {
   }
 
   pinchSkyZoom(scale: number): void {
-    if (Math.abs(scale - 1.0) < 0.01) return;
+    if (scale <= 0 || !Number.isFinite(scale)) return;
     this._targetSkyFov /= scale;
     this._targetSkyFov = Math.max(5, Math.min(120, this._targetSkyFov));
   }
 
-  /** Begin inertia decay (called on touchend — velocities already set from last touchmove). */
-  startInertia(): void { /* decay runs in updateFrame() */ }
+  /** Only a release soon after movement is a swipe. Holding still brakes it. */
+  private trackDrag(): void {
+    this._coasting = false;
+    this._throwWindow = 0.1;
+  }
+
+  startInertia(): void { this._coasting = this._throwWindow > 0; }
 
   /** Kill all inertia velocity (called on new touchstart). */
   stopInertia(): void {
+    this._coasting = false;
+    this._throwWindow = 0;
     this._orbitVelX = 0;
     this._orbitVelY = 0;
     this._panVelX = 0;
@@ -330,8 +347,12 @@ export class CameraController {
   /** Positive pixels move the scene left and up. Set both axes together so a
    * breakpoint change never retains an offset for a panel that disappeared. */
   setViewOffset(x: number, y: number): void {
-    this._targetViewOffsetX = x;
-    this._targetViewOffsetY = y;
+    // Keep the same relative framing through rotation. A ResizeObserver can
+    // still report the old sheet, taller than the new viewport, for one frame.
+    const nx = 2 * x / window.innerWidth;
+    const ny = 2 * y / window.innerHeight;
+    if (Math.abs(nx) < 1) this._targetViewOffsetX = nx;
+    if (Math.abs(ny) < 1) this._targetViewOffsetY = ny;
   }
 
   /** Clamp 2D target Y to map bounds. */
@@ -339,30 +360,14 @@ export class CameraController {
     this._targetCam2dTarget.y = Math.max(-MAP_H / 2, Math.min(MAP_H / 2, this._targetCam2dTarget.y));
   }
 
-  // ====================== Per-frame update ======================
-
-  /**
-   * Lerp all camera state and update camera3d / camera2d transforms.
-   * @param dt - frame delta time in seconds
-   * @param earthRotRad - current Earth rotation in radians (gmstDeg + offset) * DEG2RAD
-   * @param isOrreryOrPlanet - true when in orrery mode or viewing a planet (disables co-rotation)
-   */
-  updateFrame(dt: number, earthRotRad: number, isOrreryOrPlanet: boolean): void {
-    const smooth = Math.min(1.0, 10.0 * dt);
-
-    // Lerp view offset
-    this._viewOffsetY += (this._targetViewOffsetY - this._viewOffsetY) * smooth;
-    this._viewOffsetX += (this._targetViewOffsetX - this._viewOffsetX) * smooth * 0.5;
-
-    // Lerp 2D state
-    this._cam2dZoom += (this._targetCam2dZoom - this._cam2dZoom) * smooth;
-    this._cam2dTarget.lerp(this._targetCam2dTarget, smooth);
-
-    // Lerp 3D state
-    this._camAngleX += (this._targetCamAngleX - this._camAngleX) * smooth;
-    this._camAngleY += (this._targetCamAngleY - this._camAngleY) * smooth;
-    this._camDistance += (this._targetCamDistance - this._camDistance) * smooth;
-    this._target3d.lerp(this._targetTarget3d, smooth);
+  private updateInertia(dt: number): void {
+    if (!this._coasting) {
+      if (this._throwWindow > 0) {
+        this._throwWindow -= dt;
+        if (this._throwWindow <= 0) this.stopInertia();
+      }
+      return;
+    }
 
     // Inertia: apply velocity and decay (frame-rate independent)
     const friction = Math.pow(0.94, dt * 60);  // normalize to 60fps reference
@@ -401,6 +406,36 @@ export class CameraController {
       this._pan2dVelX = 0;
       this._pan2dVelY = 0;
     }
+    if (!this._orbitVelX && !this._orbitVelY && !this._panVelX && !this._panVelY && !this._pan2dVelX && !this._pan2dVelY) {
+      this.stopInertia();
+    }
+  }
+
+  // ====================== Per-frame update ======================
+
+  /**
+   * Lerp all camera state and update camera3d / camera2d transforms.
+   * @param dt - frame delta time in seconds
+   * @param earthRotRad - current Earth rotation in radians (gmstDeg + offset) * DEG2RAD
+   * @param isOrreryOrPlanet - true when in orrery mode or viewing a planet (disables co-rotation)
+   */
+  updateFrame(dt: number, earthRotRad: number, isOrreryOrPlanet: boolean): void {
+    const smooth = Math.min(1.0, 10.0 * dt);
+
+    // Lerp view offset
+    this._viewOffsetY += (this._targetViewOffsetY - this._viewOffsetY) * smooth;
+    this._viewOffsetX += (this._targetViewOffsetX - this._viewOffsetX) * smooth * 0.5;
+
+    // Lerp 2D state
+    this._cam2dZoom += (this._targetCam2dZoom - this._cam2dZoom) * smooth;
+    this._cam2dTarget.lerp(this._targetCam2dTarget, smooth);
+
+    // Lerp 3D state
+    this._camAngleX += (this._targetCamAngleX - this._camAngleX) * smooth;
+    this._camAngleY += (this._targetCamAngleY - this._camAngleY) * smooth;
+    this._camDistance += (this._targetCamDistance - this._camDistance) * smooth;
+    this._target3d.lerp(this._targetTarget3d, smooth);
+    this.updateInertia(dt);
 
     // ---- Sky-view: first-person ground camera ----
     if (this._skyView) {
@@ -440,11 +475,10 @@ export class CameraController {
       this.camera3d.lookAt(this._target3d);
 
       // Apply 3D view offset: shift projection to center earth above sheet
-      if (Math.abs(this._viewOffsetY) > 0.5 || Math.abs(this._viewOffsetX) > 0.5) {
+      if (Math.abs(this._viewOffsetY) * window.innerHeight > 1 || Math.abs(this._viewOffsetX) * window.innerWidth > 1) {
         this.camera3d.updateProjectionMatrix();
-        const ndcOffset = this._viewOffsetY * 2 / window.innerHeight;
-        this.camera3d.projectionMatrix.elements[9] -= ndcOffset;
-        this.camera3d.projectionMatrix.elements[8] += this._viewOffsetX * 2 / window.innerWidth;
+        this.camera3d.projectionMatrix.elements[9] -= this._viewOffsetY;
+        this.camera3d.projectionMatrix.elements[8] += this._viewOffsetX;
         this.camera3d.projectionMatrixInverse.copy(this.camera3d.projectionMatrix).invert();
         this.shifted = true;
       } else if (this.shifted) {
@@ -469,9 +503,8 @@ export class CameraController {
     const halfH = MAP_H / 2 / this._cam2dZoom;
     const halfW = halfH * aspect;
     // Same screen position in both views, also on the first frame of a resize.
-    const perPixel = 2 * halfH / window.innerHeight;
-    const x = this._cam2dTarget.x + this._viewOffsetX * perPixel;
-    const y = this._cam2dTarget.y - this._viewOffsetY * perPixel;
+    const x = this._cam2dTarget.x + this._viewOffsetX * halfW;
+    const y = this._cam2dTarget.y - this._viewOffsetY * halfH;
     this.camera2d.left = x - halfW;
     this.camera2d.right = x + halfW;
     this.camera2d.top = y + halfH;

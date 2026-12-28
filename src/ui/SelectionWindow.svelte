@@ -28,6 +28,7 @@
   }
 
   let expandedSats = $state(new Set<number>());
+  let searchBox: HTMLDivElement | undefined;
   let searchQuery = $state('');
   let searchOpen = $state(false);
   const listId = $props.id();
@@ -40,30 +41,7 @@
       uiStore.lastAddedSatNoradId = null;
     }
   });
-  let searchResults = $derived.by(() => {
-    if (!searchOpen) return [] as { noradId: number; name: string }[];
-    const all = uiStore.getSatelliteList?.() ?? [];
-    const selected = new Set(uiStore.selectedSatData.map(s => s.noradId));
-    if (!searchQuery) {
-      const results: { noradId: number; name: string }[] = [];
-      for (const s of all) {
-        if (!selected.has(s.noradId)) {
-          results.push(s);
-          if (results.length >= 10) break;
-        }
-      }
-      return results;
-    }
-    const q = searchQuery.toLowerCase();
-    const matches: { noradId: number; name: string }[] = [];
-    for (const s of all) {
-      if (!selected.has(s.noradId) && (s.name.toLowerCase().includes(q) || String(s.noradId).includes(q))) {
-        matches.push(s);
-        if (matches.length >= 10) break;
-      }
-    }
-    return matches;
-  });
+  let searchResults = $derived(searchOpen ? uiStore.satelliteMatches(searchQuery, 10, true) : []);
   let searchSelectedIdx = $state(0);
 
   function selectFromSearch(noradId: number) {
@@ -71,6 +49,7 @@
     searchOpen = false;
     searchQuery = '';
     searchSelectedIdx = 0;
+    if (uiStore.isMobile) searchBox?.querySelector('input')?.blur();
   }
 
   function onSearchKeydown(e: KeyboardEvent) {
@@ -123,11 +102,6 @@
     uiStore.hiddenSelectedSats = new Set(uiStore.selectedSatData.map(s => s.noradId));
   }
 
-  function togglePasses() {
-    uiStore.passesWindowOpen = !uiStore.passesWindowOpen;
-    if (uiStore.passesWindowOpen) uiStore.onRequestPasses?.();
-  }
-
   function colorRgb(sat: SelectedSatInfo) {
     return satColorCss(sat.colorIndex);
   }
@@ -156,12 +130,12 @@
   <div class="lock-row">
     <span class="lock-label">Lock</span>
     <span class="lock-value">{uiStore.lockTarget}</span>
-    <span class="lock-hint">dblclick to change</span>
+    <span class="lock-hint">{uiStore.isMobile ? 'Double-tap to change' : 'dblclick to change'}</span>
   </div>
 {/snippet}
 {#snippet windowContent()}
-  <div class="sw">
-    <div class="search-box">
+  <div class="sw" class:phone={uiStore.isMobile}>
+    <div class="search-box" bind:this={searchBox}>
       <Input
         class="search-input"
         size="lg"
@@ -205,11 +179,13 @@
         </div>
       {/if}
     </div>
-    {#if uiStore.selectedSatData.length === 0}
-      {#if (uiStore.getSatelliteList?.() ?? []).length === 0 && !sourcesStore.loading && sourcesStore.enabledIds.size === 0}
+    {#if uiStore.isMobile && searchOpen && (searchResults.length || searchQuery)}
+      <!-- The matches use the sheet's scroller in place of the selection. -->
+    {:else if uiStore.selectedSatData.length === 0}
+      {#if uiStore.satelliteList.length === 0 && !sourcesStore.loading && sourcesStore.enabledIds.size === 0}
         <div class="empty empty-warn">No sources loaded</div>
       {:else}
-        <div class="empty">Click a satellite to select</div>
+        <div class="empty">{uiStore.isMobile ? 'Tap a satellite to select' : 'Click a satellite to select'}</div>
       {/if}
     {:else}
       <div class="header-row">
@@ -218,7 +194,7 @@
           mixed={someHidden && uiStore.hiddenSelectedSats.size < uiStore.selectedSatData.length}
           onchange={() => someHidden ? showAll() : hideAll()} />
         <span class="count">{uiStore.selectedSatData.length} selected</span>
-        <Button size="xs" onclick={togglePasses} title="Predict passes">{@html ICON_PASSES} Passes</Button>
+        <Button size="xs" onclick={() => uiStore.toggleSelectionPasses()} title="Predict passes">{@html ICON_PASSES} Passes</Button>
         <Button size="xs" onclick={clearAll}>Clear</Button>
       </div>
       <div class="sat-list">
@@ -284,7 +260,7 @@
 {/snippet}
 
 {#if uiStore.isMobile}
-  <MobileSheet id="selection" title="Satellites" icon={selIcon} {headerExtra} footer={selFooter}>
+  <MobileSheet id="selection" title="Satellites" icon={selIcon} {headerExtra} footer={searchOpen ? undefined : selFooter}>
     {@render windowContent()}
   </MobileSheet>
 {:else}
@@ -305,7 +281,29 @@
     min-width: 220px;
     max-width: 320px;
   }
-  @media (max-width: 767px) { .sw { max-width: unset; width: 100%; } }
+  .sw.phone { max-width: unset; width: 100%; }
+  .phone .search-box :global(.search-input) { font-size: 16px; min-height: 44px; }
+  .phone .search-results {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    background: none;
+    margin-top: 6px;
+  }
+  .phone .search-item { min-height: 44px; border-radius: 9px; font-size: 14px; }
+  .phone .search-norad { font-size: 12px; }
+  .phone .header-row :global(button) { min-height: 36px; }
+  .phone .sat-list { max-height: none; overflow: visible; }
+  @media (min-width: 520px) and (max-height: 500px) {
+    .sw.phone:has(.header-row) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      column-gap: 12px;
+    }
+    .phone .sat-list { grid-column: 1 / -1; }
+  }
   .search-box {
     position: relative;
     margin-bottom: 6px;

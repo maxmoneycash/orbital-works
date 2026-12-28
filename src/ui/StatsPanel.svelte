@@ -24,7 +24,7 @@
   );
 </script>
 
-<div class="stats-panel">
+<div class="stats-panel" class:phone={uiStore.isMobile}>
   <span class="hud-line">
     <span role="status">
       {#if sourcesStore.loading}
@@ -107,9 +107,19 @@
   }
   .mode-toggle:hover { color: var(--text); }
   .mode-toggle :global(svg) { width: 20px; height: 20px; }
-  @media (max-width: 767px) {
-    .coords, .timestamp { display: none; }
-    .hud-line { font-size: 11px; }
-    .refresh-btn { min-width: 36px; min-height: 36px; }
+  .stats-panel.phone {
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    top: calc(5px + env(safe-area-inset-top, 0px));
+  }
+  .phone .coords, .phone .timestamp { display: none; }
+  .phone .hud-line { font-size: 11px; }
+  .phone .refresh-btn, .phone .mode-toggle { width: 44px; height: 44px; }
+  /* At 320px high the top of the places strip is already at y=60. */
+  @media (max-height: 500px) {
+    .stats-panel.phone { display: flex; align-items: center; }
+    .phone .mode-toggle { margin: 0; }
+  }
+  @media (max-height: 300px) {
+    .stats-panel.phone { right: calc(62px + env(safe-area-inset-right, 0px)); }
   }
 </style>

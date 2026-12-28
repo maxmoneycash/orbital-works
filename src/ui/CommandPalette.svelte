@@ -214,20 +214,7 @@
   });
 
   // Satellite search results
-  let satResults = $derived.by(() => {
-    if (!satMode) return [] as { noradId: number; name: string }[];
-    const all = uiStore.getSatelliteList?.() ?? [];
-    if (!query) return all.slice(0, 20);
-    const q = query.toLowerCase();
-    const matches: { noradId: number; name: string }[] = [];
-    for (const s of all) {
-      if (s.name.toLowerCase().includes(q) || String(s.noradId).includes(q)) {
-        matches.push(s);
-        if (matches.length >= 20) break;
-      }
-    }
-    return matches;
-  });
+  let satResults = $derived(satMode ? uiStore.satelliteMatches(query, 20) : []);
 
   let totalResults = $derived(satMode ? satResults.length : filteredActions.length);
 

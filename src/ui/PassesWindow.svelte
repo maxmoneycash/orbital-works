@@ -396,8 +396,16 @@
     min-width: 400px;
     max-width: 520px;
   }
-  @media (max-width: 767px) {
-    .pw { min-width: unset; max-width: unset; width: 100%; }
+  :global(.sheet) .pw { min-width: unset; max-width: unset; width: 100%; }
+  /* Leave the first forecast in view on a short phone. */
+  @media (min-width: 520px) and (max-height: 500px) {
+    :global(.sheet) .pw:has(.top-bar) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      column-gap: 16px;
+      align-items: center;
+    }
+    .pw .table-wrap, .pw .prompt { grid-column: 1 / -1; }
   }
 
   /* Tab bar (lives in titlebar via headerExtra) */
@@ -662,7 +670,7 @@
   .action-icon:hover { color: var(--text-dim); }
   .action-icon :global(svg) { width: 11px; height: 11px; }
 
-  @media (max-width: 767px) {
+  @media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
     .pass-row { padding-right: 0; }
     .pass-plot {
       display: grid;

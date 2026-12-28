@@ -109,6 +109,8 @@
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     left: 12px;
     right: 12px;
+    margin-inline: auto;
+    max-width: 400px;
     height: 54px;
     z-index: 501;
     display: flex;
@@ -124,6 +126,11 @@
       inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent),
       0 1px 2px rgba(0, 0, 0, 0.3),
       0 16px 44px rgba(0, 0, 0, 0.5);
+  }
+  :global(#ui-overlay:has(.sheet.keyboard)) .mobile-nav { visibility: hidden; }
+  /* Leave the column of destinations tappable down to the launch pad. */
+  @media (max-height: 500px) and (min-width: 400px) {
+    .mobile-nav { max-width: min(400px, calc(100% - 124px - 2 * env(safe-area-inset-right, 0px))); }
   }
   /* Blur is expensive and, on a browser without it, a 72%-opaque bar over a
      moving globe is unreadable. Fall back to the opaque panel colour. */

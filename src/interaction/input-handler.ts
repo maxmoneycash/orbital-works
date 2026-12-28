@@ -12,7 +12,7 @@ export interface InputCallbacks {
   getActiveLock(): TargetLock;
   getMinZoom(): number;
   clearTargetLock(): void;
-  onSelect(): void;
+  onSelect(e: Touch | MouseEvent): void;
   onDoubleClick3D(): void;
   onDoubleClick2D(): void;
   onDoubleClickSky(): void;
@@ -38,7 +38,7 @@ export class InputHandler {
   // Mouse/touch state
   private _mousePos = new THREE.Vector2();
   private _mouseNDC = new THREE.Vector2();
-  private _lastLeftClickTime = 0;
+  private _lastLeftClickTime = -Infinity;
   private _isRightDragging = false;
   private _isMiddleDragging = false;
   private _mouseDelta = new THREE.Vector2();
@@ -46,10 +46,10 @@ export class InputHandler {
   private _lastTouchPos = new THREE.Vector2();
   private _lastPinchDist = 0;
   private _lastTwoTouchCenter = new THREE.Vector2();
-  private _touchStartPos = new THREE.Vector2();
   private _touchStartTime = 0;
-  private _touchDragChecked = false;
-  private _touchGesture: 'pinch' | 'pan' | null = null;
+  private _lastTapTime = -Infinity;
+  private _lastTapPos = new THREE.Vector2();
+  private _touchGesture: 'tap' | 'drag' | 'pinch' | 'pan' | 'resume' | null = null;
 
   // Observer marker drag
   private _isDraggingObserver = false;
@@ -113,8 +113,18 @@ export class InputHandler {
   private setupEvents(canvas: HTMLCanvasElement): void {
     this._canvas = canvas;
 
+    // A suspended page may never receive the matching up or cancel event.
+    const interrupt = () => {
+      this._leftDown = this._isLeftDragging = this._isRightDragging = this._isMiddleDragging = false;
+      this._handleTouchCancel();
+    };
+    window.addEventListener('blur', interrupt);
+    window.addEventListener('pagehide', interrupt);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt(); });
+
     // Resize
     window.addEventListener('resize', () => {
+      interrupt();
       const w = window.innerWidth, h = window.innerHeight;
       this.renderer.setSize(w, h);
       this.camera3d.aspect = w / h;
@@ -243,6 +253,8 @@ export class InputHandler {
 
     // Click selection
     canvas.addEventListener('click', (e) => {
+      // A browser may synthesize a click for a tap we already handled.
+      if ('pointerType' in e && e.pointerType === 'touch') return;
       // Suppress click if we just finished dragging the observer or orbit scrub
       if (this._isDraggingObserver || this._isDraggingOrbit) return;
 
@@ -251,7 +263,7 @@ export class InputHandler {
       // Sky view: single click selects sat + aims beam (double-click handled by dblclick event)
       if (this.cb.getViewMode() === ViewMode.VIEW_SKY) {
         if (!wasDrag) {
-          this.cb.onSelect();
+          this.cb.onSelect(e);
           this.cb.onSkyClick(this._mouseNDC.x, this._mouseNDC.y);
         }
         return;
@@ -267,7 +279,7 @@ export class InputHandler {
       }
 
       // Delegate satellite selection to App
-      this.cb.onSelect();
+      this.cb.onSelect(e);
 
       // Double click detection for target lock
       const now = performance.now() / 1000;
@@ -381,24 +393,26 @@ export class InputHandler {
       if (e.button === 1) e.preventDefault();
     });
 
-    // Touch events (real touch devices)
+    // A finger resting on a sheet isn't part of a gesture on the globe.
     canvas.addEventListener('touchstart', (e) => {
       e.preventDefault();
+      // The first pointerdown can precede the first native touchstart.
+      this._pointerTouches.clear();
       this._hasRealTouch = true;
       if (e.target !== this._canvas) return;
-      this._handleTouchStart(Array.from(e.touches, t => ({ x: t.clientX, y: t.clientY })));
+      this._handleTouchStart(Array.from(e.targetTouches, t => ({ x: t.clientX, y: t.clientY })));
     }, { passive: false });
 
     canvas.addEventListener('touchmove', (e) => {
       e.preventDefault();
-      this._handleTouchMove(Array.from(e.touches, t => ({ x: t.clientX, y: t.clientY })));
+      this._handleTouchMove(Array.from(e.targetTouches, t => ({ x: t.clientX, y: t.clientY })));
     }, { passive: false });
 
     canvas.addEventListener('touchend', (e) => {
       e.preventDefault();
       this._handleTouchEnd(
-        Array.from(e.touches, t => ({ x: t.clientX, y: t.clientY })),
-        Array.from(e.changedTouches, t => ({ x: t.clientX, y: t.clientY })),
+        Array.from(e.targetTouches, t => ({ x: t.clientX, y: t.clientY })),
+        e.changedTouches[0],
       );
     }, { passive: false });
 
@@ -408,7 +422,7 @@ export class InputHandler {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'touch' || this._hasRealTouch) return;
       e.preventDefault();
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch { return; }
       this._pointerTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this._handleTouchStart(Array.from(this._pointerTouches.values()));
     });
@@ -424,36 +438,46 @@ export class InputHandler {
     const onPointerUp = (e: PointerEvent) => {
       if (e.pointerType !== 'touch' || this._hasRealTouch) return;
       if (!this._pointerTouches.has(e.pointerId)) return;
-      const changed = { x: e.clientX, y: e.clientY };
       this._pointerTouches.delete(e.pointerId);
-      this._handleTouchEnd(Array.from(this._pointerTouches.values()), [changed]);
+      this._handleTouchEnd(Array.from(this._pointerTouches.values()), e);
     };
     canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', (e) => {
-      if (e.pointerType !== 'touch' || this._hasRealTouch) return;
-      this._pointerTouches.clear();
-      this._handleTouchCancel();
-    });
+    const cancelPointer = (e: PointerEvent) => {
+      if (this._pointerTouches.has(e.pointerId)) this._handleTouchCancel();
+    };
+    canvas.addEventListener('pointercancel', cancelPointer);
+    canvas.addEventListener('lostpointercapture', cancelPointer);
   }
 
   // ====================== Touch gesture handlers ======================
 
   private _handleTouchStart(touches: { x: number; y: number }[]): void {
     this.camera.stopInertia();
-    this._touchCount = touches.length;
-    this._touchGesture = null;
+    this._pointerOverUI = false;
+    if (touches.length !== 1) return this._rebaseTouches(touches);
 
+    this._touchCount = 1;
+    this._touchGesture = 'tap';
+    this._lastTouchPos.set(touches[0].x, touches[0].y);
+    this._touchStartTime = performance.now();
+    this._mousePos.copy(this._lastTouchPos);
+    this._mouseNDC.set(
+      (touches[0].x / window.innerWidth) * 2 - 1,
+      -(touches[0].y / window.innerHeight) * 2 + 1,
+    );
+    this._hoverDirty = true;
+  }
+
+  // Changing fingers hands control back to the camera. A pinch can continue
+  // as an orbit, but cannot become a tap, move the observer or scrub time.
+  private _rebaseTouches(touches: { x: number; y: number }[]): void {
+    this._touchCount = touches.length;
+    this._lastTapTime = -Infinity;
+    this._isDraggingObserver = this._observerPickedUp = this._isDraggingOrbit = false;
+    this._touchGesture = null;
     if (touches.length === 1) {
+      this._touchGesture = 'resume';
       this._lastTouchPos.set(touches[0].x, touches[0].y);
-      this._touchStartPos.set(touches[0].x, touches[0].y);
-      this._touchStartTime = performance.now();
-      this._touchDragChecked = this._observerPickedUp; // skip drag detection while picked up
-      this._mousePos.set(touches[0].x, touches[0].y);
-      this._mouseNDC.set(
-        (touches[0].x / window.innerWidth) * 2 - 1,
-        -(touches[0].y / window.innerHeight) * 2 + 1,
-      );
-      this._hoverDirty = true;
     } else if (touches.length === 2) {
       const dx = touches[1].x - touches[0].x;
       const dy = touches[1].y - touches[0].y;
@@ -466,36 +490,16 @@ export class InputHandler {
   }
 
   private _handleTouchMove(touches: { x: number; y: number }[]): void {
+    if (!this._touchCount) return;
     const count = touches.length;
+    if (count !== this._touchCount) return this._rebaseTouches(touches);
     if (count > 2) return;
-
-    // Detect finger count changes mid-gesture
-    if (count !== this._touchCount) {
-      if (count === 1) {
-        // 2→1 transition: reinitialize single-finger state
-        this._lastTouchPos.set(touches[0].x, touches[0].y);
-        this._touchDragChecked = true; // don't re-check observer/scrub after pinch
-      } else if (count === 2) {
-        // 1→2 transition: initialize pinch/pan state
-        const tdx = touches[1].x - touches[0].x;
-        const tdy = touches[1].y - touches[0].y;
-        this._lastPinchDist = Math.sqrt(tdx * tdx + tdy * tdy);
-        this._lastTwoTouchCenter.set(
-          (touches[0].x + touches[1].x) / 2,
-          (touches[0].y + touches[1].y) / 2,
-        );
-      }
-      this._touchCount = count;
-      this._touchGesture = null;
-      return; // skip this frame to avoid jumps
-    }
 
     if (count === 1) {
       // Single finger: orbit (3D) or pan (2D)
       const tx = touches[0].x, ty = touches[0].y;
       const dx = tx - this._lastTouchPos.x;
       const dy = ty - this._lastTouchPos.y;
-      this._lastTouchPos.set(tx, ty);
       this._mousePos.set(tx, ty);
       this._mouseNDC.set(
         (tx / window.innerWidth) * 2 - 1,
@@ -503,56 +507,57 @@ export class InputHandler {
       );
       this._hoverDirty = true;
 
-      // Observer drag / orbit scrub detection (skip in sky view — always orbit)
-      if (!this._touchDragChecked && !this._isDraggingObserver && !this._isDraggingOrbit
-        && this.cb.getViewMode() !== ViewMode.VIEW_SKY) {
-        const dist = this._touchStartPos.distanceTo(this._lastTouchPos);
-        if (dist > 8) {
+      if (this._touchGesture === 'tap' || this._touchGesture === 'resume') {
+        // Keep the original position until a real drag begins. A small
+        // wobble on a tap shouldn't move the camera or break a lock.
+        if (Math.hypot(dx, dy) <= 8) return;
+        if (this._touchGesture === 'resume') {
+          // Two fingers lifting in succession can coast, but a new orbit
+          // must not inherit momentum from a two-finger pan.
+          this.camera.stopInertia();
+        } else if (!this._observerPickedUp && this.cb.getViewMode() !== ViewMode.VIEW_SKY) {
           this._isDraggingObserver = this.cb.tryStartObserverDrag();
           if (!this._isDraggingObserver) {
             this._isDraggingOrbit = this.cb.tryStartOrbitScrub();
           }
-          this._touchDragChecked = true;
         }
+        this._touchGesture = 'drag';
       }
+      this._lastTouchPos.set(tx, ty);
 
-      if (this._isDraggingObserver) { this.cb.onObserverDrag(); return; }
-      if (this._observerPickedUp) { this.cb.onObserverDrag(); return; }
+      if (this._isDraggingObserver || this._observerPickedUp) { this.cb.onObserverDrag(); return; }
       if (this._isDraggingOrbit) { this.cb.onOrbitScrub(); return; }
 
-      const vm = this.cb.getViewMode();
-      if (vm === ViewMode.VIEW_SKY) {
-        this.camera.orbitWithVelocity(dx, dy);
-      } else if (vm === ViewMode.VIEW_2D) {
+      if (this.cb.getViewMode() === ViewMode.VIEW_2D) {
         this.camera.pan2dWithVelocity(dx, dy);
         this.cb.clearTargetLock();
       } else {
         this.camera.orbitWithVelocity(dx, dy);
       }
     } else if (count === 2) {
-      // Two fingers: pinch zoom and/or pan
+      // Two fingers: pinch zoom or pan.
       const tdx = touches[1].x - touches[0].x;
       const tdy = touches[1].y - touches[0].y;
       const pinchDist = Math.sqrt(tdx * tdx + tdy * tdy);
       const centerX = (touches[0].x + touches[1].x) / 2;
       const centerY = (touches[0].y + touches[1].y) / 2;
 
-      // Gesture disambiguation: lock into dominant gesture
-      if (this._touchGesture === null && this._lastPinchDist > 0) {
+      // Keep the initial baseline until intent is clear. Panning by even
+      // one pixel during a pinch would release the tracked satellite.
+      if (!pinchDist || !this._lastPinchDist) return this._rebaseTouches(touches);
+      if (this._touchGesture === null) {
         const pinchDelta = Math.abs(pinchDist - this._lastPinchDist);
         const panDelta = Math.sqrt(
           (centerX - this._lastTwoTouchCenter.x) ** 2 +
           (centerY - this._lastTwoTouchCenter.y) ** 2,
         );
-        if (pinchDelta > 5 || panDelta > 5) {
-          this._touchGesture = pinchDelta > panDelta ? 'pinch' : 'pan';
-        }
+        if (pinchDelta <= 5 && panDelta <= 5) return;
+        this._touchGesture = pinchDelta > panDelta ? 'pinch' : 'pan';
       }
 
-      // Pinch zoom (suppressed if gesture locked to pan)
-      if (this._touchGesture !== 'pan' && this._lastPinchDist > 0) {
+      const vm = this.cb.getViewMode();
+      if (this._touchGesture === 'pinch') {
         const scale = pinchDist / this._lastPinchDist;
-        const vm = this.cb.getViewMode();
         if (vm === ViewMode.VIEW_SKY) {
           this.camera.pinchSkyZoom(scale);
         } else if (vm === ViewMode.VIEW_2D) {
@@ -561,22 +566,12 @@ export class InputHandler {
           this.camera.pinchZoom3d(scale, this.cb.getMinZoom());
           this.cb.onZoom(Math.log(scale) * 9);
         }
-      }
-
-      // Two-finger pan (suppressed if gesture locked to pinch)
-      if (this._touchGesture !== 'pinch') {
+      } else if (vm !== ViewMode.VIEW_SKY) {
         const panDx = centerX - this._lastTwoTouchCenter.x;
         const panDy = centerY - this._lastTwoTouchCenter.y;
-        const vm = this.cb.getViewMode();
-        if (vm === ViewMode.VIEW_SKY) {
-          // Sky view: no pan, ignore two-finger pan
-        } else if (vm === ViewMode.VIEW_3D) {
-          this.camera.pan3dWithVelocity(panDx, panDy);
-          this.cb.clearTargetLock();
-        } else {
-          this.camera.pan2dWithVelocity(panDx, panDy);
-          this.cb.clearTargetLock();
-        }
+        if (vm === ViewMode.VIEW_3D) this.camera.pan3dWithVelocity(panDx, panDy);
+        else this.camera.pan2dWithVelocity(panDx, panDy);
+        this.cb.clearTargetLock();
       }
 
       this._lastPinchDist = pinchDist;
@@ -584,67 +579,63 @@ export class InputHandler {
     }
   }
 
-  private _handleTouchEnd(remaining: { x: number; y: number }[], changed: { x: number; y: number }[]): void {
-    if (remaining.length === 0) {
-      // All fingers up
-      if (this._isDraggingObserver) { this._isDraggingObserver = false; }
-      else if (this._isDraggingOrbit) { this._isDraggingOrbit = false; }
-      else {
-        // Tap detection (distance + time threshold)
-        const touchDist = this._touchStartPos.distanceTo(
-          new THREE.Vector2(changed[0].x, changed[0].y),
-        );
-        const touchDuration = performance.now() - this._touchStartTime;
-        const isTap = this._touchCount === 1 && touchDist < 12 && touchDuration < 400;
+  private _handleTouchEnd(remaining: { x: number; y: number }[], end: Touch | PointerEvent): void {
+    if (!this._touchCount) return;
+    if (remaining.length) return this._rebaseTouches(remaining);
 
-        if (isTap) {
-          if (this.cb.getViewMode() === ViewMode.VIEW_SKY) {
-            this.cb.onSelect();
-            const now = performance.now() / 1000;
-            if (now - this._lastLeftClickTime < 0.3) {
-              this.cb.onDoubleClickSky();
-            } else {
-              this.cb.onSkyClick(this._mouseNDC.x, this._mouseNDC.y);
-            }
-            this._lastLeftClickTime = now;
-          } else if (this._observerPickedUp) {
-            // Drop the observer at current position
-            this._observerPickedUp = false;
-            this.cb.onObserverDrag();
-          } else if (this.cb.getOrreryMode()) {
-            this.cb.onOrreryClick();
-          } else if (this.cb.tryStartObserverDrag()) {
-            // Tap on observer marker: pick it up
-            this._observerPickedUp = true;
-          } else {
-            this.cb.onSelect();
-            // Double tap detection
-            const now = performance.now() / 1000;
-            if (now - this._lastLeftClickTime < 0.3) {
-              if (this.cb.getViewMode() === ViewMode.VIEW_3D) {
-                this.cb.onDoubleClick3D();
-              } else {
-                this.cb.onDoubleClick2D();
-              }
-            }
-            this._lastLeftClickTime = now;
-          }
-        } else {
-          // Not a tap — start inertia
-          this.camera.startInertia();
-        }
-      }
-    } else if (remaining.length === 1 && this._touchCount === 2) {
-      // 2→1 transition: reinitialize for single-finger orbit
-      this._lastTouchPos.set(remaining[0].x, remaining[0].y);
-      this._touchGesture = null;
+    const now = performance.now();
+    if (this._touchGesture === 'tap' && end && now - this._touchStartTime < 400 &&
+        Math.hypot(end.clientX - this._lastTouchPos.x, end.clientY - this._lastTouchPos.y) < 12) {
+      this._handleTap(now, end);
+    } else {
+      this._lastTapTime = -Infinity;
+      if (!this._isDraggingObserver && !this._isDraggingOrbit) this.camera.startInertia();
     }
 
-    this._touchCount = remaining.length;
+    this._isDraggingObserver = this._isDraggingOrbit = false;
+    this._touchCount = 0;
+    this._touchGesture = null;
     this._lastPinchDist = 0;
   }
 
+  private _handleTap(now: number, end: Touch | PointerEvent): void {
+    const view = this.cb.getViewMode();
+    // A second tap must be near the first. Two distinct satellite picks
+    // shouldn't unexpectedly change what the camera follows.
+    const double = now - this._lastTapTime < 300 && this._lastTapPos.distanceTo(this._mousePos) <= 32;
+    this._lastTapTime = -Infinity;
+    if (view !== ViewMode.VIEW_SKY) {
+      if (this._observerPickedUp) {
+        this._observerPickedUp = false;
+        return this.cb.onObserverDrag();
+      }
+      if (this.cb.getOrreryMode()) return this.cb.onOrreryClick();
+      if (this.cb.tryStartObserverDrag()) {
+        this._observerPickedUp = true;
+        return;
+      }
+    }
+
+    this.cb.onSelect(end);
+    if (double) {
+      if (view === ViewMode.VIEW_3D) this.cb.onDoubleClick3D();
+      else if (view === ViewMode.VIEW_2D) this.cb.onDoubleClick2D();
+      else this.cb.onDoubleClickSky();
+    } else {
+      this._lastTapTime = now;
+      this._lastTapPos.copy(this._mousePos);
+      if (view === ViewMode.VIEW_SKY) this.cb.onSkyClick(this._mouseNDC.x, this._mouseNDC.y);
+    }
+  }
+
   private _handleTouchCancel(): void {
+    for (const id of this._pointerTouches.keys()) {
+      this._pointerTouches.delete(id);
+      if (this._canvas.hasPointerCapture(id)) this._canvas.releasePointerCapture(id);
+    }
+    this.camera.stopInertia();
+    this._lastLeftClickTime = -Infinity;
+    this._lastTapTime = -Infinity;
     this._touchCount = 0;
     this._lastPinchDist = 0;
     this._isDraggingObserver = false;

@@ -26,19 +26,17 @@
 
   let open = $derived(uiStore.activeMobileSheet === id);
   let expanded = $state(false);
+  let keyboard = $state(false);
   let overflow = $state(false);
   let dragY = $state(0);
   let dragging = $state(false);
   let sheetEl: HTMLDivElement | undefined = $state();
   let body: HTMLDivElement | undefined = $state();
-  const gesture = new SheetGesture();
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  function cancel(e?: PointerEvent) {
-    if (!gesture.cancel(e?.pointerId)) return;
+  const gesture = new SheetGesture(() => {
     dragging = false;
     dragY = 0;
-  }
+  });
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   $effect(() => {
     const sheet = sheetEl, scroller = body;
@@ -50,6 +48,24 @@
     }
     const remember = () => { position.scrollTop = scroller.scrollTop; };
     scroller.addEventListener('scroll', remember);
+    // On phones the keyboard can shrink and pan only the visual viewport.
+    // Reserve that space inside the sheet so its measured footprint still
+    // includes everything below the visible part of the globe.
+    const viewport = window.visualViewport;
+    const fitKeyboard = () => {
+      if (!viewport) return;
+      const covered = window.innerHeight - viewport.height;
+      const typing = covered > 80 && viewport.scale === 1 && sheet.matches(':focus-within');
+      keyboard = typing;
+      if (typing) {
+        sheet.style.setProperty('--occluded', Math.max(0, covered - viewport.offsetTop) + 'px');
+        sheet.style.setProperty('--viewport-top', viewport.offsetTop + 'px');
+      }
+    };
+    viewport?.addEventListener('resize', fitKeyboard);
+    viewport?.addEventListener('scroll', fitKeyboard);
+    sheet.addEventListener('focusin', fitKeyboard);
+    fitKeyboard();
     // Keep the globe in the visible part of the screen. Short sheets, safe
     // areas and the large Designer sheet all have different footprints.
     const observer = new ResizeObserver(() => {
@@ -62,43 +78,36 @@
     return () => {
       observer.disconnect();
       scroller.removeEventListener('scroll', remember);
+      viewport?.removeEventListener('resize', fitKeyboard);
+      viewport?.removeEventListener('scroll', fitKeyboard);
+      sheet.removeEventListener('focusin', fitKeyboard);
       position.expanded = expanded;
-      cancel();
+      gesture.cancel();
       uiStore.measureMobileSheet(id, 0);
       expanded = overflow = false;
     };
   });
 
   function start(e: PointerEvent) {
-    if (e.button || !gesture.begin(e.pointerId, e.clientY)) return;
-    // A touch can end before the browser delivers its pointerdown.
-    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }
-    catch { cancel(e); return; }
-    dragY = 0;
-    dragging = true;
+    if (gesture.begin(e)) dragging = true;
   }
 
   function move(e: PointerEvent) {
-    const dy = gesture.move(e.pointerId, e.clientY);
+    const dy = gesture.move(e);
     if (dy !== null) dragY = dy;
   }
 
   function finish(e: PointerEvent) {
-    const action = gesture.end(e.pointerId, e.clientY, sheetEl?.offsetHeight ?? 300, expanded);
-    if (action === null) return;
-    dragging = false;
-    dragY = 0;
+    const action = gesture.end(e, sheetEl?.offsetHeight ?? 300, expanded);
     if (action === 'expand' && overflow) expanded = true;
     if (action === 'collapse') expanded = false;
     if (action === 'close' && open) uiStore.closeMobileSheet();
   }
 
-  function toggle(e: MouseEvent) {
-    if (gesture.acceptsClick(e.detail) && (expanded || overflow)) expanded = !expanded;
+  function toggle(e: MouseEvent & { pointerId?: number }) {
+    if (gesture.acceptsClick(e.detail, e.pointerId) && (expanded || overflow)) expanded = !expanded;
   }
 </script>
-
-<svelte:window onblur={() => cancel()} />
 
 {#if open}
   <div
@@ -109,6 +118,7 @@
     class:dragging
     class:tall
     class:expanded
+    class:keyboard
     role="region"
     aria-label={title}
     transition:fly={{ y: 400, duration: still || uiStore.skipSheetTransition ? 0 : 250 }}
@@ -122,8 +132,8 @@
       onpointerdown={start}
       onpointermove={move}
       onpointerup={finish}
-      onpointercancel={cancel}
-      onlostpointercapture={cancel}
+      onpointercancel={e => gesture.cancel(e.pointerId)}
+      onlostpointercapture={e => gesture.cancel(e.pointerId)}
       onclick={toggle}
     >
       <span class="handle-bar"></span>
@@ -171,11 +181,22 @@
     transition: none;
   }
   .sheet.tall { --compact: calc(46dvh + var(--under)); }
-  /* In landscape the navigation bar alone takes up much of the sheet. */
+  /* Reserve room for a field and a full result on short phones. Keep the
+     map controls above even the expanded sheet. */
   @media (max-height: 500px) {
-    .sheet { --limit: calc(100dvh - 62px - env(safe-area-inset-top, 0px)); }
+    .sheet, .sheet.tall {
+      --limit: calc(100dvh - 54px - env(safe-area-inset-top, 0px));
+      --compact: min(var(--limit), calc(max(50dvh, 172px) + var(--under)));
+      padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    }
   }
   .sheet.expanded { max-height: clamp(var(--compact), calc(var(--limit) + var(--pull)), var(--limit)); }
+  .sheet.keyboard {
+    --under: var(--occluded);
+    --limit: calc(100dvh - var(--viewport-top) - env(safe-area-inset-top, 0px));
+    --compact: min(var(--limit), calc(max(46dvh, 172px) + var(--under)));
+    transition: none;
+  }
   @media (prefers-reduced-motion: reduce) { .sheet { transition: none; } }
   .sheet-handle {
     display: flex;

@@ -2,6 +2,7 @@
  * Project the tracked point through both real Three.js cameras. */
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { MAP_W } from '../../src/constants';
 import { CameraController } from '../../src/interaction/camera-controller';
 
 const viewport = { innerWidth: 358, innerHeight: 800 };
@@ -9,6 +10,14 @@ Object.assign(globalThis, { window: viewport });
 const globe = new THREE.PerspectiveCamera(45, 358 / 800, 0.01, 10000);
 const map = new THREE.OrthographicCamera(-1, 1, 1, -1);
 const camera = new CameraController(globe, map);
+function resize(width: number, height: number) {
+  viewport.innerWidth = width;
+  viewport.innerHeight = height;
+  globe.aspect = width / height;
+  globe.updateProjectionMatrix();
+  camera.updateCamera2dProjection();
+}
+
 function check(x: number, y: number) {
   globe.updateMatrixWorld();
   map.updateMatrixWorld();
@@ -27,18 +36,14 @@ camera.updateFrame(0.1, 0, false);
 check(0, -173);
 camera.updateCamera2dProjection();
 check(0, -173);
-viewport.innerWidth = 1210;
-globe.aspect = viewport.innerWidth / viewport.innerHeight;
-globe.updateProjectionMatrix();
+resize(1210, 800);
 camera.setViewOffset(0, 0);
 camera.updateFrame(0.1, 0, false);
 check(0, 0);
 camera.setViewOffset(175, 0);
 for (let i = 0; i < 20; i++) camera.updateFrame(0.1, 0, false);
 check(-175, 0);
-viewport.innerWidth = 358;
-globe.aspect = viewport.innerWidth / viewport.innerHeight;
-globe.updateProjectionMatrix();
+resize(358, 800);
 camera.setViewOffset(0, 217);
 for (let i = 0; i < 20; i++) camera.updateFrame(0.1, 0, false);
 check(0, -217);
@@ -46,3 +51,81 @@ camera.setViewOffset(0, 0);
 camera.updateFrame(0.1, 0, false);
 check(0, 0);
 console.log('ok   globe, map and pointer alignment after width and panel changes');
+
+// Rotation can precede the ResizeObserver's first measurement. Neither the
+// outgoing sheet nor the easing from it should throw the target offscreen.
+resize(320, 568);
+camera.setViewOffset(0, 375 / 2);
+camera.updateFrame(0.1, 0, false);
+check(0, -187.5);
+resize(568, 320);
+camera.setViewOffset(0, 375 / 2);
+camera.updateFrame(1 / 60, 0, false);
+check(0, -187.5 * 320 / 568);
+camera.setViewOffset(0, 258 / 2);
+for (let frame = 0; frame < 40; frame++) {
+  camera.updateFrame(1 / 60, 0, false);
+  const y = -new THREE.Vector3().project(globe).y * viewport.innerHeight / 2;
+  assert(y + 160 > 0 && y + 160 < 62, 'target stays in view above the sheet');
+  check(0, y);
+}
+check(0, -129);
+console.log('ok   both views keep the target visible through rotation and a late sheet measurement');
+
+// A finger held still after a drag is not a throw.
+camera.orbitWithVelocity(24, 0);
+const held = camera.targetAngleX;
+for (let i = 0; i < 30; i++) camera.updateFrame(1 / 60, 0, false);
+assert.equal(camera.targetAngleX, held);
+camera.startInertia();
+camera.updateFrame(1 / 60, 0, false);
+assert.equal(camera.targetAngleX, held, 'releasing after a pause does not restart a swipe');
+camera.stopInertia();
+camera.orbitWithVelocity(12, 0);
+const swiped = camera.targetAngleX;
+camera.startInertia();
+camera.updateFrame(1 / 60, 0, false);
+const released = camera.targetAngleX;
+assert(released < swiped, 'a quick swipe still carries on after release');
+camera.stopInertia();
+camera.updateFrame(0.1, 0, false);
+assert.equal(camera.targetAngleX, released, 'an interruption ends momentum');
+
+// Check screen-space displacement at two scales with the sheet still open.
+for (const [w, h, offset, zoom] of [[568, 320, 129, 1], [390, 844, 220, 3]]) {
+  resize(w, h);
+  camera.resetView();
+  camera.snapDistance(14 / zoom);
+  camera.setTargetZoom2d(zoom);
+  camera.setViewOffset(0, offset);
+  camera.updateFrame(0.1, 0, false);
+  check(0, -offset);
+  camera.pan2dWithVelocity(48, 12);
+  camera.pan3dWithVelocity(48, 12);
+  camera.updateFrame(0.1, 0, false);
+  camera.updateFrame(0.1, 0, false);
+  check(48, 12 - offset);
+
+  camera.pan2dWithVelocity(48, 0);
+  camera.startInertia();
+  for (let i = 0; i < 180; i++) camera.updateFrame(1 / 60, 0, false);
+  assert(Math.abs(camera.target2d.x) < MAP_W / 2, 'a short flick keeps the map on screen');
+}
+console.log('ok   touch pans respect screen pixels and only released swipes coast');
+
+// InputHandler has already recognized a pinch at 206 px. The rest of a
+// slow spread to 240 px arrives as individual moves smaller than one percent.
+function spread(pinch: (scale: number) => void) {
+  pinch(206 / 200);
+  for (let d = 207; d <= 240; d++) pinch(d / (d - 1));
+}
+camera.resetView();
+spread(scale => camera.pinchZoom3d(scale, 1));
+spread(scale => camera.pinchZoom2d(scale));
+assert(Math.abs(camera.targetDistance - 35 / 1.2) < 1e-6);
+assert(Math.abs(camera.targetZoom2d - 1.2) < 1e-6);
+camera.enterSkyView(new THREE.Vector3(), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0));
+spread(scale => camera.pinchSkyZoom(scale));
+camera.updateFrame(0.1, 0, false);
+assert(Math.abs(camera.skyFov - 90 / 1.2) < 1e-6);
+console.log('ok   slow pinches accumulate on the globe, map and sky');

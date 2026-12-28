@@ -1,0 +1,204 @@
+/** tsx scripts/world/earth-input-check.ts. Drive the canvas event listeners
+ * with a manual clock. No WebGL context, keyboard stores or network. */
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { ViewMode } from '../../src/types';
+
+const { outputFiles } = await build({
+  entryPoints: ['src/interaction/input-handler.ts'],
+  bundle: true, platform: 'node', format: 'esm', write: false,
+  plugins: [{ name: 'keyboard-stores', setup(b) {
+    b.onLoad({ filter: /\/stores\/.*\.svelte\.ts$/ }, () => ({
+      contents: 'export const timeStore = {}, uiStore = {}, gameStore = {};',
+    }));
+  } }],
+});
+const { InputHandler } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+let ms = 100;
+Object.defineProperty(globalThis, 'performance', { value: { now: () => ms } });
+const view = Object.assign(new EventTarget(), { innerWidth: 390, innerHeight: 844 });
+const page = Object.assign(new EventTarget(), { hidden: false });
+Object.assign(globalThis, { window: view, document: page });
+const captures = new Set<number>();
+const canvas = Object.assign(new EventTarget(), {
+  setPointerCapture(id: number) { captures.add(id); },
+  hasPointerCapture(id: number) { return captures.has(id); },
+  releasePointerCapture(id: number) { captures.delete(id); },
+});
+const actions: string[] = [];
+const picks: number[][] = [];
+const record = (name: string) => () => actions.push(name);
+let marker = false, orbit = false;
+let mode = ViewMode.VIEW_3D;
+const camera = {
+  orbitWithVelocity: record('rotate'), pan3dWithVelocity: record('pan'),
+  pan2dWithVelocity: record('map pan'), pinchZoom2d: record('map zoom'), pinchSkyZoom: record('sky zoom'),
+  pinchZoom3d: record('pinch'), startInertia: record('coast'), stopInertia: record('stop'),
+  updateCamera2dProjection() {},
+};
+const size = { setSize() {} };
+const input = new InputHandler(canvas, size, camera, { updateProjectionMatrix() {} }, size, {
+  getViewMode: () => mode, getOrreryMode: () => false, getMinZoom: () => 1,
+  onZoom: (delta: number) => assert(Number.isFinite(delta)),
+  onSelect(e: Touch | MouseEvent) { actions.push('select'); picks.push([e.clientX, e.clientY]); },
+  onDoubleClick3D: record('lock'), clearTargetLock: record('unlock'),
+  onDoubleClick2D: record('map lock'), onDoubleClickSky: record('sky lock'), onSkyClick: record('aim'),
+  tryStartObserverDrag: () => marker, tryStartOrbitScrub: () => orbit,
+  onObserverDrag: record('move marker'), onOrbitScrub: record('scrub'), onResize() {},
+});
+function pointer(type: string, pointerId: number, clientX: number) {
+  canvas.dispatchEvent(Object.assign(new Event(type), { pointerId, pointerType: 'touch', clientX, clientY: 100 }));
+  if (type === 'pointerup' || type === 'pointercancel') captures.delete(pointerId);
+}
+function tap(x: number) {
+  pointer('pointerdown', 1, x);
+  pointer('pointerup', 1, x);
+}
+
+// The first action is a single tap, including during the first 300ms.
+view.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0, clientX: 100, clientY: 100 }));
+view.dispatchEvent(Object.assign(new Event('mouseup'), { button: 0 }));
+pointer('pointerdown', 1, 100);
+pointer('pointermove', 1, 104);
+pointer('pointerup', 1, 104);
+pointer('click', 1, 104);
+assert.deepEqual(actions, ['stop', 'select']);
+assert.deepEqual(picks, [[104, 100]], 'exactly one census pick at the released point');
+tap(280);
+assert.equal(actions.at(-1), 'select', 'independent taps cannot lock a distant target');
+actions.length = 0;
+
+// A quick spread. The first small movement must not pan away from a locked
+// satellite. Lift the moving finger before the stationary anchor.
+pointer('pointerdown', 1, 100);
+pointer('pointerdown', 2, 160);
+pointer('pointermove', 2, 162);
+pointer('pointermove', 2, 190);
+pointer('pointerup', 2, 190);
+pointer('pointerup', 1, 100);
+assert(actions.includes('pinch'));
+assert(!actions.includes('select'), 'lifting the anchor after a pinch must not select a satellite');
+assert.equal(picks.length, 2, 'the two taps are the only census picks');
+assert(!actions.includes('unlock'), 'a pinch must not lose the tracked satellite');
+
+// The sole remaining finger can orbit, even over a marker or selected path.
+for (const target of ['observer', 'orbit']) {
+  actions.length = 0;
+  marker = target === 'observer';
+  orbit = target === 'orbit';
+  pointer('pointerdown', 1, 100);
+  pointer('pointermove', 1, 120);
+  assert.equal(input.isDraggingObserver, marker);
+  assert.equal(input.isDraggingOrbit, orbit);
+  pointer('pointerdown', 2, 160);
+  pointer('pointerup', 1, 120);
+  pointer('lostpointercapture', 1, 120);
+  pointer('pointermove', 2, 180);
+  pointer('pointerup', 2, 180);
+  assert.deepEqual(actions.slice(-2), ['rotate', 'coast'], target);
+}
+marker = orbit = false;
+
+pointer('pointerdown', 1, 100);
+pointer('pointerdown', 2, 160);
+pointer('lostpointercapture', 2, 160);
+assert.equal(input.touchCount, 0, 'losing either pointer cancels the whole gesture');
+assert.equal(captures.size, 0);
+
+for (const event of ['pointercancel', 'lostpointercapture', 'resize', 'blur', 'visibilitychange', 'pagehide']) {
+  tap(100);
+  pointer('pointerdown', 3, 100);
+  pointer('pointermove', 3, 135);
+  actions.length = 0;
+  if (event === 'visibilitychange') {
+    page.hidden = true;
+    page.dispatchEvent(new Event(event));
+    page.hidden = false;
+  } else if (event === 'pointercancel' || event === 'lostpointercapture') pointer(event, 3, 135);
+  else if (event === 'resize') {
+    [view.innerWidth, view.innerHeight] = [view.innerHeight, view.innerWidth];
+    view.dispatchEvent(new Event(event));
+  } else view.dispatchEvent(new Event(event));
+  assert.equal(captures.size, 0, event);
+  pointer('pointermove', 3, 170);
+  pointer('pointermove', 3, 180);
+  pointer('pointerup', 3, 100);
+  assert.equal(input.touchCount, 0, event);
+  assert.deepEqual(actions, ['stop'], event);
+  tap(100);
+  assert.equal(actions.at(-1), 'select', event + ' must break a double tap');
+  ms += 500;
+}
+
+// Native events may arrive just after pointerdown on a phone. A contact
+// held on a panel belongs to that panel throughout the gesture.
+function touch(type: string, xs: number[], changed: number[], panel = false) {
+  const point = (clientX: number) => ({ clientX, clientY: 100 });
+  const targetTouches = xs.map(point);
+  canvas.dispatchEvent(Object.assign(new Event(type), {
+    targetTouches, touches: panel ? [...targetTouches, point(320)] : targetTouches,
+    changedTouches: changed.map(point),
+  }));
+}
+actions.length = 0;
+pointer('pointerdown', 1, 100);
+touch('touchstart', [100], [100], true);
+pointer('pointerup', 1, 100);
+touch('touchend', [], [100], true);
+assert.equal(input.touchCount, 0);
+assert.equal(actions.filter(a => a === 'select').length, 1);
+touch('touchstart', [102], [102]);
+touch('touchend', [], [102]);
+assert.equal(actions.at(-1), 'lock');
+
+actions.length = 0;
+touch('touchstart', [80, 160], [80, 160]);
+for (let dx = 1; dx <= 6; dx++) touch('touchmove', [80 + dx, 160 + dx], [80 + dx, 160 + dx]);
+assert.deepEqual(actions, ['stop', 'pan', 'unlock'], 'a slow intentional pan can still leave lock');
+touch('touchend', [], [86, 166]);
+assert.equal(actions.at(-1), 'coast');
+
+actions.length = 0;
+touch('touchstart', [80, 160], [80, 160]);
+touch('touchmove', [120, 200], [120, 200]);
+touch('touchend', [120], [200]);
+touch('touchmove', [140], [140]);
+touch('touchend', [], [140]);
+assert.deepEqual(actions, ['stop', 'pan', 'unlock', 'stop', 'rotate', 'coast'],
+  'a new one-finger orbit must not inherit pan momentum');
+
+actions.length = 0;
+touch('touchstart', [80, 160], [80, 160]);
+touch('touchmove', [120, 120], [120, 120]);
+touch('touchend', [], [120, 120]);
+assert(!actions.includes('pinch'), 'coincident touches must not send a zero zoom scale');
+touch('touchstart', [100], [100]);
+touch('touchmove', [150], [150]);
+touch('touchmove', [100], [100]);
+touch('touchend', [], [100]);
+assert.equal(actions.at(-1), 'coast', 'dragging back to the start is still a drag');
+touch('touchstart', [100], [100]);
+touch('touchcancel', [], [100]);
+actions.length = 0;
+touch('touchmove', [150], [150]);
+touch('touchend', [], [100]);
+assert.deepEqual(actions, [], 'late events cannot revive a cancelled touch');
+
+for (mode of [ViewMode.VIEW_2D, ViewMode.VIEW_SKY]) {
+  const map = mode === ViewMode.VIEW_2D;
+  const name = map ? 'map' : 'sky';
+  actions.length = 0;
+  touch('touchstart', [80, 160], [80, 160]);
+  touch('touchmove', [60, 180], [60, 180]);
+  touch('touchend', [], [60, 180]);
+  assert.deepEqual(actions, ['stop', name + ' zoom', 'coast']);
+  touch('touchstart', [100], [100]);
+  touch('touchmove', [104], [104]);
+  touch('touchend', [], [104]);
+  assert.equal(actions.at(-1), map ? 'select' : 'aim');
+  assert(!actions.includes('unlock'));
+  touch('touchstart', [103], [103]);
+  touch('touchend', [], [103]);
+  assert.equal(actions.at(-1), name + ' lock');
+}
+console.log('ok   Earth taps, drag, pinch, observer, orbit and interrupted gestures');
