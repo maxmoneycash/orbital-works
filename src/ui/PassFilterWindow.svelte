@@ -5,6 +5,7 @@
   import Input from './shared/Input.svelte';
   import Button from './shared/Button.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { beginFilterDrag } from '../passes/filter-drag';
   import { ICON_FILTER } from './shared/icons';
   import { palette } from './shared/theme';
   import { initHiDPICanvas } from './shared/canvas';
@@ -104,6 +105,7 @@
   // Drag state
   type DragTarget = 'azFrom' | 'azTo' | 'minEl' | 'maxEl' | `horizon${number}`;
   let dragging: DragTarget | null = $state(null);
+  let stopDragging: (() => void) | null = null;
 
   function hitTest(mx: number, my: number): DragTarget | null {
     const azFromPt = azHandleXY(azFrom);
@@ -129,12 +131,12 @@
     const mx = (e.clientX - rect.left) * (canvasEl.width / dpr) / rect.width;
     const my = (e.clientY - rect.top) * (canvasEl.height / dpr) / rect.height;
     const target = hitTest(mx, my);
-    if (target) {
-      dragging = target;
-      uiStore.passFilterInteracting = true;
-      canvasEl.setPointerCapture(e.pointerId);
-      e.preventDefault();
-    }
+    if (!target || stopDragging) return;
+    stopDragging = beginFilterDrag(canvasEl, e, uiStore, onPointerMove, () => {
+      dragging = null;
+      stopDragging = null;
+    });
+    if (stopDragging) dragging = target;
   }
 
   function onPointerMove(e: PointerEvent) {
@@ -162,14 +164,6 @@
       horizonMask[idx] = Math.round(Math.max(0, Math.min(80, el)));
       horizonMask = [...horizonMask];
       syncToStore();
-    }
-  }
-
-  function onPointerUp() {
-    dragging = null;
-    if (uiStore.passFilterInteracting) {
-      uiStore.passFilterInteracting = false;
-      uiStore.onFilterInteractionEnd?.();
     }
   }
 
@@ -501,15 +495,8 @@
   });
 
   function reset() {
-    azFrom = 0; azTo = 360;
-    minEl = 0; maxEl = 90;
-    horizonMask = [0, 0, 0, 0, 0, 0, 0, 0];
-    freqMin = 0; freqMax = 0;
-    uiStore.setPassVisibility('all');
-    uiStore.setPassMinDuration(0);
-    uiStore.passHiddenSats = new Set();
-    syncToStore();
-    syncFreqToStore();
+    stopDragging?.();
+    uiStore.resetPassFilters();
   }
 
   function initCanvas() {
@@ -521,26 +508,10 @@
     }
   }
 
-  // Clear interaction flag on any global pointerup (safety net if pointer leaves element)
-  function onGlobalPointerUp() {
-    if (uiStore.passFilterInteracting) {
-      uiStore.passFilterInteracting = false;
-      uiStore.onFilterInteractionEnd?.();
-    }
-  }
-
   $effect(() => {
-    if (isOpen) {
-      window.addEventListener('pointerup', onGlobalPointerUp);
-      return () => window.removeEventListener('pointerup', onGlobalPointerUp);
-    }
-  });
-
-  // Init canvas when window opens
-  $effect(() => {
-    if (canvasEl && isOpen) {
-      initCanvas();
-    }
+    if (!canvasEl || !isOpen) return;
+    initCanvas();
+    return () => stopDragging?.();
   });
 
   // Redraw when any visual state changes
@@ -585,11 +556,7 @@
 {#snippet polarChart()}
   <div class="pf-canvas-wrap">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <canvas bind:this={canvasEl}
-      onpointerdown={onPointerDown}
-      onpointermove={onPointerMove}
-      onpointerup={onPointerUp}
-      onpointercancel={onPointerUp}></canvas>
+    <canvas bind:this={canvasEl} onpointerdown={onPointerDown}></canvas>
   </div>
 {/snippet}
 
@@ -650,11 +617,7 @@
 {/snippet}
 
 {#snippet windowContent()}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="pf"
-    onpointerdown={() => { uiStore.passFilterInteracting = true; }}
-    onpointerup={() => { uiStore.passFilterInteracting = false; uiStore.onFilterInteractionEnd?.(); }}
-    onpointercancel={() => { uiStore.passFilterInteracting = false; uiStore.onFilterInteractionEnd?.(); }}>
+  <div class="pf">
     {@render topRow()}
     {@render polarChart()}
     <div class="pf-controls">
@@ -665,11 +628,7 @@
 {/snippet}
 
 {#snippet mobileContent()}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="pf"
-    onpointerdown={() => { uiStore.passFilterInteracting = true; }}
-    onpointerup={() => { uiStore.passFilterInteracting = false; uiStore.onFilterInteractionEnd?.(); }}
-    onpointercancel={() => { uiStore.passFilterInteracting = false; uiStore.onFilterInteractionEnd?.(); }}>
+  <div class="pf">
     {#if mobileTab === 'chart'}
       {@render polarChart()}
       <div class="pf-controls">

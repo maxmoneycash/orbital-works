@@ -130,7 +130,7 @@
       if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
       if (at === 'catch') { if (failed) { worldStore.go({ stop: 'pad' }); return; } clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
       if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
-      if (pressed) { if (flying && gameStore.phase === 'build') gameStore.close(); cancelLaunch(); fresh(); take++; door('open'); return; }
+      if (pressed) { if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close(); cancelLaunch(); fresh(); take++; door('open'); return; }
       door(live ? 'back' : 'open'); name(); settle();
     },
   };
@@ -138,7 +138,7 @@
   function name(seconds = 0) {
     const label = document.getElementById('door-label');
     if (!label) return;
-    if (gameStore.phase === 'ops') label.textContent = 'Continue';
+    if (gameStore.inFlight) label.textContent = 'Continue';
     else label.textContent = seconds ? `Launch in ${seconds}` : 'Launch';
   }
 
@@ -174,7 +174,7 @@
     if (way !== 'launch') { worldStore.go({ stop: way }); return; }
     if (uiStore.starship !== 'pad' || pressed || catching || worldStore.going) return;
     // A mission already under way, and somebody who wants to go on with it: back to that. Otherwise she goes out, past the planets (src/world/out.ts). Back returns to the pad.
-    const continuing = gameStore.phase === 'ops' && !outward;
+    const continuing = gameStore.inFlight && !outward;
     outward ||= !continuing && !launchOff() && !still;
     history.pushState({ world: true }, '', outward ? '/' : continuing ? '/command' : '/earth');
     pressed = true; clearTimeout(quiet); if (outward) { worldStore.toFly = true; uiStore.wakeRenderer(); } else uiStore.releaseTracker();

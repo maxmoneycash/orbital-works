@@ -14,7 +14,7 @@ export function nextMission(): string {
 
 /** Plan the next mission, from the build the game suggests. One already flying is left as it is, and shown. */
 export function boardMission() {
-  if (gameStore.phase === 'ops') { gameStore.open(); return; }
+  if (gameStore.inFlight) { gameStore.open(); return; }
   if (gameStore.phase !== 'off') gameStore.close();
   if (!gameStore.stations.length) gameStore.stations = ['svalbard', 'awarua'];
   gameStore.open(nextMission());

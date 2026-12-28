@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { SheetGesture } from './sheet-gesture';
   import { fly } from 'svelte/transition';
   import { uiStore } from '../../stores/ui.svelte';
   import { ICON_CLOSE, ICON_BACK } from './icons';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
 
   let {
     id,
@@ -24,56 +25,109 @@
   } = $props();
 
   let open = $derived(uiStore.activeMobileSheet === id);
-
-  // Swipe-to-dismiss state
+  let expanded = $state(false);
+  let overflow = $state(false);
   let dragY = $state(0);
   let dragging = $state(false);
   let sheetEl: HTMLDivElement | undefined = $state();
-  let startY = 0;
+  let body: HTMLDivElement | undefined = $state();
+  const gesture = new SheetGesture();
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  function onHandlePointerDown(e: PointerEvent) {
-    dragging = true;
-    startY = e.clientY;
-    dragY = 0;
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-  }
-
-  function onHandlePointerMove(e: PointerEvent) {
-    if (!dragging) return;
-    const dy = e.clientY - startY;
-    dragY = Math.max(0, dy); // only allow dragging down
-  }
-
-  function onHandlePointerUp() {
-    if (!dragging) return;
+  function cancel(e?: PointerEvent) {
+    if (!gesture.cancel(e?.pointerId)) return;
     dragging = false;
-    const h = sheetEl?.offsetHeight ?? 300;
-    if (dragY > h * 0.3) {
-      uiStore.closeMobileSheet();
-    }
     dragY = 0;
+  }
+
+  $effect(() => {
+    const sheet = sheetEl, scroller = body;
+    if (!open || !sheet || !scroller) return;
+    const position = uiStore.mobileSheetPosition;
+    expanded = position.expanded;
+    if (position.scrollTop) {
+      void tick().then(() => { if (open && scroller.isConnected) scroller.scrollTop = position.scrollTop; });
+    }
+    const remember = () => { position.scrollTop = scroller.scrollTop; };
+    scroller.addEventListener('scroll', remember);
+    // Keep the globe in the visible part of the screen. Short sheets, safe
+    // areas and the large Designer sheet all have different footprints.
+    const observer = new ResizeObserver(() => {
+      if (!open || !sheet.isConnected) return;
+      uiStore.measureMobileSheet(id, sheet.offsetHeight);
+      if (!expanded && !dragging) overflow = scroller.scrollHeight > scroller.clientHeight + 1;
+    });
+    observer.observe(sheet, { box: 'border-box' });
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', remember);
+      position.expanded = expanded;
+      cancel();
+      uiStore.measureMobileSheet(id, 0);
+      expanded = overflow = false;
+    };
+  });
+
+  function start(e: PointerEvent) {
+    if (e.button || !gesture.begin(e.pointerId, e.clientY)) return;
+    // A touch can end before the browser delivers its pointerdown.
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }
+    catch { cancel(e); return; }
+    dragY = 0;
+    dragging = true;
+  }
+
+  function move(e: PointerEvent) {
+    const dy = gesture.move(e.pointerId, e.clientY);
+    if (dy !== null) dragY = dy;
+  }
+
+  function finish(e: PointerEvent) {
+    const action = gesture.end(e.pointerId, e.clientY, sheetEl?.offsetHeight ?? 300, expanded);
+    if (action === null) return;
+    dragging = false;
+    dragY = 0;
+    if (action === 'expand' && overflow) expanded = true;
+    if (action === 'collapse') expanded = false;
+    if (action === 'close' && open) uiStore.closeMobileSheet();
+  }
+
+  function toggle(e: MouseEvent) {
+    if (gesture.acceptsClick(e.detail) && (expanded || overflow)) expanded = !expanded;
   }
 </script>
+
+<svelte:window onblur={() => cancel()} />
 
 {#if open}
   <div
     class="sheet"
     bind:this={sheetEl}
-    style="transform: translateY({dragY}px)"
+    style:--pull={`${-dragY}px`}
+    style:transform={`translateY(${expanded ? 0 : Math.max(0, dragY)}px)`}
     class:dragging
     class:tall
-    transition:fly={{ y: 400, duration: uiStore.skipSheetTransition ? 0 : 250 }}
+    class:expanded
+    role="region"
+    aria-label={title}
+    transition:fly={{ y: 400, duration: still || uiStore.skipSheetTransition ? 0 : 250 }}
   >
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
+    <button
       class="sheet-handle"
-      onpointerdown={onHandlePointerDown}
-      onpointermove={onHandlePointerMove}
-      onpointerup={onHandlePointerUp}
-      onpointercancel={onHandlePointerUp}
+      aria-label={(expanded ? 'Collapse ' : 'Expand ') + title}
+      aria-expanded={expanded}
+      aria-disabled={!expanded && !overflow}
+      tabindex={expanded || overflow ? 0 : -1}
+      onpointerdown={start}
+      onpointermove={move}
+      onpointerup={finish}
+      onpointercancel={cancel}
+      onlostpointercapture={cancel}
+      onclick={toggle}
     >
-      <div class="handle-bar"></div>
-    </div>
+      <span class="handle-bar"></span>
+    </button>
     <div class="sheet-titlebar">
       <span class="sheet-title">
         {#if icon}{@render icon()}{/if}
@@ -82,7 +136,7 @@
       {#if headerExtra}{@render headerExtra()}{/if}
       <button class="sheet-close" aria-label={uiStore.canGoBack ? 'Back' : 'Close ' + title} onclick={() => uiStore.closeMobileSheet()}>{@html uiStore.canGoBack ? ICON_BACK : ICON_CLOSE}</button>
     </div>
-    <div class="sheet-body">
+    <div class="sheet-body" bind:this={body}>
       {@render children()}
     </div>
     {#if footer}
@@ -101,7 +155,9 @@
     padding-bottom: var(--under);
     left: 0;
     width: 100%;
-    max-height: calc(35vh + var(--under));
+    --compact: calc(35dvh + var(--under));
+    --limit: min(66dvh, calc(100dvh - 90px - env(safe-area-inset-top, 0px)));
+    max-height: clamp(var(--compact), calc(var(--compact) + var(--pull)), var(--limit));
     z-index: 500;
     background: color-mix(in srgb, var(--modal-bg) var(--glass-more, 84%), transparent);
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
@@ -109,21 +165,35 @@
     border-radius: 22px 22px 0 0;
     display: flex;
     flex-direction: column;
-    transition: transform 0.15s ease-out;
+    transition: transform 150ms ease-out, max-height 180ms ease-out;
   }
   .sheet.dragging {
     transition: none;
   }
-  /* Kept in sync with the camera's view offset in app.ts. */
-  .sheet.tall { max-height: calc(46vh + var(--under)); }
+  .sheet.tall { --compact: calc(46dvh + var(--under)); }
+  /* In landscape the navigation bar alone takes up much of the sheet. */
+  @media (max-height: 500px) {
+    .sheet { --limit: calc(100dvh - 62px - env(safe-area-inset-top, 0px)); }
+  }
+  .sheet.expanded { max-height: clamp(var(--compact), calc(var(--limit) + var(--pull)), var(--limit)); }
+  @media (prefers-reduced-motion: reduce) { .sheet { transition: none; } }
   .sheet-handle {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 8px 0 4px;
+    position: relative;
+    flex: none;
+    align-self: center;
+    width: 90px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    background: none;
     cursor: grab;
     touch-action: none;
   }
+  .sheet-handle::before { content: ''; position: absolute; inset: -22px 0 0; }
+  .sheet-handle:focus-visible, .sheet-close:focus-visible { outline: 2px solid var(--text); border-radius: 10px; }
   .sheet-handle:active { cursor: grabbing; }
   .handle-bar {
     width: 36px;
@@ -156,6 +226,7 @@
     height: 11px;
   }
   .sheet-close {
+    position: relative;
     background: none;
     border: none;
     color: var(--text-ghost);
@@ -164,10 +235,12 @@
     display: flex;
     align-items: center;
   }
+  .sheet-close::before { content: ''; position: absolute; inset: -12px; }
   .sheet-close:hover { color: var(--text-dim); }
   .sheet-close :global(svg) { width: 12px; height: 12px; }
   .sheet-body {
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 0 14px 14px;
     flex: 1;
     min-height: 0;

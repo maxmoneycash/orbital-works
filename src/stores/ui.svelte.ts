@@ -343,6 +343,21 @@ class UIStore {
     return this.activePassList[this.passIndex] ?? null;
   }
 
+  // A partial result can temporarily omit the chosen orbit. Opening Doppler
+  // in that gap must not replace the choice with the first satellite to reply.
+  get passChoicePending(): boolean {
+    return this.passChoice !== null && !this.passHiddenSats.has(this.passChoice.noradId) &&
+      this.passIndex < 0 && (this.passesTab === 'selected' ? this.passesComputing : this.nearbyComputing);
+  }
+
+  // A real deselection ends the choice. A viewing or frequency filter does not.
+  forgetDeselectedPass(selected: readonly { noradId: number }[]) {
+    const choice = this.passChoice;
+    if (this.passesTab === 'selected' && choice && !selected.some(s => s.noradId === choice.noradId)) {
+      this.selectedPassIdx = -1;
+    }
+  }
+
   // Hover tooltip — content set via store, position set via direct DOM
   satInfoVisible = $state(false);
   satInfoName = $state('');
@@ -395,13 +410,39 @@ class UIStore {
   // Mobile
   isMobile = $state(false);
   activeMobileSheet = $state<string | null>(null);
-  private _mobileSheetStack: string[] = [];
+  // Keep a separate reading position for each visit, even when two sheets
+  // lead to one another. Switching tabs starts a new navigation stack.
+  mobileSheetPosition = { expanded: false, scrollTop: 0 };
+  private _mobileSheetStack: { id: string; position: { expanded: boolean; scrollTop: number } }[] = [];
   /** When true, sheet transitions should be instant (sheet-to-sheet swap) */
   skipSheetTransition = $state(false);
 
+  // Only the visible panel owns the camera offset during a sheet swap.
+  private mobileSheetSize = { id: '', height: 0 };
+  measureMobileSheet(id: string, height: number) {
+    if (height > 0 && id !== this.activeMobileSheet) return;
+    if (!height && id !== this.mobileSheetSize.id) return;
+    this.mobileSheetSize = { id, height };
+  }
+
+  get mobileSheetHeight() {
+    if (!this.isMobile || !this.activeMobileSheet) return 0;
+    const { id, height } = this.mobileSheetSize;
+    return id === this.activeMobileSheet ? height : 0;
+  }
+
+  get mobileFreeFraction() {
+    if (!this.isMobile) return 1;
+    return Math.max(0, 1 - (this.mobileSheetHeight || 66) / Math.max(1, window.innerHeight));
+  }
+
   updateMobileState() {
     this.isMobile = window.innerWidth < MOBILE_BREAKPOINT;
-    if (!this.isMobile) { this.activeMobileSheet = null; this._mobileSheetStack = []; }
+    if (!this.isMobile) {
+      this.activeMobileSheet = null;
+      this._mobileSheetStack = [];
+      this.mobileSheetPosition = { expanded: false, scrollTop: 0 };
+    }
   }
 
   /** Nav tabs use this — clears stack, toggles sheet */
@@ -409,6 +450,7 @@ class UIStore {
     const isSwap = this.activeMobileSheet !== null && this.activeMobileSheet !== id;
     this.skipSheetTransition = isSwap;
     this._mobileSheetStack = [];
+    this.mobileSheetPosition = { expanded: false, scrollTop: 0 };
     this.activeMobileSheet = this.activeMobileSheet === id ? null : id;
   }
 
@@ -416,7 +458,8 @@ class UIStore {
   openMobileSheet(id: string) {
     this.skipSheetTransition = this.activeMobileSheet !== null;
     if (this.activeMobileSheet && this.activeMobileSheet !== id) {
-      this._mobileSheetStack.push(this.activeMobileSheet);
+      this._mobileSheetStack.push({ id: this.activeMobileSheet, position: this.mobileSheetPosition });
+      this.mobileSheetPosition = { expanded: false, scrollTop: 0 };
     }
     this.activeMobileSheet = id;
   }
@@ -427,7 +470,9 @@ class UIStore {
   /** Close/swipe-dismiss — pops stack (returns to previous sheet) */
   closeMobileSheet() {
     this.skipSheetTransition = this._mobileSheetStack.length > 0;
-    this.activeMobileSheet = this._mobileSheetStack.pop() ?? null;
+    const previous = this._mobileSheetStack.pop();
+    this.mobileSheetPosition = previous?.position ?? { expanded: false, scrollTop: 0 };
+    this.activeMobileSheet = previous?.id ?? null;
   }
 
   // Callbacks registered by App

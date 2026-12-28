@@ -153,6 +153,14 @@ export abstract class Ways {
   place: PlaceScene | null = null;
   protected goal: Spot | null = null;
   private running = false;
+  /** A scene may keep loading for later. A change of course should release
+   * the flight that's waiting to enter it immediately. */
+  private cancelTransfer: (() => void) | null = null;
+  private async waitForScene(ready: Promise<void>) {
+    const cancelled = new Promise<void>(done => this.cancelTransfer = done);
+    try { await Promise.race([ready, cancelled]); }
+    finally { this.cancelTransfer = null; }
+  }
   /** Start when this particular trip to Earth finishes. A newer choice supersedes it. */
   private flyAt: Spot | null = null;
 
@@ -176,7 +184,11 @@ export abstract class Ways {
     if (chosen) this.go(chosen);
   }
   /** Whatever is on its way stops where it is: something else is wanted. */
-  private halt() { this.riding = false; this.space?.halt(); this.line?.halt(); this.out?.halt(); this.place?.halt(); }
+  private halt() {
+    this.riding = false;
+    this.cancelTransfer?.();
+    this.space?.halt(); this.line?.halt(); this.out?.halt(); this.place?.halt();
+  }
 
   // ── By herself ──
   /** The last picture she has flown through. */
@@ -209,7 +221,7 @@ export abstract class Ways {
       const from = s === 'space' ? this.at.stop : s === 'pad' ? 'earth' : 'moon';
       this.host.wake();
       if (s === 'base') await this.base!.up();
-      await this.patient(this.outUp());
+      if (on()) await this.patient(this.waitForScene(this.outUp()));
       if (!on()) { if (s === 'base') await this.base!.down(); return false; }
       this.out!.enter(from);
       this.scene = 'out';
@@ -219,7 +231,7 @@ export abstract class Ways {
     }
     if (s === 'out') {
       if (!(await this.out!.sail()) || !on()) return false;
-      await this.lineUp();
+      await this.waitForScene(this.lineUp());
       if (!on()) return false;
       this.line!.people = this.people = false;
       this.line!.arrive();
@@ -257,7 +269,7 @@ export abstract class Ways {
     const id = this.at.at!, last = id === LINE[LINE.length - 1].id;
     if (this.people || !(await this.place!.sail(last)) || !on()) return false;
     this.host.wake();
-    await this.lineUp();
+    await this.waitForScene(this.lineUp());
     if (!on()) return false;
     this.line!.through(id);
     this.behind = id;
@@ -270,13 +282,21 @@ export abstract class Ways {
 
   /** Starship has reached orbit: out of the film, and there is the globe. */
   async orbit() {
-    this.host.release();
-    await this.spaceUp();
-    this.space!.put('orbit');
-    this.goal = null;
-    this.stop = 'earth';
-    this.at = { stop: 'earth' };
-    this.scene = 'space';
+    if (this.scene !== 'pad' || this.running) return;
+    this.running = true;
+    try {
+      this.host.release();
+      await this.waitForScene(this.spaceUp());
+      // Back can reopen the pad while the tracker is still starting.
+      if (this.goal) return;
+      this.space!.put('orbit');
+      this.stop = 'earth';
+      this.at = { stop: 'earth' };
+      this.scene = 'space';
+    } finally {
+      this.running = false;
+      if (this.goal) void this.run();
+    }
     await this.fade('pad', false);
   }
   /** It is somewhere else now, by a way of its own (a story's end): only the address is behind. */
@@ -389,10 +409,14 @@ export abstract class Ways {
       this.at = { stop: 'earth' };
       return false;
     }
-    if (s === 'space') { await this.patient(this.spaceUp()); return this.across(g, a); }
+    if (s === 'space') {
+      await this.patient(this.spaceUp());
+      return there() ? this.across(g, a) : false;
+    }
     // ── Among the pictures, and into one ──
     if (s === 'line') {
       await this.patient(this.lineUp());
+      if (!there()) return false;
       this.line!.people = !!g.people;
       await this.line!.go(g.near!);
       if (!there()) return false;
@@ -449,7 +473,9 @@ export abstract class Ways {
     if (g.stop === 'pad') {
       // Not there yet: over the coast first, and it is made ready there. Doing that takes the whole machine for a moment, which nobody should notice on the way.
       this.at = { stop: 'earth' };
-      if (!(await soon(this.pad!.ready()))) { await space.fly('coast'); if (!there()) return false; }
+      const ready = await soon(this.pad!.ready());
+      if (!there()) return false;
+      if (!ready) { await space.fly('coast'); if (!there()) return false; }
       this.pad!.load();
       const ok = await this.patient(this.pad!.ready());
       if (!there()) return false;

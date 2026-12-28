@@ -18,6 +18,8 @@ import { timeStore } from './time.svelte';
 import { uiStore } from './ui.svelte';
 import { programStore } from './program.svelte';
 import { romanStore } from './roman.svelte';
+import { ROMAN_START } from '../game/roman';
+import { preferences } from '../data/preferences';
 
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
 export const LOOKOUT_NORAD = 99001;
@@ -67,8 +69,15 @@ export function readChallenge(q: URLSearchParams): Challenge | null {
 
 export const SHARE_URL = 'https://orbital-works.vercel.app/command';
 
+const WINDOW_KEY = 'orbital_command_open2';
 function savedOpen(): boolean {
-  try { return localStorage.getItem('orbital_command_open2') === 'true'; } catch { return false; }
+  // Give a shared spacecraft or mission first use of the screen. A mission
+  // opens its own window once the requested plan is in place.
+  if (typeof location !== 'undefined') {
+    const q = new URLSearchParams(location.search);
+    if (q.get('d') || q.has('command') || q.has('m') || /^\/command(?![a-z0-9])/i.test(location.pathname)) return false;
+  }
+  return preferences.getItem(WINDOW_KEY) === 'true';
 }
 
 /** Imaging builds the game tries at each launch moment, to start the player from one that forecasts a win. */
@@ -166,8 +175,16 @@ class GameStore {
   snap = $state<Snapshot | null>(null);
   speed = $state<number>(60);
 
-  /** The Command window, on wide screens (phones use the sheet): shut until it is asked for, then as it was left. */
-  windowOpen = $state(savedOpen());
+  /** Desktop controls bind to this preference. Mission alerts, incoming links
+   * and phone sheets can show or hide Command without changing it. */
+  private desktopOpen = $state(savedOpen());
+  get windowOpen() { return this.desktopOpen; }
+  set windowOpen(open: boolean) {
+    if (this.desktopOpen === open) return;
+    this.desktopOpen = open;
+    if (!uiStore.isMobile) preferences.setItem(WINDOW_KEY, String(open));
+  }
+  revealWindow() { this.desktopOpen = true; }
 
   /** The running game. Not reactive: read it every frame. */
   sim: Sim | null = null;
@@ -213,34 +230,37 @@ class GameStore {
   get isRendezvous() { return this.scenario.kind === 'rendezvous'; }
   /** Roman: flown by its own rules, on its own path (roman.svelte.ts). */
   get isFlagship() { return this.scenario.kind === 'flagship'; }
+  /** Restoring is a live flight even before its trajectory is ready. */
+  get inFlight() { return this.phase === 'ops' || romanStore.restoring; }
+  get canFlyDesign() { return !this.inFlight && (this.phase === 'off' || !this.fair); }
   /** The plane the build launches into: the mission's, for a rendezvous. */
   get buildIncDeg() { return this.isRendezvous ? this.scenario.incDeg ?? this.incDeg : this.incDeg; }
 
   /** Open the Command window; with no mission under way, start planning one (the first, or the one named). */
-  open(id?: string) {
+  open(id?: string) { void this.showCommand(id); }
+
+  private showCommand(id?: string, resume?: string) {
     // Unnamed, it means a mission for LOOKOUT-1: the flagship is always asked for by name.
     if (!id && this.isFlagship && (this.phase === 'off' || this.phase === 'build')) id = SCENARIOS[0].id;
-    this.windowOpen = true;
+    this.revealWindow();
     if (uiStore.isMobile) uiStore.openMobileSheet('command');
     if (this.phase === 'build' && id && id !== this.scenario.id) this.pick(id);
     if (this.phase !== 'off') return;
     if (id) this.pick(id);
     timeStore.cancelMotion();
     this.savedClock = { multiplier: timeStore.multiplier, paused: timeStore.paused };
-    this.toBuild();
+    const loading = this.toBuild(resume);
     // The address bar carries the game, so it can be copied and sent as it is.
     setPath('/command');
+    return loading;
   }
 
   /** The address asked for the game: pick up a Roman flight a reload interrupted, or start planning. */
   async reopen() {
+    // The player can already have started a different mission while the globe loaded.
+    if (this.phase !== 'off') return;
     const kept = romanStore.kept;
-    if (!kept) { this.open(); return; }
-    this.open(FLAGSHIP.id);
-    await romanStore.load();
-    // Still where it was left, and the player has not moved on.
-    const sim = romanStore.unpack(kept);
-    if (sim && this.isFlagship && this.phase === 'build' && !romanStore.sim) this.flyRoman(sim);
+    await this.showCommand(kept ? FLAGSHIP.id : undefined, kept ?? undefined);
   }
 
   /** Whether a mission waits on the career: its level, or missions to win first. One already won stays open. */
@@ -253,11 +273,11 @@ class GameStore {
 
   /** The window was closed: a build or a finished mission ends with it; a mission under way keeps flying. */
   windowClosed() {
-    this.windowOpen = false;
+    this.desktopOpen = false;
     if (this.phase === 'build' || this.phase === 'over') this.close();
   }
 
-  private toBuild() {
+  private toBuild(resume?: string) {
     // An abandoned jump must never move the clock after the new plan is frozen.
     timeStore.cancelMotion();
     this.jump = this.back = null;
@@ -267,13 +287,12 @@ class GameStore {
     this.earned = null;
     if (this.isFlagship) {
       // Nothing to build: Roman is waiting where the rocket left it.
-      romanStore.enter();
-      timeStore.paused = true;
-      this.buildT0 = epochToUnix(timeStore.epoch);
+      const loading = romanStore.enter(resume ? { text: resume, start: sim => this.flyRoman(sim) } : null);
+      this.buildT0 = ROMAN_START;
       this.forecast = null;
       this.phase = 'build';
       this.sync();
-      return;
+      return loading;
     }
     // The Designer may have saved a new satellite since the last build.
     programStore.refreshDesigns();
@@ -359,7 +378,8 @@ class GameStore {
 
   /** End the game: its satellites leave the catalogue and its markers come off the globe. */
   close() {
-    if (this.phase === 'off') return;
+    // A pending restore can only be discarded through Abandon.
+    if (this.phase === 'off' || romanStore.restoring) return;
     timeStore.cancelMotion();
     this.jump = this.back = null;
     this.phase = 'off';
@@ -384,6 +404,7 @@ class GameStore {
    * mission, locked or not: it is an invitation.
    */
   openChallenge(c: Challenge) {
+    if (romanStore.restoring) return;
     timeStore.cancelMotion();
     const prior = this.savedClock ?? { multiplier: timeStore.multiplier, paused: timeStore.paused };
     // Ending a mission under way here must not start a jump back to now: the clock is about to be set.
@@ -392,7 +413,7 @@ class GameStore {
     this.challenged = c.id;
     this.challengeT = c.t ?? null;
     // Planning already: change mission and plan again at the challenge's moment. Otherwise start planning.
-    if (this.phase === 'build') { this.pick(c.id); this.toBuild(); this.windowOpen = true; if (uiStore.isMobile) uiStore.openMobileSheet('command'); }
+    if (this.phase === 'build') { this.pick(c.id); this.toBuild(); this.revealWindow(); if (uiStore.isMobile) uiStore.openMobileSheet('command'); }
     else this.open(c.id);
     // Leaving the game gives back the clock as it was before the link moved it.
     this.savedClock = prior;
@@ -421,7 +442,7 @@ class GameStore {
   /** Choose the mission to plan. */
   pick(id: string) {
     const sc = MISSIONS.find((x) => x.id === id);
-    if (!sc || this.phase === 'ops' || this.phase === 'over') return;
+    if (!sc || this.inFlight || this.phase === 'over') return;
     if (sc.id !== this.scenario.id) this.tuned = false;
     const was = this.isFlagship;
     this.scenario = sc;
@@ -540,7 +561,7 @@ class GameStore {
     const ended = romanStore.tick(unix);
     const sim = romanStore.sim;
     // Whatever just happened is in the window: bring it back if it was closed.
-    if (sim && sim.alert !== alert && !uiStore.isMobile) this.windowOpen = true;
+    if (sim && sim.alert !== alert && !uiStore.isMobile) this.revealWindow();
     if (ended || (sim?.outcome && this.phase === 'ops')) this.endRoman();
   }
   private endRoman() {
@@ -588,7 +609,7 @@ class GameStore {
 
   order(kind: OrderKind) { this.jump = null; this.sim?.order(kind); this.decided(); this.publish(true); }
   /** Give up the mission under way and plan a new one. */
-  abandon() { if (this.phase === 'ops' || this.phase === 'over') this.toBuild(); }
+  abandon() { if (this.inFlight || this.phase === 'over') this.toBuild(); }
   cancelOrder(i: number) { this.jump = null; this.sim?.cancel(i); this.publish(true); }
   /** Queue the burns that take LOOKOUT-1 to a height (the plan's, or the target's). */
   goTo(altKm: number) {
@@ -666,7 +687,7 @@ class GameStore {
       if (speed > 1 && !sim.outcome) this.back = { speed, at: !sim.rv && sim.log[sim.log.length - 1]?.tone === 'good' ? performance.now() + READ * 1000 : null };
       this.focus++;
       // Whatever just happened is in the Mission window: bring it back if it was closed.
-      if (!uiStore.isMobile) this.windowOpen = true;
+      if (!uiStore.isMobile) this.revealWindow();
       if (sim.outcome) { this.phase = 'over'; timeStore.paused = true; }
       if (sim.outcome === 'won') {
         const id = sim.scenario.id, took = sim.t - sim.t0;

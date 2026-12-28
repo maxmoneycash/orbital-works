@@ -96,13 +96,13 @@
 
   /** Take this design to Command as LOOKOUT-1. */
   function fly() {
-    if (!design || busy) return;
+    if (!design || busy || flying) return;
     if (!flyDesign(entryId)) {
       error = 'This spacecraft is no longer available in Command. Use Share to keep a copy.';
     }
   }
   /** Not while a mission is up, nor inside a daily or a challenge, which fly the standard bus. */
-  const flying = $derived(gameStore.phase === 'ops' || (gameStore.phase !== 'off' && gameStore.fair));
+  const flying = $derived(!gameStore.canFlyDesign);
 
   function openFromHistory(entry: HistoryEntry) {
     if (busy) return;

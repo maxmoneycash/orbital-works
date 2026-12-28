@@ -152,6 +152,93 @@ class Fake extends Ways {
   }
   part('launch during the approach to Earth', was);
 }
+// Back during launch must reopen the pad before the old renderer is ready.
+// A late tracker or planet download must never take the camera back.
+{
+  const was = bad;
+  for (const kind of ['orbit', 'tour']) {
+    const w = new Fake({ stop: 'pad' }, () => 0, false);
+    let ready!: () => void, returned = false;
+    const pending = new Promise<void>(done => ready = done);
+    if (kind === 'orbit') { w.addr.now = '/earth'; w.space!.ready = pending; }
+    else { w.wantOut!(); w.out!.ready = pending; }
+    let reopened = false;
+    w.onArrive = at => reopened = at.stop === 'pad';
+    const transition = (kind === 'orbit' ? w.orbit() : w.ride()).then(() => returned = true);
+    w.addr.now = '/';
+    w.go({ stop: 'pad' }, false);
+    await new Promise<void>(done => setImmediate(done));
+    is(returned && reopened && w.resting, `Back interrupts ${kind} without waiting for the renderer`);
+    ready();
+    await transition;
+    await new Promise<void>(done => setImmediate(done));
+    is(w.scene === 'pad' && w.stop === 'pad' && w.at.stop === 'pad' && w.shown.pad && w.addr.now === '/', `late ${kind} cannot hide the reopened pad`);
+    is(!w.steps.includes('put orbit') && !w.steps.includes('out earth') && !w.riding && !w.said.length, `no stale ${kind} camera handoff`);
+  }
+  part('Back while the launch is waiting for Earth or the planets', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'pad' }, () => 0, false);
+  w.addr.now = '/command';
+  await w.orbit();
+  is(w.scene === 'space' && w.where === 'orbit' && w.at.stop === 'earth' && !w.shown.pad && w.addr.now === '/command', 'finish an uninterrupted mission without rewriting its address');
+  part('uninterrupted launch to orbit', was);
+}
+{
+  const was = bad;
+  for (const picture of [false, true]) {
+    const w = new Fake(picture ? { stop: 'deep', at: 'tree' } : { stop: 'earth' }, () => 0, false);
+    w.wantLine!();
+    let ready!: () => void, returned = false;
+    w.line!.ready = new Promise<void>(done => ready = done);
+    const waiting = new Promise<void>(done => w.wantLine = done);
+    const arrived = new Promise<Spot>(done => w.onArrive = done);
+    const tour = w.ride().then(() => returned = true);
+    await waiting;
+    const next: Spot = picture ? { stop: 'deep', at: 'lmc' } : { stop: 'earth' };
+    w.go(next);
+    await new Promise<void>(done => setImmediate(done));
+    is(returned, `leaving for ${addressOf(next)} does not wait for the gallery`);
+    ready();
+    await tour;
+    is(addressOf(await arrived) === addressOf(next) && !w.L.on && !w.riding && !w.said.length, 'the abandoned gallery does not take over');
+  }
+  part('cancel the gallery transfer after the planets or a picture', was);
+}
+// A cancellation can arrive before the original flight has even started.
+{
+  const was = bad;
+  for (const gallery of [false, true]) {
+    const w = new Fake(gallery ? { stop: 'deep' } : { stop: 'earth' }, () => 0, false);
+    let ready!: () => void;
+    const pending = new Promise<void>(done => ready = done), visits: string[] = [];
+    if (gallery) {
+      w.near = 'tree';
+      w.wantLine!();
+      const line = w.line!, go = line.go;
+      line.ready = pending;
+      line.go = id => { visits.push(id); return go(id); };
+    } else w.space!.ready = pending;
+    const arrived = new Promise<Spot>(done => w.onArrive = done);
+    w.begin();
+    w.go(gallery ? { stop: 'deep', near: 'orion' } : { stop: 'roman' });
+    ready();
+    const final = await arrived;
+    is(gallery ? visits.join() === 'orion' && final.near === 'orion' : !w.steps.includes('fly earth') && final.stop === 'roman', 'only start the latest move once ' + (gallery ? 'the gallery' : 'Earth') + ' loads');
+  }
+  const w = new Fake({ stop: 'earth' }, () => 0, false);
+  let ready!: (live: boolean) => void;
+  const requested = new Promise<void>(done => {
+    w.pad!.ready = () => new Promise<boolean>(finish => { ready = finish; done(); });
+  });
+  const arrived = new Promise<Spot>(done => w.onArrive = done);
+  w.go({ stop: 'pad' });
+  await requested;
+  w.go({ stop: 'roman' });
+  ready(false);
+  is((await arrived).stop === 'roman' && !w.steps.includes('fly coast') && !w.steps.includes('pad load'), 'no flight to the coast after the pad was cancelled');
+  part('changes of destination before the camera moves', was);
+}
 // The last picture normally keeps flying. Fake.sail ends it so we can inspect the whole route.
 {
   const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);

@@ -11,6 +11,7 @@
   import { satColorCss } from '../constants';
   import { epochToUnix } from '../astro/epoch';
   import { passEpoch } from '../passes/pass-time';
+  import { passTableScroll } from '../passes/pass-scroll';
   import { settingsStore } from '../stores/settings.svelte';
   import { sunLabel } from '../astro/eclipse';
   import type { SatellitePass } from '../passes/pass-types';
@@ -134,7 +135,7 @@
 
   function switchTab(tab: 'selected' | 'nearby') {
     uiStore.setPassesTab(tab);
-    tableScrollTop = 0;
+    resetTable();
     if (tab === 'nearby' && uiStore.nearbyPhase === 'idle') {
       uiStore.onRequestNearbyPasses?.();
     }
@@ -217,9 +218,9 @@
   const BUFFER = 30;     // extra rows above/below viewport
   let tableScrollTop = $state(0);
 
-  function onTableScroll(e: Event) {
-    tableScrollTop = (e.target as HTMLElement).scrollTop;
-  }
+  const { mount: mountTable, reset: resetTable } = passTableScroll(uiStore, top => {
+    tableScrollTop = top;
+  });
 </script>
 
 {#snippet passesIcon()}<span class="title-icon">{@html ICON_PASSES}</span>{/snippet}
@@ -245,7 +246,7 @@
   {@const pageSize = Math.ceil(370 / rowHeight) + 2 * BUFFER}
   {@const winStart = Math.max(0, Math.min(Math.floor(tableScrollTop / rowHeight) - BUFFER, passes.length - pageSize))}
   {@const winEnd = Math.min(passes.length, winStart + pageSize)}
-  <div class="table-wrap" style:--pass-height="{rowHeight}px" onscroll={onTableScroll}>
+  <div class="table-wrap" style:--pass-height="{rowHeight}px" use:mountTable>
     <div class="table-header" bind:this={headerEl} hidden={uiStore.isMobile}>
       <span class="th th-sat">Satellite</span>
       <span class="th th-time">Time</span>

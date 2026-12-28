@@ -339,6 +339,7 @@ class CareerStore {
 
   /** Fly today's challenge. */
   flyDaily() {
+    if (gameStore.inFlight) return;
     const d = dailyFor();
     this.flying = d;
     gameStore.openChallenge({ id: d.id, t: d.t });

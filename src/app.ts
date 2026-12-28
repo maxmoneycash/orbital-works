@@ -68,8 +68,8 @@ import { observerStore } from './stores/observer.svelte';
 import { themeStore } from './stores/theme.svelte';
 import { UIUpdater } from './ui/ui-updater';
 import { GeoOverlay } from './scene/geo-overlay';
-import { PassPredictor } from './passes/pass-predictor';
-import { ForecastClock, passEpoch } from './passes/pass-time';
+import { PassForecasts } from './passes/pass-forecasts';
+import { passEpoch } from './passes/pass-time';
 import { getAzEl, renderToEci } from './astro/az-el';
 import { propagate } from 'satellite.js';
 import { getCurrentRealTimeEpoch, epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
@@ -261,11 +261,8 @@ export class App {
   private prevSelectedSats = new Set<Satellite>();
   private prevSelVersion = -1;
   private cfg = { ...defaultConfig };
-  private passPredictor = new PassPredictor();
-  private nearbyPredictor = new PassPredictor();
+  private forecasts = new PassForecasts(uiStore);
   private lastPassSatsVersion = -1;
-  private selectedForecast = new ForecastClock(3);
-  private nearbyForecast = new ForecastClock(1);
   private overlayEl!: HTMLElement;
 
   // Reusable temp objects (avoid per-frame allocations)
@@ -574,7 +571,7 @@ export class App {
     return {
       dt, t: epochToUnix(epoch), camera: this.camera3d, target: this.camera.target3d, crossing: romanStore.crossing, focus: romanStore.focus,
       allowed: this.viewMode === ViewMode.VIEW_3D && !busy, locked: this.activeLock === TargetLock.ROMAN,
-      free: uiStore.isMobile ? 1 - (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : uiStore.activeMobileSheet ? 0.35 : 0) + 66) / window.innerHeight : 1,
+      free: uiStore.mobileFreeFraction,
     };
   }
 
@@ -1040,6 +1037,9 @@ export class App {
     }
     this.orbitRenderer.precomputeOrbits(this.satellites, this.timeSystem.currentEpoch);
 
+    // A catalogue replacement can change the orbit under the same NORAD ID.
+    // The selection version above starts a fresh selected scan on the next frame.
+    this.forecasts.clearSelected();
     this.refreshNearbyPasses();
 
     sourcesStore.totalSats = deduped.length;
@@ -1433,29 +1433,29 @@ export class App {
 
     // Pass predictor
     observerStore.load();
-    this.passPredictor.onResult = (passes) => {
+    this.forecasts.selected.onResult = (passes) => {
       uiStore.passes = passes;
       uiStore.passesComputing = false;
       uiStore.passesProgress = 0;
       uiStore.passesComputeTime = performance.now() - this.passStartTime;
       feedbackStore.fire(FeedbackEvent.PassPredictionDone);
     };
-    this.passPredictor.onError = () => {
-      this.selectedForecast.clear();
+    this.forecasts.selected.onError = () => {
+      this.forecasts.selectedClock.clear();
       uiStore.passes = [];
       uiStore.passesComputing = false;
       uiStore.passesFailed = true;
     };
-    this.passPredictor.onProgress = (pct) => {
+    this.forecasts.selected.onProgress = (pct) => {
       uiStore.passesProgress = pct;
     };
     uiStore.onRequestPasses = () => this.requestPasses();
 
     // Nearby pass predictor
-    this.nearbyPredictor.onPartial = (passes) => {
+    this.forecasts.nearby.onPartial = (passes) => {
       uiStore.nearbyPasses = passes;
     };
-    this.nearbyPredictor.onResult = (passes) => {
+    this.forecasts.nearby.onResult = (passes) => {
       uiStore.nearbyPasses = passes;
       uiStore.nearbyComputing = false;
       uiStore.nearbyPhase = 'done';
@@ -1463,13 +1463,13 @@ export class App {
       uiStore.nearbyComputeTime = performance.now() - this.nearbyStartTime;
       feedbackStore.fire(FeedbackEvent.PassPredictionDone);
     };
-    this.nearbyPredictor.onError = () => {
-      this.nearbyForecast.clear();
+    this.forecasts.nearby.onError = () => {
+      this.forecasts.nearbyClock.clear();
       uiStore.nearbyPasses = [];
       uiStore.nearbyComputing = false;
       uiStore.nearbyPhase = 'failed';
     };
-    this.nearbyPredictor.onProgress = (pct) => {
+    this.forecasts.nearby.onProgress = (pct) => {
       uiStore.nearbyProgress = pct;
     };
     uiStore.onRequestNearbyPasses = () => this.requestNearbyPasses();
@@ -1503,14 +1503,13 @@ export class App {
     };
     uiStore.onSelectSatFromNearbyPass = uiStore.onSelectSatellite;
 
-    let observerPassDebounce: ReturnType<typeof setTimeout> | null = null;
-    observerStore.onLocationChange = () => {
+    const locationChanged = this.forecasts.watchLocation(observerStore.location, () => {
+      this.requestPasses();
+      this.refreshNearbyPasses();
+    });
+    observerStore.onLocationChange = (location) => {
       this.updateObserverMarker();
-      if (observerPassDebounce) clearTimeout(observerPassDebounce);
-      observerPassDebounce = setTimeout(() => {
-        this.requestPasses();
-        this.refreshNearbyPasses();
-      }, 500);
+      locationChanged(location);
     };
     // Load elevation grid in background (skip in lite mode — getElevation() returns 0m)
     if (!this.liteMode) loadElevation();
@@ -1580,23 +1579,22 @@ export class App {
     const speed = paused ? 0 : multiplier;
     const settled = !warping && !scrubActive;
     if (this.lastPassSatsVersion !== this.selectedSatsVersion ||
-        (settled && this.selectedForecast.due(epoch, speed, uiStore.passesComputing))) {
+        (settled && this.forecasts.selectedClock.due(epoch, speed, uiStore.passesComputing))) {
       this.requestPasses();
     }
-    if (settled && this.nearbyForecast.due(epoch, speed, uiStore.nearbyComputing)) {
+    if (settled && this.forecasts.nearbyClock.due(epoch, speed, uiStore.nearbyComputing)) {
       this.refreshNearbyPasses();
     }
   }
 
   private requestPasses() {
+    if (this.forecasts.moving) return;
     this.lastPassSatsVersion = this.selectedSatsVersion;
     uiStore.passesFailed = false;
     uiStore.passesProgress = 0;
     if (!observerStore.isSet || this.selectedSats.size === 0) {
-      this.passPredictor.dispose();
-      this.selectedForecast.clear();
-      uiStore.passes = [];
-      uiStore.passesComputing = false;
+      uiStore.forgetDeselectedPass([]);
+      this.forecasts.clearSelected();
       return;
     }
     this.passStartTime = performance.now();
@@ -1606,6 +1604,7 @@ export class App {
       sats.push({ noradId: sat.noradId, name: sat.name, line1: sat.tleLine1, line2: sat.tleLine2, omm: sat.omm, colorIndex: idx, stdMag: sat.stdMag });
       idx++;
     }
+    uiStore.forgetDeselectedPass(sats);
     if (uiStore.passFreqMinMHz > 0 || uiStore.passFreqMaxMHz > 0) {
       const freqSet = getSatellitesByFreqRange(
         (uiStore.passFreqMinMHz || 0) * 1e6,
@@ -1614,21 +1613,21 @@ export class App {
       sats = sats.filter(s => freqSet.has(s.noradId));
     }
     // Drop deselected satellites immediately while the new forecast runs.
-    if (!this.selectedForecast.covers(timeStore.epoch)) {
+    if (!this.forecasts.selectedClock.covers(timeStore.epoch)) {
       uiStore.passes = [];
     } else if (uiStore.passes.length) {
       const requested = new Set(sats.map(s => s.noradId));
       uiStore.passes = uiStore.passes.filter(p => requested.has(p.satNoradId));
     }
     uiStore.passesComputing = true;
-    this.passPredictor.compute({
+    this.forecasts.selected.compute({
       type: 'compute',
       satellites: sats,
       observerLat: observerStore.location.lat,
       observerLon: observerStore.location.lon,
       observerAlt: observerStore.location.alt,
-      startEpoch: this.selectedForecast.begin(timeStore.epoch),
-      durationDays: this.selectedForecast.days,
+      startEpoch: this.forecasts.selectedClock.begin(timeStore.epoch),
+      durationDays: this.forecasts.selectedClock.days,
       minElevation: uiStore.passMinEl,
       ...this.passFilterParams(),
     });
@@ -1647,12 +1646,7 @@ export class App {
   // A filter, observer or catalogue change invalidates both tabs. Defer
   // the full nearby scan until its results are actually on screen.
   private refreshNearbyPasses() {
-    this.nearbyForecast.clear();
-    this.nearbyPredictor.dispose();
-    uiStore.nearbyPasses = [];
-    uiStore.nearbyComputing = false;
-    uiStore.nearbyProgress = 0;
-    uiStore.nearbyPhase = 'idle';
+    this.forecasts.clearNearby();
     if (uiStore.passesTab === 'nearby' &&
         (uiStore.passesVisible || uiStore.polarPlotOpen || uiStore.dopplerWindowOpen)) {
       this.requestNearbyPasses();
@@ -1660,10 +1654,11 @@ export class App {
   }
 
   private requestNearbyPasses() {
-    if (!this.nearbyForecast.covers(timeStore.epoch)) uiStore.nearbyPasses = [];
-    this.nearbyForecast.clear();
+    if (this.forecasts.moving) return;
+    if (!this.forecasts.nearbyClock.covers(timeStore.epoch)) uiStore.nearbyPasses = [];
+    this.forecasts.nearbyClock.clear();
     if (!observerStore.isSet || this.satellites.length === 0) {
-      this.nearbyPredictor.dispose();
+      this.forecasts.nearby.dispose();
       uiStore.nearbyPasses = [];
       uiStore.nearbyComputing = false;
       uiStore.nearbyPhase = 'done';
@@ -1676,7 +1671,7 @@ export class App {
     uiStore.nearbyTotalCount = this.satellites.length;
 
     if (filtered.length === 0) {
-      this.nearbyPredictor.dispose();
+      this.forecasts.nearby.dispose();
       uiStore.nearbyPasses = [];
       uiStore.nearbyComputing = false;
       uiStore.nearbyPhase = 'done';
@@ -1700,14 +1695,14 @@ export class App {
     uiStore.nearbyProgress = 0;
     uiStore.nearbyPhase = 'computing';
 
-    this.nearbyPredictor.compute({
+    this.forecasts.nearby.compute({
       type: 'compute',
       satellites: sats,
       observerLat: observerStore.location.lat,
       observerLon: observerStore.location.lon,
       observerAlt: observerStore.location.alt,
-      startEpoch: this.nearbyForecast.begin(timeStore.epoch),
-      durationDays: this.nearbyForecast.days,
+      startEpoch: this.forecasts.nearbyClock.begin(timeStore.epoch),
+      durationDays: this.forecasts.nearbyClock.days,
       minElevation: uiStore.passMinEl,
       stepMinutes: 3,
       ...this.passFilterParams(),
@@ -1941,7 +1936,10 @@ export class App {
     uiStore.satCount = this.satellites.length;
     // A burn can change the orbit without changing its catalogue number.
     // Remove old tracks now, even when the Nearby tab is in the background.
-    if (changed) uiStore.passes = uiStore.passes.filter(pass => !GAME_NORADS.has(pass.satNoradId));
+    if (changed) {
+      this.forecasts.selected.dispose();
+      uiStore.passes = uiStore.passes.filter(pass => !GAME_NORADS.has(pass.satNoradId));
+    }
     this.refreshNearbyPasses();
   }
 
@@ -2083,13 +2081,8 @@ export class App {
     };
     uiStore.lockTarget = lockLabels[this.activeLock] ?? 'Earth';
 
-    // Set view offset to center earth above mobile sheet (35vh + the nav's
-    // footprint, kept in sync with --mobile-nav-footprint in global.css)
     if (uiStore.isMobile) {
-      // Command's sheet is the tall one (46vh, see MobileSheet's .tall).
-      const sheetOffset = uiStore.activeMobileSheet
-        ? (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : 0.35) + 66) / 2
-        : 0;
+      const sheetOffset = uiStore.mobileSheetHeight / 2;
       // In the story the words sit low: frame the scene above them.
       this.camera.setViewOffset(0, uiStore.romanStoryActive || worldStore.stop === 'roman' ? window.innerHeight * 0.16 : worldStore.stop === 'earth' ? sheetOffset : 0);
     } else {
@@ -2151,7 +2144,7 @@ export class App {
         dt, unix: epochToUnix(epoch), gmstDeg, offsetDeg: this.cfg.earthRotationOffset, camera: this.camera3d,
         sun: this.encounterSun.copy(calculateSunPosition(epoch)),
         // What the open sheet and the nav leave of the screen (see the view offset above).
-        free: uiStore.isMobile ? 1 - (window.innerHeight * (uiStore.activeMobileSheet === 'command' ? 0.46 : uiStore.activeMobileSheet ? 0.35 : 0) + 66) / window.innerHeight : 1,
+        free: uiStore.mobileFreeFraction,
       });
     }
     this.camera3d.updateMatrixWorld();

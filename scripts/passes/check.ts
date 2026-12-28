@@ -1,23 +1,13 @@
 /** Predictable worker replies and the real Svelte store, without a browser.
  * Run with npx tsx scripts/passes/check.ts from the repository root. */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { build, transform } from 'esbuild';
-import { compileModule } from 'svelte/compiler';
+import { mock } from 'node:test';
+import { ui } from '../world/ui-fixture';
 import { defaultDopplerPassIndex } from '../../src/passes/pass-time';
+import { beginFilterDrag } from '../../src/passes/filter-drag';
+import { PassForecasts } from '../../src/passes/pass-forecasts';
 import { PassPredictor } from '../../src/passes/pass-predictor';
 import type { PassRequest, PassResponse, PassPartial, PassProgress, SatellitePass } from '../../src/passes/pass-types';
-
-// Exercise the same reactive getters used by the plots, including invalidation.
-const filename = 'src/stores/ui.svelte.ts';
-const moduleJs = await transform(readFileSync(filename, 'utf8'), { loader: 'ts' });
-const compiled = compileModule(moduleJs.code, { filename, generate: 'client', dev: false });
-const { outputFiles } = await build({
-  stdin: { contents: compiled.js.code, resolveDir: 'src/stores' },
-  bundle: true, platform: 'node', format: 'esm', write: false,
-});
-const { uiStore: ui }: typeof import('../../src/stores/ui.svelte') =
-  await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 class TestWorker {
   static latest: TestWorker;
@@ -79,10 +69,16 @@ ui.passHiddenSats = new Set([iss.satNoradId]);
 assert.equal(ui.selectedPass, null);
 ui.passHiddenSats = new Set();
 assert.equal(ui.selectedPass?.satNoradId, iss.satNoradId);
+ui.nearbyComputing = true;
 ui.nearbyPasses = [early, next];
+assert.ok(ui.passChoicePending, 'wait for the chosen pass instead of opening Doppler on a partial result');
+ui.forgetDeselectedPass([]);
+assert.ok(ui.passChoicePending, 'the Nearby choice is independent of the selected satellites');
 assert.equal(ui.selectedPassIdx, -1, 'do not switch to the next orbit or a different satellite');
 assert.equal(current(), undefined);
 ui.nearbyPasses = [early, refined, next];
+assert.equal(ui.passChoicePending, false);
+ui.nearbyComputing = false;
 assert.equal(ui.selectedPassIdx, 1, 'the selected pass can return in a later batch');
 ui.passes = [early, next];
 ui.setPassesTab('selected');
@@ -95,6 +91,18 @@ assert.equal(ui.selectedPass?.aosEpoch, next.aosEpoch);
 ui.passes = [];
 assert.equal(ui.selectedPassIdx, -1);
 console.log('ok   recalculation, filtering, empty lists and switching prediction tabs');
+
+ui.forgetDeselectedPass([{ noradId: iss.satNoradId }]);
+ui.passes = [early, next];
+assert.equal(ui.selectedPass?.aosEpoch, next.aosEpoch, 'filtering out a selected satellite is temporary');
+ui.forgetDeselectedPass([{ noradId: early.satNoradId }]);
+ui.passes = [early];
+ui.passes = [early, next];
+assert.equal(ui.selectedPass, null, 'adding a deselected satellite back must not resurrect its old pass');
+ui.selectedPassIdx = 0;
+ui.forgetDeselectedPass([]);
+assert.equal(ui.selectedPass, null);
+console.log('ok   removing one or all selected satellites ends the old pass choice');
 
 ui.passes = [early, iss, next];
 const openingIndex = (epoch: number) => defaultDopplerPassIndex(ui.activePassList, epoch, ui.passHiddenSats);
@@ -154,4 +162,116 @@ TestWorker.latest.reply({ type: 'result', passes: [iss] });
 assert.equal(ui.nearbyPasses.length, 1);
 predictor.dispose();
 console.log('ok   a failed predictor can start a clean retry');
+
+const forecasts = new PassForecasts(ui);
+forecasts.selected.onResult = rows => { ui.passes = rows; };
+forecasts.nearby.onPartial = forecasts.nearby.onResult = rows => { ui.nearbyPasses = rows; };
+forecasts.selectedClock.begin(request.startEpoch);
+forecasts.nearbyClock.begin(request.startEpoch);
+forecasts.selected.compute(request);
+const oldSelected = TestWorker.latest;
+forecasts.nearby.compute(request);
+const oldNearby = TestWorker.latest;
+ui.setPassesTab('nearby');
+ui.selectedSatCount = 1;
+ui.passes = [iss];
+oldNearby.reply({ type: 'partial', passes: [iss] });
+ui.selectedPassIdx = 0;
+ui.livePassMag = 3;
+ui.livePassAzEl = { az: 100, el: 25 };
+
+const site = { name: 'Greenwich', lat: 51.4769, lon: 0, alt: 46 };
+let refreshes = 0;
+const moved = forecasts.watchLocation(site, () => { refreshes++; });
+mock.timers.enable({ apis: ['setTimeout'] });
+try {
+  moved({ ...site, name: 'Home' });
+  assert.equal(forecasts.moving, false);
+  assert.equal(ui.selectedPass?.satNoradId, iss.satNoradId);
+  assert.ok(!oldSelected.terminated && !oldNearby.terminated);
+  moved({ ...site, alt: 80 });
+  assert.ok(forecasts.moving && oldSelected.terminated && oldNearby.terminated);
+  assert.ok(!forecasts.selectedClock.covers(request.startEpoch) && !forecasts.nearbyClock.covers(request.startEpoch));
+  oldNearby.reply({ type: 'partial', passes: [early] });
+  oldSelected.reply({ type: 'result', passes: [iss] });
+  assert.equal(ui.passes.length, 0);
+  assert.equal(ui.nearbyPasses.length, 0);
+  assert.equal(ui.selectedPassIdx, -1);
+  assert.equal(ui.livePassMag, null);
+  assert.equal(ui.livePassAzEl, null);
+  mock.timers.tick(400);
+  moved({ name: 'Awarua', lat: -46.53, lon: 168.38, alt: 5 });
+  mock.timers.tick(499);
+  assert.ok(forecasts.moving && refreshes === 0);
+  mock.timers.tick(1);
+  assert.equal(forecasts.moving, false);
+  assert.equal(refreshes, 1);
+  ui.nearbyPasses = [iss];
+  assert.equal(ui.selectedPassIdx, -1, 'overlapping times at a different site must not reselect the old pass');
+} finally {
+  mock.timers.reset();
+}
+console.log('ok   observer changes drop old rows, live readings and late replies before one replacement scan');
+
+ui.setPassesTab('selected');
+ui.passes = [iss, next];
+ui.selectedPassIdx = 0;
+forecasts.selected.compute(request);
+const oldElements = TestWorker.latest;
+forecasts.clearSelected();
+oldElements.reply({ type: 'result', passes: [iss] });
+assert.ok(oldElements.terminated && !ui.passes.length);
+forecasts.selected.compute(request);
+TestWorker.latest.reply({ type: 'result', passes: [early, refined] });
+assert.equal(ui.selectedPass?.aosEpoch, refined.aosEpoch);
+forecasts.clearNearby();
+assert.equal(ui.selectedPass?.aosEpoch, refined.aosEpoch, 'the other tab can refresh independently');
+forecasts.clearSelected();
+console.log('ok   updated elements replace old worker results and preserve the matching pass');
+
+class FilterChart extends EventTarget {
+  captured: number | null = null;
+  setPointerCapture(id: number) { this.captured = id; }
+  hasPointerCapture(id: number) { return this.captured === id; }
+  releasePointerCapture() { this.captured = null; }
+}
+const chart = new FilterChart();
+const page = Object.assign(new EventTarget(), { hidden: false });
+const view = new EventTarget();
+Object.assign(globalThis, { document: page, window: view });
+function pointer(type: string, pointerId = 1) {
+  return Object.assign(new Event(type, { cancelable: true }), {
+    pointerId, isPrimary: pointerId === 1, button: 0,
+  }) as PointerEvent;
+}
+for (const event of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'visibilitychange', 'pagehide', 'close']) {
+  let releases = 0;
+  let changes = 0;
+  ui.onFilterInteractionEnd = () => { releases++; };
+  ui.onFiltersChanged = () => { if (!ui.passFilterInteracting) changes++; };
+  const stop = beginFilterDrag(chart as unknown as HTMLCanvasElement,
+    pointer('pointerdown'), ui, () => ui.setPassAzRange(45, 135), () => {});
+  assert.ok(stop && ui.passFilterInteracting);
+  chart.dispatchEvent(pointer('pointermove', 2));
+  chart.dispatchEvent(pointer('pointerup', 2));
+  assert.ok(ui.passFilterInteracting && !ui.hasActivePassFilters);
+  chart.dispatchEvent(pointer('pointermove'));
+  assert.ok(ui.hasActivePassFilters && changes === 0);
+  if (event === 'close') stop();
+  else if (event === 'visibilitychange') {
+    page.hidden = true;
+    page.dispatchEvent(new Event(event));
+    page.hidden = false;
+  } else if (event === 'blur' || event === 'pagehide') view.dispatchEvent(new Event(event));
+  else chart.dispatchEvent(pointer(event));
+  stop();
+  assert.equal(chart.captured, null);
+  assert.equal(releases, 1);
+  assert.equal(ui.passFilterInteracting, false);
+  ui.resetPassFilters();
+  chart.dispatchEvent(pointer('pointermove'));
+  assert.equal(ui.hasActivePassFilters, false);
+  assert.equal(changes, 1);
+}
+console.log('ok   interrupted filter drags release once and reset still requests a new forecast');
 console.log('all good');

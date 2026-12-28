@@ -16,7 +16,7 @@ export function watchCommandVisibility() {
     // Move the current plan between shells without starting a new mission
     // or disturbing a different sheet the player has chosen.
     if (wasOpen && mobile !== wasMobile && gameStore.phase === 'build') {
-      if (!mobile) gameStore.windowOpen = true;
+      if (!mobile) gameStore.revealWindow();
       else if (!uiStore.activeMobileSheet) uiStore.openMobileSheet('command');
     }
     const open = shown();
@@ -29,6 +29,7 @@ export function watchCommandVisibility() {
 /** The same design can be requested twice while a mission is already being
  * planned. Give each request its own chance to bring Launch to the front. */
 export function flyDesign(entryId: string | undefined) {
+  if (!gameStore.canFlyDesign) return false;
   const craft = programStore.refreshDesigns(entryId);
   if (!craft) return false;
   gameStore.chooseCraft(craft.id);

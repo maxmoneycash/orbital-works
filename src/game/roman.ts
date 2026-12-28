@@ -162,11 +162,16 @@ export class RomanSim {
 
   /** The whole flight as text, to pick up again after a reload. */
   pack(): string { return JSON.stringify({ ...this, sky: undefined, warned: [...this.warned] }); }
-  static unpack(text: string, sky: RomanSky): RomanSim {
-    const v = JSON.parse(text), sim = new RomanSim(sky);
-    if (!Number.isFinite(v?.t) || !Number.isFinite(v.dv) || !v.parts || !Array.isArray(v.log)) throw new Error('not a flight');
-    return Object.assign(sim, v, { warned: new Set<string>(v.warned) });
+  /** Check a saved flight before waiting for its sky. Only flight data can come from storage. */
+  static prepareResume(text: string): (sky: RomanSky) => RomanSim {
+    const v = JSON.parse(text);
+    if (!Number.isFinite(v?.t) || v.t < ROMAN_START || !Number.isFinite(v.dv) ||
+        !PARTS.every(p => Number.isFinite(v.parts?.[p.id])) || !Array.isArray(v.log) ||
+        !Array.isArray(v.warned) || !Array.isArray(v.marks) ||
+        Object.keys(v).some(key => key === 'sky' || key in RomanSim.prototype)) throw new Error('not a flight');
+    return sky => Object.assign(new RomanSim(sky), v, { warned: new Set<string>(v.warned) });
   }
+  static unpack(text: string, sky: RomanSky): RomanSim { return RomanSim.prepareResume(text)(sky); }
 
   get hours() { return (this.t - ROMAN_LAUNCH) / HOUR; }
   get day() { return Math.floor(this.hours / 24); }

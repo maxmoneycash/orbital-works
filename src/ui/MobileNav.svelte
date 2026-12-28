@@ -51,11 +51,12 @@
   }
 </script>
 
-<nav class="mobile-nav">
+<nav class="mobile-nav" aria-label="Earth tools">
   {#each tabs as tab}
     <button
       class="nav-tab"
       class:active={isTabActive(tab.id)}
+      aria-pressed={isTabActive(tab.id)}
       onclick={() => uiStore.switchMobileSheet(tab.id)}
     >
       <span class="nav-icon">{@html tab.icon}{#if tab.id === 'command' && careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}</span>
@@ -164,19 +165,22 @@
   .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
   .more-menu {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 8px;
   }
+  @media (max-width: 309px) { .more-menu { grid-template-columns: 1fr; } }
   .more-item {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
+    min-height: 44px;
+    border-radius: 10px;
     background: none;
     border: none;
     color: var(--text-dim);
     cursor: pointer;
-    padding: 12px 8px;
+    padding: 7px 6px;
     font-size: 14px;
     font-family: inherit;
     width: 100%;
@@ -185,5 +189,6 @@
   .more-item:hover { color: var(--text); background: var(--row-highlight); }
   .more-icon { display: flex; align-items: center; flex-shrink: 0; }
   .more-icon :global(svg) { width: 18px; height: 18px; }
-  .more-label { flex: 1; }
+  .more-label { flex: 1; overflow-wrap: anywhere; }
+  .more-item:focus-visible, .nav-tab:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 </style>

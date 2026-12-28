@@ -114,6 +114,7 @@
     if (!uiStore.dopplerWindowOpen) { pickOnOpen = true; return; }
     if (!pickOnOpen) return;
     if (selectedPass) { pickOnOpen = false; return; }
+    if (uiStore.passChoicePending) return;
     const passes = uiStore.activePassList;
     if (passes.length === 0) return;
     const index = defaultDopplerPassIndex(passes, untrack(() => timeStore.epoch), uiStore.passHiddenSats);

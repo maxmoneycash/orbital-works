@@ -90,18 +90,39 @@ class RomanStore {
   /** How the clock was running when the story took the screen; null when it has not. */
   private aside: { multiplier: number; paused: boolean } | null = null;
 
-  /** Take the clock to the moment Roman came free of the rocket. */
-  enter() {
+  /** Keep a returning flight intact until its trajectory is available, including across retries. */
+  private pending = $state.raw<((sky: RomanSky) => void) | null>(null);
+  get restoring() { return !!this.pending; }
+
+  enter(resume: { text: string; start: (sim: RomanSim) => void } | null = null) {
+    this.pending = null;
+    if (resume && resume.text !== 'planning') {
+      try {
+        const restore = RomanSim.prepareResume(resume.text);
+        this.pending = sky => resume.start(restore(sky));
+      } catch { /* An unreadable save opens as an ordinary plan. */ }
+    }
+    if (!this.pending) this.plan();
+    return this.load();
+  }
+
+  private takeClock() {
     if (!this.active) this.saved = { epoch: timeStore.epoch, now: Math.abs(epochToUnix(timeStore.epoch) - epochToUnix(getCurrentRealTimeEpoch())) < 5 };
     this.active = true;
+  }
+
+  /** Take the clock to the moment Roman came free of the rocket. */
+  private plan() {
+    this.takeClock();
+    this.track = this.flown;
     this.sim = null;
     this.snap = null;
     this.crossing = 0;
     this.paced = null;
     this.focus++;
     this.setClock(ROMAN_START);
+    timeStore.paused = true;
     this.keep();
-    void this.load();
   }
 
   /** The Roman story has the screen: it is told on the clock as it was before the mission, and on the published path. */
@@ -136,15 +157,11 @@ class RomanStore {
   }
   /** What a reload interrupted: a flight, its planning, or nothing. */
   get kept(): string | null { try { return sessionStorage.getItem(KEPT); } catch { return null; } }
-  /** The flight put away, ready to fly on, or null. */
-  unpack(text: string): RomanSim | null {
-    if (!this.sky || text === 'planning') return null;
-    try { return RomanSim.unpack(text, this.sky); } catch { return null; }
-  }
 
   /** Give the clock back as it was: the present, if that is what it showed. */
   leave() {
-    if (!this.active) return;
+    if (!this.active && !this.pending) return;
+    this.pending = null;
     this.active = false;
     this.sim = null;
     this.snap = null;
@@ -157,6 +174,7 @@ class RomanStore {
   }
 
   async load() {
+    const pending = this.pending;
     this.failed = false;
     try {
       // The mission carries on by itself from the end of the way out, where its plan and its balance start; the real arrival is the tracker's.
@@ -165,7 +183,13 @@ class RomanStore {
       this.sky ??= romanSky(this.flown, published);
       this.ready = true;
       if (this.active) this.track = this.flown;
-    } catch { this.failed = true; }
+    } catch { this.failed = true; return; }
+    // Closing or choosing another plan cancels only this particular restore.
+    if (pending && pending === this.pending) {
+      this.pending = null;
+      this.takeClock();
+      pending(this.sky);
+    }
   }
   private published: DeepSpace | null = null;
   private flown: DeepSpace | null = null;

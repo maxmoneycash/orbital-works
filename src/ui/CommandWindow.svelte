@@ -36,8 +36,6 @@
   const s = $derived(g.snap);
   const f = $derived(g.forecast);
 
-  // Whether the window is open is remembered between visits; it starts open.
-  $effect(() => { const open = g.windowOpen; try { localStorage.setItem('orbital_command_open', String(open)); } catch { /* private window */ } });
   $effect(() => { if (uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : g.windowOpen) c.unseen = false; });
 
   const tabs = createCommandTabs();
@@ -308,16 +306,18 @@
   </div>
 {/snippet}
 {#snippet footer()}
-  {#if view === 'career'}{:else if g.phase === 'build'}
+  {#if view === 'career'}{:else if g.phase === 'build' && !g.inFlight}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.close()}>Missions</Button>
       {#if g.isFlagship}<Button size="sm" active disabled={!romanStore.ready} onclick={() => g.flyRoman()}>Take over</Button>
       {:else}<Button size="sm" active disabled={!g.stations.length} onclick={() => (g.byStarship ? (uiStore.starship = 'launch') : g.launch())}>Launch</Button>{/if}
     </div>
-  {:else if g.phase === 'ops'}
+  {:else if g.inFlight}
     <div class="foot">
       <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
-      {#if g.isFlagship}<Button size="sm" active={!!romanStore.snap?.idle || !!romanStore.snap?.behind} disabled={timeStore.warping || romanBusy} onclick={() => romanStore.next()} title="Fly on to the next thing that happens or needs deciding">{romanStore.snap?.behind ? 'Back to the flight' : 'Next event'}</Button>
+      {#if romanStore.restoring}
+        {#if romanStore.failed}<Button size="sm" active onclick={() => romanStore.load()}>Try again</Button>{/if}
+      {:else if g.isFlagship}<Button size="sm" active={!!romanStore.snap?.idle || !!romanStore.snap?.behind} disabled={timeStore.warping || romanBusy} onclick={() => romanStore.next()} title="Fly on to the next thing that happens or needs deciding">{romanStore.snap?.behind ? 'Back to the flight' : 'Next event'}</Button>
       {:else}<Button size="sm" active={advice?.mark === 'skip' || rvIdle} disabled={timeStore.warping} onclick={() => g.skip()} title="Jump the clock to the next thing that happens or needs deciding. It rests on each picture; press again to go on">Next event</Button>{/if}
     </div>
   {:else if g.phase === 'over'}
@@ -403,7 +403,7 @@
       <span class="name">Daily · {dsc?.name}</span>
       {#if dbest != null}<span class="how">Won in {took(dbest)}</span>{/if}
     </div>
-    <Button size="xs" disabled={g.phase === 'ops'} title={g.phase === 'ops' ? 'Finish or abandon the mission under way first' : 'Today’s challenge: the same sky and satellite for everyone'} onclick={() => c.flyDaily()}>Fly</Button>
+    <Button size="xs" disabled={g.inFlight} title={g.inFlight ? 'Finish or abandon the mission under way first' : 'Today’s challenge: the same sky and satellite for everyone'} onclick={() => c.flyDaily()}>Fly</Button>
     <span class="pill" class:won={dbest != null}>{dbest != null ? 'won' : `+${DAILY_XP}`}</span>
   </div>
 
@@ -465,6 +465,9 @@
           </span>
         </button>
       {/each}
+    {:else if romanStore.restoring}
+      <div class="vt plain">Roman</div>
+      <p class="brief" role="status">{romanStore.failed ? 'Roman’s path didn’t load. Your flight is still saved.' : 'Restoring your saved flight…'}</p>
     {:else if g.isFlagship}
       <RomanMission {details} {unfold} />
     {:else if g.phase === 'build'}
