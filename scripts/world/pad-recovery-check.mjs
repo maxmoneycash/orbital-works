@@ -51,6 +51,7 @@ for (const mode of ['free', 'pad', 'launch']) {
   const frame = { contentDocument: null, contentWindow: { get __starship() { throw new DOMException('Offline', 'SecurityError'); } } };
   const tick = runInNewContext(code + '\nloop', {
     $props: () => ({ frame, ready: false }), $state: x => x, $derived: x => x, $effect() {}, onMount() {},
+    HeldControls: class {}, navigator: {}, gamepadReader: () => () => { throw Error('Catch is still loading'); },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: () => 1, document: { hidden: false },
   });
   tick(10);

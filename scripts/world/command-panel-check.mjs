@@ -335,6 +335,91 @@ function interrupted() {
   return f;
 }
 
+// A return through /earth can launch another mission in the very same tab.
+// Only a successful new launch should replace its previous flight.
+{
+  const f = interrupted();
+  f.page.fetch = trajectory;
+  f.game.open(f.FLAGSHIP.id);
+  assert.equal(f.roman.kept, saved, 'a Roman preview overwrote an interrupted flight');
+  await f.roman.load();
+  f.game.close();
+  assert.equal(f.roman.kept, saved, 'closing the preview discarded the flight');
+  f.game.open(f.FLAGSHIP.id);
+  f.game.flyRoman(f.roman.newSim(48));
+  assert.notEqual(f.roman.kept, saved, 'taking over should replace the old flight');
+  assert.equal(f.roman.kept, f.roman.sim.pack());
+  f.destroy();
+}
+
+const lookout = 'orbital_command_flight';
+for (const challenge of [false, true]) {
+  const session = new Map([[key, challenge ? 'planning' : saved]]);
+  const f = fixture(true, false, { session });
+  f.game.open('first-watch');
+  f.game.close();
+  assert.equal(session.get(key), challenge ? 'planning' : saved);
+  if (challenge) f.game.openChallenge({ id: 'assembly', t: 1798718400 });
+  else f.game.open('first-watch');
+  if (challenge) session.set = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  f.game.launch();
+  if (challenge) {
+    assert.equal(session.get(key), 'planning', 'failed save discarded Roman');
+    delete session.set;
+  }
+  f.game.order('raise');
+  f.game.suspend();
+  assert.equal(session.has(key), false, 'the new flight did not replace Roman');
+  // Older releases could leave both saves. A restore must not claim a new slot.
+  const other = challenge ? saved : 'planning';
+  session.set(key, other);
+  const pending = session.get(lookout);
+  session.set = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  const path = f.page.location.href;
+  f.destroy();
+  const back = fixture(false, false, { path, session });
+  back.page.fetch = trajectory;
+  await back.game.reopen(back.readChallenge(back.page.location.searchParams));
+  assert.equal(back.game.scenario.id, challenge ? 'assembly' : 'first-watch');
+  assert.equal(back.game.phase, 'ops');
+  assert.ok(back.clock.paused);
+  assert.equal(back.game.snap.orders[0].kind, 'raise');
+  assert.equal(session.get(key), other);
+  assert.equal(session.get(lookout), pending);
+  back.destroy();
+}
+
+{
+  const session = new Map();
+  const a = fixture(false, false, { session });
+  a.game.open('first-watch');
+  a.game.launch();
+  const initial = session.get(lookout);
+  a.destroy();
+  const b = fixture(false, false, { session });
+  b.page.fetch = trajectory;
+  b.game.open(b.FLAGSHIP.id);
+  await b.roman.load();
+  b.game.close();
+  assert.equal(session.get(lookout), initial, 'browsing Roman discarded LOOKOUT-1');
+  b.game.open(b.FLAGSHIP.id);
+  session.set = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  b.game.flyRoman();
+  assert.equal(b.game.phase, 'ops');
+  assert.equal(session.get(lookout), initial, 'failed Roman save discarded LOOKOUT-1');
+  delete session.set;
+  b.roman.unfold('array');
+  assert.equal(session.has(lookout), false, 'an older flight survived Roman takeover');
+  b.game.abandon();
+  b.game.close();
+  b.destroy();
+  const c = fixture(true, false, { session, path: '/command' });
+  await c.game.reopen();
+  assert.equal(c.game.phase, 'build', 'the old flight reappeared after leaving Roman');
+  c.destroy();
+}
+console.log('Only a new saved launch replaced the previous Command flight.');
+
 // A failed trajectory load, or another reload while waiting, must leave the
 // save usable. The existing Try again action should resume the exact flight.
 {

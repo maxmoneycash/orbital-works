@@ -33,7 +33,7 @@ import { GameLinksLayer } from './scene/game-links';
 import { EncounterLayer } from './scene/encounter';
 import { RomanMissionLayer, ROMAN_SHOTS, type MissionFrame, type RomanShot } from './scene/roman-mission';
 import { romanStore } from './stores/roman.svelte';
-import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD, readChallenge } from './stores/game.svelte';
+import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD } from './stores/game.svelte';
 import { careerStore } from './stores/career.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
@@ -1377,13 +1377,9 @@ export class App {
     careerStore.start();
     uiStore.onLaunch = () => { this.catchUp(); boardMission(); };
     uiStore.onOrbit = (watched) => { this.catchUp(); if (watched) careerStore.mark('starship'); this.fromPad = true; flyMission(); };
-    worldStore.onArrive = (at) => { if (at.stop === 'earth') welcomePhone(); };
-    try {
-      const q = new URLSearchParams(location.search), challenge = readChallenge(q);
-      if (challenge || q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) void gameStore.reopen(challenge);
-      // The launch began, or was over, while this loaded.
-      if (uiStore.flight === 'up') uiStore.onLaunch(); else if (uiStore.flight) uiStore.onOrbit(uiStore.flight === 'watched');
-    } catch { /* no address to read */ }
+    worldStore.trackerReady(welcomePhone);
+    // The launch began, or was over, while this loaded.
+    if (uiStore.flight === 'up') uiStore.onLaunch(); else if (uiStore.flight) uiStore.onOrbit(uiStore.flight === 'watched');
     uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
 
     uiStore.getSatelliteByIndex = (i: number) => {

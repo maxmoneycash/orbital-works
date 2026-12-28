@@ -5,6 +5,7 @@
   import Button from './shared/Button.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { observerStore } from '../stores/observer.svelte';
+  import { sourcesStore } from '../stores/sources.svelte';
   import { timeStore } from '../stores/time.svelte';
   import { ICON_PASSES, ICON_DOPPLER, ICON_ECLIPSE, ICON_SUN, ICON_FILTER, ICON_EDIT } from './shared/icons';
   import { formatMHz, formatMHzRange, fmtDuration, dayKeyTz, nextDayKeyTz, getDateComponentsTz } from '../format';
@@ -118,6 +119,11 @@
       uiStore.observerWindowOpen = true;
       uiStore.observerWindowFocus++;
     }
+  }
+
+  function openSources() {
+    if (uiStore.isMobile) uiStore.openMobileSheet('sources');
+    else uiStore.dataSourcesOpen = true;
   }
 
   // When restored from localStorage on nearby tab, trigger computation
@@ -330,6 +336,17 @@
         <p>Set your observer location to predict satellite passes.</p>
         <Button onclick={openObserver}>Set Location</Button>
       </div>
+    {:else if uiStore.satelliteList.length === 0}
+      <div class="prompt" role="status">
+        {#if sourcesStore.loading || !sourcesStore.sources.length}
+          Loading satellites…
+        {:else}
+          <p>{sourcesStore.loadState === 'failed' ? 'Satellite data unavailable.' : 'No satellites loaded.'}</p>
+          {#if uiStore.isMobile || !uiStore.dataSourcesOpen}
+            <Button onclick={openSources}>Data sources</Button>
+          {/if}
+        {/if}
+      </div>
     {:else if isNearby ? uiStore.nearbyPhase === 'failed' : uiStore.passesFailed}
       {@render filterBar()}
       <div class="prompt" role="status">
@@ -428,6 +445,10 @@
     padding: 12px 8px;
   }
   .prompt p { margin: 0 0 10px 0; }
+  :global(.sheet) .prompt :global(.btn) { min-height: 44px; padding-inline: 18px; }
+  @media (max-height: 500px) {
+    :global(.sheet) .prompt:has(:global(.btn)) { padding-block: 4px; }
+  }
   /* Inline pass stats (right side of top-bar) */
   .top-stats {
     display: flex;

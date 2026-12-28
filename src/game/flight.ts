@@ -4,6 +4,8 @@ import { Sim, SCENARIOS, STATIONS, type Config, type Env } from './sim';
 import { craftRules, firstFlight, NO_LEVELS, STANDARD, stationsFor, UPGRADES, type Craft, type Levels } from './program';
 
 const KEY = 'orbital_command_flight';
+export const ROMAN_KEY = 'orbital_roman_flight';
+type FlightKey = typeof KEY | typeof ROMAN_KEY;
 
 export interface TrackerClock { epoch: number; now: boolean; multiplier: number; paused: boolean }
 interface Launch {
@@ -23,18 +25,30 @@ interface Saved extends Launch {
   flight: ReturnType<Sim['checkpoint']>;
 }
 
-export function forgetFlight() {
-  try { sessionStorage.removeItem(KEY); } catch { /* storage disabled */ }
+export function forgetFlight(key: FlightKey = KEY) {
+  try { sessionStorage.removeItem(key); } catch { /* storage disabled */ }
 }
 
-export function keepFlight(sim: Sim, launch: Launch, speed: number) {
+/** Both missions use /command. A visit via /earth can start the other
+ * without ever opening the previous one. Retire that save only once the
+ * new flight has a checkpoint, never when browsing plans or resuming. */
+export function writeFlight(key: FlightKey, text: string, fresh: boolean) {
+  sessionStorage.setItem(key, text);
+  if (fresh) forgetFlight(key === KEY ? ROMAN_KEY : KEY);
+}
+
+export function keepFlight(sim: Sim, launch: Launch, speed: number, fresh: boolean) {
   const { id, name, spec } = launch.craft;
   const saved: Saved = { ...launch, version: 1, id: sim.scenario.id, t0: sim.t0, speed,
     first: sim.scenario.id === SCENARIOS[0].id && sim.r.chases === 1,
     craft: { id, name, spec }, flight: sim.checkpoint() };
-  try { sessionStorage.setItem(KEY, JSON.stringify(saved)); } catch {
+  try {
+    writeFlight(KEY, JSON.stringify(saved), fresh);
+    return true;
+  } catch {
     // An old checkpoint would roll back the orders the player just gave.
-    forgetFlight();
+    if (!fresh) forgetFlight();
+    return false;
   }
 }
 

@@ -28,16 +28,7 @@
   onMount(() => {
     uiStore.updateMobileState();
 
-    // Decide whether to show the Designer before loading its 3D editor. A
-    // shared design opens on either form factor, even on a returning visit.
-    const shared = !!new URLSearchParams(location.search).get('d');
-    if (shared) {
-      if (uiStore.isMobile) {
-        uiStore.openMobileSheet('designer');
-        // A direct link should show the whole vehicle alongside its controls.
-        uiStore.mobileSheetPosition.expanded = true;
-      } else uiStore.designerOpen = true;
-    }
+    worldStore.showSharedDesign();
     const onResize = () => uiStore.updateMobileState(gameStore.windowOpen && gameStore.phase !== 'off');
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);

@@ -7,6 +7,7 @@
 import { loadDeepSpace, wayOut, type DeepSpace } from '../roman/ephem';
 import { epochToUnix, getCurrentRealTimeEpoch, unixToEpoch } from '../astro/epoch';
 import { FIELDS, PARTS, ROMAN, ROMAN_START, RomanSim, type PartId, type RomanLog, type RomanOutcome, type RomanSky, type SafeId } from '../game/roman';
+import { forgetFlight, ROMAN_KEY, writeFlight } from '../game/flight';
 import { extendRoman, romanSky } from '../game/roman-track';
 import { timeStore } from './time.svelte';
 
@@ -62,8 +63,6 @@ export interface RomanSnap {
 /** How long a jump takes to watch, seconds: a short one is quick, a month is a voyage. */
 const jumpTime = (sec: number) => Math.min(6.5, 1.8 + 1.15 * Math.log2(1 + sec / 86400));
 
-/** Where this tab keeps the flight, so a reload picks it up. */
-const KEPT = 'orbital_roman_flight';
 /** Seconds behind that count as the clock having been turned back, not rounding. */
 const BEHIND = 2;
 
@@ -87,6 +86,8 @@ class RomanStore {
   private paced: number | null = null;
   private lastSnap = 0;
   private lastKept = 0;
+  private firstSavePending = false;
+  private preservePrevious = false;
   /** How the clock was running when the story took the screen; null when it has not. */
   private aside: { multiplier: number; paused: boolean } | null = null;
 
@@ -95,6 +96,12 @@ class RomanStore {
   get restoring() { return !!this.pending; }
 
   enter(resume: { text: string; start: (sim: RomanSim) => void } | null = null) {
+    // Entering from /earth can preview Roman without opening the tab's
+    // saved flight. Browsing that plan must not replace or delete the save.
+    if (!this.active && !this.pending) {
+      const previous = !resume && this.kept;
+      this.preservePrevious = !!previous && previous !== 'planning';
+    }
     this.pending = null;
     if (resume && resume.text !== 'planning') {
       try {
@@ -153,10 +160,15 @@ class RomanStore {
   /** Put the flight away in this tab; one not begun, or over, is kept as planning. */
   private keep() {
     this.lastKept = performance.now();
-    try { sessionStorage.setItem(KEPT, this.sim && !this.sim.outcome ? this.sim.pack() : 'planning'); } catch { /* no storage: a reload starts over */ }
+    try {
+      const text = this.sim && !this.sim.outcome ? this.sim.pack() : 'planning';
+      if (this.preservePrevious && text === 'planning') return;
+      writeFlight(ROMAN_KEY, text, this.firstSavePending && text !== 'planning');
+      this.firstSavePending = this.preservePrevious = false;
+    } catch { /* no storage: a reload starts over */ }
   }
   /** What a reload interrupted: a flight, its planning, or nothing. */
-  get kept(): string | null { try { return sessionStorage.getItem(KEPT); } catch { return null; } }
+  get kept(): string | null { try { return sessionStorage.getItem(ROMAN_KEY); } catch { return null; } }
 
   /** Give the clock back as it was: the present, if that is what it showed. */
   leave() {
@@ -170,7 +182,7 @@ class RomanStore {
     timeStore.cancelMotion();
     this.giveBack();
     this.saved = this.aside = null;
-    try { sessionStorage.removeItem(KEPT); } catch { /* nothing kept */ }
+    if (!this.preservePrevious) forgetFlight(ROMAN_KEY);
   }
 
   async load() {
@@ -195,16 +207,17 @@ class RomanStore {
   private flown: DeepSpace | null = null;
 
   /** Begin. A flight already flown to some moment may be handed in (development). */
-  fly(sim?: RomanSim) {
+  fly(sim?: RomanSim, restored = false) {
     if (!this.sky) return false;
     this.sim = sim ?? new RomanSim(this.sky, 1 + Math.floor(Math.random() * 1e6));
+    this.firstSavePending = !restored;
     this.track = this.flown;
     this.crossing = 0;
     this.paced = null;
     this.setClock(this.sim.t);
     this.run(1);
     this.focus++;
-    this.keep();
+    if (!restored) this.keep();
     this.publish(true);
     return true;
   }

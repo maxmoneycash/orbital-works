@@ -15,6 +15,7 @@
   import MobileSheet from './shared/MobileSheet.svelte';
   import Slider from './shared/Slider.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { worldStore } from '../stores/world.svelte';
   import { CATS, analyze, validate, type Part } from '../data/spacecraft';
   import { SENTINEL, type Design } from '../data/design-parts';
   import { designParts } from '../game/program';
@@ -347,7 +348,7 @@
   // The lazy panel can finish loading after Back. Defer any import until
   // the sheet is on screen and refresh the list when returning from Command.
   $effect(() => {
-    if (!visible) return;
+    if (!visible || worldStore.stop !== 'earth') return;
     let active = true;
     savedDesigns = loadHistory();
     if (!importedId) void loadFromUrl(() => active);

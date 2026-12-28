@@ -187,3 +187,92 @@ context.sent = 'challenge';
 page.beginVisit(arrival);
 assert.equal(hurried, 2, 'the race still waits for an explicit start');
 console.log('ok   pending gallery changes, catalog loading and challenge links');
+
+// The booster uses the same input owners. Its steering thumb must stay
+// independent of both the Burn disc and the optional controller.
+{
+  const source = readFileSync('src/ui/CatchGame.svelte', 'utf8')
+    .split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
+  const { code } = transformSync(source + `
+    stage = 'fly';
+    ({ down, move, up, burn, releasePointers, release, visibility, onKey, frame() { return hands(1 / 60); } })
+  `, { loader: 'ts', define: { 'import.meta.env.DEV': 'false' } });
+  let reads = 0, focused = true;
+  const env = {
+    HeldControls, gamepadReader, innerWidth: 390, innerHeight: 844,
+    $props: () => ({}), $state: (v: unknown) => v, $derived: (v: unknown) => v, $effect() {}, onMount() {},
+    HTMLButtonElement: class {}, matchMedia: (q: string) => ({ matches: q.includes('coarse') }),
+    document: { hidden: false, hasFocus: () => focused },
+    navigator: { getGamepads() { reads++; throw Error('denied'); } },
+  };
+  const game = runInNewContext(code, env);
+  const contact = (pointerId: number, clientX = 40) => ({
+    pointerId, clientX, clientY: 120, pointerType: 'touch', button: 0, currentTarget: surface,
+  });
+  const end = (id: number, type: string) => {
+    captures.delete(id);
+    game.up({ ...contact(id), type });
+  };
+  const key = (code: string, type = 'keydown', repeat = false) => game.onKey({
+    type, code, key: code, repeat, preventDefault() {}, stopImmediatePropagation() {},
+  });
+  const neutral = { x: 0, y: 0, burn: false };
+  game.down(contact(1));
+  game.move(contact(1, 90));
+  assert(game.frame().x > 0.8 && !game.frame().burn);
+  assert.equal(reads, 1, 'a blocked gamepad cannot freeze Catch or throw on every frame');
+  game.burn(contact(2));
+  game.burn(contact(3));
+  end(2, 'pointercancel');
+  assert(game.frame().burn, 'the other Burn contact still owns the engines');
+  end(3, 'lostpointercapture');
+  assert(!game.frame().burn && game.frame().x > 0, 'steering survives a lost Burn contact');
+  game.burn(contact(4));
+  key('ArrowUp');
+  env.innerWidth = 844; env.innerHeight = 390;
+  game.releasePointers();
+  game.move(contact(1, 300));
+  assert.equal(captures.size, 0);
+  assert.deepEqual({ ...game.frame() }, { ...neutral, y: 1 }, 'rotation drops both contacts and keeps the keyboard');
+  key('ArrowUp', 'keyup');
+  for (const reason of ['blur', 'hide']) {
+    key('Space');
+    game.down(contact(5));
+    game.move(contact(5, 180));
+    assert(game.frame().burn && game.frame().x > 0);
+    if (reason === 'blur') game.release();
+    else {
+      env.document.hidden = true;
+      game.visibility();
+      env.document.hidden = false;
+      game.visibility();
+    }
+    key('Space', 'keydown', true);
+    assert.equal(captures.size, 0);
+    assert.deepEqual({ ...game.frame() }, neutral, reason + ' requires a fresh press');
+    key('Space', 'keyup');
+  }
+  const mouse = { ...contact(6, 800), pointerType: 'mouse', buttons: 1 };
+  game.down(mouse);
+  game.move(mouse);
+  assert(game.frame().burn && game.frame().x > 0);
+  game.release();
+  game.move(mouse);
+  assert.deepEqual({ ...game.frame() }, neutral, 'late mouse drags cannot steer or burn');
+  const hybrid = runInNewContext(code, { ...env, matchMedia: () => ({ matches: false }) });
+  hybrid.down({ ...contact(7), currentTarget: { setPointerCapture() { throw Error('contact ended'); } } });
+  hybrid.down(contact(8));
+  hybrid.move(contact(8, 100));
+  assert(hybrid.frame().x > 0 && !hybrid.frame().burn, 'a steering touch on a hybrid laptop does not ignite the engines');
+  hybrid.down(contact(9));
+  assert(hybrid.frame().burn, 'a second contact can burn without a disc');
+  hybrid.release();
+  assert.equal(captures.size, 0);
+  const controller = runInNewContext(code, {
+    ...env, navigator: { getGamepads: () => [{ connected: true, axes: [1, 0], buttons: [{ pressed: true }] }] },
+  });
+  assert(controller.frame().burn && controller.frame().x === 1);
+  focused = false;
+  assert.deepEqual({ ...controller.frame() }, neutral, 'a controller cannot steer an unfocused Catch flight');
+}
+console.log('ok   Catch rotation, lost contacts, paused controls and optional gamepads');

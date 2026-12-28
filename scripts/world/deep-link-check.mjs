@@ -12,16 +12,79 @@ function visit(path, mobile = false, session = new Map()) {
     stack.push(page.location);
     page.history.replaceState(state, title, next);
   };
-  world.attach({ ready: Promise.resolve(), fly: async () => {} });
-  world.place = { open: async () => true };
+  world.attach({ ready: Promise.resolve(), fly: async () => {}, halt() {} });
+  world.place = { open: async () => true, halt() {} };
   world.wantLine = () => { world.line ??= { ready: Promise.resolve(), go: async () => {} }; };
-  const arrive = action => new Promise(done => { world.onArrive = done; action(); });
+  const arrive = action => new Promise(done => {
+    const prior = world.onArrive;
+    world.onArrive = at => {
+      world.onArrive = prior;
+      prior?.(at);
+      done(at);
+    };
+    action();
+  });
   return {
     ...f, stack,
+    earlyRoman() {
+      world.begin({ stop: 'roman' });
+      world.showSharedDesign();
+      world.trackerReady(() => {});
+      return arrive(() => {});
+    },
     go: (stop, opts) => arrive(() => world.go({ stop, ...opts })),
     back: () => arrive(() => { page.location = stack.pop(); f.events.dispatchEvent(new Event('popstate')); }),
     url: () => page.location.pathname + page.location.search + page.location.hash,
   };
+}
+
+// Pick Roman on the static strip before the tracker has loaded. The app
+// starts there, but Back should still open the original Command invitation.
+for (const resumed of [false, true]) {
+  const session = new Map();
+  let path = '/command?m=assembly&alt=500&t=1798718400';
+  let checkpoint;
+  if (resumed) {
+    const prior = visit(path, true, session);
+    await prior.game.reopen(prior.readChallenge(prior.page.location.searchParams));
+    prior.game.launch();
+    prior.game.goTo(525);
+    prior.game.suspend();
+    checkpoint = JSON.stringify(prior.game.sim.checkpoint());
+    path = prior.url();
+    prior.destroy();
+  }
+  const f = visit(path, true, session);
+  await f.earlyRoman();
+  assert.equal(f.url(), '/roman');
+  assert.equal(f.game.phase, 'off', 'an early choice should win over a mission link');
+  await f.back();
+  f.flushSync();
+  assert.equal(f.game.phase, resumed ? 'ops' : 'build');
+  assert.equal(f.game.scenario.id, 'assembly');
+  assert.equal(f.game.altKm, 500);
+  assert.equal(f.ui.activeMobileSheet, 'command');
+  assert.equal(f.stack.length, 0);
+  if (resumed) {
+    assert(f.clock.paused);
+    assert.equal(JSON.stringify(f.game.sim.checkpoint()), checkpoint);
+  }
+  f.destroy();
+}
+
+for (const mobile of [true, false]) {
+  const path = mobile ? '/?d=fixture' : '/s?d=fixture#part';
+  const f = visit(path, mobile);
+  await f.earlyRoman();
+  assert(!f.ui.designerOpen && !f.ui.activeMobileSheet);
+  await f.back();
+  assert.equal(f.url(), path);
+  assert.equal(f.game.phase, 'off');
+  if (mobile) {
+    assert.equal(f.ui.activeMobileSheet, 'designer');
+    assert(f.ui.mobileSheetPosition.expanded);
+  } else assert(f.ui.designerOpen);
+  f.destroy();
 }
 
 {
@@ -33,7 +96,7 @@ function visit(path, mobile = false, session = new Map()) {
 for (const path of ['/command', '/command?m=assembly&alt=500&t=1798718400']) {
   const mobile = path.includes('?'), session = new Map();
   const f = visit(path, mobile, session);
-  await f.game.reopen(f.readChallenge(f.page.location.searchParams));
+  f.world.trackerReady(() => {});
   f.game.launch();
   f.flushSync();
   if (mobile) { f.game.goTo(525); f.ui.closeMobileSheet(); f.flushSync(); }
@@ -47,6 +110,7 @@ for (const path of ['/command', '/command?m=assembly&alt=500&t=1798718400']) {
   assert.equal(f.earthAddress(), launch, 'Continue must preserve the challenge');
   await f.back();
   assert.equal(f.url(), launch);
+  if (mobile) assert.equal(f.ui.activeMobileSheet, null, 'a current flight kept its sheet closed');
   await f.go('roman');
   await f.go('earth');
   assert.equal(f.url(), launch, 'returning by the strip lost the flight link');
@@ -55,7 +119,7 @@ for (const path of ['/command', '/command?m=assembly&alt=500&t=1798718400']) {
   f.destroy();
 
   const restored = visit(f.url(), mobile, session);
-  await restored.game.reopen(restored.readChallenge(restored.page.location.searchParams));
+  restored.world.trackerReady(() => {});
   assert(restored.game.inFlight && restored.clock.paused);
   assert.equal(JSON.stringify(restored.game.sim.checkpoint()), checkpoint);
   restored.game.abandon();

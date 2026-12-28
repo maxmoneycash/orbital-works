@@ -230,6 +230,7 @@ class GameStore {
   private forecastTimer = 0;
   private savedClock: TrackerClock | null = null;
   private flightLink: string | null = null;
+  private firstSavePending = false;
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.buildIncDeg, stations: [...this.stations] }; }
@@ -288,7 +289,8 @@ class GameStore {
     if (this.phase !== 'off') return;
     const kept = challenge ? null : romanStore.kept;
     const link = challenge && JSON.stringify(challenge);
-    const saved = !kept && readFlight(link, programStore.fleet, appEnv);
+    // Browsing a Roman plan can leave its placeholder beside a live flight.
+    const saved = (!kept || kept === 'planning') && readFlight(link, programStore.fleet, appEnv);
     if (saved) {
       this.savedClock = saved.clock;
       this.flightLink = link;
@@ -329,7 +331,7 @@ class GameStore {
     this.clearFlight();
     if (this.isFlagship) {
       // Nothing to build: Roman is waiting where the rocket left it.
-      const loading = romanStore.enter(resume ? { text: resume, start: sim => this.flyRoman(sim) } : null);
+      const loading = romanStore.enter(resume ? { text: resume, start: sim => this.flyRoman(sim, true) } : null);
       this.buildT0 = ROMAN_START;
       this.forecast = null;
       this.phase = 'build';
@@ -420,7 +422,7 @@ class GameStore {
 
   /** Release the previous simulation and never let its jump move the next plan. */
   private clearFlight() {
-    if (this.sim) forgetFlight();
+    if (this.sim && !this.firstSavePending) forgetFlight();
     timeStore.cancelMotion();
     this.jump = this.back = null;
     this.winCache = this.courseCache = null;
@@ -606,16 +608,17 @@ class GameStore {
     this.startFlight(new Sim(this.config, this.buildT0, appEnv, true, this.scenario, rules), 60, false);
   }
 
-  private startFlight(sim: Sim, speed: number, paused: boolean) {
+  private startFlight(sim: Sim, speed: number, restored: boolean) {
     this.sim = sim;
+    this.firstSavePending = !restored;
     this.phase = 'ops';
     this.releaseCamera = true;
     this.focus++;
     this.setSpeed(speed);
-    timeStore.paused = paused;
+    timeStore.paused = restored;
     timeStore.epoch = unixToEpoch(sim.t);
     timeStore.displayUnix = sim.t;
-    this.publish(true);
+    this.publish(true, !restored);
     this.sync();
   }
 
@@ -631,13 +634,14 @@ class GameStore {
   private keep() {
     if (!this.sim || !this.flown || !this.savedClock || this.phase !== 'ops') return;
     const speed = timeStore.multiplier > 0 && !timeStore.scrubActive ? timeStore.multiplier : 1;
-    keepFlight(this.sim, { config: this.config, ...this.flown, link: this.flightLink, invitedAt: this.invitedAt, clock: this.savedClock }, speed);
+    const launch = { config: this.config, ...this.flown, link: this.flightLink, invitedAt: this.invitedAt, clock: this.savedClock };
+    if (keepFlight(this.sim, launch, speed, this.firstSavePending)) this.firstSavePending = false;
   }
 
   /** Take over Roman. */
-  flyRoman(sim?: Parameters<typeof romanStore.fly>[0]) {
+  flyRoman(sim?: Parameters<typeof romanStore.fly>[0], restored = false) {
     if (!this.isFlagship || this.phase === 'off' || (this.phase !== 'build' && !sim)) return;
-    if (!romanStore.fly(sim)) return;
+    if (!romanStore.fly(sim, restored)) return;
     this.earned = null;
     this.phase = 'ops';
   }
@@ -823,7 +827,11 @@ class GameStore {
       this.focus++;
       // Whatever just happened is in the Mission window: bring it back if it was closed.
       if (!uiStore.isMobile) this.revealWindow();
-      if (sim.outcome) { forgetFlight(); this.phase = 'over'; timeStore.paused = true; }
+      if (sim.outcome) {
+        if (!this.firstSavePending) forgetFlight();
+        this.phase = 'over';
+        timeStore.paused = true;
+      }
       if (sim.outcome === 'won') {
         const id = sim.scenario.id, took = sim.t - sim.t0;
         this.lastWin = { id, t0: Math.round(sim.t0), took, fair: this.fair, invitedAt: this.invitedAt };
@@ -899,10 +907,10 @@ class GameStore {
     return ready();
   }
 
-  private publish(force: boolean) {
+  private publish(force: boolean, save = force) {
     const sim = this.sim;
     if (!sim) return;
-    if (force) this.keep();
+    if (save) this.keep();
     const now = performance.now();
     if (!force && now - this.lastSnap < 200) return;
     this.lastSnap = now;

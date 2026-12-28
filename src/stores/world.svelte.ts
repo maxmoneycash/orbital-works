@@ -12,7 +12,7 @@
  */
 import { addressOf, firstInLine, order, spotOf, type Spot, type StopId } from '../world/stops';
 import { Ways, type LineScene, type SceneId } from '../world/ways';
-import { gameStore } from './game.svelte';
+import { gameStore, readChallenge } from './game.svelte';
 import { uiStore } from './ui.svelte';
 
 export type { LineScene, SceneId };
@@ -71,6 +71,35 @@ class WorldStore extends Ways {
   hold(who: string, on: boolean) { if (!!this.holds[who] !== on) this.holds[who] = on; }
   readonly still = still;
 
+  /** The overlay may have mounted on another stop if the strip was
+   * used before startup. Give a shared design the same view on Back. */
+  showSharedDesign() {
+    if (this.stop !== 'earth' || !new URLSearchParams(location.search).get('d')) return;
+    if (uiStore.isMobile) {
+      uiStore.openMobileSheet('designer');
+      uiStore.mobileSheetPosition.expanded = true;
+    } else uiStore.designerOpen = true;
+  }
+
+  /** An early strip choice can take us away from a Command link before
+   * the tracker is ready. Back must still open it when we reach Earth. */
+  trackerReady(welcome: () => void) {
+    const openCommand = () => {
+      if (gameStore.phase !== 'off') return;
+      const q = new URLSearchParams(location.search), challenge = readChallenge(q);
+      if (challenge || q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) {
+        void gameStore.reopen(challenge);
+      }
+    };
+    // Direct visits set up the mission before the first camera move.
+    if (this.stop === 'earth') openCommand();
+    this.onArrive = at => {
+      if (at.stop !== 'earth') return;
+      openCommand();
+      welcome();
+    };
+  }
+
   constructor() {
     super({
       // Compare destinations. Selecting this one again keeps the invitation,
@@ -91,8 +120,9 @@ class WorldStore extends Ways {
     if (typeof window === 'undefined') return;
     history.replaceState({ ...history.state, world: true }, '');
     addEventListener('popstate', () => {
-      if (this.startupFailed) location.reload();
-      else this.go(visit(), false);
+      if (this.startupFailed) return location.reload();
+      this.go(visit(), false);
+      this.showSharedDesign();
     });
   }
 }

@@ -11,6 +11,7 @@
   import { AHEAD, HELD, STEP, type Craft, type End, type Flight, type Hand, type Wreck } from '../catch/flight';
   import { SHIP, type ShipReturn } from '../catch/ship';
   import { craft, daily, sortie } from '../catch/run';
+  import { HeldControls, gamepadReader } from '../voyage/hands';
   import { catchStore, today } from '../stores/catch.svelte';
   import { soundStore } from '../stores/sound.svelte';
   import { ICON_SOUND_OFF, ICON_SOUND_ON } from './shared/icons';
@@ -35,7 +36,7 @@
   function begin(f: Flight) {
     stage = 'wait'; dark = true; end = null; title = ''; cue = ''; picture = null; clearTimeout(timer);
     timer = window.setTimeout(() => {
-      const s = site(); if (!s) return; g = craft(f, day ? [] : wrecks); acc = since = sway = 0; bang = null; gone = lit = out = false; pop = 0; passed = []; rung = 0; cut = true; keys.clear(); fingers.clear(); stick = null;
+      const s = site(); if (!s) return; g = craft(f, day ? [] : wrecks); acc = since = sway = 0; bang = null; gone = lit = out = false; pop = 0; passed = []; rung = 0; cut = true; held = 0; release();
       const base = f.ship ? SHIP.held : HELD, over = base + f.high - (f.ship ? 300 : 420), [x, z] = g.line(over - base); s.catchBegin({ vehicle: f.ship ? 'ship' : 'booster', preset: f.light, clouds: f.low ? 1.7 : f.light === 1 ? 0.7 : 1, thick: f.low, over: f.low ? [0, base + 215, 0] : [x, over, z], wrecks: day ? [] : wrecks }); s.catchSound(soundStore.on);
       stage = 'fly'; draw(0.016, 0.016); draw(0.016, 0.016); dark = false; title = day ? 'Today' : f.twist || (f.n === 1 ? '' : `Flight ${f.n}`); timer = window.setTimeout(() => (title = ''), 1900);
     }, dark && !g ? 60 : 300);
@@ -49,6 +50,7 @@
   function todays() { if (catchStore.flownToday) return; day = true; begin(daily(today())); }
 
   function finish(r: Craft) {
+    release();
     const how = r.end!; stage = 'end'; since = 0; cue = title = ''; let pay = 0; buzz(how === 'caught' ? 40 : 160);
     if (how === 'caught') { site()?.catchCue('clank'); soundStore.lap(true); if (day) pay = catchStore.flew({ date: today(), end: how, off: r.off, fast: r.fast }); else { got += 1; pay = catchStore.caught(n, got, r.ship); } }
     else { site()?.catchCue('boom'); bang = r.ship ? [r.x, Math.max(10, r.y + SHIP.mid), r.z] : [r.x + r.lx * 30, Math.max(12, r.y + 26), r.z + r.lz * 30]; gone = true; if (day) catchStore.flew({ date: today(), end: how, off: r.off, fast: r.fast }); else { left -= 1; wrecks = [...wrecks, r.wreck()]; } }
@@ -113,24 +115,64 @@
   }
 
   // ── Hands ──
-  const keys = new Set<string>(), fingers = new Set<number>(); let stick = $state<{ x: number; y: number; dx: number; dy: number } | null>(null), lead: number | null = null, aim = { x: 0, y: 0 }, held = 0, wasPad = false;
+  const input = new HeldControls(), { keys } = input;
+  const readGamepad = gamepadReader(navigator);
+  let stick = $state<{ x: number; y: number; dx: number; dy: number } | null>(null), lead: number | null = null, aim = { x: 0, y: 0 }, held = 0;
   const WAYS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1], KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, 1], KeyS: [0, -1] };
   function hands(dt: number): Hand {
-    let x = 0, y = 0, burn = keys.has('Space') || keys.has('button') || (touch ? false : fingers.size > 0); for (const k of keys) { const w = WAYS[k]; if (w) { x += w[0]; y += w[1]; } }
-    const p = [...(navigator.getGamepads?.() ?? [])].find((q) => q?.connected && q.axes.length > 1); if (p) { const d = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86); x += d(p.axes[0]); y -= d(p.axes[1]); burn ||= !!p.buttons[0]?.pressed || (p.buttons[7]?.value ?? 0) > 0.3; }
+    let x = 0, y = 0, burn = input.boosting; for (const k of keys) { const w = WAYS[k]; if (w) { x += w[0]; y += w[1]; } }
+    const p = document.hasFocus() ? readGamepad() : null;
+    if (p) { const d = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86); x += d(p.axes[0]); y -= d(p.axes[1]); burn ||= !!p.buttons[0]?.pressed || (p.buttons[7]?.value ?? 0) > 0.3; }
     if (stick) { const r = Math.min(innerWidth, innerHeight) * 0.15; x += stick.dx / r; y -= stick.dy / r; } else if (!x && !y && !p) { const k = Math.min(1, (held += dt) / 2); x = aim.x * k; y = aim.y * k; }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } if (burn !== burning) burning = burn; return { x, y, burn };
   }
-  function down(e: PointerEvent) { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); fingers.add(e.pointerId); if (e.pointerType !== 'mouse' && lead == null) { lead = e.pointerId; stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; } }
+  function burn(e: PointerEvent) {
+    if (stage === 'fly' && e.button === 0 && input.capture(e)) input.boost(e.pointerId);
+  }
+  function down(e: PointerEvent) {
+    // A touchscreen on a mouse-first device has no Burn disc. A second
+    // contact can burn while the steering thumb stays on the stick.
+    if (e.pointerType === 'mouse' || (!touch && lead !== null)) { burn(e); return; }
+    if (stage !== 'fly' || e.button !== 0 || lead !== null || !input.capture(e)) return;
+    lead = e.pointerId;
+    stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+  }
   function move(e: PointerEvent) {
-    if (e.pointerId === lead && stick) { stick = { ...stick, dx: e.clientX - stick.x, dy: e.clientY - stick.y }; return; } if (e.pointerType !== 'mouse') return; if (cross) cross.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    if (e.pointerId === lead && stick) { stick = { ...stick, dx: e.clientX - stick.x, dy: e.clientY - stick.y }; return; }
+    if (stage !== 'fly' || e.pointerType !== 'mouse' || (e.buttons && !input.hasBoost(e.pointerId))) return;
+    if (cross) cross.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
     const f = (d: number, r: number) => { const k = d / r; return Math.abs(k) < 0.1 ? 0 : clamp(k - Math.sign(k) * 0.1, -1, 1); }; aim = { x: f(e.clientX - innerWidth / 2, innerWidth * 0.36), y: f(innerHeight / 2 - e.clientY, innerHeight * 0.4) };
   }
-  function up(e: PointerEvent) { fingers.delete(e.pointerId); if (e.pointerId === lead) { lead = null; stick = null; } }
-  function let_go() { keys.clear(); fingers.clear(); lead = null; stick = null; aim = { x: 0, y: 0 }; }
+  function clearAim() {
+    aim = { x: 0, y: 0 };
+    if (cross) cross.style.transform = '';
+  }
+  function up(e: PointerEvent) {
+    if (e.type !== 'pointerup' && e.pointerType === 'mouse' && input.hasBoost(e.pointerId)) clearAim();
+    input.lift(e.pointerId);
+    if (e.pointerId === lead) { lead = null; stick = null; }
+  }
+  function releasePointers() {
+    input.clearPointers();
+    lead = null;
+    stick = null;
+    clearAim();
+  }
+  function release() { keys.clear(); releasePointers(); burning = false; }
+  function visibility() {
+    last = 0;
+    if (document.hidden) release();
+  }
   function onKey(e: KeyboardEvent) {
     e.stopImmediatePropagation(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (e.metaKey || e.ctrlKey || e.altKey) return; if (e.key === 'Escape') { e.preventDefault(); leave(); return; }
-    const button = e.target instanceof HTMLButtonElement; if (e.code in WAYS || (e.code === 'Space' && !button)) { e.preventDefault(); if (stage === 'end' && e.code === 'Space' && !e.repeat) onward(); else keys.add(e.code); return; } if (e.repeat) return;
+    const button = e.target instanceof HTMLButtonElement;
+    if (e.code in WAYS || (e.code === 'Space' && (!button || (e.target as HTMLButtonElement).classList.contains('burn')))) {
+      e.preventDefault();
+      if (stage === 'end' && e.code === 'Space' && !e.repeat) onward();
+      else if (stage === 'fly') input.press(e);
+      return;
+    }
+    if (e.repeat) return;
     const k = e.key.toLowerCase(); if ((k === 'enter' && !button) || (k === 'r' && stage === 'end')) onward(); else if (k === 'm') sound();
   }
   const buzz = (ms: number) => { try { if (touch) navigator.vibrate?.(ms); } catch { /* not on this one */ } };
@@ -159,13 +201,14 @@
   let next: HTMLButtonElement | undefined = $state();
 </script>
 
-<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={let_go} />
+<svelte:document onvisibilitychange={visibility} />
+<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={release} onpagehide={release} onresize={releasePointers} />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} onclick={press}>{@html html}</button>{/snippet}
 
 <div class="catch" role="dialog" aria-label="Catch">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="hands" class:fly={stage === 'fly'} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} oncontextmenu={(e) => e.preventDefault()}></div>
+  <div class="hands" class:fly={stage === 'fly'} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} oncontextmenu={(e) => e.preventDefault()}></div>
   {#if dark && begun}<div class="dark" transition:fade={{ duration: calm ? 0 : 260 }}></div>{/if}
   {#if !begun}<div class="title" out:fade={{ duration: 400 }}><h1>Catch</h1><i class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>{/if}
 
@@ -175,7 +218,7 @@
     {#if cue}{#key cue}<p class="tell" class:now={cue.startsWith('Hold')} in:fade={{ duration: 200 }}>{cue}</p>{/key}{/if}
     {#if !touch}<div class="cross" bind:this={cross}><i></i></div>{/if}
     {#if stick}<div class="stick" style="left: {stick.x}px; top: {stick.y}px"><i style="transform: translate({clamp(stick.dx * 0.5, -30, 30)}px, {clamp(stick.dy * 0.5, -30, 30)}px)"></i></div>{/if}
-    {#if touch}<button class="burn" class:on={burning} aria-label="Burn" onpointerdown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); keys.add('button'); }} onpointerup={() => keys.delete('button')} onpointercancel={() => keys.delete('button')} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
+    {#if touch}<button class="burn" class:on={burning} aria-label="Burn" onpointerdown={burn} onpointerup={up} onpointercancel={up} onlostpointercapture={up} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
   {/if}
 
   {#if stage === 'end' && end}
