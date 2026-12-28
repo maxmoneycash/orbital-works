@@ -42,4 +42,22 @@ for (const mode of ['free', 'pad', 'launch']) {
   assert.equal(api.phase, mode === 'free' ? 'ready' : '', 'Catch waits for the real pad message');
   assert.equal(uiStore.starship, mode);
 }
+// Catch can tick between the browser committing its own network error page
+// and the parent handling the frame's load event.
+{
+  const source = readFileSync('src/ui/CatchGame.svelte', 'utf8')
+    .split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
+  const { code } = transformSync(source, { loader: 'ts', define: { 'import.meta.env.DEV': 'false' } });
+  const frame = { contentDocument: null, contentWindow: { get __starship() { throw new DOMException('Offline', 'SecurityError'); } } };
+  const tick = runInNewContext(code + '\nloop', {
+    $props: () => ({ frame, ready: false }), $state: x => x, $derived: x => x, $effect() {}, onMount() {},
+    matchMedia: () => ({ matches: false }), requestAnimationFrame: () => 1, document: { hidden: false },
+  });
+  tick(10);
+  const g3 = { v: { progress: 0.5 } };
+  frame.contentWindow = { __starship: { g3 } };
+  frame.contentDocument = { defaultView: frame.contentWindow };
+  tick(30);
+  assert(g3.etx && g3.spPre, 'a readable Catch frame can warm its models after recovery');
+}
 console.log('Passed Starship and Catch frame recovery and optional launch fallback.');

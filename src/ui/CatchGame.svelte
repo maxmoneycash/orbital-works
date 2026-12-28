@@ -18,7 +18,8 @@
   let { frame, ready, lift = 0, leave }: { frame: HTMLIFrameElement | undefined; /** The launch site is there to be drawn on. */ ready: boolean; /** Leaving: how far the camera has climbed away, 0 to 1. */ lift?: number; leave: () => void } = $props();
 
   interface Site { catchBegin(o: object): object | false; catchFrame(s: object, dt: number, real: number): object | null; catchCue(k: string): void; catchSound(on: boolean): void; g3: { v: { progress?: number } | null; etx: boolean; spPre: boolean } }
-  const site = () => (frame?.contentWindow as unknown as { __starship?: Site } | null)?.__starship ?? null;
+  // A network error page has a window but no document readable by the game.
+  const site = () => (frame?.contentDocument?.defaultView as { __starship?: Site } | null | undefined)?.__starship ?? null;
   const media = (q: string) => matchMedia(q).matches, touch = media('(pointer: coarse)'), calm = media('(prefers-reduced-motion: reduce)');
   const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const I = { close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'), next: svg('<path d="M3 8h10M9 4l4 4-4 4"/>'), again: svg('<path d="M12.900 8.900A5 5 0 1 1 12.200 5.200M12.600 2.600v3h-3"/>'), send: svg('<path d="M8 9.800V2.200M5.200 4.800L8 2l2.800 2.800M3.200 8.200v5.600h9.600V8.200"/>'), camera: svg('<path d="M2.200 5h2.500l1.100-1.700h4.400L11.300 5h2.500v7.700H2.200z"/><circle cx="8" cy="8.600" r="2.300"/>') };
