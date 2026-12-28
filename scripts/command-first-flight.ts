@@ -9,6 +9,7 @@
  */
 import { Sim, SCENARIOS, burnsBetween, forecast, type Config } from '../src/game/sim';
 import { craftRules, firstFlight } from '../src/game/program';
+import { imagingAdvice } from '../src/ui/command-advice';
 
 const sc = SCENARIOS.find((x) => x.id === 'first-watch')!;
 const own = process.env.RULES ? JSON.parse(process.env.RULES) : null;
@@ -25,24 +26,21 @@ function play(rules: ReturnType<typeof craftRules>, t0: number, who: Player) {
   const sim = new Sim(cfg, t0, undefined, true, sc, rules);
   let presses = 0;
   while (!sim.outcome && presses++ < 80) {
-    // What the window marks here (CommandWindow's advice), done once each.
-    for (let k = 0; k < 2 && who !== 'idle'; k++) {
-      const ins = sim.inspector, burns = Math.floor(sim.dv / sim.r.burnDv), on = sim.inspectorActive && ins.mode !== 'dry';
-      const near = on && ins.rangeKm <= sim.r.dazzleKm, pending = sim.orders.some((o) => o.kind === 'raise' || o.kind === 'lower');
-      const queued = sim.orders.find((o) => o.kind === 'shutter-close' || o.kind === 'shutter-open')?.kind;
-      const closed = queued ? queued === 'shutter-close' : !sim.shutterOpen;
-      let mark = '';
-      if (on && pending) mark = near && !sim.contact && !closed ? 'cover' : '';
-      else if (near) mark = ins.mode === 'shadow' && !ins.retask && burns ? 'burn' : closed ? '' : 'cover';
-      else if (on && ins.mode === 'chase' && !ins.retask && burns && sim.contact) mark = 'burn';
-      else if (closed) mark = 'cover';
-      if (mark === 'burn') {
-        const go = sim.bestCourses(sim.courseHeights().map((a) => sim.outlook(a))).slice(1).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))[0];
-        if (go) for (const b of burnsBetween(sim.orbit.altKm, go.altKm, sim.r)) for (let i = 0; i < b.n; i++) sim.order(b.kind);
-      } else if (mark === 'cover' && who === 'marked') sim.order(closed ? 'shutter-open' : 'shutter-close');
-      else break;
+    // Follow the actual marked row, without a second set of heuristics.
+    const windows = sim.lookahead(16, 30);
+    if (who !== 'idle') {
+      const next = windows.find(w => w.kind === 'contact' && w.end > sim.t);
+      const advice = imagingAdvice({
+        altKm: sim.orbit.altKm, home: sim.home, stored: sim.stored, orders: sim.orders, shutterOpen: sim.shutterOpen,
+        inspector: sim.inspectorActive ? sim.inspector : null, jammed: sim.jammedBy?.name ?? null,
+        contact: sim.contact?.name ?? null, nextContact: next ? { name: next.name, at: next.start } : null,
+        get courses() { return sim.bestCourses(sim.courseHeights().map(a => sim.outlook(a))); },
+      }, rules);
+      if (advice?.mark === 'burn') {
+        for (const b of burnsBetween(sim.orbit.altKm, advice.altKm, sim.r)) for (let i = 0; i < b.n; i++) sim.order(b.kind);
+      } else if (advice?.mark === 'cover' && who === 'marked') sim.order(sim.shutterOpen ? 'shutter-close' : 'shutter-open');
     }
-    const to = Math.min(sim.nextStop(sim.lookahead(16, 30)), sim.deadline) + 10, a = sim.alert;
+    const to = Math.min(sim.nextStop(windows), sim.deadline) + 10, a = sim.alert;
     while (!sim.outcome && sim.alert === a && sim.t < to) sim.advanceTo(Math.min(to, sim.t + 10));
   }
   return { won: sim.outcome === 'won', why: sim.outcome, home: sim.home, presses, h: (sim.t - t0) / 3600 };

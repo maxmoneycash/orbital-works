@@ -41,6 +41,9 @@
   });
 </script>
 
+<svelte:document onvisibilitychange={() => { if (document.hidden) gameStore.suspend(); }} />
+<svelte:window onpagehide={() => gameStore.suspend()} />
+
 <!-- The tracker's own things are at Earth: anywhere else they step aside, and are there again as they were. -->
 <div id="ui-overlay" class:elsewhere={worldStore.stop !== 'earth' || worldStore.scene === 'out'}>
   {#if uiStore.chromeVisible}

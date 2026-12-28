@@ -10,7 +10,7 @@
  */
 import { Sim, forecast, launchOrbit, orbitOmm, targetOrbit, burnsBetween, medalFor, RULES, SCENARIOS, MISSIONS, FLAGSHIP, STATIONS, SITES, HOSTILE_STATIONS, type Rules, type Scenario, type RvPlan, type Config, type Env, type Forecast, type LogEntry, type Order, type OrderKind, type Orbit, type Outcome, type SiteState, type Window, type InspectorMode, type Course } from '../game/sim';
 import { NO_LEVELS, STANDARD, craftRules, firstFlight, flagshipLossPay, lossPay, stationsFor, total, winPay, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
-import { epochToGmst, epochToUnix, unixToEpoch } from '../astro/epoch';
+import { epochToGmst, epochToUnix, getCurrentRealTimeEpoch, unixToEpoch } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { parseOMM } from '../astro/propagator';
 import type { Marker, Satellite } from '../types';
@@ -20,6 +20,7 @@ import { programStore } from './program.svelte';
 import { romanStore } from './roman.svelte';
 import { ROMAN_START } from '../game/roman';
 import { preferences } from '../data/preferences';
+import { forgetFlight, keepFlight, readFlight, type TrackerClock } from '../game/flight';
 
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
 export const LOOKOUT_NORAD = 99001;
@@ -104,9 +105,20 @@ function readByStarship(): boolean {
   return !(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 const WINS_KEY = 'orbital_command_wins';
-/** Each mission won, with the fastest time to win it in seconds. */
-function savedWins(): Record<string, number> {
-  try { const v = JSON.parse(localStorage.getItem(WINS_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+/** Fastest time in seconds, or longest working life in years for Roman. */
+function better(sc: Scenario, score: number, best?: number) {
+  return best == null || (sc.kind === 'flagship' ? score > best : score < best);
+}
+function savedWins(current: Record<string, number> = {}) {
+  const wins = { ...current };
+  try {
+    const saved = JSON.parse(preferences.getItem(WINS_KEY) || '{}');
+    for (const sc of MISSIONS) {
+      const score = saved?.[sc.id];
+      if (Number.isFinite(score) && score > 0 && better(sc, score, wins[sc.id])) wins[sc.id] = score;
+    }
+  } catch { /* keep this tab's results */ }
+  return wins;
 }
 
 /** How long a jump rests on a picture, seconds: as long as its flash on the globe lasts. */
@@ -116,6 +128,12 @@ const READ = 4;
 const DECIDED = 1.6;
 /** How long a whole jump to the next event takes, seconds. */
 const JUMP = 2.2;
+
+function trackerClock(): TrackerClock {
+  const { epoch, multiplier, paused } = timeStore;
+  const now = !paused && multiplier === 1 && Math.abs(epochToUnix(epoch) - Date.now() / 1000) < 5;
+  return { epoch, now, multiplier, paused };
+}
 
 export type Phase = 'off' | 'build' | 'ops' | 'over';
 export const SPEEDS = [1, 60, 600] as const;
@@ -162,7 +180,7 @@ class GameStore {
   /** Missions won, and the fastest win of each, in seconds; for the flagship, the most years at L2. */
   wins = $state<Record<string, number>>(savedWins());
   /** The last win: which mission, launched when, and how long it took (the career reads it for the daily). */
-  lastWin = $state<{ id: string; t0: number; took: number; fair: boolean } | null>(null);
+  lastWin = $state<{ id: string; t0: number; took: number; fair: boolean; invitedAt: number | null } | null>(null);
   /** What the mission just finished paid. */
   earned = $state<Earned | null>(null);
   // The build.
@@ -185,9 +203,17 @@ class GameStore {
     if (!uiStore.isMobile) preferences.setItem(WINDOW_KEY, String(open));
   }
   revealWindow() { this.desktopOpen = true; }
+  /** Bring Mission forward even if a plan already exists behind Career. */
+  missionFocus = $state(0);
+  private showMission() {
+    this.missionFocus++;
+    this.revealWindow();
+    if (uiStore.isMobile) uiStore.openMobileSheet('command');
+  }
 
-  /** The running game. Not reactive: read it every frame. */
-  sim: Sim | null = null;
+  /** Track a change of flight for the panel's rules. Only snapshots publish
+   * changes within the same flight, never the per-frame simulation. */
+  sim = $state.raw<Sim | null>(null);
   /** The game's satellites as catalogue entries, and a counter the app watches. Not reactive. */
   satellites: Satellite[] = [];
   satsRev = 0;
@@ -202,7 +228,8 @@ class GameStore {
   releaseCamera = false;
   private lastSnap = 0;
   private forecastTimer = 0;
-  private savedClock: { multiplier: number; paused: boolean } | null = null;
+  private savedClock: TrackerClock | null = null;
+  private flightLink: string | null = null;
   private winCache: { sim: Sim; key: string; t: number; list: Window[] } | null = null;
 
   get config(): Config { return { altKm: this.altKm, incDeg: this.buildIncDeg, stations: [...this.stations] }; }
@@ -242,24 +269,45 @@ class GameStore {
   private showCommand(id?: string, resume?: string) {
     // Unnamed, it means a mission for LOOKOUT-1: the flagship is always asked for by name.
     if (!id && this.isFlagship && (this.phase === 'off' || this.phase === 'build')) id = SCENARIOS[0].id;
-    this.revealWindow();
-    if (uiStore.isMobile) uiStore.openMobileSheet('command');
+    this.showMission();
     if (this.phase === 'build' && id && id !== this.scenario.id) this.pick(id);
     if (this.phase !== 'off') return;
     if (id) this.pick(id);
     timeStore.cancelMotion();
-    this.savedClock = { multiplier: timeStore.multiplier, paused: timeStore.paused };
+    this.savedClock = trackerClock();
     const loading = this.toBuild(resume);
     // The address bar carries the game, so it can be copied and sent as it is.
     setPath('/command');
     return loading;
   }
 
-  /** The address asked for the game: pick up a Roman flight a reload interrupted, or start planning. */
-  async reopen() {
+  /** The address asked for the game. A different invitation always gets its
+   * own plan. A reload reopens the last pass paused, without replaying launch. */
+  async reopen(challenge: Challenge | null = null) {
     // The player can already have started a different mission while the globe loaded.
     if (this.phase !== 'off') return;
-    const kept = romanStore.kept;
+    const kept = challenge ? null : romanStore.kept;
+    const link = challenge && JSON.stringify(challenge);
+    const saved = !kept && readFlight(link, programStore.fleet, appEnv);
+    if (saved) {
+      this.savedClock = saved.clock;
+      this.flightLink = link;
+      this.invitedAt = saved.invitedAt;
+      this.challenged = challenge?.id ?? null;
+      this.challengeT = challenge?.t ?? null;
+      this.challengeTime = !!challenge?.t;
+      this.scenario = saved.sim.scenario;
+      this.buildT0 = saved.sim.t0;
+      this.altKm = saved.config.altKm;
+      this.incDeg = saved.config.incDeg;
+      this.stations = saved.config.stations;
+      this.tuned = true;
+      this.flown = { craft: saved.craft, levels: saved.levels };
+      this.showMission();
+      this.startFlight(saved.sim, saved.speed, true);
+      return;
+    }
+    if (challenge) { this.openChallenge(challenge); return; }
     await this.showCommand(kept ? FLAGSHIP.id : undefined, kept ?? undefined);
   }
 
@@ -278,13 +326,7 @@ class GameStore {
   }
 
   private toBuild(resume?: string) {
-    // An abandoned jump must never move the clock after the new plan is frozen.
-    timeStore.cancelMotion();
-    this.jump = this.back = null;
-    this.sim = null;
-    this.snap = null;
-    this.flown = null;
-    this.earned = null;
+    this.clearFlight();
     if (this.isFlagship) {
       // Nothing to build: Roman is waiting where the rocket left it.
       const loading = romanStore.enter(resume ? { text: resume, start: sim => this.flyRoman(sim) } : null);
@@ -376,24 +418,38 @@ class GameStore {
     setTimeout(next, 0);
   }
 
-  /** End the game: its satellites leave the catalogue and its markers come off the globe. */
-  close() {
-    // A pending restore can only be discarded through Abandon.
-    if (this.phase === 'off' || romanStore.restoring) return;
+  /** Release the previous simulation and never let its jump move the next plan. */
+  private clearFlight() {
+    if (this.sim) forgetFlight();
     timeStore.cancelMotion();
     this.jump = this.back = null;
-    this.phase = 'off';
-    this.tuned = false;
-    romanStore.leave();
+    this.winCache = this.courseCache = null;
+    this.flightLink = null;
     this.sim = null;
     this.snap = null;
     this.flown = null;
     this.earned = null;
-    if (this.savedClock) { timeStore.multiplier = this.savedClock.multiplier; timeStore.paused = this.savedClock.paused; }
+  }
+
+  /** End the game: its satellites leave the catalogue and its markers come off the globe. */
+  close() {
+    // A pending restore can only be discarded through Abandon.
+    if (this.phase === 'off' || romanStore.restoring) return;
+    this.clearFlight();
+    this.phase = 'off';
+    this.tuned = false;
+    romanStore.leave();
+    if (this.savedClock) {
+      const { multiplier, paused, epoch, now } = this.savedClock;
+      timeStore.multiplier = multiplier;
+      timeStore.paused = paused;
+      if (this.challengeTime) timeStore.epoch = now ? getCurrentRealTimeEpoch() : epoch;
+    }
     this.savedClock = null;
-    if (this.challengeTime) { this.challengeTime = false; timeStore.jumpToNow(); }
+    this.challengeTime = false;
     this.challenged = null;
     this.challengeT = null;
+    this.invitedAt = null;
     this.sync();
     setPath('/');
   }
@@ -406,14 +462,15 @@ class GameStore {
   openChallenge(c: Challenge) {
     if (romanStore.restoring) return;
     timeStore.cancelMotion();
-    const prior = this.savedClock ?? { multiplier: timeStore.multiplier, paused: timeStore.paused };
+    const prior = this.savedClock ?? trackerClock();
     // Ending a mission under way here must not start a jump back to now: the clock is about to be set.
     if (this.phase === 'ops' || this.phase === 'over') { this.challengeTime = false; this.close(); }
     if (c.t) { timeStore.paused = true; timeStore.epoch = unixToEpoch(c.t); this.challengeTime = true; }
     this.challenged = c.id;
     this.challengeT = c.t ?? null;
+    this.invitedAt = Date.now();
     // Planning already: change mission and plan again at the challenge's moment. Otherwise start planning.
-    if (this.phase === 'build') { this.pick(c.id); this.toBuild(); this.revealWindow(); if (uiStore.isMobile) uiStore.openMobileSheet('command'); }
+    if (this.phase === 'build') { this.pick(c.id); this.toBuild(); this.showMission(); }
     else this.open(c.id);
     // Leaving the game gives back the clock as it was before the link moved it.
     this.savedClock = prior;
@@ -427,7 +484,9 @@ class GameStore {
   }
   /** The mission a link invited this visitor to, which opens whatever their level. */
   challenged = $state<string | null>(null);
-  /** A link moved the clock to its launch moment; leaving the game brings it back to now. */
+  /** The real date the challenge opened, for dailies that cross midnight. */
+  private invitedAt: number | null = null;
+  /** A link moved the clock to its launch moment. Restore the prior clock on exit. */
   private challengeTime = false;
   /** The challenge's launch moment, kept for flying it again. */
   private challengeT: number | null = null;
@@ -537,14 +596,42 @@ class GameStore {
     // Flying again from the end screen: the last flight's rules are done with.
     this.sim = null;
     const rules = this.rules;
-    this.sim = new Sim(this.config, this.buildT0, appEnv, true, this.scenario, rules);
+    // A build edited after opening a challenge must still match on reload.
+    this.flightLink = null;
+    if (this.fair) {
+      const url = new URL(this.challengeUrl());
+      this.flightLink = JSON.stringify(readChallenge(url.searchParams));
+      try { history.replaceState(history.state, '', url.pathname + url.search); } catch { /* no history */ }
+    } else setPath('/command');
+    this.startFlight(new Sim(this.config, this.buildT0, appEnv, true, this.scenario, rules), 60, false);
+  }
+
+  private startFlight(sim: Sim, speed: number, paused: boolean) {
+    this.sim = sim;
     this.phase = 'ops';
     this.releaseCamera = true;
     this.focus++;
-    this.setSpeed(60);
-    timeStore.epoch = unixToEpoch(this.buildT0);
+    this.setSpeed(speed);
+    timeStore.paused = paused;
+    timeStore.epoch = unixToEpoch(sim.t);
+    timeStore.displayUnix = sim.t;
     this.publish(true);
     this.sync();
+  }
+
+  /** A phone may discard the page as soon as it leaves the foreground. */
+  suspend() {
+    if (!this.sim || this.phase !== 'ops') return;
+    timeStore.cancelMotion();
+    timeStore.paused = true;
+    this.checkClock();
+    this.keep();
+  }
+
+  private keep() {
+    if (!this.sim || !this.flown || !this.savedClock || this.phase !== 'ops') return;
+    const speed = timeStore.multiplier > 0 && !timeStore.scrubActive ? timeStore.multiplier : 1;
+    keepFlight(this.sim, { config: this.config, ...this.flown, link: this.flightLink, invitedAt: this.invitedAt, clock: this.savedClock }, speed);
   }
 
   /** Take over Roman. */
@@ -565,24 +652,27 @@ class GameStore {
     if (ended || (sim?.outcome && this.phase === 'ops')) this.endRoman();
   }
   private endRoman() {
-    const sim = romanStore.sim!, id = this.scenario.id;
+    const sim = romanStore.sim!;
     this.phase = 'over';
     timeStore.paused = true;
-    if (sim.outcome === 'won') {
-      const best = this.wins[id];
-      this.earned = winPay(this.scenario, sim.score, best == null);
-      if (best == null || sim.score > best) {
-        this.wins = { ...this.wins, [id]: sim.score };
-        try { localStorage.setItem(WINS_KEY, JSON.stringify(this.wins)); } catch { /* private window */ }
-      }
-    } else this.earned = flagshipLossPay(sim.milestones);
+    this.earned = sim.outcome === 'won' ? this.recordWin(this.scenario, sim.score) : flagshipLossPay(sim.milestones);
     if (this.earned) programStore.earn(this.earned);
+  }
+
+  private recordWin(sc: Scenario, score: number) {
+    // A different tab may have finished a mission since this one launched.
+    const wins = savedWins(this.wins), best = wins[sc.id];
+    if (better(sc, score, best)) wins[sc.id] = score;
+    this.wins = wins;
+    preferences.setItem(WINS_KEY, JSON.stringify(wins));
+    return winPay(sc, score, best == null);
   }
 
   restart() { this.toBuild(); }
 
   setSpeed(m: number) {
     timeStore.cancelMotion();
+    this.motionRevision = timeStore.motionRevision;
     this.jump = null;
     this.back = null;
     this.speed = m;
@@ -607,15 +697,47 @@ class GameStore {
     if (b.at != null && performance.now() >= b.at && !this.jumpHeld) this.setSpeed(b.speed);
   }
 
-  order(kind: OrderKind) { this.jump = null; this.sim?.order(kind); this.decided(); this.publish(true); }
+  /** The tracker can look into the past. The satellite only flies forward. */
+  get behind() { return !!this.snap && this.snap.t - epochToUnix(timeStore.epoch) > 2; }
+  private motionRevision = 0;
+  private checkClock() {
+    if (this.motionRevision !== timeStore.motionRevision || timeStore.paused) {
+      this.jump = this.back = null;
+      this.motionRevision = timeStore.motionRevision;
+    }
+  }
+
+  /** An order takes effect on the current pass, even halfway through a jump. */
+  private stopForOrder(sim: Sim) {
+    this.checkClock();
+    if (timeStore.warping || this.jump || this.behind || timeStore.scrubActive) {
+      timeStore.cancelMotion();
+      this.motionRevision = timeStore.motionRevision;
+      timeStore.epoch = unixToEpoch(sim.t);
+      if (timeStore.multiplier <= 0) timeStore.multiplier = 1;
+    }
+    this.jump = null;
+  }
+  order(kind: OrderKind) {
+    if (!this.sim || this.phase !== 'ops') return;
+    this.stopForOrder(this.sim);
+    this.sim.order(kind);
+    this.decided();
+    this.publish(true);
+  }
   /** Give up the mission under way and plan a new one. */
   abandon() { if (this.inFlight || this.phase === 'over') this.toBuild(); }
-  cancelOrder(i: number) { this.jump = null; this.sim?.cancel(i); this.publish(true); }
+  cancelOrder(i: number) {
+    if (!this.sim || this.phase !== 'ops') return;
+    this.stopForOrder(this.sim);
+    this.sim.cancel(i);
+    this.publish(true);
+  }
   /** Queue the burns that take LOOKOUT-1 to a height (the plan's, or the target's). */
   goTo(altKm: number) {
     const sim = this.sim;
     if (!sim || this.phase !== 'ops') return;
-    this.jump = null;
+    this.stopForOrder(sim);
     for (const b of burnsBetween(sim.orbit.altKm, altKm, sim.r)) for (let i = 0; i < b.n; i++) sim.order(b.kind);
     this.decided();
     this.publish(true);
@@ -643,12 +765,20 @@ class GameStore {
     j.restUntil = null;
     const left = Math.max(0, j.to - sim.t);
     timeStore.warpToEpoch(unixToEpoch(j.to), Math.max(0.9, JUMP * Math.min(1, left / j.span)));
+    this.motionRevision = timeStore.motionRevision;
   }
 
   /** Jump to the next thing that happens, or the next decision. It rests on each picture taken on the way; pressed again there, it goes on. */
   skip() {
     const sim = this.sim;
     if (!sim || this.phase !== 'ops' || timeStore.warping) return;
+    this.checkClock();
+    if (sim.t - epochToUnix(timeStore.epoch) > 2) {
+      this.setSpeed(1);
+      timeStore.epoch = unixToEpoch(sim.t);
+      this.publish(true);
+      return;
+    }
     if (this.jump?.sim === sim && this.jump.restUntil != null) { this.resumeJump(sim); return; }
     // A few seconds past it, so what happens there happens before the warp ends.
     const target = Math.min(sim.nextStop(this.windowsFor(sim)), sim.deadline) + 10;
@@ -658,6 +788,7 @@ class GameStore {
     this.back = { speed, at: null };
     this.jump = { sim, to: target, span: Math.max(1, target - sim.t), restUntil: null };
     timeStore.warpToEpoch(unixToEpoch(target), JUMP);
+    this.motionRevision = timeStore.motionRevision;
   }
 
   /** Called by the app every frame with its clock. */
@@ -665,14 +796,19 @@ class GameStore {
     if (this.isFlagship) { if (this.phase === 'ops') this.tickRoman(unix); return; }
     const sim = this.sim;
     if (!sim || this.phase !== 'ops') return;
-    if (this.jump && this.jump.sim !== sim) this.jump = null;
+    const changed = this.motionRevision !== timeStore.motionRevision;
+    this.checkClock();
+    if (timeStore.paused) {
+      if (changed || this.snap?.t !== sim.t) this.publish(true);
+      return;
+    }
     if (this.jump?.restUntil != null) {
       // Someone took the clock while the jump was resting: it is theirs.
       if (timeStore.warping || timeStore.paused || timeStore.scrubActive || timeStore.multiplier !== 1) this.jump = null;
       else if (performance.now() >= this.jump.restUntil && !this.jumpHeld) this.resumeJump(sim);
-    } else if (!timeStore.warping) this.jump = null;
+    }
     this.goBack();
-    const alert = sim.alert, shots = sim.shots;
+    const alert = sim.alert, shots = sim.shots, queued = sim.orders.length;
     // Stop at the moment something needs reading, however fast the clock was running. A frame also ends
     // at each picture, so the globe always gets to draw it; at speed, the next frame catches up.
     let guard = 0;
@@ -680,7 +816,6 @@ class GameStore {
     if (sim.alert !== alert || sim.outcome) {
       // Stopped again before going back: still the speed from before the first stop.
       const speed = Math.max(timeStore.warping ? 0 : timeStore.multiplier, this.back?.speed ?? 0);
-      if (timeStore.warping) timeStore.togglePause(); // cancels the warp
       timeStore.epoch = unixToEpoch(sim.t);
       this.setSpeed(1);
       // Good news on an imaging mission asks for nothing; the rest waits for a decision.
@@ -688,15 +823,11 @@ class GameStore {
       this.focus++;
       // Whatever just happened is in the Mission window: bring it back if it was closed.
       if (!uiStore.isMobile) this.revealWindow();
-      if (sim.outcome) { this.phase = 'over'; timeStore.paused = true; }
+      if (sim.outcome) { forgetFlight(); this.phase = 'over'; timeStore.paused = true; }
       if (sim.outcome === 'won') {
         const id = sim.scenario.id, took = sim.t - sim.t0;
-        this.lastWin = { id, t0: Math.round(sim.t0), took, fair: this.fair };
-        this.earned = winPay(sim.scenario, took, this.wins[id] == null);
-        if (!(this.wins[id] <= took)) {
-          this.wins = { ...this.wins, [id]: took };
-          try { localStorage.setItem(WINS_KEY, JSON.stringify(this.wins)); } catch { /* private window */ }
-        }
+        this.lastWin = { id, t0: Math.round(sim.t0), took, fair: this.fair, invitedAt: this.invitedAt };
+        this.earned = this.recordWin(sim.scenario, took);
       }
       if (sim.outcome) {
         if (sim.outcome !== 'won') this.earned = lossPay(sim.rv ? 0 : sim.home);
@@ -706,9 +837,12 @@ class GameStore {
       this.sync();
       return;
     }
-    if (sim.shots !== shots && timeStore.warping && this.jump) {
+    // The last frame of a warp can span both a photo and its downlink.
+    // Keep the jump until the sim has also flown that frame.
+    if (sim.shots !== shots && this.jump) {
       // A picture on the way: rest here with the globe turned to it, then go on.
-      timeStore.togglePause(); // cancels the warp, which leaves the clock at 1x
+      timeStore.cancelMotion();
+      this.motionRevision = timeStore.motionRevision;
       timeStore.epoch = unixToEpoch(sim.t);
       this.jump.restUntil = performance.now() + SHOT_REST * 1000;
       this.focus++;
@@ -716,7 +850,8 @@ class GameStore {
       this.sync();
       return;
     }
-    this.publish(false);
+    if (!timeStore.warping && this.jump?.restUntil == null) this.jump = null;
+    this.publish(sim.shots !== shots || sim.orders.length !== queued);
     this.sync();
   }
 
@@ -767,6 +902,7 @@ class GameStore {
   private publish(force: boolean) {
     const sim = this.sim;
     if (!sim) return;
+    if (force) this.keep();
     const now = performance.now();
     if (!force && now - this.lastSnap < 200) return;
     this.lastSnap = now;

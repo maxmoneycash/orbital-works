@@ -65,6 +65,9 @@ class TimeStore {
 
   // Warp state — interpolation in Unix seconds (linear)
   warping = $state(false);
+  // A manual takeover can start and finish between two frames. A pending
+  // mission jump must still see that it has lost control of the clock.
+  motionRevision = 0;
   private warpTargetEpoch = 0;
   private warpStartUnix = 0;     // start position in unix seconds
   private warpTargetUnix = 0;    // target position in unix seconds
@@ -171,6 +174,7 @@ class TimeStore {
     this.warpStartTime = performance.now();
     this.preWarpMultiplier = this.multiplier;
     this.preWarpPaused = this.paused;
+    this.paused = false;
 
     // Duration scales with magnitude: ~1.2s for small jumps, ~3s for large ones
     this.warpDuration = durationSec ?? Math.min(3.0, Math.max(1.2, 0.5 + 0.6 * Math.log10(absDays + 1)));
@@ -185,7 +189,7 @@ class TimeStore {
 
   startMouseScrub() {
     if (this.scrubActive) return;
-    this.cancelWarp();
+    this.cancelMotion();
     this._scrubPrevMultiplier = this.multiplier;
     this._scrubPrevPaused = this.paused;
     this.scrubActive = true;
@@ -213,14 +217,15 @@ class TimeStore {
 
   /** Hand the clock to a new control without restoring a previous gesture later. */
   cancelMotion() {
+    this.motionRevision++;
     this.stopMouseScrub();
     this.cancelWarp();
   }
 
   togglePause() {
-    this.stopMouseScrub();
-    if (this.warping) { this.cancelWarp(); return; }
-    this.paused = !this.paused;
+    const moving = this.warping;
+    this.cancelMotion();
+    this.paused = moving || !this.paused;
   }
 
   stepForward() {

@@ -128,7 +128,7 @@ class RomanStore {
   /** The Roman story has the screen: it is told on the clock as it was before the mission, and on the published path. */
   stepAside() {
     if (!this.active || this.aside) return;
-    if (timeStore.warping) timeStore.togglePause(); // cancels the warp
+    timeStore.cancelMotion();
     this.crossing = 0;
     this.aside = { multiplier: timeStore.multiplier, paused: timeStore.paused };
     this.giveBack();
@@ -167,7 +167,7 @@ class RomanStore {
     this.snap = null;
     this.track = null;
     this.crossing = 0;
-    if (timeStore.warping) timeStore.togglePause(); // cancels the warp
+    timeStore.cancelMotion();
     this.giveBack();
     this.saved = this.aside = null;
     try { sessionStorage.removeItem(KEPT); } catch { /* nothing kept */ }
@@ -211,7 +211,7 @@ class RomanStore {
   newSim(seed: number) { return this.sky ? new RomanSim(this.sky, seed) : null; }
 
   private setClock(unix: number) {
-    if (timeStore.warping) timeStore.togglePause(); // cancels the warp
+    timeStore.cancelMotion();
     timeStore.epoch = unixToEpoch(unix);
   }
   private run(m: number) { timeStore.multiplier = m; timeStore.paused = false; }

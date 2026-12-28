@@ -469,6 +469,60 @@ export class Sim {
   /** The rendezvous target being flown to, if any. */
   get target(): RendezvousTarget | null { return this.rv ? this.scenario.targets?.[this.rv.idx] ?? null : null; }
   get targetOrbit(): Orbit | null { return this.rv ? this.rv.orbits[this.rv.idx] ?? null : null; }
+
+  /** Only the moving parts of the flight. Forecasts and propagation records
+   * are rebuilt, while a pass already in progress must not fire twice. */
+  checkpoint() {
+    const { t, orbit, dv, shutterOpen, hits, stored, sites, orders, imagingUntil,
+      shots, log, rev, alert, rv, inRange } = this;
+    return { t, orbit, dv, shutterOpen, hits, stored, sites, orders, imagingUntil,
+      shots, log, rev, alert, rv, inRange, imaging: this.imaging?.id ?? null,
+      contact: this.contact?.id ?? null, jammedBy: this.jammedBy?.id ?? null,
+      inspector: { ...this.inspector, contact: this.inspector.contact?.id ?? null } };
+  }
+
+  /** Apply a decoded checkpoint to a fresh launch using this version's
+   * stations, targets and sky. Never assign arbitrary keys from storage. */
+  resume(s: ReturnType<Sim['checkpoint']>) {
+    const { t, orbit, dv, shutterOpen, hits, stored, sites, orders, imagingUntil,
+      shots, log, rev, alert, rv, inRange, inspector } = s;
+    const validOrbit = (o: Orbit) => o && [o.altKm, o.incDeg, o.raanDeg, o.u0Deg, o.t0].every(Number.isFinite)
+      && o.altKm >= 250 && o.altKm <= 1000 && o.t0 >= this.t0 && o.t0 <= t;
+    const kinds: OrderKind[] = ['raise', 'lower', 'trim-up', 'trim-down', 'shutter-open', 'shutter-close'];
+    if (![t, dv, imagingUntil].every(Number.isFinite) || t < this.t0 || t >= this.deadline ||
+        dv < 0 || dv > this.r.startDv || typeof shutterOpen !== 'boolean' ||
+        ![hits, shots, rev, alert].every(n => Number.isInteger(n) && n >= 0) || hits >= this.r.sensorHits ||
+        !validOrbit(orbit) || !validOrbit(inspector.orbit) || !Number.isFinite(inspector.targetAlt) ||
+        !['dormant', 'chase', 'shadow', 'dry'].includes(inspector.mode) ||
+        !Number.isInteger(inspector.chasesLeft) || !Number.isInteger(inspector.seen) ||
+        (inspector.rangeKm !== null && !Number.isFinite(inspector.rangeKm)) ||
+        typeof inspector.retask !== 'boolean' || typeof inspector.closing !== 'boolean' ||
+        !SITES.every(p => ['open', 'stored', 'home'].includes(sites[p.id]) && typeof inRange[p.id] === 'boolean') ||
+        !Array.isArray(stored) || stored.length > this.r.memory || new Set(stored).size !== stored.length ||
+        SITES.filter(p => sites[p.id] === 'stored').length !== stored.length ||
+        SITES.filter(p => sites[p.id] !== 'open').length !== shots ||
+        !stored.every(id => SITES.some(p => p.id === id && sites[id] === 'stored')) ||
+        !Array.isArray(orders) || !orders.every(o => kinds.includes(o.kind) && Number.isFinite(o.issued) && o.issued <= t) ||
+        !Array.isArray(log) || !log.every(l => Number.isFinite(l.t) && typeof l.text === 'string' && ['info', 'good', 'bad', 'quiet'].includes(l.tone)) ||
+        (this.rv ? !rv : rv !== null)) throw Error('Invalid mission checkpoint');
+    if (rv) {
+      if (!Array.isArray(rv.orbits) || rv.orbits.length !== this.rv!.orbits.length || !rv.orbits.every(validOrbit) ||
+          !Number.isInteger(rv.idx) || rv.idx < 0 || rv.idx >= rv.orbits.length || !Number.isInteger(rv.evades) ||
+          (rv.lastEvade !== null && !Number.isFinite(rv.lastEvade)) || typeof rv.carrying !== 'boolean') throw Error('Invalid rendezvous');
+      // JSON encodes the initial -Infinity as null.
+      rv.lastEvade ??= -Infinity;
+    }
+    const place = (places: Place[], id: string | null) => places.find(p => p.id === id) ?? null;
+    Object.assign(this, { t, orbit, dv, shutterOpen, hits, stored, sites, orders, imagingUntil,
+      shots, log, rev, alert, rv, inRange });
+    this.contact = place(this.stations, s.contact);
+    this.jammedBy = place(this.jammers, s.jammedBy);
+    this.imaging = place(SITES, s.imaging);
+    this.inspector = { ...inspector, contact: place(this.ships, inspector.contact), rangeKm: inspector.rangeKm ?? Infinity };
+    orbitPos(orbit, t, this.pSat);
+    if (this.inspectorActive) orbitPos(inspector.orbit, t, this.pIns);
+    if (rv) this.measureTarget(t);
+  }
   /** How fast you gain on the target along the orbit, degrees a second (negative: it gains on you). */
   get closingRate() { const o = this.targetOrbit; return o ? phaseRate(this.orbit) - phaseRate(o) : 0; }
   /** What a burn costs now: more with a module aboard. */

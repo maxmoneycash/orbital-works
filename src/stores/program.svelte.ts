@@ -7,11 +7,12 @@
 import { CRAFT, NO_LEVELS, STANDARD, UPGRADES, backPay, craftFromDesign, nextPrice, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
 import { SCENARIOS } from '../game/sim';
 import { loadHistory } from '../data/design-history';
+import { preferences } from '../data/preferences';
 
 const KEY = 'orbital_program';
 
 function read(key: string): unknown {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
+  try { return JSON.parse(preferences.getItem(key) ?? 'null'); } catch { return null; }
 }
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -57,7 +58,7 @@ class ProgramStore {
   }
 
   private save() {
-    try { localStorage.setItem(KEY, JSON.stringify({ funds: this.funds, levels: this.levels, craft: this.craftId })); } catch { /* private window */ }
+    preferences.setItem(KEY, JSON.stringify({ funds: this.funds, levels: this.levels, craft: this.craftId }));
   }
 
   choose(id: string) {

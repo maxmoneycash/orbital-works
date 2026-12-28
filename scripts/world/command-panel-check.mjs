@@ -2,101 +2,7 @@
 // independently to control when the lazy Command window becomes available.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Script } from 'node:vm';
-import { build, transformSync } from 'esbuild';
-import { compileModule } from 'svelte/compiler';
-
-const bundle = await build({
-  stdin: {
-    resolveDir: process.cwd(),
-    contents: compileModule(`
-      export { flushSync } from 'svelte';
-      export { uiStore as ui } from './src/stores/ui.svelte';
-      export { romanStore as roman } from './src/stores/roman.svelte';
-      export { FLAGSHIP } from './src/game/sim';
-      export { boardMission } from './src/front-door';
-      export { epochToUnix } from './src/astro/epoch';
-      export { gameStore as game } from './src/stores/game.svelte';
-      export { careerStore as career } from './src/stores/career.svelte';
-      export { timeStore as clock } from './src/stores/time.svelte';
-      export { saveDesign } from './src/data/design-history';
-      export * from './src/ui/command-panel.svelte';
-      export const mount = callback => $effect.root(callback);
-      export const observe = callback => $effect.root(() => { $effect(() => { callback(); }); });
-    `, { filename: 'mount.svelte.js' }).js.code,
-  },
-  plugins: [{
-    name: 'stores',
-    setup(builder) {
-      builder.onLoad({ filter: /\.svelte\.ts$/ }, ({ path }) => {
-        const source = transformSync(readFileSync(path, 'utf8'), { loader: 'ts', target: 'es2022' }).code;
-        return { contents: compileModule(source, { filename: path }).js.code };
-      });
-    },
-  }],
-  write: false, bundle: true, platform: 'browser', format: 'cjs', target: 'es2022',
-  define: {
-    __DATA_MIRROR__: '""', __CELESTRAK_BASE__: '""', __SATNOGS_BASE__: '""',
-    __TLE_CACHE_MAX_AGE_H__: '1', __TLE_CACHE_EVICT_AGE_H__: '24',
-    __FORCED_TEXTURE_QUALITY__: '""', __FEEDBACK_TOYS__: 'true', 'import.meta.env.DEV': 'false',
-  },
-});
-const script = new Script(bundle.outputFiles[0].text);
-const craft = {
-  name: 'Kestrel', operator: 'Lab', missionClass: 'Survey', altKm: 550, incDeg: 97.5,
-  blurb: 'Optical surveyor', rationale: 'Rigid panels power the imager.',
-  libraryParts: ['bus-smallsat', 'wing-rigid', 'pay-dove', 'ttc-sband'], customParts: [],
-};
-
-function fixture(mobile, blocked = false, { data = new Map(), path = '/earth' } = {}) {
-  const timers = new Map(), session = new Map();
-  let serial = 0;
-  const page = {
-    module: { exports: {} }, innerWidth: mobile ? 390 : 1366,
-    location: new URL(path, 'https://test.local'), URL, URLSearchParams, performance, queueMicrotask, console,
-    history: { state: {}, replaceState(_, __, path) { if (path) page.location = new URL(path, page.location); } },
-    document: { querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {} } },
-    navigator: { userAgent: '' }, Element: class {}, addEventListener() {}, matchMedia: () => ({ matches: true }),
-    setTimeout(fn, delay) { timers.set(++serial, { fn, delay }); return serial; },
-    clearTimeout(id) { timers.delete(id); },
-    get sessionStorage() {
-      if (blocked) throw new DOMException('Blocked', 'SecurityError');
-      return { getItem: k => session.get(k) ?? null, setItem: (k, v) => session.set(k, v), removeItem: k => session.delete(k) };
-    },
-    get localStorage() {
-      if (blocked) throw new DOMException('Blocked', 'SecurityError');
-      return { getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) };
-    },
-  };
-  page.window = page;
-  script.runInNewContext(page);
-  const s = page.module.exports;
-  const { ui, flushSync, mount } = s;
-  ui.updateMobileState();
-  const overlay = mount(s.watchCommandVisibility);
-  flushSync();
-  const entry = s.saveDesign(craft, { shared: true });
-  let tabs, unmount;
-  return {
-    ...s, page, get tabs() { return tabs; },
-    loadCommand() {
-      unmount = mount(() => { tabs = s.createCommandTabs(); });
-      flushSync();
-    },
-    tryFly() { return s.flyDesign(entry.id); },
-    fly() { assert.ok(s.flyDesign(entry.id)); flushSync(); },
-    resize(width) { page.innerWidth = width; ui.updateMobileState(); flushSync(); },
-    runTour() {
-      for (const [id, timer] of timers) {
-        if (timer.delay !== 900) continue;
-        timers.delete(id);
-        timer.fn();
-      }
-      flushSync();
-    },
-    destroy() { unmount?.(); overlay(); },
-  };
-}
+import { craft, fixture } from './command-fixture.mjs';
 
 // Only explicit desktop window changes persist. The preference is available
 // before the lazy component mounts and survives a visit on a phone.
@@ -442,3 +348,21 @@ for (const leave of [false, true]) {
   f.destroy();
 }
 console.log('Roman resume, offline retry, mobile navigation, cancellation, active plan and storage checks passed.');
+
+// A panel mounted or reopened in flight must leave the frozen flight rules
+// behind when the player chooses a different mission.
+{
+  const f = fixture(true);
+  f.game.open('first-watch');
+  f.game.launch();
+  let goal;
+  const stop = f.observe(() => { goal = f.game.rules.goal; });
+  f.flushSync();
+  assert.equal(goal, 4);
+  f.game.abandon();
+  f.game.pick('short-notice');
+  f.flushSync();
+  assert.equal(goal, 3, 'the panel kept the previous flight’s picture goal');
+  stop();
+  f.destroy();
+}

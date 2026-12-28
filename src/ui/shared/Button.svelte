@@ -93,7 +93,7 @@
   :global(html:not([data-theme-style])) .btn:active:not(:disabled) { transform: scale(0.97); }
   :global(html:not([data-theme-style])) .btn:focus-visible { outline: 1.5px solid var(--text); outline-offset: 1px; }
   :global(html:not([data-theme-style])) .btn-default, :global(html:not([data-theme-style])) .btn-danger { border-color: transparent; background: color-mix(in srgb, var(--text) 11%, transparent); color: var(--text); }
-  :global(html:not([data-theme-style])) .btn-default:hover:not(:disabled), :global(html:not([data-theme-style])) .btn-danger:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--text) 20%, transparent); }
+  :global(html:not([data-theme-style])) .btn-default:where(:not(.active)):hover:not(:disabled), :global(html:not([data-theme-style])) .btn-danger:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--text) 20%, transparent); }
   :global(html:not([data-theme-style])) .btn-default.active { border-color: transparent; background: var(--text); color: var(--bg); }
   :global(html:not([data-theme-style])) .btn-ghost.active { color: var(--text); }
   :global(html:not([data-theme-style])) .btn-xs { font-size: 11px; line-height: 16px; padding: 1px 9px; }

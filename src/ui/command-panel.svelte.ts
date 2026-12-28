@@ -4,7 +4,6 @@ import { programStore } from '../stores/program.svelte';
 import { uiStore } from '../stores/ui.svelte';
 
 const shown = () => uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
-let missionFocus = $state(0);
 
 /** A phone can leave a build before its Command panel has even loaded.
  * Keep this watcher in the overlay, which is present for both transitions. */
@@ -13,9 +12,9 @@ export function watchCommandVisibility() {
   let wasMobile = uiStore.isMobile;
   $effect(() => {
     const mobile = uiStore.isMobile;
-    // Move the current plan between shells without starting a new mission
+    // Move the current mission between shells without starting a new mission
     // or disturbing a different sheet the player has chosen.
-    if (wasOpen && mobile !== wasMobile && gameStore.phase === 'build') {
+    if (wasOpen && mobile !== wasMobile && gameStore.phase !== 'off') {
       if (!mobile) gameStore.revealWindow();
       else if (!uiStore.activeMobileSheet) uiStore.openMobileSheet('command');
     }
@@ -35,7 +34,6 @@ export function flyDesign(entryId: string | undefined) {
   gameStore.chooseCraft(craft.id);
   if (gameStore.phase === 'over') gameStore.restart();
   gameStore.open();
-  missionFocus++;
   return true;
 }
 
@@ -43,12 +41,12 @@ export function flyDesign(entryId: string | undefined) {
 export function createCommandTabs() {
   let view = $state<'career' | 'mission'>(gameStore.phase === 'off' ? 'career' : 'mission');
   let lastPhase = gameStore.phase;
-  let lastFocus = missionFocus;
+  let lastFocus = gameStore.missionFocus;
   $effect(() => {
     const phase = gameStore.phase;
-    if ((lastPhase === 'off' && phase !== 'off') || missionFocus !== lastFocus) view = 'mission';
+    if ((lastPhase === 'off' && phase !== 'off') || gameStore.missionFocus !== lastFocus) view = 'mission';
     lastPhase = phase;
-    lastFocus = missionFocus;
+    lastFocus = gameStore.missionFocus;
   });
 
   let toured = false;
@@ -63,7 +61,7 @@ export function createCommandTabs() {
 
   return {
     get view() { return view; },
-    get focus() { return missionFocus; },
+    get focus() { return gameStore.missionFocus; },
     showCareer() { view = 'career'; },
     showMission() { view = 'mission'; },
   };

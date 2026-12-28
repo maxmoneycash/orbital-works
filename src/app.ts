@@ -1370,8 +1370,7 @@ export class App {
     worldStore.onArrive = (at) => { if (at.stop === 'earth') welcomePhone(); };
     try {
       const q = new URLSearchParams(location.search), challenge = readChallenge(q);
-      if (challenge) gameStore.openChallenge(challenge);
-      else if (q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) void gameStore.reopen();
+      if (challenge || q.has('command') || /^\/command(?![a-z0-9])/i.test(location.pathname)) void gameStore.reopen(challenge);
       // The launch began, or was over, while this loaded.
       if (uiStore.flight === 'up') uiStore.onLaunch(); else if (uiStore.flight) uiStore.onOrbit(uiStore.flight === 'watched');
     } catch { /* no address to read */ }
