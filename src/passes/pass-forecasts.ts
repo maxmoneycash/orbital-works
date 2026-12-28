@@ -5,14 +5,17 @@ import { ForecastClock } from './pass-time';
 
 /** A forecast belongs to one observer and one set of orbital elements. */
 export class PassForecasts {
-  readonly selected = new PassPredictor();
-  readonly nearby = new PassPredictor();
+  readonly selected: PassPredictor;
+  readonly nearby: PassPredictor;
   readonly selectedClock = new ForecastClock(3);
   readonly nearbyClock = new ForecastClock(1);
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pending = false;
 
-  constructor(private ui: typeof uiStore) {}
+  constructor(private ui: typeof uiStore, keepRunning?: () => boolean) {
+    this.selected = new PassPredictor(keepRunning);
+    this.nearby = new PassPredictor(keepRunning);
+  }
 
   get moving() { return this.pending; }
 

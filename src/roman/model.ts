@@ -9,6 +9,7 @@
  * sun side (Blender −Y) is +Z.
  */
 import * as THREE from 'three';
+import { isLite } from '../lite';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export const MODEL_URL = `${import.meta.env.BASE_URL}models/roman.glb`;
@@ -286,7 +287,10 @@ export function loadRomanModel(): Promise<RomanModel> {
     // unlike meshopt quantisation, which rewrites node transforms.
     const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
     draco.setDecoderConfig({ type: 'wasm' });
-    return new GLTFLoader().setDRACOLoader(draco).loadAsync(MODEL_URL);
+    if (isLite) draco.setWorkerLimit(2);
+    // The model itself is cached. Its decoder workers and blob URL are
+    // needed only for this one load, including a failed attempt.
+    return new GLTFLoader().setDRACOLoader(draco).loadAsync(MODEL_URL).finally(() => draco.dispose());
   }).then(index);
   cached.catch(() => { cached = null; });
   return cached;

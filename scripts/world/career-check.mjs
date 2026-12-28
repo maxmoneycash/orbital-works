@@ -7,6 +7,21 @@ const key = 'orbital_career';
 const previous = { done: ['find-iss', 'follow', 'launch', 'first-watch'], bonus: 100, dailies: { '2026-02-13': 24000 } };
 const saved = () => new Map([[key, JSON.stringify(previous)]]);
 
+// Reopening Command and repeatedly backgrounding the page must not create
+// extra tracker checks. Mission awards are driven separately by effects.
+{
+  const f = fixture(true);
+  const page = f.page.document;
+  f.career.start();
+  f.career.start();
+  for (const hidden of [false, true, true, false, false]) {
+    page.hidden = hidden;
+    page.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(f.intervalCount(1000), hidden ? 0 : 1);
+  }
+  f.destroy();
+}
+
 // Direct picture link, no visit to Earth. Returning to the same picture
 // must not announce XP that has already been earned.
 {

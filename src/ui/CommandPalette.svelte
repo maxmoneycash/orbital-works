@@ -344,7 +344,7 @@
           </div>
         {:else if satMode}
           {#if satResults.length === 0}
-            <div class="palette-empty">{query ? 'No matching satellites' : 'No satellites loaded'}</div>
+            <div class="palette-empty" role="status">{sourcesStore.loading ? 'Loading satellites…' : query ? 'No matching satellites' : 'No satellites loaded'}</div>
           {:else}
             {#each satResults as sr, i}
               <button type="button" tabindex="-1"

@@ -175,14 +175,18 @@
         </div>
       {:else if searchOpen && searchQuery}
         <div class="search-results" role="status">
-          <div class="search-empty">No matches</div>
+          <div class="search-empty">{sourcesStore.loading ? 'Loading satellites…' : 'No matches'}</div>
         </div>
       {/if}
     </div>
     {#if uiStore.isMobile && searchOpen && (searchResults.length || searchQuery)}
       <!-- The matches use the sheet's scroller in place of the selection. -->
     {:else if uiStore.selectedSatData.length === 0}
-      {#if uiStore.satelliteList.length === 0 && !sourcesStore.loading && sourcesStore.enabledIds.size === 0}
+      {#if uiStore.satelliteList.length === 0 && sourcesStore.loading}
+        {#if !searchOpen || !searchQuery}
+          <div class="empty" role="status">Loading satellites…</div>
+        {/if}
+      {:else if uiStore.satelliteList.length === 0 && sourcesStore.enabledIds.size === 0}
         <div class="empty empty-warn">No sources loaded</div>
       {:else}
         <div class="empty">{uiStore.isMobile ? 'Tap a satellite to select' : 'Click a satellite to select'}</div>

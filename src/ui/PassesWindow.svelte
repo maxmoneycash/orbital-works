@@ -12,6 +12,7 @@
   import { epochToUnix } from '../astro/epoch';
   import { passEpoch, passTimeRange } from '../passes/pass-time';
   import { passTableScroll } from '../passes/pass-scroll';
+  import { whileVisible } from '../world/visible-time';
   import { settingsStore } from '../stores/settings.svelte';
   import { sunLabel } from '../astro/eclipse';
   import type { SatellitePass } from '../passes/pass-types';
@@ -194,9 +195,12 @@
   $effect(() => {
     if (computing && uiStore.passesVisible && !uiStore.isMobile) {
       const start = performance.now();
-      elapsedMs = 0;
-      const elapsedTimer = setInterval(() => { elapsedMs = performance.now() - start; }, 200);
-      return () => clearInterval(elapsedTimer);
+      return whileVisible(document, () => {
+        const update = () => { elapsedMs = performance.now() - start; };
+        update();
+        const elapsedTimer = setInterval(update, 200);
+        return () => clearInterval(elapsedTimer);
+      });
     }
   });
   let displayTime = $derived(computing ? elapsedMs : (isNearby ? uiStore.nearbyComputeTime : uiStore.passesComputeTime));

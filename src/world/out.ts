@@ -15,6 +15,7 @@ import { AU, BALLS, LIGHT, NORTH, seen, toward, unsure, type BodyId } from './he
 import { Ball, type Look } from './ball';
 import { glow, type Lead } from './lead';
 import { DUST_F, DUST_V, SKY_F, SKY_V } from './line';
+import { afterVisible } from './visible-time';
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 const LENS = 46, MAPS = '/textures/';
@@ -71,8 +72,12 @@ export class Out {
       lead.ready,
       this.balls.get('earth')!.load(renderer),
     ]).then(() => {});
-    // A slow background asset must not hold the launch pad indefinitely.
-    this.ready = Promise.race([loaded, new Promise<void>(done => setTimeout(done, 4000))]);
+    // The maps pause with the tab. Give them the same visible-time budget
+    // even if the visitor switches away in the middle of ascent.
+    this.ready = new Promise<void>((resolve, reject) => {
+      const cancel = afterVisible(document, 4000, resolve);
+      loaded.then(resolve, reject).finally(cancel);
+    });
   }
 
   // ── The way, as it lies today ──

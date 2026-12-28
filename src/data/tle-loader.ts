@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { isLite } from '../lite';
 import type { Satellite } from '../types';
 import type { TLESourceConfig } from '../stores/sources.svelte';
 import { parseTLE, parseOMM } from '../astro/propagator';
@@ -117,10 +118,11 @@ export function parseTLEText(text: string): Satellite[] {
 // ── Parallel parsing via Web Workers ──
 
 const PARALLEL_THRESHOLD = 3000;
+const MAX_CHUNK_ROWS = 1500;
 const PARSE_TIMEOUT_MS = 15000;
+const PARSER_IDLE_MS = 30000;
 type ParseChunk = (chunk: unknown[], isOMM: boolean) => Promise<any[]>;
-const readyParsers = new Set<ParseChunk>();
-let parsersStarted = false;
+const parsers = new Set<ParseChunk>();
 
 function startParser() {
   const worker = new Worker(
@@ -128,6 +130,7 @@ function startParser() {
     { type: 'module' },
   );
   let nextId = 0;
+  let idle: ReturnType<typeof setTimeout> | undefined;
   const pending = new Map<number, {
     resolve: (results: any[]) => void;
     reject: (error: Error) => void;
@@ -137,7 +140,8 @@ function startParser() {
   // A failed worker can own chunks from several loads. Release all of them
   // to the synchronous fallback, without disturbing other workers.
   function retire() {
-    readyParsers.delete(parse);
+    clearTimeout(idle);
+    parsers.delete(parse);
     worker.onmessage = worker.onerror = worker.onmessageerror = null;
     worker.terminate();
     for (const { reject, timer } of pending.values()) {
@@ -148,6 +152,7 @@ function startParser() {
   }
 
   const parse: ParseChunk = (chunk, isOMM) => new Promise((resolve, reject) => {
+    clearTimeout(idle);
     const id = nextId++;
     pending.set(id, { resolve, reject, timer: setTimeout(retire, PARSE_TIMEOUT_MS) });
     try {
@@ -155,27 +160,26 @@ function startParser() {
     } catch { retire(); }
   });
   worker.onerror = worker.onmessageerror = retire;
-  worker.onmessage = ({ data }: MessageEvent<{ ready: true } | { id: number; results: any[] }>) => {
-    if ('ready' in data) {
-      readyParsers.add(parse);
-      return;
-    }
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; results: any[] }>) => {
     const call = pending.get(data.id);
     if (!call) return;
     pending.delete(data.id);
     clearTimeout(call.timer);
     call.resolve(data.results);
+    if (!pending.size) idle = setTimeout(retire, PARSER_IDLE_MS);
   };
+  parsers.add(parse);
 }
 
-/** Pre-create workers so module compilation overlaps with texture downloads. */
-export function warmupTLEWorkers() {
-  if (parsersStarted || typeof Worker === 'undefined') return;
-  parsersStarted = true;
+/** Small lists (including the default 100 Brightest) need no workers.
+ * Larger lists share a bounded pool. Messages posted during module startup
+ * queue in the worker, so even a cold cache hit stays off the UI thread. */
+function parserPool(chunks: number) {
+  const count = Math.min(navigator.hardwareConcurrency || 4, isLite ? 2 : 8, chunks);
   try {
-    const count = Math.min(navigator.hardwareConcurrency || 4, 8);
-    for (let i = 0; i < count; i++) startParser();
+    while (parsers.size < count) startParser();
   } catch { /* Keep any parsers created before reaching the browser limit. */ }
+  return [...parsers].slice(0, count);
 }
 
 /** Extract [name, line1, line2] triplets from TLE text without running twoline2satrec. */
@@ -220,7 +224,7 @@ function countTleLines(text: string): number {
   return count;
 }
 
-/** Parse satellite data, dispatching to web workers for large datasets (>3000 sats). */
+/** Parse satellite data, dispatching to web workers for large datasets. */
 export async function parseSatelliteDataParallel(text: string): Promise<Satellite[]> {
   const fmt = detectFormat(text);
   const isOMM = fmt !== 'tle';
@@ -228,55 +232,42 @@ export async function parseSatelliteDataParallel(text: string): Promise<Satellit
   // Normalize CSV/XML/KVN upfront into OMM records (lightweight text parsing)
   // For JSON, parse once; for TLE, use cheap line scan
   let items: unknown[] | null = null;
-  let satCount: number;
   if (fmt === 'json') {
     try { items = JSON.parse(text); } catch { return []; }
-    satCount = items!.length;
   } else if (fmt === 'csv' || fmt === 'xml' || fmt === 'kvn') {
     items = normalizeToOMM(text);
-    satCount = items?.length ?? 0;
-    if (!satCount) return [];
-  } else {
-    satCount = countTleLines(text);
+    if (!items?.length) return [];
+  } else if (typeof Worker !== 'undefined' && countTleLines(text) >= PARALLEL_THRESHOLD) {
+    items = extractTLEEntries(text);
   }
 
-  if (satCount < PARALLEL_THRESHOLD || readyParsers.size < 2) {
-    // Sync path — reuse already-parsed OMM items if available
-    if (isOMM && items) {
-      return parseOMMRecords(items as Record<string, unknown>[]);
-    }
-    return parseSatelliteData(text);
-  }
+  const local = () => isOMM && items ? parseOMMRecords(items as Record<string, unknown>[]) : parseTLEText(text);
+  if (!items || items.length < PARALLEL_THRESHOLD || typeof Worker === 'undefined') return local();
 
+  // Limit both the number of workers and the size of each message. With a
+  // small pool, copying half a constellation at once can stall the UI.
+  const rows = items;
+  const count = Math.ceil(rows.length / MAX_CHUNK_ROWS);
+  const size = Math.ceil(rows.length / count);
+  const pool = parserPool(count);
+  if (!pool.length) return local();
+  const chunks: Satellite[][] = [];
+  let next = 0;
   try {
-    // Workers may finish loading out of order. Use only those that signalled ready.
-    const pool = [...readyParsers];
-    const useCount = pool.length;
-
-    // For OMM formats, items already parsed; for TLE, extract [name, line1, line2] triplets
-    if (!items) items = extractTLEEntries(text);
-    const chunkSize = Math.ceil(items.length / useCount);
-
-    const promises: Promise<any[]>[] = [];
-    for (let i = 0; i < useCount; i++) {
-      const chunk = items.slice(i * chunkSize, (i + 1) * chunkSize);
-      if (chunk.length === 0) break;
-      promises.push(pool[i](chunk, isOMM));
-    }
-
-    const results = await Promise.all(promises);
-
-    const satellites: Satellite[] = [];
-    for (const chunk of results) {
-      for (const raw of chunk) {
-        raw.currentPos = new Vector3();
-        satellites.push(raw as Satellite);
+    await Promise.all(pool.map(async parse => {
+      while (next < count) {
+        const i = next++;
+        const result = await parse(rows.slice(i * size, (i + 1) * size), isOMM);
+        for (const sat of result) sat.currentPos = new Vector3();
+        chunks[i] = result;
       }
-    }
+    }));
+    const satellites = chunks.flat();
     applyStdmag(satellites);
     return satellites;
   } catch {
-    return parseSatelliteData(text);
+    next = count; // Don't send more chunks once another worker has failed.
+    return local();
   }
 }
 

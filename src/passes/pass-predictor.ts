@@ -1,10 +1,15 @@
 import type { PassRequest, PassResponse, PassPartial, SatellitePass, PassProgress } from './pass-types';
 
+type Job = PassRequest | { type: 'resume' };
+
 export class PassPredictor {
   private worker: Worker | null = null;
   private computing = false;
   private streaming = false;
   private partialPasses: SatellitePass[] = [];
+  private parked: Job | null = null;
+
+  constructor(private readonly keepRunning: () => boolean = () => false) {}
 
   onResult: ((passes: SatellitePass[]) => void) | null = null;
   onPartial: ((passes: SatellitePass[]) => void) | null = null;
@@ -33,9 +38,11 @@ export class PassPredictor {
         { type: 'module' },
       );
       const worker = this.worker;
-      worker.onmessage = (e: MessageEvent<PassResponse | PassPartial | PassProgress>) => {
+      worker.onmessage = (e: MessageEvent<PassResponse | PassPartial | PassProgress | { type: 'checkpoint' }>) => {
         if (worker !== this.worker || !this.computing) return;
-        if (e.data.type === 'result') {
+        if (e.data.type === 'checkpoint') {
+          this.submit({ type: 'resume' });
+        } else if (e.data.type === 'result') {
           const { passes, previousCount } = e.data;
           if (previousCount != null && previousCount !== this.partialPasses.length) {
             this.fail(new Error('Incomplete pass forecast'));
@@ -70,12 +77,33 @@ export class PassPredictor {
     if (this.computing) this.dispose();
     this.computing = true;
     this.partialPasses = [];
+    this.streaming = this.onPartial !== null;
+    this.submit({ ...request, streamPartials: this.streaming, checkVisibility: typeof document !== 'undefined' });
+  }
+
+  private submit(job: Job) {
+    if (globalThis.document?.hidden && !this.keepRunning()) {
+      this.parked = job;
+      document.addEventListener('visibilitychange', this.wake);
+      return;
+    }
     try {
-      this.streaming = this.onPartial !== null;
-      this.ensureWorker().postMessage({ ...request, streamPartials: this.streaming });
+      this.ensureWorker().postMessage(job);
     } catch (error) {
       this.fail(error);
     }
+  }
+
+  private readonly wake = () => {
+    if (!this.parked || document.hidden) return;
+    const job = this.parked;
+    this.clearWake();
+    this.submit(job);
+  };
+
+  private clearWake() {
+    if (this.parked) document.removeEventListener('visibilitychange', this.wake);
+    this.parked = null;
   }
 
   isComputing(): boolean {
@@ -83,6 +111,7 @@ export class PassPredictor {
   }
 
   dispose() {
+    this.clearWake();
     this.worker?.terminate();
     this.worker = null;
     this.computing = false;

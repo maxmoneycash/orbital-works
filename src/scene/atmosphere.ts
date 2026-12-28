@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { globeGeometry } from './globe-geometry';
 import { EARTH_RADIUS_KM, DRAW_SCALE } from '../constants';
 
 const ATMO_VERT = `
@@ -58,10 +59,10 @@ export class Atmosphere {
   private material: THREE.ShaderMaterial;
   private radius: number;
 
-  constructor() {
+  constructor(segments: number) {
     const radius = (EARTH_RADIUS_KM + 80.0) / DRAW_SCALE;
     this.radius = radius;
-    const geometry = new THREE.SphereGeometry(radius, 128, 128);
+    const geometry = globeGeometry('atmosphere', radius, segments);
 
     this.material = new THREE.ShaderMaterial({
       uniforms: {
@@ -93,9 +94,7 @@ export class Atmosphere {
   }
 
   setSphereDetail(segments: number) {
-    const oldGeo = this.mesh.geometry;
-    this.mesh.geometry = new THREE.SphereGeometry(this.radius, segments, segments);
-    oldGeo.dispose();
+    this.mesh.geometry = globeGeometry('atmosphere', this.radius, segments, this.mesh.geometry);
   }
 
   setScale(s: number) {

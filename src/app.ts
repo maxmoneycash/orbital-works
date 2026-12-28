@@ -4,6 +4,7 @@ import type { Satellite } from './types';
 import { boardMission, flyMission } from './front-door';
 import { worldStore } from './stores/world.svelte';
 import { VisibleFrames } from './world/visible-frames';
+import { whenVisible } from './world/visible-time';
 import { Arc, glide, settle, turnTo } from './world/arc';
 import { Line } from './world/line';
 import { Out } from './world/out';
@@ -53,7 +54,7 @@ import { InputHandler } from './interaction/input-handler';
 import { OrreryController } from './scene/orrery-controller';
 import { getMapCoordinates, latLonToSurface, observerFrame, observerFrameInto } from './astro/coordinates';
 import { calculateSunPosition } from './astro/sun';
-import { warmupTLEWorkers, evictExpiredTLECaches } from './data/tle-loader';
+import { evictExpiredTLECaches } from './data/tle-loader';
 import { SourceLoader } from './data/source-loader';
 import { refreshSelection } from './data/selection';
 import { cleanupLocalStorage } from './data/cache-db';
@@ -261,7 +262,8 @@ export class App {
   private prevSelectedSats = new Set<Satellite>();
   private prevSelVersion = -1;
   private cfg = { ...defaultConfig };
-  private forecasts = new PassForecasts(uiStore);
+  private forecasts = new PassForecasts(uiStore, () =>
+    rotatorStore.status === 'connected' || rotatorStore.status === 'connecting');
   private lastPassSatsVersion = -1;
   private overlayEl!: HTMLElement;
 
@@ -297,7 +299,7 @@ export class App {
   private clock = new THREE.Clock();
 
   // UI elements
-  private loadingScreen!: HTMLElement;
+  private loadingScreen: HTMLElement | null = null;
   private loadingBar!: HTMLElement;
   private loadingMsg!: HTMLElement;
 
@@ -309,6 +311,7 @@ export class App {
     // The scene that was asked for has the screen, the network and the GPU first: it lets this go once it is up.
     const ready = new Promise<void>((done) => { this.allLoaded = done; });
     if (uiStore.covered) await Promise.race([uiStore.trackerReleased, uiStore.rendererWanted]);
+    if (document.hidden && !this.stepping) await whenVisible(document);
 
     this.setLoading(0.1, 'Creating renderer...');
 
@@ -408,12 +411,10 @@ export class App {
       if (this.liteMode) await uiStore.trackerReleased; else await Promise.race([uiStore.trackerReleased, new Promise((next) => setTimeout(next, 3500))]);
     }
 
-    // Clean up old localStorage cache entries (migrated to IndexedDB)
+    if (document.hidden && !this.stepping) await whenVisible(document);
     cleanupLocalStorage();
-
-    // Warm up TLE parsing workers — compile in background during texture download.
-    // On slow networks: ready in time for TLE parsing. On fast/localhost: readiness check falls back to sync.
-    warmupTLEWorkers();
+    // Use the configured detail for the very first set of meshes.
+    settingsStore.load();
 
     // The brightness catalogue is optional. Backfill whichever arrives last,
     // the magnitude data or the orbital elements, without blocking the controls.
@@ -434,15 +435,9 @@ export class App {
     sourcesStore.load();
     void evictExpiredTLECaches(sourcesStore.enabledSources);
     uiStore.satCount = -1;
-    let texturesReady = false;
-    const tleFetchDone = this.sourceLoader.load(false, (done, total) => {
-      if (texturesReady && total > 1) {
-        this.setLoading(0.55 + (done / total) * 0.2, 'Loading satellites (' + done + '/' + total + ' sources)...');
-      }
-    });
+    const tleFetchDone = this.sourceLoader.load();
 
     await texturesDone;
-    texturesReady = true;
 
     // Orrery controller (after scene + camera + textures are ready)
     this.orreryCtrl = new OrreryController(this.scene3d, this.camera3d, this.camera, {
@@ -456,13 +451,6 @@ export class App {
         this.camera.snapDistance(3.0);
       },
     });
-
-    // Apply prefetch results exactly once, including partial failures. Keep
-    // retry under the user's control if a provider timed out.
-    this.setLoading(0.55, 'Loading satellites...');
-    const initialSources = await tleFetchDone;
-    this.setLoading(0.8, 'Computing orbits...');
-    if (initialSources) this.mergeAndApply(initialSources);
 
     this.setLoading(0.9, 'Wiring controls...');
     this.wireStores();
@@ -497,13 +485,20 @@ export class App {
     });
 
     this.setLoading(1.0, 'Ready!');
-    setTimeout(() => { this.loadingScreen.style.display = 'none'; }, 150);
-
+    // A provider can take two timeouts to answer. Let the globe, controls and
+    // travel start independently. Apply even a cached result only after the
+    // scene is wired. SourceLoader returns null for a superseded request.
     this.loaded = true;
-    await this.warm();
-    this.allLoaded();
-    if (new URLSearchParams(location.search).has('record')) this.exposeRecorder();
+    await Promise.all([
+      tleFetchDone.then(results => { if (results) this.mergeAndApply(results); }),
+      this.warm().then(() => {
+        this.allLoaded();
+        if (this.stepping) this.exposeRecorder();
+      }),
+    ]);
   }
+
+  private readonly stepping = new URLSearchParams(location.search).has('record');
 
   /**
    * window.__rec, for rendering video: hold() stops the frame loop; frame(t,
@@ -747,6 +742,7 @@ export class App {
     if (!uiStore.covered) return;
     if (worldStore.stop === 'pad') this.coast.load();
     try { await Promise.race([this.renderer.compileAsync(this.scene3d, this.camera3d), new Promise((next) => setTimeout(next, 6000))]); } catch { /* compiled when it is drawn, then */ }
+    if (document.hidden && !this.stepping) await whenVisible(document);
     if (!uiStore.covered) return;
     this.warming = this.held = true; try { this.forcedDt = 1 / 60; this.animate(); } finally { this.warming = this.held = false; }
   }
@@ -843,15 +839,18 @@ export class App {
 
     // Pre-upload all textures to GPU behind the loading screen
     for (const tex of results) {
+      if (document.hidden && !this.stepping) await whenVisible(document);
       this.renderer.initTexture(tex);
       // Behind another scene, one at a time: together they would hold its picture still.
       if (uiStore.covered || this.line?.on || this.out?.on) await new Promise((next) => setTimeout(next, 50));
     }
 
+    if (document.hidden && !this.stepping) await whenVisible(document);
     this.setLoading(0.5, 'Building scene...');
 
     // Earth
-    this.earth = new Earth(dayTex, nightTex, earthNormal ?? null, earthDisp ?? null, cloudTex);
+    const detail = settingsStore.graphics.sphereDetail;
+    this.earth = new Earth(dayTex, nightTex, earthNormal ?? null, earthDisp ?? null, cloudTex, detail);
     this.scene3d.add(this.earth.mesh);
 
     // Sky-view ground disc: flat plane with projected Earth texture for realistic ground
@@ -892,7 +891,7 @@ export class App {
     this.scene3d.add(this.skyGround);
 
     // Atmosphere (Fresnel rim glow, rendered before clouds)
-    this.atmosphere = new Atmosphere();
+    this.atmosphere = new Atmosphere(detail);
     this.scene3d.add(this.atmosphere.mesh);
 
     // Clouds
@@ -900,7 +899,7 @@ export class App {
     this.scene3d.add(this.cloudLayer.mesh);
 
     // Moon
-    this.moonScene = new MoonScene(moonTex, moonDisp ?? null);
+    this.moonScene = new MoonScene(moonTex, moonDisp ?? null, detail);
     this.scene3d.add(this.moonScene.mesh);
     this.scene3d.add((this.coast = new Coast(this.liteMode, this.renderer)).group);
     this.moonScene.mesh.add((this.pole = new Pole(this.liteMode, this.renderer)).group);
@@ -1146,7 +1145,6 @@ export class App {
       this.scene2d.background = new THREE.Color(palette.bg);
       this.skyGridRenderer.refreshColors();
     };
-    settingsStore.load();
     uiStore.loadToggles();
     beamStore.load();
     feedbackStore.load();
@@ -2563,6 +2561,13 @@ export class App {
       this.renderer.clear();
       this.renderer.render(this.scene2d, this.camera2d);
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+
+    // Reveal the globe with its first frame, including after a slow shader
+    // compile. A timer can expose a blank canvas or cover a finished one.
+    if (this.loadingScreen) {
+      this.loadingScreen.style.display = 'none';
+      this.loadingScreen = null;
     }
 
     // Keep reactive sat count in sync for UI components (view-independent)

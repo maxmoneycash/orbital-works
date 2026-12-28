@@ -37,6 +37,7 @@ export interface PassRequest {
   minElevation: number;   // degrees
   stepMinutes?: number;   // scan step size (default 1)
   streamPartials?: boolean; // set by the predictor when a consumer wants progressive results
+  checkVisibility?: boolean; // ask the predictor before continuing a long scan
   // Optional filters — passes that don't match are discarded in the worker
   maxElevation?: number;        // upper edge of the observable elevation band, degrees
   visibility?: 'all' | 'observable' | 'visible';

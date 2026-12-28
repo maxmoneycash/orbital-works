@@ -17,6 +17,7 @@ import { computeApsis2D } from '../astro/apsis';
 import { uiStore } from '../stores/ui.svelte';
 import { createPinTexture, createDiamondTexture } from './marker-manager';
 import { getSpriteIndex } from './sprite-config';
+import { uploadVertices } from './upload-vertices';
 
 const _yAxis = new THREE.Vector3(0, 1, 0);
 
@@ -489,8 +490,8 @@ export class MapRenderer {
         }
       }
 
-      this.hlTrackBuffer2d.needsUpdate = true;
-      this.hlTrackColorBuffer2d.needsUpdate = true;
+      uploadVertices(this.hlTrackBuffer2d, vi / 3);
+      uploadVertices(this.hlTrackColorBuffer2d, vi / 3);
       this.hlTrack2d.geometry.setDrawRange(0, vi / 3);
       const mat = this.hlTrack2d.material as THREE.LineBasicMaterial;
       mat.color.setRGB(1, 1, 1); // vertex colors handle tinting
@@ -571,13 +572,13 @@ export class MapRenderer {
         }
       }
 
-      this.footprint2dPosBuffer.needsUpdate = true;
-      this.footprint2dColorBuffer.needsUpdate = true;
+      uploadVertices(this.footprint2dPosBuffer, fvi / 3);
+      uploadVertices(this.footprint2dColorBuffer, fvi / 3);
       this.footprint2dMesh.geometry.setDrawRange(0, fvi / 3);
       this.footprint2dMesh.visible = fvi > 0;
 
-      this.footprint2dBorderBuffer.needsUpdate = true;
-      this.footprint2dBorderColorBuffer.needsUpdate = true;
+      uploadVertices(this.footprint2dBorderBuffer, bvi / 3);
+      uploadVertices(this.footprint2dBorderColorBuffer, bvi / 3);
       this.footprint2dBorder.geometry.setDrawRange(0, bvi / 3);
       this.footprint2dBorder.visible = bvi > 0;
     }
@@ -604,8 +605,8 @@ export class MapRenderer {
         }
       }
 
-      this.markerPosBuffer2d.needsUpdate = true;
-      this.markerColorBuffer2d.needsUpdate = true;
+      uploadVertices(this.markerPosBuffer2d, mi / 3);
+      uploadVertices(this.markerColorBuffer2d, mi / 3);
       this.markerPoints2d.geometry.setDrawRange(0, mi / 3);
 
       // Position marker labels
@@ -661,8 +662,8 @@ export class MapRenderer {
         }
       }
 
-      this.apsisPosBuffer2d.needsUpdate = true;
-      this.apsisColorBuffer2d.needsUpdate = true;
+      uploadVertices(this.apsisPosBuffer2d, ai / 3);
+      uploadVertices(this.apsisColorBuffer2d, ai / 3);
       this.apsisPoints2d.geometry.setDrawRange(0, ai / 3);
     }
 
@@ -709,9 +710,9 @@ export class MapRenderer {
       }
     }
 
-    this.satPosBuffer2d.needsUpdate = true;
-    this.satColorBuffer2d.needsUpdate = true;
-    this.satSpriteBuffer2d.needsUpdate = true;
+    uploadVertices(this.satPosBuffer2d, si / 3);
+    uploadVertices(this.satColorBuffer2d, si / 3);
+    uploadVertices(this.satSpriteBuffer2d, si / 3);
     this.satPoints2d.geometry.setDrawRange(0, si / 3);
   }
 }

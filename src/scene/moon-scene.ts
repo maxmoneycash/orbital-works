@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { globeGeometry } from './globe-geometry';
 import { MOON_RADIUS_KM, DRAW_SCALE } from '../constants';
 import { calculateMoonPosition } from '../astro/moon';
 
@@ -119,9 +120,9 @@ export class MoonScene {
   drawPos = new THREE.Vector3();
   private material: THREE.ShaderMaterial;
 
-  constructor(moonTex: THREE.Texture, displacementTex: THREE.Texture | null) {
+  constructor(moonTex: THREE.Texture, displacementTex: THREE.Texture | null, segments: number) {
     const radius = MOON_RADIUS_KM / DRAW_SCALE;
-    const geometry = new THREE.SphereGeometry(radius, 256, 256);
+    const geometry = globeGeometry('moon', radius, segments);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
         map: { value: moonTex },
@@ -162,9 +163,7 @@ export class MoonScene {
 
   setSphereDetail(segments: number) {
     const radius = MOON_RADIUS_KM / DRAW_SCALE;
-    const oldGeo = this.mesh.geometry;
-    this.mesh.geometry = new THREE.SphereGeometry(radius, segments, segments);
-    oldGeo.dispose();
+    this.mesh.geometry = globeGeometry('moon', radius, segments, this.mesh.geometry);
   }
 
   update(currentEpoch: number) {

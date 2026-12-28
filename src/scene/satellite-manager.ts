@@ -8,6 +8,7 @@ import { uiStore } from '../stores/ui.svelte';
 import { earthShadowFactor } from '../astro/eclipse';
 import { estimateVisualMagnitude, computePhaseAngle, slantRange } from '../astro/magnitude';
 import { getSpriteIndex, REST_ANGLE } from './sprite-config';
+import { uploadVertices } from './upload-vertices';
 
 export class SatelliteManager {
   points: THREE.Points;
@@ -287,8 +288,8 @@ export class SatelliteManager {
       this.posAttr.array[i * 3 + 2] = sat.currentPos.z / DRAW_SCALE;
       this.spriteAttr.array[i] = getSpriteIndex(sat);
     }
-    this.posAttr.needsUpdate = true;
-    this.spriteAttr.needsUpdate = true;
+    uploadVertices(this.posAttr, count);
+    uploadVertices(this.spriteAttr, count);
 
     // --- Color + Size: only when hover/selection state changes ---
     if (colorSizeDirty) {
@@ -351,8 +352,8 @@ export class SatelliteManager {
         this.sizeAttr.array[i] = (selectedSats.has(sat) || isHovered) ? 1.5 : 1.0;
       }
 
-      this.colorAttr.needsUpdate = true;
-      this.sizeAttr.needsUpdate = true;
+      uploadVertices(this.colorAttr, count);
+      uploadVertices(this.sizeAttr, count);
     }
 
     // --- Alpha + occlusion: only when camera moved, fade changed, or color/size dirty ---
@@ -397,7 +398,7 @@ export class SatelliteManager {
         this.alphaAttr.array[i] = alpha;
       }
 
-      this.alphaAttr.needsUpdate = true;
+      uploadVertices(this.alphaAttr, count);
     }
   }
 

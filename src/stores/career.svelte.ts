@@ -10,6 +10,7 @@
  * window layout and settings.
  */
 import { untrack } from 'svelte';
+import { whileVisible } from '../world/visible-time';
 import { worldStore } from './world.svelte';
 import { uiStore } from './ui.svelte';
 import { timeStore } from './time.svelte';
@@ -315,7 +316,7 @@ class CareerStore {
   bonus = $state(0);
   /** Daily challenges won: the fastest time for each UTC date. */
   dailies = $state<Record<string, number>>({});
-  private timer = 0;
+  private stopChecks?: () => void;
   private stopMissions?: () => void;
   private advance = 0;
 
@@ -401,10 +402,13 @@ class CareerStore {
         if (win) untrack(() => this.checkDaily(win));
       });
     });
-    clearInterval(this.timer);
-    this.timer = window.setInterval(() => {
-      for (const s of STEPS) if (s.chapter !== 4 && s.check && !this.done.includes(s.id)) { try { if (s.check()) this.mark(s.id); } catch { /* not ready yet */ } }
-    }, 1000);
+    this.stopChecks?.();
+    this.stopChecks = whileVisible(document, () => {
+      const timer = window.setInterval(() => {
+        for (const s of STEPS) if (s.chapter !== 4 && s.check && !this.done.includes(s.id)) { try { if (s.check()) this.mark(s.id); } catch { /* not ready yet */ } }
+      }, 1000);
+      return () => clearInterval(timer);
+    });
   }
 
   /** Whether a step can be done now: not done, and not waiting on a level. */

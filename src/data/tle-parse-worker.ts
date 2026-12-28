@@ -56,9 +56,6 @@ function satrecToResult(satrec: any, name: string, extra?: { tleLine1?: string; 
   };
 }
 
-// Signal that module compilation is complete and worker is ready
-postMessage({ ready: true });
-
 interface WorkerMessage {
   id: number;
   entries?: [string, string, string][];

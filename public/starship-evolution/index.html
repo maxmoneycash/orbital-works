@@ -6733,7 +6733,7 @@ function makeV3D(T3) {
     padCam(q) { DBGC = q || null; }, padLift(k) { PADW.k = Math.max(0, Math.min(1, k || 0)); },
     catchBegin, catchFrame, catchEnd, init, begin, launchFrame, replayBegin, replayFrame, landBegin, landFrame, landEnd, setPreset, degrade, perfTick, dissolve, flash, clear: clearDyn,
     get renderer() { return renderer; }, get lib() { return THREE; }, skyKit() { return SK; },
-    space() { if (!SP && renderer && typeof makeSpace3D === 'function') { try { SP = makeSpace3D({ THREE, renderer, mobile, fc: FC, present: (fn, W, H, mode, ci) => present(fn, W, H, mode, ci), warmRT: () => (comp && st.q >= 1 ? (LZ.ok ? LZ.rt : comp.readBuffer) : null), dissolve, model: () => (st.ready ? { boostG, shipG, bLenM, sLenM, MS, makePlume, setPlume, glowTex, FU, engB, engS, rapSet, heatStep, puffTex, wind: shipG.userData.wind || [1, 0], flaps: shipG.userData.flaps || [], HOT } : null), pad: { kit: () => (st.ready ? padKit() : null), rig: kitRig, arms: rigArms, OLM_H, TX, T_TOP } }); } catch (e) { if (window.console) console.warn('space view', e); SP = null; } } return SP; },
+    space() { if (!SP && renderer && typeof makeSpace3D === 'function') { try { SP = makeSpace3D({ THREE, renderer, mobile, air: SK && SK.AT, fc: FC, present: (fn, W, H, mode, ci) => present(fn, W, H, mode, ci), warmRT: () => (comp && st.q >= 1 ? (LZ.ok ? LZ.rt : comp.readBuffer) : null), dissolve, model: () => (st.ready ? { boostG, shipG, bLenM, sLenM, MS, makePlume, setPlume, glowTex, FU, engB, engS, rapSet, heatStep, puffTex, wind: shipG.userData.wind || [1, 0], flaps: shipG.userData.flaps || [], HOT } : null), pad: { kit: () => (st.ready ? padKit() : null), rig: kitRig, arms: rigArms, OLM_H, TX, T_TOP } }); } catch (e) { if (window.console) console.warn('space view', e); SP = null; } } return SP; },
     systems() { if (!SYS3 && renderer && st.ready && typeof makeSystems3D === 'function') { try { SYS3 = makeSystems3D({ THREE, renderer, mobile, present: (fn, W, H, mode) => present(fn, W, H, mode), resize: (w, h, dpr) => resize(w, h, dpr), model: () => (st.ready ? { boostG, shipG, engB, engS, MS } : null) }); } catch (e) { if (window.console) console.warn('systems view', e); SYS3 = null; } } return SYS3; },
     get ready() { return st.ready; }, get progress() { return st.progress; }, get failed() { return st.failed; }, get label() { return st.label; },
     dbgEng() {
@@ -6818,18 +6818,43 @@ const EarthTex = (() => {
     c.width = c.height = 1; postMessage({ n, w, h, d: o }, [o.buffer]); } catch (err) { postMessage({ n, fail: String(err) }); } };`;
   function dress(t, f) { t.colorSpace = THREE.NoColorSpace; t.wrapS = f[2] ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.wrapT = f[2] === 1 ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping; t.magFilter = THREE.LinearFilter; if (f[3]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; } else { t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; } return t; }
   function done(n, t) { T[n] = t || false; const w = W8[n]; delete W8[n]; if (w) for (const f of w) try { f(t); } catch (e) { if (window.console) console.warn('earth', n, e); } }
-  function slow(n) { const f = F[n]; new THREE.TextureLoader().load(base + f[0], (t) => { if (f[1]) t.format = THREE.RedFormat; dress(t, f); try { R.initTexture(t); } catch (e) { /* on first use */ } busy--; done(n, t); }, undefined, () => { busy--; done(n, null); }); }
-  function next() { while (busy < 2 && ORDER.length) { const n = ORDER.shift(); busy++; if (plain) slow(n); else wk.postMessage({ n, url: new URL(base + F[n][0], location.href).href, one: F[n][1] }); } }
+  function visible(fn) {
+    if (document.hidden) document.addEventListener('visibilitychange', () => visible(fn), { once: true });
+    else fn();
+  }
+  function slow(n) {
+    const f = F[n];
+    new THREE.TextureLoader().load(base + f[0], (t) => visible(() => {
+      if (f[1]) t.format = THREE.RedFormat;
+      dress(t, f);
+      try { R.initTexture(t); } catch (e) { /* on first use */ }
+      busy--; done(n, t); next();
+    }), undefined, () => { busy--; done(n, null); next(); });
+  }
+  function pause() { if (timer) clearInterval(timer); timer = 0; }
+  function next() {
+    if (document.hidden) return;
+    while (busy < 2 && ORDER.length) {
+      const n = ORDER.shift(); busy++;
+      if (plain) slow(n); else wk.postMessage({ n, url: new URL(base + F[n][0], location.href).href, one: F[n][1] });
+    }
+    // Only run the upload timer while there are bytes ready for the GPU.
+    // Time spent hidden or waiting for the network earns no extra slices.
+    if (!cur && !Q.length) pause();
+    else if (!timer) { last = performance.now(); timer = setInterval(pump, 33); }
+  }
   function begin(three, renderer, b) {
     if (R) return; THREE = three; R = renderer; if (b) base = b;
     try { if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') throw 0; wk = new Worker(URL.createObjectURL(new Blob([SRC], { type: 'text/javascript' })));
-      wk.onmessage = (e) => { const m = e.data; if (m.fail) { slow(m.n); return; } Q.push(m); }; wk.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (!plain) { plain = true; const again = Object.keys(W8).filter((n) => T[n] === 1 && !ORDER.includes(n)); busy = 0; ORDER.unshift(...again); next(); } };
+      wk.onmessage = (e) => { const m = e.data; if (m.fail) { visible(() => slow(m.n)); return; } Q.push(m); next(); }; wk.onerror = (e) => { if (e && e.preventDefault) e.preventDefault(); if (!plain) { plain = true; const again = Object.keys(W8).filter((n) => T[n] === 1 && !ORDER.includes(n)); busy = 0; ORDER.unshift(...again); next(); } };
     } catch (e) { plain = true; }
-    timer = setInterval(pump, 33);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else next(); });
+    next();
   }
   // one slice of the picture in hand; its small copies are made by the GPU at the end
   let last = 0;
   function pump(all) {
+    if (document.hidden) return;
     const now = performance.now(), el = now - last; last = now; let left = all ? 1e9 : 1.1e6 * Math.min(8, Math.max(1, el / 40));
     while (left > 0) {
       if (!cur) { const m = Q.shift(); if (!m) { next(); return; } const f = F[m.n], t = dress(new THREE.DataTexture(m.d, m.w, m.h, f[1] ? THREE.RedFormat : THREE.RGBAFormat, THREE.UnsignedByteType), f); t.unpackAlignment = 1; t.generateMipmaps = false; const mip = !f[3]; if (mip) t.generateMipmaps = true; t.source.dataReady = false; t.needsUpdate = true;
@@ -6901,7 +6926,9 @@ function makeEarth(THREE, o) {
   'use strict';
   const RE = 6371, D2R = Math.PI / 180, mobile = o.mobile, V3 = (x, y, z) => new THREE.Vector3(x, y, z), V4 = (a, b, c, d) => new THREE.Vector4(a, b, c, d);
   const px = (r, g, b, a) => { const t = new THREE.DataTexture(new Uint8Array([r, g, b, a === undefined ? 255 : a]), 1, 1); t.needsUpdate = true; return { value: t }; };
-  const AT = airTables(THREE);
+  // The sky over the pad and the view from orbit use the same immutable
+  // scattering tables and WebGL context. The fallback sky has no tables.
+  const AT = o.air || airTables(THREE);
   // the maps' extents: west, south, and one over their width and height in degrees
   const box = (a, b, c, d) => V4(a, c, 1 / (b - a), 1 / (d - c)), RA = { a: box(-103, -93, 21.5, 30.5), c: box(28, 50, 13, 34) }, KS = { a: 6, c: 12 };
   const U = {
@@ -7367,7 +7394,7 @@ function makeSpace3D(C) {
 
   // the Earth close to (earth3d.js), for every view from the edge of space or low orbit
   const SUN = { value: new THREE.Vector3(0.82, 0.18, 0.55).normalize() };
-  const ER = typeof makeEarth === 'function' ? makeEarth(THREE, { mobile, sun: SUN, renderer: C.renderer }) : null;
+  const ER = typeof makeEarth === 'function' ? makeEarth(THREE, { mobile, sun: SUN, renderer: C.renderer, air: C.air }) : null;
   // ---------------------------------------------------------------- scenes: far (km, planets) and near (m, spacecraft)
   const far = new THREE.Scene(), near = new THREE.Scene();
   const camF = new THREE.PerspectiveCamera(40, 1, 10, 3e8), camN = new THREE.PerspectiveCamera(40, 1, 0.3, 60000);
@@ -13094,7 +13121,7 @@ const SYS = (() => {
   // ------------------------------------------------------------ Starship sprites rendered from a 3D model
   // "SpaceX Starship Block 3" by clarence365 (Sketchfab), CC BY 4.0, via github.com/wjacobs20301/Starship-Simulator — decals removed
   const MSPR = { ready: false };
-  (function loadModel() {
+  function loadModel() {
     if (typeof MODEL === 'undefined') return;
     let n = 0;
     for (const k of ['ship', 'boost']) {
@@ -13118,7 +13145,7 @@ const SYS = (() => {
       };
       im.src = m.url;
     }
-  })();
+  }
   // three-slice draw in metres (origin at the engines, nose toward -y): nose and engine sections keep their shape,
   // the tank barrel stretches to the design's length; a mip level is picked from the on-screen size
   function drawModel(k, len, frostH, frostA) {
@@ -13369,8 +13396,11 @@ const SYS = (() => {
     const d = ag.d;
     G3.v.begin({ size: clamp((d.bLen + d.sLen) / 121, 0.86, 1), yaw: -0.6, preset: G3.preset });
     snapHero(G3.cur); Object.assign(G3.prev, G3.cur);
-    // while the first launch plays, the Earth it is about to climb over comes in, off to the side
-    if (!G3.etx && typeof EarthTex !== 'undefined') { G3.etx = true; setTimeout(() => { const r = G3.v && G3.v.renderer; if (r) { EarthTex.begin(G3.v.lib, r, 'tex/'); EarthTex.all(); } }, 2200); }
+    if (!EMB && !G3.etx) { G3.etx = true; setTimeout(prepareEarth, 2200); }
+  }
+  function prepareEarth() {
+    const r = G3.v && G3.v.renderer;
+    if (r && typeof EarthTex !== 'undefined') { EarthTex.begin(G3.v.lib, r, 'tex/'); EarthTex.all(); }
   }
   function stop3D() {
     G3.on = false; G3.out = 0; G3.hero = null; if (G3.v) G3.v.clear();
@@ -15007,6 +15037,7 @@ const SYS = (() => {
       if (MS.on && MS.solK > 0) drawSolar(MS.solK);
       drawFleetRow();
     }
+    if (embFinished()) return;   // leave the last 3D picture up until the parent fades it
     const vis = G3.on || G3.rep || G3.dep || G3.stg || !!G3.land || !!G3.ent || !!G3.base || (G3.fullRep && !!RP.cur);
     if (vis || G3.on) MG.on = false;
     if (vis !== G3.vis) { G3.vis = vis; if (!vis) freeSet(false); }
@@ -16659,7 +16690,7 @@ const SYS = (() => {
     if (dtR > 0 && dtR < 0.1 && !G3.vis) { fsN++; fsSum += dtR; if (dtR > 0.026) fsSlow++; }
     const spd = spdNow(), fsp = Math.sqrt(spd);
     if (globeJob) stepGlobeJob();
-    stepStill();
+    if (!EMB) stepStill();
     let simDt = 0;
     if (stage === 'build') {
       if (padHold()) stageT = 0; else { stageT += dtLaunch * spd; simDt = dtLaunch * 40 * spd; }
@@ -16726,6 +16757,7 @@ const SYS = (() => {
     direct(dtR); stepReplay(dtR); stepShipCam();
     bannerTick(dtR); ctrlTick(dtR); tickRetire(dtR); labTick(dtR);
     if (EMB) embTick(dtLaunch);
+    if (embFinished()) return;
     gxTick(dtR); render();
     // the 3D views keep their own frame rate (real frames only, whichever view is up)
     if (G3.v && G3.v.perfTick && (G3.on || G3.stg || G3.dep || G3.ent || G3.land || G3.base || (G3.fullRep && RP.cur) || MG.on)) G3.v.perfTick(dtR);
@@ -16737,7 +16769,10 @@ const SYS = (() => {
   function start(data) {
     if (EMB) { data = null; anaSeen = true; TS.cine = 'short'; document.documentElement.classList.add('emb'); if (EMB.pad) embPad(); }
     else if (window.parent !== window) document.documentElement.classList.add('framed');
-    resize(); grads(); startGlobe(); buildPlanets();
+    resize(); grads();
+    // The standalone app needs sprites, two globe workers and a solar map.
+    // The embedded 3D flight hands off directly to Orbital Works.
+    if (!EMB) { loadModel(); startGlobe(); buildPlanets(); }
     let st = data && data.v ? data : null;
     if (!st && !EMB) { try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { st = null; } }
     const resumed = restore(st);
@@ -16760,6 +16795,9 @@ const SYS = (() => {
   // ------------------------------------------------------------ one flight for Orbital Works (?launch): a short count, the climb, hot staging,
   // the deploy, then word to the page that framed it. Nothing is saved and the lab stays out of sight
   function embPhase(p) { if (EMB.phase === p) return; EMB.phase = p; EMB.t = 0; try { window.parent.postMessage({ src: 'starship', phase: p }, location.origin); } catch (e) { /* on its own */ } }
+  // Let the staging or deployment shot keep moving during the handoff.
+  // Once it ends the embedded flight has no map to go on to.
+  function embFinished() { return EMB && (EMB.phase === 'fail' || (EMB.phase === 'done' && !G3.stg && !G3.dep)); }
   // waiting on the pad, in a low sun, with nothing of this page's own on screen; the page that framed it starts the count
   function embPad() {
     const de = document.documentElement; de.classList.add('pad'); G3.presetOvr = 2;
@@ -16780,7 +16818,12 @@ const SYS = (() => {
     SC.shown = true; RP.used = true; G3.retPend = null; bq.length = 0;
     const sp = G3.v.space();
     if (G3.on && padHold()) { EMB.warm += dt; if (EMB.warm > 0.6) { embPhase('pad'); EMB.still = CALM; } return; }
-    if (G3.on) embPhase(stage === 'build' ? 'count' : 'climb');
+    if (G3.on) {
+      // The held pad and Catch never need orbital maps. Start streaming
+      // them on the first visible countdown frame, well before staging.
+      if (stage === 'build' && EMB.phase !== 'count') prepareEarth();
+      embPhase(stage === 'build' ? 'count' : 'climb');
+    }
     else if (EMB.phase === 'climb') {
       // (going on past the planets, she is not cut to in orbit: the camera comes round behind her as she leaves, and that is where the page takes over)
       if (!EMB.T.staging && !EMB.away) embDeploy(sp);

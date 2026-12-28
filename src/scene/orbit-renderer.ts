@@ -22,6 +22,7 @@ import { createSquareTexture, createDiamondTexture } from './marker-manager';
 // Default segment counts for orbit visualization
 const SEGMENTS_NORMAL = 90;
 const SEGMENTS_LARGE = 30;
+const MAX_NORMAL_ORBITS = 25000;
 
 // Above this time multiplier, use analytical orbits for background (dynamic quality scaling)
 const SGP4_SPEED_THRESHOLD = 10;
@@ -51,9 +52,9 @@ export class OrbitRenderer {
 
   // Normal orbits (batched LineSegments)
   private normalLines: THREE.LineSegments;
-  private normalBuffer: THREE.BufferAttribute;
+  private normalBuffer: THREE.BufferAttribute | null = null;
   private normalMat: THREE.LineBasicMaterial;
-  private maxNormalVerts: number;
+  private normalEnabled = true;
 
   // Precomputed ECI orbit vertices (line-segment pairs)
   private precomputedAll: Float32Array | null = null;
@@ -84,7 +85,6 @@ export class OrbitRenderer {
   private j2Enabled = true;
   private dragEnabled = true;
   private orbitMode: 'analytical' | 'sgp4' = 'analytical';
-  private lastConfigEpoch = 0; // track epoch for rebuild after config change
 
   // Assembly state — only rebuild GPU buffer when visibility changes
   private lastActiveSat: Satellite | null | undefined = undefined; // undefined = never assembled
@@ -96,10 +96,13 @@ export class OrbitRenderer {
   private _lastHighlightHovered: Satellite | null = null;
   private _lastHighlightHiddenVersion = -1;
   private lastSelectedSatsSize = -1;
-  private lastFadedOut = false;
   private assembledVertFloats = 0;
-  private selectedSatsVersion = 0; // bumped externally when selection changes
-  showNormalOrbits = true;
+
+  get showNormalOrbits() { return this.normalEnabled; }
+  set showNormalOrbits(show: boolean) {
+    this.normalEnabled = show;
+    if (!show) this.releaseNormalOrbits();
+  }
 
   // Orbit scrub: cached time→position for dragging along orbit to change time
   orbitScrubPoints: { epoch: number; sx: number; sy: number; sz: number }[] = [];
@@ -152,12 +155,9 @@ export class OrbitRenderer {
     this.observerLine.visible = false;
     scene.add(this.observerLine);
 
-    // Pre-allocate normal orbits buffer — sized for configured segments
-    this.maxNormalVerts = 25000 * this.configuredSegments * 2;
+    // Background tracks are optional. Reserving the full 25,000-track
+    // capacity here would cost up to 54 MB even for an empty catalogue.
     const normGeo = new THREE.BufferGeometry();
-    this.normalBuffer = new THREE.BufferAttribute(new Float32Array(this.maxNormalVerts * 3), 3);
-    this.normalBuffer.setUsage(THREE.DynamicDrawUsage);
-    normGeo.setAttribute('position', this.normalBuffer);
     normGeo.setDrawRange(0, 0);
     this.normalMat = new THREE.LineBasicMaterial({ transparent: true });
     this.normalLines = new THREE.LineSegments(normGeo, this.normalMat);
@@ -195,17 +195,44 @@ export class OrbitRenderer {
     scene.add(this.passTcaMarker);
   }
 
+  /** The catalogue can change under the same NORAD IDs, including on a
+   * burn. Wait for the first frame that actually needs the new orbits. */
+  precomputeOrbits(satellites: Satellite[], _currentEpoch: number) {
+    this.satellites = satellites;
+    this.releaseNormalOrbits();
+  }
+
+  private releaseNormalOrbits() {
+    if (!this.normalBuffer) return;
+    this.normalLines.visible = false;
+    // Dispose with the old attribute still attached so Three releases its GL buffer.
+    this.normalLines.geometry.dispose();
+    this.normalLines.geometry = new THREE.BufferGeometry();
+    this.normalLines.geometry.setDrawRange(0, 0);
+    this.normalBuffer = null;
+    this.perifocalAll = this.precomputedAll = null;
+    this.precomputedSatCount = this.assembledVertFloats = 0;
+    this.lastActiveSat = undefined;
+    this._recomputeBatch = this._sgp4Batch = this._sgp4ChunksRemaining = 0;
+    this._wasFastTime = false;
+  }
+
   /**
    * Precompute all orbit ellipses from Keplerian elements with J2 secular corrections.
    * Phase 1: compute perifocal vertices (shape only, depends on a,e).
    * Phase 2: rotate to ECI using J2-corrected RAAN and argPerigee.
    */
-  precomputeOrbits(satellites: Satellite[], currentEpoch: number) {
-    const satCount = satellites.length;
+  private buildNormalOrbits(currentEpoch: number) {
+    const satellites = this.satellites;
+    const satCount = Math.min(satellites.length, MAX_NORMAL_ORBITS);
     const segs = this.configuredSegments;
     const floatsPerOrbit = segs * 6; // segs line segments × 2 verts × 3 components
     const periVertsPerOrbit = segs + 1;
     const periFloatsPerOrbit = periVertsPerOrbit * 2;
+
+    this.normalBuffer = new THREE.BufferAttribute(new Float32Array(satCount * floatsPerOrbit), 3);
+    this.normalBuffer.setUsage(THREE.DynamicDrawUsage);
+    this.normalLines.geometry.setAttribute('position', this.normalBuffer);
 
     // Allocate ECI buffer
     this.precomputedAll = new Float32Array(satCount * floatsPerOrbit);
@@ -216,7 +243,6 @@ export class OrbitRenderer {
     this.perifocalAll = new Float32Array(satCount * periFloatsPerOrbit);
     this.perifocalVertsPerOrbit = periVertsPerOrbit;
     this.currentSegments = segs;
-    this.satellites = satellites;
 
     // Phase 1: Compute perifocal vertices (shape only)
     for (let s = 0; s < satCount; s++) {
@@ -237,7 +263,6 @@ export class OrbitRenderer {
     this.lastRecomputeEpoch = currentEpoch;
     this.lastRecomputeWallMs = performance.now();
     this.lastPeriCheckEpoch = currentEpoch;
-    this.lastConfigEpoch = currentEpoch;
     this.lastActiveSat = undefined; // force reassembly
   }
 
@@ -280,7 +305,7 @@ export class OrbitRenderer {
     const eciFloatsPerOrbit = this.precomputedFloatsPerOrbit;
     const batch = this._recomputeBatch++ % chunks;
 
-    for (let s = 0; s < sats.length; s++) {
+    for (let s = 0; s < this.precomputedSatCount; s++) {
       if (chunks > 1 && s % chunks !== batch) continue;
 
       const sat = sats[s];
@@ -358,7 +383,7 @@ export class OrbitRenderer {
     const periFloatsPerOrbit = this.perifocalVertsPerOrbit * 2;
     let needRebuild = false;
 
-    for (let s = 0; s < sats.length; s++) {
+    for (let s = 0; s < this.precomputedSatCount; s++) {
       const sat = sats[s];
       if (Math.abs(sat.ndot) < 1e-15) continue;
       const deltaS = currentUnix - epochToUnix(sat.epochDays);
@@ -372,7 +397,7 @@ export class OrbitRenderer {
     }
 
     if (needRebuild) {
-      for (let s = 0; s < sats.length; s++) {
+      for (let s = 0; s < this.precomputedSatCount; s++) {
         const sat = sats[s];
         const deltaS = currentUnix - epochToUnix(sat.epochDays);
         const nNew = sat.meanMotion + sat.ndot * deltaS;
@@ -415,8 +440,19 @@ export class OrbitRenderer {
     this._prevEpochWallMs = now;
     const fastTime = this._effectiveSpeed > SGP4_SPEED_THRESHOLD;
 
-    // --- Periodic recomputation ---
-    if (this.precomputedAll) {
+    // Hover, selection and pass overlays use their own buffers below. They
+    // stay live even when the catalogue has no visible background tracks.
+    const hasSelection = selectedSats.size > 0;
+    const count = Math.min(satellites.length, MAX_NORMAL_ORBITS);
+    const wantsNormal = this.showNormalOrbits && count > 0 && unselectedFade > (hasSelection ? 0.01 : 0)
+      && (count > selectedSats.size + Number(!!hoveredSat)
+        || satellites.some((sat, i) => i < count && sat !== hoveredSat && !selectedSats.has(sat)));
+    if (satellites !== this.satellites || (this.normalBuffer && count !== this.precomputedSatCount)) {
+      this.precomputeOrbits(satellites, currentEpoch);
+    }
+    if (wantsNormal && !this.normalBuffer) {
+      this.buildNormalOrbits(currentEpoch);
+    } else if (wantsNormal) {
       // On fast→normal transition: force immediate SGP4 recompute to restore accuracy
       const becameNormal = this._wasFastTime && !fastTime;
       this._wasFastTime = fastTime;
@@ -428,7 +464,6 @@ export class OrbitRenderer {
         this._sgp4Batch = 0;
         this.lastRecomputeEpoch = currentEpoch;
         this.lastRecomputeWallMs = now;
-        this.lastConfigEpoch = currentEpoch;
       }
 
       // Continue chunked SGP4 recompute if in progress
@@ -455,7 +490,6 @@ export class OrbitRenderer {
           }
           this.lastRecomputeEpoch = currentEpoch;
           this.lastRecomputeWallMs = now;
-          this.lastConfigEpoch = currentEpoch;
         }
       }
       if (this.orbitMode === 'analytical' || fastTime) {
@@ -769,25 +803,20 @@ export class OrbitRenderer {
     }
 
     // --- Normal orbits: assembled from precomputed analytical data ---
-    const hasSelection = selectedSats.size > 0;
-    if (!this.showNormalOrbits || !this.precomputedAll || this.precomputedSatCount !== satellites.length || (hasSelection && unselectedFade <= 0.01)) {
+    if (!wantsNormal || !this.normalBuffer || !this.precomputedAll) {
       this.normalLines.visible = false;
       return;
     }
 
-    const fadedOut = hasSelection && unselectedFade <= 0.01;
-
     // Only reassemble GPU buffer when visibility state actually changes
     const needsAssemble = this.lastActiveSat !== hoveredSat
       || this.lastSelectedSatsVersion !== selectedSatsVersion
-      || this.lastSelectedSatsSize !== selectedSats.size
-      || this.lastFadedOut !== fadedOut;
+      || this.lastSelectedSatsSize !== selectedSats.size;
 
     if (needsAssemble) {
       this.lastActiveSat = hoveredSat;
       this.lastSelectedSatsVersion = selectedSatsVersion;
       this.lastSelectedSatsSize = selectedSats.size;
-      this.lastFadedOut = fadedOut;
 
       const arr = this.normalBuffer.array as Float32Array;
       const fpo = this.precomputedFloatsPerOrbit;
@@ -795,18 +824,13 @@ export class OrbitRenderer {
 
       if (!hoveredSat && !hasSelection) {
         // Fast path: no filtering needed — single memcpy of entire precomputed buffer
-        const totalFloats = satellites.length * fpo;
-        if (totalFloats <= this.maxNormalVerts * 3) {
-          arr.set(this.precomputedAll.subarray(0, totalFloats));
-          vertIdx = totalFloats;
-        }
+        arr.set(this.precomputedAll);
+        vertIdx = this.precomputedAll.length;
       } else {
-        // Selective copy: skip highlighted sats (drawn separately), skip faded-out non-selected
-        for (let i = 0; i < satellites.length; i++) {
+        // Selective copy: skip highlighted sats (drawn separately)
+        for (let i = 0; i < count; i++) {
           const sat = satellites[i];
           if (sat === hoveredSat || selectedSats.has(sat)) continue;
-          if (hasSelection && unselectedFade <= 0.01) continue;
-          if (vertIdx + fpo > this.maxNormalVerts * 3) break;
 
           const srcOffset = i * fpo;
           arr.set(this.precomputedAll.subarray(srcOffset, srcOffset + fpo), vertIdx);
@@ -840,7 +864,7 @@ export class OrbitRenderer {
     const eciFloatsPerOrbit = this.precomputedFloatsPerOrbit;
     const batch = this._sgp4Batch++ % chunks;
 
-    for (let s = 0; s < sats.length; s++) {
+    for (let s = 0; s < this.precomputedSatCount; s++) {
       if (chunks > 1 && s % chunks !== batch) continue;
 
       const sat = sats[s];
@@ -874,42 +898,28 @@ export class OrbitRenderer {
   }
 
   setOrbitSegments(n: number) {
+    if (![16, SEGMENTS_LARGE, 60, SEGMENTS_NORMAL].includes(n)) n = SEGMENTS_LARGE;
     if (n === this.configuredSegments) return;
     this.configuredSegments = n;
-
-    // Reallocate GPU buffer if new segment count needs more space
-    const needed = 25000 * n * 2;
-    if (needed > this.maxNormalVerts) {
-      this.maxNormalVerts = needed;
-      const newBuf = new THREE.BufferAttribute(new Float32Array(needed * 3), 3);
-      newBuf.setUsage(THREE.DynamicDrawUsage);
-      this.normalLines.geometry.setAttribute('position', newBuf);
-      this.normalBuffer = newBuf;
-    }
-
-    if (this.satellites.length > 0) {
-      this.precomputeOrbits(this.satellites, this.lastConfigEpoch);
-    }
+    this.releaseNormalOrbits();
   }
 
   setJ2Enabled(v: boolean) {
     if (v === this.j2Enabled) return;
     this.j2Enabled = v;
-    if (this.orbitMode === 'analytical' && this.perifocalAll) {
-      this.recomputeECI(this.lastConfigEpoch);
-    }
+    this.releaseNormalOrbits();
   }
 
   setDragEnabled(v: boolean) {
+    if (v === this.dragEnabled) return;
     this.dragEnabled = v;
+    this.releaseNormalOrbits();
   }
 
   setOrbitMode(mode: 'analytical' | 'sgp4') {
     if (mode === this.orbitMode) return;
     this.orbitMode = mode;
-    if (this.satellites.length > 0) {
-      this.precomputeOrbits(this.satellites, this.lastConfigEpoch);
-    }
+    this.releaseNormalOrbits();
   }
 
   /**

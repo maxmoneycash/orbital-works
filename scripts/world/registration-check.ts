@@ -28,6 +28,17 @@ try {
   mock.timers.tick(1);
   await pending;
   assert.equal(calls, 2);
+  const page = Object.assign(new EventTarget(), { hidden: true });
+  Object.assign(globalThis, { document: page });
+  const first = registerOffline(device(null));
+  const returning = registerOffline(device({}));
+  mock.timers.tick(30_000);
+  await Promise.resolve();
+  assert.equal(calls, 2, 'no installation or update in a hidden tab');
+  page.hidden = false;
+  page.dispatchEvent(new Event('visibilitychange'));
+  await Promise.all([first, returning]);
+  assert.equal(calls, 4);
 } finally {
   mock.timers.reset();
 }

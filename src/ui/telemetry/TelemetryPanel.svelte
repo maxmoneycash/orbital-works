@@ -6,8 +6,10 @@
    * pass is drawn on the globe: the station, where the satellite was when the
    * station heard it, and the downlink between them.
    */
-  import { onDestroy } from 'svelte';
+  import { untrack } from 'svelte';
   import { uiStore } from '../../stores/ui.svelte';
+  import { worldStore } from '../../stores/world.svelte';
+  import { whileVisible } from '../../world/visible-time';
   import MobileSheet from '../shared/MobileSheet.svelte';
   import DraggableWindow from '../shared/DraggableWindow.svelte';
   import { fetchTelemetry, decodeFrame, ago, type TelemetryObservation, type DecodedFrame } from '../../data/telemetry';
@@ -24,20 +26,26 @@
   let now = $state(Date.now());
   const seen = new Set<string>();
   let queue: Entry[] = [];
-  let pollTimer = 0, revealTimer = 0, clockTimer = 0;
+  let pollTimer = 0, revealTimer = 0, nextPoll = 0;
   let abort: AbortController | null = null;
 
-  const active = $derived(uiStore.telemetryActive && !uiStore.romanStoryActive);
+  const active = $derived(uiStore.telemetryActive && !uiStore.romanStoryActive &&
+    worldStore.stop === 'earth' && worldStore.scene === 'space');
   const stations = $derived(new Set(shown.map((e) => e.obs.station.name)).size);
   const sats = $derived(new Set(shown.map((e) => e.obs.norad)).size);
   const focusKey = $derived(pinned ?? shown[0]?.key ?? null);
 
   async function load() {
+    if (!active || document.hidden) return;
+    clearTimeout(pollTimer);
+    nextPoll = Date.now() + POLL_MS;
+    pollTimer = window.setTimeout(load, POLL_MS);
     if (phase !== 'ready') phase = 'loading';
     abort?.abort();
-    abort = new AbortController();
+    const request = abort = new AbortController();
     try {
-      const feed = await fetchTelemetry(abort.signal);
+      const feed = await fetchTelemetry(request.signal);
+      if (request.signal.aborted) return;
       const incoming: Entry[] = [];
       for (const obs of feed.observations) {
         for (const f of obs.frames) {
@@ -61,8 +69,10 @@
       }
       if (!revealTimer) revealNext();
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return;
+      if (request.signal.aborted || (e as Error).name === 'AbortError') return;
       if (phase !== 'ready') phase = 'failed';
+    } finally {
+      if (abort === request) abort = null;
     }
   }
 
@@ -74,22 +84,36 @@
   }
 
   function start() {
-    load();
-    pollTimer = window.setInterval(load, POLL_MS);
-    clockTimer = window.setInterval(() => (now = Date.now()), 15_000);
-  }
-  function stop() {
-    clearInterval(pollTimer); clearInterval(clockTimer); clearTimeout(revealTimer);
-    pollTimer = clockTimer = revealTimer = 0;
-    abort?.abort();
-    uiStore.telemetryFocus = null;
+    now = Date.now();
+    // A short interruption keeps the current feed and the original deadline.
+    if (nextPoll > now) pollTimer = window.setTimeout(load, nextPoll - now);
+    else void load();
+    if (queue.length) revealNext();
+    const clockTimer = window.setInterval(() => (now = Date.now()), 15_000);
+    return () => {
+      clearTimeout(pollTimer);
+      clearInterval(clockTimer);
+      clearTimeout(revealTimer);
+      revealTimer = 0;
+      if (abort) {
+        // Retry an interrupted request on return, keeping a five-second gap.
+        nextPoll = nextPoll - POLL_MS + 5_000;
+        abort.abort();
+        abort = null;
+      }
+    };
   }
   $effect(() => {
     if (!active) return;
-    start();
-    return stop;
+    // Only opening/closing the panel starts/stops its subscription. Changes
+    // to loading state or the displayed frames must not trigger another fetch.
+    const stop = untrack(() => whileVisible(document, start));
+    return () => {
+      stop();
+      uiStore.telemetryFocus = null;
+      lastFocus = null;
+    };
   });
-  onDestroy(stop);
 
   // The globe follows the newest frame until one is chosen, turning to each new station.
   let lastFocus: string | null = null;

@@ -57,7 +57,26 @@
   <script>(function(){var q=new URLSearchParams(location.search),h=document.documentElement,p=location.pathname,at=function(x){return new RegExp('^/('+x+')(?![a-z0-9-])','i').test(p);},on=at('sky|found')?'deep':at('moon')?'moon':at('roman')||(q.has('story')&&q.get('story')!=='0')||q.has('record')?'roman':at('command|earth')||['command','m','d','story'].some(function(k){return q.has(k);})?'earth':'pad';window.__door={pick:null,at:0,on:null};h.dataset.at=on;if(on!=='pad'||at('starship'))return;h.dataset.door=at('catch')?'catch':'open';var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <script>var f='__OW_TEXTURE_QUALITY__';var lite=f?(f==='lite'):(function(){var s=null;try{s=localStorage.getItem('orbital_lite_mode')}catch(e){}return s!=null?s==='true':matchMedia('(pointer: coarse)').matches})();if(/^(earth|roman)$/.test(document.documentElement.dataset.at)){var pe=document.createElement('link');pe.rel='preload';pe.as='image';pe.crossOrigin='anonymous';pe.href=lite?'/textures/earth/color.lite.webp':'/textures/earth/color.webp';document.head.appendChild(pe);}</script>
+  <script id="texture-quality">
+    // Match src/lite.ts before fetching the largest image on the page.
+    var lite = (function () {
+      var forced = '__OW_TEXTURE_QUALITY__';
+      if (forced) return forced === 'lite';
+      try {
+        var saved = localStorage.getItem('orbital_lite_mode');
+        if (saved === 'true' || saved === 'false') return saved === 'true';
+      } catch (_) {}
+      return (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4) || matchMedia('(pointer: coarse)').matches;
+    })();
+    if (!document.hidden && /^(earth|roman)$/.test(document.documentElement.dataset.at)) {
+      var pe = document.createElement('link');
+      pe.rel = 'preload';
+      pe.as = 'image';
+      pe.crossOrigin = 'anonymous';
+      pe.href = lite ? '/textures/earth/color.lite.webp' : '/textures/earth/color.webp';
+      document.head.appendChild(pe);
+    }
+  </script>
   <meta name="description" content="Launch Starship, catch her on the way home, land on the Moon and fly into NASA’s pictures, around a live globe of thousands of real satellites. Free, in your browser.">
   <meta property="og:title" content="Orbital Works: launch a satellite and fly it among the real ones">
   <meta property="og:description" content="Launch Starship, catch her on the way home, land on the Moon and fly into NASA’s pictures, around a live globe of thousands of real satellites. Free, in your browser.">
@@ -358,11 +377,8 @@
     <script>
       (function() {
         var forced = '__OW_TEXTURE_QUALITY__';
-        if (forced === 'lite' || forced === 'full') return;
-        try {
-          var saved = localStorage.getItem('orbital_lite_mode');
-          if (saved == null ? matchMedia('(pointer: coarse)').matches : saved === 'true') return;
-        } catch (_) { return; }
+        if (forced === 'lite' || forced === 'full' || window.lite) return;
+        try { localStorage.getItem('orbital_lite_mode'); } catch (_) { return; }
 
         var hint = document.getElementById('loading-slow-hint');
         var switchToLite = function() {
@@ -389,15 +405,26 @@
         if (slow) {
           showHint('Slow connection detected \u2014 switch to ', '? (~15x smaller)');
         } else {
-          setTimeout(function check() {
-            // Nothing loads here while the front door is up: start counting once it is gone.
-            if (document.documentElement.dataset.door) { setTimeout(check, 8000); return; }
+          // A held launch pad or a background tab is not a slow connection.
+          // Wait for a visible load without polling the door every eight seconds.
+          var root = document.documentElement, timer;
+          var door = new MutationObserver(arm);
+          function arm() {
+            clearTimeout(timer);
+            if (!document.hidden && !root.dataset.door) timer = setTimeout(check, 8000);
+          }
+          function check() {
+            door.disconnect();
+            document.removeEventListener('visibilitychange', arm);
             var bar = document.getElementById('loading-bar');
             var pct = bar ? parseFloat(bar.style.width) : 0;
             if (!(pct > 40)) {
               showHint('Loading slowly? Switch to ', ' (~15x smaller)');
             }
-          }, 8000);
+          }
+          door.observe(root, { attributes: true, attributeFilter: ['data-door'] });
+          document.addEventListener('visibilitychange', arm);
+          arm();
         }
       })();
     </script>

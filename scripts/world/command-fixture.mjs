@@ -59,7 +59,7 @@ export function fixture(mobile, blocked = false, { data = new Map(), session = n
     module: { exports: {} }, innerWidth: mobile ? 390 : 1366,
     location: new URL(path, 'https://test.local'), URL, URLSearchParams, performance: now ? { now } : performance, queueMicrotask, console,
     history: { state: {}, replaceState(_, __, path) { if (path) page.location = new URL(path, page.location); } },
-    document: { querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {} } },
+    document: Object.assign(new EventTarget(), { hidden: false, querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {} } }),
     navigator: { userAgent: '' }, Element: class {}, addEventListener() {}, matchMedia: () => ({ matches: true }),
     setTimeout(fn, delay) { timers.set(++serial, { fn, delay }); return serial; },
     clearTimeout(id) { timers.delete(id); },
@@ -100,6 +100,7 @@ export function fixture(mobile, blocked = false, { data = new Map(), session = n
     resize(width) { page.innerWidth = width; ui.updateMobileState(); flushSync(); },
     runTimeouts,
     runTour() { runTimeouts(900); },
+    intervalCount(delay) { return [...intervals.values()].filter(timer => timer.delay === delay).length; },
     tickIntervals(delay) {
       for (const timer of intervals.values()) if (timer.delay === delay) timer.fn();
       flushSync();

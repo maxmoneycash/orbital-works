@@ -11,18 +11,37 @@ import { LINE } from '../../src/world/stops';
 import { VisibleFrames } from '../../src/world/visible-frames';
 
 const w = 390, h = 844;
-Object.assign(globalThis, { innerWidth: w, innerHeight: h });
+const flightPage = Object.assign(new EventTarget(), { hidden: false });
+Object.assign(globalThis, { innerWidth: w, innerHeight: h, document: flightPage });
 const vector = () => new THREE.Vector3();
 
 // Back or End flight can arrive between the camera handoff and the first frame.
 mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 26) });
+const clock = mock.method(performance, 'now', () => Date.now());
 try {
   // An unavailable context keeps the real camera and route but skips map downloads.
   const renderer = { getContext: () => ({ isContextLost: () => true }) } as unknown as THREE.WebGLRenderer;
-  const lead = { group: new THREE.Group(), ready: Promise.resolve(), update() {} } as unknown as Lead;
+  const ship = Promise.withResolvers<void>();
+  const lead = { group: new THREE.Group(), ready: ship.promise, update() {} } as unknown as Lead;
   const out = new Out(renderer, Promise.resolve(new THREE.Texture()), lead, new THREE.Quaternion(), true, false, {
     onPass() {}, onMove(k) { assert(Number.isFinite(k)); },
   });
+  // A stalled asset gets four visible seconds even if the launch is interrupted.
+  let ready = false;
+  void out.ready.then(() => { ready = true; });
+  mock.timers.tick(1500);
+  flightPage.hidden = true;
+  flightPage.dispatchEvent(new Event('visibilitychange'));
+  mock.timers.tick(3_600_000);
+  flightPage.hidden = false;
+  flightPage.dispatchEvent(new Event('visibilitychange'));
+  mock.timers.tick(2499);
+  await Promise.resolve();
+  assert(!ready, 'the handoff deadline must pause while hidden');
+  mock.timers.tick(1);
+  await Promise.resolve();
+  assert(ready, 'resume with the remaining time, without restarting the deadline');
+  ship.resolve();
   out['draw'] = () => {};
   for (const from of ['earth', 'moon']) {
     out.enter(from);
@@ -45,7 +64,7 @@ try {
     out.leave();
   }
   console.log('ok   immediate return before the first planet frame and a repeated handoff');
-} finally { mock.timers.reset(); }
+} finally { clock.mock.restore(); mock.timers.reset(); }
 
 for (const hz of [2, 5, 15, 30, 60]) {
   let now = 0, count = 0, draws = 0;

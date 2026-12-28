@@ -329,12 +329,12 @@ function computePassesForSat(
 
 // Send partial results on a time interval, not per-satellite count
 const PARTIAL_MS = 500;
+const CHECK_VISIBILITY_MS = 100;
 
-// Worker message handler
-self.onmessage = (e: MessageEvent<PassRequest>) => {
-  const req = e.data;
-  if (req.type !== 'compute') return;
-
+// Keep the current orbit index and unsent batch in the worker while parked.
+// A visibility check needs only a message in each direction, never another
+// copy of the catalogue or a timer running in the background.
+function* scan(req: PassRequest) {
   const step = req.stepMinutes ?? 1;
   const azFrom = req.azFrom ?? 0, azTo = req.azTo ?? 360;
   const horizon = (req.horizonMask ?? []).slice().sort((a, b) => a.az - b.az).map(point => point.minEl);
@@ -352,6 +352,7 @@ self.onmessage = (e: MessageEvent<PassRequest>) => {
   let batch: SatellitePass[] = [];
   let previousCount = 0;
   let lastFlush = performance.now();
+  let sliceStart = lastFlush;
 
   for (let i = 0; i < req.satellites.length; i++) {
     const sat = req.satellites[i];
@@ -383,6 +384,10 @@ self.onmessage = (e: MessageEvent<PassRequest>) => {
         batch = [];
       }
     }
+    if (req.checkVisibility && !last && now - sliceStart >= CHECK_VISIBILITY_MS) {
+      yield;
+      sliceStart = performance.now();
+    }
   }
 
   if (previousCount) {
@@ -392,4 +397,12 @@ self.onmessage = (e: MessageEvent<PassRequest>) => {
     batch.sort((a, b) => a.aosEpoch - b.aosEpoch);
     self.postMessage({ type: 'result', passes: batch } as PassResponse);
   }
+}
+
+let current: Generator<void> | undefined;
+self.onmessage = ({ data }: MessageEvent<PassRequest | { type: 'resume' }>) => {
+  if (data.type === 'compute') current = scan(data);
+  if (!current) return;
+  if (current.next().done) current = undefined;
+  else self.postMessage({ type: 'checkpoint' });
 };
