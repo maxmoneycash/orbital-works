@@ -32,6 +32,8 @@ const part = (name: string, was: number) => console.log(bad === was ? 'ok  ' : '
     is(dataset.at === s.stop, `index.html takes ${u} for ${s.stop} (${dataset.at})`); is((dataset.door ?? '') === (s.stop === 'pad' && s.at !== 'free' ? (s.at === 'catch' ? 'catch' : 'open') : ''), `index.html: the pad's picture for ${u} (${dataset.door})`);
   }
   for (const s of STOPS) is(html.includes(`data-go="${s.id}"`) && html.includes(`href="${addressOf({ stop: s.id })}" data-go="${s.id}"`), `${s.name} is on the strip`);
+  is(spotOf('/sky', '', 'orion').near === 'orion' && spotOf('/found', '', 'carina').near === 'carina', 'Back restores each gallery visit');
+  is(!spotOf('/found', '', 'tree').near && !spotOf('/sky', '', 'unknown').near && !spotOf('/sky/orion', '', 'core').near, 'only a gallery can restore one of its own pictures');
   // What the server answers each with.
   const { rewrites } = JSON.parse(fs.readFileSync('vercel.json', 'utf8')) as { rewrites: { source: string; destination: string }[] };
   const served = (path: string) => { for (const r of rewrites) { const m = path.match(new RegExp(`^${r.source.replace(/:place\(([^)]*)\)/, '($1)')}$`)); if (m) return r.destination.replace(':place', m[1]); } return null; };
@@ -70,8 +72,9 @@ class Fake extends Ways {
   stop: StopId; scene: SceneId; going = false; riding = false; slow = false; near = firstInLine(); people = false; shown; baseless = false;
   said: string[] = [];
   steps: string[] = [];
+  history: string[] = [];
   constructor(start: Spot, private rnd: () => number, moonless: boolean, public addr = { now: addressOf(start), story: false }) {
-    super({ address: () => addr.now, setAddress: (n) => { addr.now = n; }, release: () => {}, wake: () => { log('wake'); }, storyOn: () => addr.story, openStory: (from) => { this.need(this.scene === 'space' && (from === 0 || from === ROMAN_AT), 'a story in space'); addr.story = true; }, closeStory: () => { addr.story = false; } } as Host, start, 2);
+    super({ address: () => addr.now, setAddress: (n, push) => { if (push) this.history.push(addr.now); addr.now = n; }, release: () => {}, wake: () => { log('wake'); }, storyOn: () => addr.story, openStory: (from) => { this.need(this.scene === 'space' && (from === 0 || from === ROMAN_AT), 'a story in space'); addr.story = true; }, closeStory: () => { addr.story = false; } } as Host, start, 2);
     this.stop = start.stop; this.scene = start.stop === 'pad' ? 'pad' : start.stop === 'moon' ? 'base' : start.stop === 'deep' ? (start.at ? 'place' : 'line') : 'space';
     this.shown = { pad: start.stop === 'pad', base: start.stop === 'moon', place: !!start.at && start.stop === 'deep' };
     const t = (k = 1) => new Promise<void>((done) => setTimeout(done, this.rnd() * 9 * k)), log = (s: string) => { this.steps.push(s); };
@@ -86,18 +89,18 @@ class Fake extends Ways {
     this.attach({ ready: t(4), put: (w) => { log(`put ${w}`); this.where = w; }, prepare: () => t(), fly: async (to) => { const n = ++fly; log(`fly ${to}`); this.need(this.scene === 'space', `flies in space (${to}, on ${this.scene})`); if (to === 'pole') this.need(this.where === 'moon' || this.where === 'pole', 'down from in front of the Moon'); let early = false; const was = this.halts; await nap(2); early = this.halts !== was; if (n === fly) this.where = !early ? to : to === 'pole' ? 'moon' : 'between'; }, halt: () => { this.halts++; halt(); } });
     this.wantOut = () => {
       this.out ??= {
-        ready: t(), now: { km: 0, speed: 0 }, next: null, steer: { x: 0, y: 0, boost: false }, lean: () => {},
+        ready: t(), atHome: false, now: { km: 0, speed: 0 }, next: null, steer: { x: 0, y: 0, boost: false }, lean: () => {},
         enter: from => log(`out ${from}`),
         sail: async () => { const was = this.halts; await nap(2); return this.halts === was; },
-        rush: async () => true, halt, home: () => t(), leave: () => log('out off'),
+        rush: async () => { log('rush'); return true; }, halt, home: async () => { await t(); Object.assign(this.out!, { atHome: true }); }, leave: () => log('out off'),
       };
     };
     const L = this.L; this.wantLine = () => { this.line ??= {
-      ready: t(3), people: false, along: 0,
+      ready: t(3), people: false, along: 0, nearestId: 'orion',
       arrive: () => { L.on = true; L.in = 0; log('past planets'); },
       through: id => { L.on = true; L.at = id; L.in = 0; },
       sail: async id => { const was = this.halts; await nap(2); L.at = id; return this.halts === was; },
-      enter: (f) => { log(`line enter ${f}`); L.on = true; L.at = f; L.in = f === 'space' ? 0 : 1; }, go: async (id) => { if (!L.on) { L.on = true; L.in = 0; } this.need(L.in === 0, 'goes along the line from outside a picture'); const was = this.halts; await nap(2); L.at = this.halts !== was ? 'between' : id; }, halt: () => {}, back: async () => { this.need(L.in === 0, 'back from outside a picture'); await t(); L.at = 'home'; }, into: async (id) => { this.need(L.at === id, `into the picture in front (${L.at}, ${id})`); await t(); L.in = 1; }, outOf: async (id) => { this.need(L.at === id, `out of the picture it is in (${L.at}, ${id})`); await t(); L.in = 0; }, leave: () => { L.on = false; } }; };
+      enter: (f) => { log(`line enter ${f}`); L.on = true; L.at = f; L.in = f === 'space' || f === 'home' ? 0 : 1; }, go: async (id) => { if (!L.on) { L.on = true; L.in = 0; } this.need(L.in === 0, 'goes along the line from outside a picture'); const was = this.halts; await nap(2); L.at = this.halts !== was ? 'between' : id; }, halt: () => {}, back: async () => { this.need(L.in === 0, 'back from outside a picture'); await t(); L.at = 'home'; }, into: async (id) => { this.need(L.at === id, `into the picture in front (${L.at}, ${id})`); await t(); L.in = 1; }, outOf: async (id) => { this.need(L.at === id, `out of the picture it is in (${L.at}, ${id})`); await t(); L.in = 0; }, leave: () => { L.on = false; } }; };
     const V = this.V; this.place = {
       halt: () => {},
       sail: async (last) => { log(`tour ${V.id}`); await t(); return !last; },
@@ -125,6 +128,7 @@ class Fake extends Ways {
   await w.line!.go('carina');
   await w.ride();
   const target = LINE.slice(LINE.findIndex(p => p.id === 'carina'));
+  is(w.history.length === 1 && w.history[0] === '/sky', 'one way back to the gallery after the tour');
   is(w.steps.filter(s => s.startsWith('tour ')).join() === target.map(p => 'tour ' + p.id).join(), 'start with the photograph in front');
   is(!w.steps.includes('out earth') && !w.said.length && w.addr.now === '/sky/abell', 'no detour from the gallery');
   part('start autopilot from a selected photograph', was);
@@ -274,6 +278,102 @@ class Fake extends Ways {
   await tour;
   is(!w.riding && w.scene === 'place' && w.V.id === 'orion' && w.addr.now === '/sky/orion' && !w.L.on, 'keep the same picture under manual control');
   part('taking control in a picture', was);
+}
+{
+  const was = bad;
+  const view = '/sky/orion?at=0.45,-0.39,-0.2&r=0.1&az=0.6&el=0.1';
+  const w = new Fake({ stop: 'deep', at: 'orion' }, () => 0, false);
+  w.near = 'orion';
+  w.addr.now = view;
+  const loads: string[] = [];
+  const open = w.place!.open, sail = w.place!.sail;
+  w.place!.open = (id, found) => { loads.push(w.addr.now); return open(id, found); };
+  w.place!.sail = () => new Promise(done => { w.place!.halt = () => done(false); });
+  const flight = w.ride();
+  w.rest();
+  await flight;
+  is(!w.history.length && w.addr.now === view, 'taking the controls stays on the same visit');
+  w.place!.sail = sail;
+  await w.ride();
+  is(loads.length === LINE.length - 2 && loads.every(url => url === '/sky'), 'no previous camera or race parameters when loading the next picture');
+  is(w.history.length === 1 && w.history[0] === view && w.addr.now === '/sky/abell', 'one Back step to the view where autopilot started');
+  let remembered = '';
+  w.place!.remember = () => remembered = w.addr.now;
+  const arrived = new Promise<Spot>(done => w.onArrive = done);
+  w.go({ stop: 'deep', near: 'abell' });
+  await arrived;
+  is(remembered === '/sky/abell', 'record the last camera movement before changing the address');
+  part('take over, resume, leave and return to the same photograph', was);
+}
+{
+  const was = bad, w = new Fake({ stop: 'pad' }, () => 0, false);
+  const arrived = new Promise<Spot>(done => w.onArrive = done);
+  w.go({ stop: 'earth' });
+  w.go({ stop: 'deep', near: 'orion' });
+  await arrived;
+  is(w.steps.filter(step => step === 'pad up').length === 1 && w.near === 'orion', 'choosing the gallery on the way up must not repeat the climb');
+  part('one pad departure when the destination changes', was);
+}
+{
+  const was = bad;
+  async function beforeLoad(arrived: Promise<Spot>, finish: () => void) {
+    let timer!: ReturnType<typeof setTimeout>;
+    const limit = new Promise<null>(done => { timer = setTimeout(() => done(null), 500); });
+    const first = await Promise.race([arrived, limit]);
+    clearTimeout(timer);
+    finish();
+    await arrived;
+    return first;
+  }
+  for (const scene of ['out', 'line', 'pad'] as const) {
+    const w = new Fake({ stop: scene === 'line' ? 'deep' : 'pad' }, () => 0, false);
+    w.wantLine!();
+    w.scene = scene;
+    if (scene === 'out') { w.shown.pad = false; w.wantOut!(); }
+    if (scene === 'line') w.L.on = true;
+    let ready!: () => void;
+    w.space!.ready = new Promise<void>(done => ready = done);
+    // The camera finishes before the tracker is ready.
+    const camera = new Promise<void>(done => {
+      if (scene === 'out') {
+        const home = w.out!.home;
+        w.out!.home = async () => { await home(); done(); };
+      } else if (scene === 'line') {
+        const back = w.line!.back;
+        w.line!.back = async () => { await back(); done(); };
+      } else {
+        const up = w.pad!.up;
+        w.pad!.up = async () => { await up(); done(); };
+      }
+    });
+    const arrived = new Promise<Spot>(done => w.onArrive = done);
+    w.go({ stop: 'earth' });
+    await camera;
+    await Promise.resolve();
+    const next: Spot = scene === 'pad' ? { stop: 'pad' } : { stop: 'deep', near: 'orion' };
+    w.go(next);
+    const first = await beforeLoad(arrived, ready);
+    is(first?.stop === next.stop && !w.said.length && !w.riding, `${scene} can abandon a pending Earth load`);
+    is(!w.steps.includes('put far') && !w.steps.includes('rush') && (scene !== 'out' || w.steps.includes('line enter home')), `${scene} continues from the last view without replaying the planets`);
+  }
+  for (const scene of ['out', 'space'] as const) {
+    const w = new Fake({ stop: 'earth' }, () => 0, false);
+    w.scene = scene;
+    if (scene === 'out') w.wantOut!();
+    w.wantLine!();
+    let ready!: () => void;
+    w.line!.ready = new Promise<void>(done => ready = done);
+    // The tracker starts loading pictures once before flying and again on arrival.
+    let requests = scene === 'space' ? 2 : 1;
+    const loading = new Promise<void>(done => w.wantLine = () => { if (!--requests) done(); });
+    const arrived = new Promise<Spot>(done => w.onArrive = done);
+    w.go({ stop: 'deep' });
+    await loading;
+    w.go({ stop: 'earth' });
+    const first = await beforeLoad(arrived, ready);
+    is(first?.stop === 'earth' && !w.steps.includes('past planets') && !w.said.length, `${scene} can cancel a pending gallery load`);
+  }
+  part('turn back during a slow transfer without waiting for the abandoned scene', was);
 }
 {
   const was = bad, w = new Fake({ stop: 'pad' }, () => 0.1, false);

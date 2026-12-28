@@ -354,6 +354,19 @@ export class App {
     this.camera2d.lookAt(0, 0, 0);
     this.camera = new CameraController(this.camera3d, this.camera2d);
 
+    // A launch or a direct visit to the gallery can keep the tracker (and
+    // its input handler) asleep for the whole flight. Fit the shared canvas
+    // from its first frame, including a phone rotation during that wait.
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth, h = window.innerHeight;
+      if (!w || !h || worldStore.startupFailed) return;
+      this.renderer.setSize(w, h);
+      this.camera3d.aspect = w / h;
+      this.camera3d.updateProjectionMatrix();
+      this.postProcessing.setSize(w, h);
+      this.camera.updateCamera2dProjection();
+    });
+
     // On mobile, zoom in so the earth fills the screen nicely
     if (window.innerWidth < MOBILE_BREAKPOINT) {
       const earthR = EARTH_RADIUS_KM / DRAW_SCALE;
@@ -447,7 +460,7 @@ export class App {
 
     this.setLoading(0.9, 'Wiring controls...');
     this.wireStores();
-    this.input = new InputHandler(this.renderer.domElement, this.renderer, this.camera, this.camera3d, this.postProcessing, {
+    this.input = new InputHandler(this.renderer.domElement, this.camera, {
       getViewMode: () => this.viewMode,
       getOrreryMode: () => this.orreryCtrl.isOrreryMode,
       getActiveLock: () => this.activeLock,
@@ -470,7 +483,6 @@ export class App {
       onToggleSkyView: () => this.toggleSkyView(),
       onSkyClick: (ndcX, ndcY) => this.skyHud.handleClick(ndcX, ndcY),
       onSkyDrag: (dx, dy) => this.skyHud.handleDrag(dx, dy),
-      onResize: () => {},
       onZoom: (delta) => this.zoomed(delta),
       tryStartObserverDrag: () => !this.encounter.swallowing && this.tryStartObserverDrag(),
       onObserverDrag: () => this.handleObserverDrag(),

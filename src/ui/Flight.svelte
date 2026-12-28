@@ -76,11 +76,12 @@
     if (!up) return;
     stirred = true;
     clearTimeout(calm);
-    calm = window.setTimeout(() => stirred = false, 3600);
+    if (!document.hidden) calm = window.setTimeout(() => stirred = false, 3600);
   }
   const controls = $derived(stirred || details || steering);
   const input = new HeldControls();
   const { keys, fingers } = input;
+  let hands = $state<HTMLDivElement>();
   let detailButton = $state<HTMLButtonElement>();
   const directions: Record<string, [number, number]> = {
     ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
@@ -100,16 +101,35 @@
     steering = !!(x || y || boost);
     if (w.out) w.out.steer = { x: x / magnitude, y: y / magnitude, boost };
   }
-  function release() {
-    input.clear();
+  function releasePointers() {
+    for (const id of fingers.keys()) {
+      if (hands?.hasPointerCapture(id)) hands.releasePointerCapture(id);
+    }
+    fingers.clear();
     stick = null;
+  }
+  function release() {
+    if (fingers.size || keys.size) stir();
+    releasePointers();
+    input.clear();
     steer();
     w.out?.lean(0, 0);
+  }
+  function resize() {
+    // A thumb's origin belongs to the previous viewport. Keys still work.
+    if (!fingers.size) return;
+    releasePointers();
+    steer();
+    stir();
+  }
+  function visibility() {
+    if (document.hidden) { release(); clearTimeout(calm); }
+    else if (stirred) stir();
   }
   $effect(() => {
     if (up) {
       stir();
-      return () => { clearTimeout(calm); stirred = details = false; angle = ANGLE_NRAD; release(); };
+      return () => { release(); clearTimeout(calm); stirred = details = false; angle = ANGLE_NRAD; };
     }
   });
   $effect(() => { if (!out || w.graphicsLost) release(); });
@@ -130,7 +150,7 @@
   function move(e: PointerEvent) {
     if (!out || w.graphicsLost) return;
     if (fingers.has(e.pointerId)) track(e);
-    else if (!fingers.size && e.pointerType === 'mouse') {
+    else if (!fingers.size && e.pointerType === 'mouse' && !e.buttons) {
       w.out?.lean(e.clientX / innerWidth * 2 - 1, e.clientY / innerHeight * 2 - 1);
     }
   }
@@ -138,6 +158,8 @@
     if (!input.lift(e.pointerId)) return;
     stick = drag(fingers, stick);
     steer();
+    // A steady turn can outlast the timer. Leave time to choose a stop.
+    stir();
   }
   function toggleDetails(e: MouseEvent) {
     details = !details;
@@ -147,13 +169,13 @@
     if (e.detail > 0 && e.currentTarget instanceof HTMLButtonElement) e.currentTarget.blur();
   }
   function exit() {
-    if (w.scene === 'line') w.go({ stop: 'deep', near: w.near });
+    if (w.scene === 'line') w.go({ stop: 'deep', near: w.line?.nearestId ?? w.near });
     else w.go({ stop: 'earth' });
   }
   function key(e: KeyboardEvent) {
     if (!up) return;
     // Releasing a direction while a modifier is held must still centre the ship.
-    if (e.type === 'keyup' && keys.delete(e.code)) { steer(); e.stopImmediatePropagation(); return; }
+    if (e.type === 'keyup' && keys.delete(e.code)) { steer(); stir(); e.stopImmediatePropagation(); return; }
     if (e.type !== 'keydown') return;
     stir();
     if (e.key === 'Escape' && details) {
@@ -186,14 +208,14 @@
   }
 </script>
 
-<svelte:document onvisibilitychange={() => { if (document.hidden) release(); }} />
-<svelte:window onkeydowncapture={key} onkeyupcapture={key} onblur={release}
+<svelte:document onvisibilitychange={visibility} />
+<svelte:window onkeydowncapture={key} onkeyupcapture={key} onblur={release} onpagehide={release} onresize={resize}
   onpointermove={stir} onpointerdown={stir} onfocusin={stir} />
 
 {#if up}
   {#if w.scene !== 'place'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="hands" class:shown={controls} data-world onpointerdown={down} onpointermove={move}
+    <div class="hands" bind:this={hands} class:shown={controls} data-world onpointerdown={down} onpointermove={move}
       onpointerup={end} onpointercancel={end} onlostpointercapture={end}>
       {#if stick}<FlightStick {stick} />{/if}
     </div>

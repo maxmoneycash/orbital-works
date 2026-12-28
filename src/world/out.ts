@@ -114,18 +114,36 @@ export class Out {
     this.dust.geometry.setDrawRange(0, 2 * Math.round(count * this.dust.geometry.attributes.position.count / 2));
   }
   /** From here on: the Earth, or whichever she is to set out from. */
-  enter(from = 'earth') { this.chart(); this.way = null; this.hurry = 0; this.haste = 1; this.homeView = false; this.size(innerWidth, innerHeight); this.on = true; this.ended = false; this.leg = Math.max(0, this.stops.findIndex((s) => s.id === from)); this.t = 0; this.began = false; this.passing = undefined; this.steer = { x: 0, y: 0, boost: false }; this.off = { x: 0, y: 0 }; this.time = 0; void this.fetch(); }
+  enter(from = 'earth') {
+    this.chart(); this.way = null; this.hurry = 0; this.haste = 1; this.homeView = false;
+    this.size(innerWidth, innerHeight); this.on = true; this.ended = false;
+    this.leg = Math.max(0, this.stops.findIndex((s) => s.id === from));
+    this.t = 0; this.began = false; this.passing = undefined;
+    this.steer = { x: 0, y: 0, boost: false }; this.off = { x: 0, y: 0 }; this.time = 0;
+    // Back can arrive before the first draw. The return path needs a real
+    // departure position and view even then, as do the flight instruments.
+    this.fly(0); this.pose(0, false); this.report();
+    void this.fetch();
+  }
   /** On, past all of them. Done once the last is behind her and the pictures are ahead; false if somebody goes elsewhere first. */
   sail(): Promise<boolean> { return new Promise((done) => { this.done = () => { const all = this.ended; this.done = null; done(all); }; if (this.ended) this.done(); }); }
   halt() { this.done?.(); this.hurry = 0; }
   /** Somebody would rather be there already: past whatever is left of it in a few seconds. */
   rush(): Promise<boolean> { const left = this.legs.reduce((s, _, i) => s + (i > this.leg ? this.lasts(i) : 0), this.lasts(this.leg) - this.t); this.homeView = false; this.hurry = Math.max(1, left / 3.4); return this.sail(); }
   private homeView = false;
+  get atHome() { return this.homeView; }
   private hurry = 0; private way: { t: number; from: THREE.Vector3; view: THREE.Quaternion; fov: number; to: { p: THREE.Vector3; q: THREE.Quaternion; fov: number }; done: () => void } | null = null;
   /** Where space sees the Earth from, far out: km from it, how the view lies, and how wide it is (app.ts). */
   homeward: () => { p: THREE.Vector3; q: THREE.Quaternion; fov: number } = () => ({ p: new THREE.Vector3(0, 0, 3e6), q: new THREE.Quaternion(), fov: LENS });
   /** Round, and back to where the Earth is a dot in the middle: there the globe's own scene takes over. */
-  home(): Promise<void> { this.way?.done(); return new Promise((done) => { this.way = { t: 0, from: this.pos.clone(), view: this.view.clone(), fov: this.cam.fov, to: this.homeward(), done: () => { this.way = null; done(); } }; if (this.calm) this.way.t = 1; }); }
+  home(): Promise<void> {
+    if (this.homeView) return Promise.resolve();
+    this.way?.done();
+    return new Promise((done) => {
+      this.way = { t: 0, from: this.pos.clone(), view: this.view.clone(), fov: this.cam.fov, to: this.homeward(), done: () => { this.way = null; done(); } };
+      if (this.calm) this.way.t = 1;
+    });
+  }
   leave() { this.on = false; this.halt(); this.way?.done(); this.releaseMaps(); }
   releaseMaps() {
     this.shone = false;

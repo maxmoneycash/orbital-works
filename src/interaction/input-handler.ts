@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { ViewMode, TargetLock } from '../types';
 import type { CameraController } from './camera-controller';
-import type { PostProcessing } from '../scene/post-processing';
 import { timeStore } from '../stores/time.svelte';
 import { uiStore } from '../stores/ui.svelte';
 import { gameStore } from '../stores/game.svelte';
@@ -21,7 +20,6 @@ export interface InputCallbacks {
   onToggleSkyView(): void;
   onSkyClick(ndcX: number, ndcY: number): void;
   onSkyDrag(ndcX: number, ndcY: number): void;
-  onResize(w: number, h: number): void;
   /** The 3D view has been zoomed by hand: in above 0, out below. */
   onZoom(delta: number): void;
   tryStartObserverDrag(): boolean;
@@ -79,10 +77,7 @@ export class InputHandler {
 
   constructor(
     canvas: HTMLCanvasElement,
-    private renderer: THREE.WebGLRenderer,
     private camera: CameraController,
-    private camera3d: THREE.PerspectiveCamera,
-    private postProcessing: PostProcessing,
     private cb: InputCallbacks,
   ) {
     this.setupEvents(canvas);
@@ -120,19 +115,8 @@ export class InputHandler {
     };
     window.addEventListener('blur', interrupt);
     window.addEventListener('pagehide', interrupt);
+    window.addEventListener('resize', interrupt);
     document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt(); });
-
-    // Resize
-    window.addEventListener('resize', () => {
-      interrupt();
-      const w = window.innerWidth, h = window.innerHeight;
-      this.renderer.setSize(w, h);
-      this.camera3d.aspect = w / h;
-      this.camera3d.updateProjectionMatrix();
-      this.postProcessing.setSize(w, h);
-      this.camera.updateCamera2dProjection();
-      this.cb.onResize(w, h);
-    });
 
     // Mouse tracking
     window.addEventListener('mousemove', (e) => {

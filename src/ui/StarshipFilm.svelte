@@ -14,6 +14,7 @@
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { VisibleFrames } from '../world/visible-frames';
   import { afterVisible } from '../world/visible-time';
   import { fade } from 'svelte/transition';
   import { uiStore, type DoorWay } from '../stores/ui.svelte';
@@ -83,13 +84,34 @@
   const door = (d: 'open' | 'back' | 'go' | 'catch' | 'flying' | null) => { if (d) html().dataset.door = d; else delete html().dataset.door; };
 
   // ── Up off the pad, and down to it ──
-  let climb = $state(0), ride = 0;
+  let climb = $state(0);
+  let cancelLift: (() => void) | null = null;
   /** Where the camera is: 0 beside the stack, 1 up where space takes over. Up it goes faster and faster, and says so while it still is; down it arrives fast, and settles. */
   function lift(to: number, secs: number): Promise<void> {
-    cancelAnimationFrame(ride); const from = climb, t0 = performance.now();
+    cancelLift?.();
+    const from = climb;
     if (still) { climb = to; site()?.lift(to); return Promise.resolve(); }
     return new Promise((done) => {
-      const step = (now: number) => { const t = Math.min(1, (now - t0) / 1000 / secs); climb = from + (to - from) * (to ? Math.pow(t, 2.2) : 1 - Math.pow(1 - t, 2.7)); if (!catching) site()?.lift(climb); if (t < 1) ride = requestAnimationFrame(step); if (t >= (to ? 0.84 : 1)) done(); };
+      const frames = new VisibleFrames(document);
+      let elapsed = 0, ride = 0;
+      const finish = () => {
+        cancelAnimationFrame(ride);
+        frames.dispose();
+        cancelLift = null;
+        done();
+      };
+      cancelLift = finish;
+      const step = () => {
+        if (frames.park(step)) return;
+        elapsed += frames.take();
+        const t = Math.min(1, elapsed / secs);
+        climb = from + (to - from) * (to ? Math.pow(t, 2.2) : 1 - Math.pow(1 - t, 2.7));
+        if (!catching) site()?.lift(climb);
+        if (t === 1) { finish(); return; }
+        // Space starts drawing while the pad is still rising underneath it.
+        if (to && t >= 0.84) done();
+        ride = requestAnimationFrame(step);
+      };
       ride = requestAnimationFrame(step);
     });
   }
@@ -120,7 +142,7 @@
     off() {
       // (A mission's own flight up, from the Command window, is not the pad's.)
       if (uiStore.starship === 'launch') return;
-      cancelAnimationFrame(ride); door(null); if (!live) tell(false); const end = () => { if (uiStore.starship === 'pad') uiStore.starship = null; resting = false; fresh(); climb = 0; };
+      cancelLift?.(); door(null); if (!live) tell(false); const end = () => { if (uiStore.starship === 'pad') uiStore.starship = null; resting = false; fresh(); climb = 0; };
       if (isLite || !live || pressed || uiStore.starship !== 'pad') { uiStore.starship = null; end(); return; }
       if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
       resting = true; site()?.pause(true); clearTimeout(gone); gone = window.setTimeout(end, KEEP);
@@ -249,7 +271,7 @@
       other?.removeEventListener('pointerleave', restart);
       el.removeEventListener('focusout', blurred);
       strip?.removeEventListener('focusout', blurred);
-      d.on = null; cancelLaunch(); clearTimeout(quiet); cancelCountdown(); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
+      d.on = null; cancelLift?.(); cancelLaunch(); clearTimeout(quiet); cancelCountdown(); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
     };
   });
 

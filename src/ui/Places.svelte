@@ -61,6 +61,11 @@
   // ── Hands, among the pictures: a wheel, a finger or the arrow keys go along them; pointing at one leans round it ──
   let hands: HTMLDivElement | undefined = $state(), hot = $state(false);
   const free = () => w.scene === 'line' && !w.going && !w.riding && !w.graphicsLost;
+  // Swiping along a gallery changes this visit, never the Back stack.
+  $effect(() => {
+    if (!free() || !deep || !w.front || history.state?.gallery === w.front) return;
+    history.replaceState({ ...history.state, gallery: w.front }, '');
+  });
   let from = { x: 0, y: 0, t: 0, far: 0, id: -1 }, lastY = 0, lastT = 0, speed = 0, spun = 0, spin = 0;
   const the = () => w.line as unknown as import('../world/line').Line | null;
   function wheel(e: WheelEvent) {

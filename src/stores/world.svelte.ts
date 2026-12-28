@@ -16,7 +16,8 @@ import { uiStore } from './ui.svelte';
 
 export type { LineScene, SceneId };
 
-const here = typeof location !== 'undefined' ? spotOf(location.pathname, location.search) : ({ stop: 'earth' } as Spot);
+const visit = () => spotOf(location.pathname, location.search, history.state?.gallery);
+const here = typeof location !== 'undefined' ? visit() : ({ stop: 'earth' } as Spot);
 const first = (s: Spot): SceneId => (s.stop === 'pad' ? 'pad' : s.stop === 'moon' ? 'base' : s.stop === 'deep' ? (s.at ? 'place' : 'line') : 'space');
 const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** How long one scene takes to come up over another, ms. */
@@ -34,7 +35,7 @@ class WorldStore extends Ways {
   slow = $state(false);
   graphicsLost = $state(false);
   startupFailed = false;
-  near = $state(here.at && here.stop === 'deep' ? here.at : firstInLine(here.people));
+  near = $state(here.at && here.stop === 'deep' ? here.at : here.near ?? firstInLine(here.people));
   people = $state(!!here.people);
   shown = $state({ pad: here.stop === 'pad', base: here.stop === 'moon', place: here.stop === 'deep' && !!here.at });
   baseless = $state(false);
@@ -73,7 +74,7 @@ class WorldStore extends Ways {
     history.replaceState({ ...history.state, world: true }, '');
     addEventListener('popstate', () => {
       if (this.startupFailed) location.reload();
-      else this.go(spotOf(location.pathname, location.search), false);
+      else this.go(visit(), false);
     });
   }
 }

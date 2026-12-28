@@ -327,7 +327,13 @@ export class Line implements LineScene {
   meet(from: THREE.Quaternion, sky: THREE.Quaternion) { this.turned.copy(this.stopAt(HOME).q).multiply(from.clone().invert()).multiply(sky); }
   enter(from: 'space' | string) {
     this.fresh(); this.ahead = this.riding = false; const ship = this.lead.group;
-    if (from === 'space') { this.s = this.want = HOME; this.in = 0; ship.visible = false; this.shipK = 0; }
+    if (from === 'space' || from === 'home') {
+      // A turn back from the planets can reach this same view before the
+      // globe loads. Match its sky just as we would the tracker's.
+      const c = from === 'home' && this.came();
+      if (c) this.meet(c.view, c.sky);
+      this.s = this.want = HOME; this.in = 0; ship.visible = false; this.shipK = 0;
+    }
     else { this.s = this.want = this.card(from).i; this.in = 1; this.sharpen(this.card(from)); ship.visible = false; }
     this.lastS = this.s; this.eye.copy(this.poseAt(this.s).p); this.shipAt.copy(this.eye);
   }
@@ -383,20 +389,27 @@ export class Line implements LineScene {
     return this.run(this.card(id).i);
   }
   back() { this.riding = this.ahead = false; return this.run(HOME); }
-  halt() { this.riding = false; if (this.go_ && this.go_.to !== HOME) { this.want = this.s; this.go_.done(); } }
+  halt() {
+    this.riding = false;
+    if (this.go_) { this.want = this.s; this.go_.done(); }
+    // An interrupted approach will be reversed by outOf. The outward
+    // movement itself must finish before we travel along the gallery.
+    if (this.inTo?.to === 1) this.inTo.done();
+  }
   private run(to: number): Promise<void> {
     this.go_?.done(); this.loose = false; const from = this.s, far = Math.abs(to - from);
     if (far < 0.002) { this.s = this.want = to; return Promise.resolve(); }
     return new Promise((done) => { this.go_ = { from, to, t: 0, T: this.calm ? 0.01 : clamp(1.35 + 0.95 * Math.sqrt(far), 1.5, 4.4), done: () => { this.go_ = null; done(); } }; });
   }
   into(id: string) { this.sharpen(this.card(id)); if (this.riding) { const c = this.card(id), w = told(id).lap?.way[0], [x, y, d] = w ?? [0.5, 0.5, 0], s = (EYE + d) / EYE; this.dock.set((x * 2 - 1) * c.aspect * s, (1 - y * 2) * s, -d).add(c.at); } return this.dive(1, this.riding ? 2.1 : 1.5); }
-  outOf(_id: string) { return this.dive(0, 1.5); }
+  outOf(_id: string) { return this.in ? this.dive(0, 1.5 * Math.sqrt(this.in)) : Promise.resolve(); }
   private dive(to: number, T: number): Promise<void> { this.inTo?.done(); return new Promise((done) => { this.inTo = { to, from: this.in, t: 0, T: this.calm ? 0.01 : T, done: () => { this.inTo = null; done(); } }; }); }
 
   // ── Hands ──
   /** The stops there are to stop at now. */
   private get stops() { return along(this.people).map((p) => this.card(p.id).i); }
   private nearest(s: number) { return this.stops.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a)); }
+  get nearestId() { return this.cards[this.nearest(this.s)].id; }
   /** Moved along by hand, in stops: a wheel, or a finger, which holds on to it until release(). Below the first picture is the way back to Earth. */
   nudge(by: number, held = false) { if (this.go_ || this.in > 0 || this.inTo) return; const l = this.stops; if (!this.loose) this.since = this.nearest(this.s); this.loose = true; this.held = held; this.idle = 0; this.want = clamp(this.want + by, HOME, l[l.length - 1]); }
   private held = false;

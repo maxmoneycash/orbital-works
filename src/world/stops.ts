@@ -50,8 +50,8 @@ export const closest = (id: string, people = false) => {
 /** Which picture is in front when deep space is gone to without choosing one: the tree at Christmas, or else the brightest near one. */
 export const firstInLine = (people = false, d = new Date()) => (!people && (d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() < 7)) ? 'tree' : 'orion');
 
-/** Read an address. */
-export function spotOf(path: string, search = ''): Spot {
+/** A gallery visit remembers its own selection without a new URL per picture. */
+export function spotOf(path: string, search = '', gallery?: unknown): Spot {
   const q = new URLSearchParams(search), is = (name: string) => new RegExp(`^/${name}(?![a-z0-9-])`, 'i').test(path);
   if (is('starship')) return { stop: 'pad', at: 'free' };
   if (is('catch')) return { stop: 'pad', at: 'catch' };
@@ -59,7 +59,8 @@ export function spotOf(path: string, search = ''): Spot {
   const deep = path.match(/^\/(sky|found)(?:\/([a-z0-9]+))?\/?$/i);
   if (deep) {
     const people = deep[1].toLowerCase() === 'found', id = deep[2]?.toLowerCase(), known = line(people).some((p) => p.id === id);
-    return { stop: 'deep', ...(known && { at: id }), ...(people && { people }) };
+    const near = !id && typeof gallery === 'string' && line(people).some(p => p.id === gallery) ? gallery : undefined;
+    return { stop: 'deep', ...(known && { at: id }), ...(near && { near }), ...(people && { people }) };
   }
   if (is('command') || is('earth') || ['command', 'm', 'd'].some((k) => q.has(k)) || q.get('story') === '0') return { stop: 'earth' };
   if (is('roman')) return { stop: 'roman' };

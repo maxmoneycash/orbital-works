@@ -1,8 +1,10 @@
 /** npx tsx scripts/voyage/timing-check.ts
  * Real route and navigation clocks. Stub out rendering and asset loads. */
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import * as THREE from 'three';
 import { Voyage } from '../../src/voyage/engine';
+import type { Lead } from '../../src/world/lead';
 import { Out } from '../../src/world/out';
 import { Line } from '../../src/world/line';
 import { LINE } from '../../src/world/stops';
@@ -11,6 +13,39 @@ import { VisibleFrames } from '../../src/world/visible-frames';
 const w = 390, h = 844;
 Object.assign(globalThis, { innerWidth: w, innerHeight: h });
 const vector = () => new THREE.Vector3();
+
+// Back or End flight can arrive between the camera handoff and the first frame.
+mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 11, 26) });
+try {
+  // An unavailable context keeps the real camera and route but skips map downloads.
+  const renderer = { getContext: () => ({ isContextLost: () => true }) } as unknown as THREE.WebGLRenderer;
+  const lead = { group: new THREE.Group(), ready: Promise.resolve(), update() {} } as unknown as Lead;
+  const out = new Out(renderer, Promise.resolve(new THREE.Texture()), lead, new THREE.Quaternion(), true, false, {
+    onPass() {}, onMove(k) { assert(Number.isFinite(k)); },
+  });
+  out['draw'] = () => {};
+  for (const from of ['earth', 'moon']) {
+    out.enter(from);
+    assert.equal(out.atHome, false);
+    assert.equal(out.now.at, from);
+    assert(out.cam.quaternion.toArray().every(Number.isFinite));
+    const flight = out.sail();
+    out.halt();
+    assert.equal(await flight, false);
+    const home = out.home();
+    for (let i = 0; i < 4; i++) {
+      out.frame(0.45);
+      assert(Number.isFinite(out.now.km) && out.now.km > 6300, 'return stays outside Earth');
+    }
+    await home;
+    assert(out.atHome && out['pos'].distanceTo(out.homeward().p) < 1e-6);
+    const repeated = out.home();
+    assert.equal(out['way'], null, 'a new choice at the handoff must not replay the return');
+    await repeated;
+    out.leave();
+  }
+  console.log('ok   immediate return before the first planet frame and a repeated handoff');
+} finally { mock.timers.reset(); }
 
 for (const hz of [2, 5, 15, 30, 60]) {
   let now = 0, count = 0, draws = 0;
@@ -74,6 +109,37 @@ for (const hz of [2, 5, 15, 30, 60]) {
   const next = line.sail(LINE[1].id);
   duration(line, () => !!line['go_'], 4.6);
   assert.equal(await next, true);
+
+  // The last named picture is still Orion until the camera is within
+  // 0.32 stops of the Tree. Exit must use the actual camera position.
+  const crossing = line.sail('tree');
+  for (let i = 0; i < 5 * hz && line['s'] < 1.5; i++) frame(line);
+  assert.equal(line.nearestId, 'tree');
+  line.halt();
+  assert.equal(await crossing, false);
+  const settle = line.go(line.nearestId);
+  for (let i = 0; i < 5 * hz && line['go_']; i++) frame(line);
+  assert(!line['go_'], 'settle at the nearest picture');
+  await settle;
+  const entering = line.into('tree');
+  frame(line);
+  line.halt();
+  await entering;
+  const depth = line['in'];
+  assert(depth > 0 && depth < 1);
+  const leaving = line.outOf('tree');
+  frame(line);
+  assert(line['in'] < depth, 'reverse a partial approach without completing it');
+  for (let i = 0; i < 2 * hz && line['inTo']; i++) frame(line);
+  assert(!line['inTo'], 'finish reversing the approach');
+  await leaving;
+  const back = line.back();
+  frame(line);
+  const before = line['s'];
+  line.halt();
+  await back;
+  frame(line);
+  assert.equal(line['s'], before, 'turn back to the gallery before reaching Earth');
 
   const sky: Voyage = Object.create(Voyage.prototype);
   let turns = 0, terrain = 0;

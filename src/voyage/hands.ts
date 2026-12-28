@@ -27,15 +27,19 @@ export class HeldControls {
     if (!repeat) this.keys.add(code);
   }
   boost(id: number) { this.thrust.add(id); }
+  hasBoost(id: number) { return this.thrust.has(id); }
   get boosting() { return this.thrust.size > 0 || this.keys.has('Space') || this.fingers.size > 1; }
   lift(id: number) {
     this.thrust.delete(id);
     return this.fingers.delete(id);
   }
-  clear() {
-    this.keys.clear();
+  clearPointers() {
     this.fingers.clear();
     this.thrust.clear();
+  }
+  clear() {
+    this.keys.clear();
+    this.clearPointers();
   }
 }
 

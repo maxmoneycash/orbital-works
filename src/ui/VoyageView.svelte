@@ -131,6 +131,7 @@
     pending = null;
   }
   worldStore.place = {
+    remember,
     open(id, found) {
       seen = worldStore.scene !== 'place';
       if (id === uiStore.voyage && found === uiStore.voyageFound) return Promise.resolve(!failed);
@@ -193,6 +194,7 @@
   }
   function give() {
     if (auto || !engine || failed || !open || won || worldStore.going || worldStore.scene !== 'place') return;
+    remember(engine);
     tried();
     resume = false;
     releaseControls();
@@ -210,14 +212,33 @@
       (sheet || (!auto && (stage === 'fly' || quiet))));
   });
   /** The address is the view: send it to someone and they are there. (`r`, not `d`: the array designer takes `d` for its own.) */
+  function pictureSearch(id: string) {
+    return location.pathname.toLowerCase().replace(/\/$/, '') === `${home}/${id}` ? location.search : null;
+  }
   function viewFrom(search: string): View | null {
     const q = new URLSearchParams(search), at = (q.get('at') ?? '').split(',').map(Number), n = (k: string, or: number, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or; };
     if (!q.has('at') || at.length !== 3 || !at.every((x) => Number.isFinite(x) && Math.abs(x) < 6)) return null;
     return { at: [at[0], at[1], at[2]], d: n('r', 1, 0.004, 8), az: n('az', 0, -7, 7), el: n('el', 0, -1.45, 1.45), on: q.get('on') };
   }
-  let saved = '', savedAt = 0;
+  let savedAt = -Infinity;
   const address = (v: Voyage) => { const a = v.view; return `${home}/${place!.id}?at=${a.at.join(',')}&r=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
-  function remember(v: Voyage, now: number) { if (now - savedAt < 1200 || v.stage !== 'explore' || v.readout.travelling || v.waiting > 3) return; const s = address(v); if (s !== saved) { saved = s; savedAt = now; history.replaceState(history.state, '', s); } }
+  // Sample sparingly while moving, then save once more before a flight or
+  // a new history entry. A fading picture no longer owns the address.
+  function remember(v: Voyage | null = engine, now?: number) {
+    if (v?.stage !== 'explore' || v.readout.travelling || !chosen) return;
+    if (now !== undefined && (now - savedAt < 1200 || v.waiting > 3)) return;
+    if (worldStore.going || worldStore.riding || worldStore.scene !== 'place' || !worldStore.shown.place) return;
+    if (!place || pictureSearch(place.id) === null) return;
+    savedAt = now ?? performance.now();
+    const next = address(v);
+    if (next !== location.pathname + location.search) {
+      try { history.replaceState(history.state, '', next); } catch { /* A restricted history must not block a flight. */ }
+    }
+  }
+  function visibilityChanged() {
+    visible = !document.hidden;
+    if (!visible) { remember(); releaseControls(); }
+  }
   async function share() {
     if (!engine || !place) return; const url = location.origin + (engine.stage === 'explore' ? address(engine) : `${home}/${place.id}`);
     try { if (touch && navigator.share) await navigator.share({ title: `${place.name}, from the inside`, url }); else { await navigator.clipboard.writeText(url); copied = true; setTimeout(() => (copied = false), 2200); } } catch { /* they changed their mind */ }
@@ -312,8 +333,15 @@
     const p = place, c = canvas; void again; if (!p || !c) return;
     let dead = false, raf = 0, v: Voyage | null = null;
     let frames: VisibleFrames | null = null;
-    releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; saved = ''; const code = new URLSearchParams(location.search).get('lap'); sent = code && p.lap && timeOf(code) ? code : null; held = false;
+    releaseControls(); stage = 'loading'; progress = 0; failed = null; chosen = null; here = []; pay = 0; stick = null; won = null; lapping = false; split = null; savedAt = -Infinity;
+    // The gallery preloads a picture before its address changes. Never
+    // carry the previous picture's camera or lap across that handoff.
+    const search = pictureSearch(p.id) ?? '';
+    const code = new URLSearchParams(search).get('lap');
+    sent = code && p.lap && timeOf(code) ? code : null;
+    held = false;
     const fit = () => {
+      releasePointers();
       const width = innerWidth;
       // Halfway between the label margins (12px left, 64px by the rail).
       labelMiddle = width / 2 - 26;
@@ -435,7 +463,7 @@
       };
       v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
-      await v.enter(p, sent ? null : restoreView ?? viewFrom(location.search), advanced, !!sent || onto || worldStore.riding, seen || !!restoreView, load.signal);
+      await v.enter(p, sent ? null : restoreView ?? viewFrom(search), advanced, !!sent || onto || worldStore.riding, seen || !!restoreView, load.signal);
       if (load.signal.aborted) return;
       deadline.stop();
       if (auto) startPilot(v);
@@ -474,7 +502,7 @@
     sheet = false;
     stir();
     if (stage === 'fly') { take(false); resume = false; v.stop(); }
-    else { line(v); v.fly(); }
+    else { remember(v); line(v); v.fly(); }
   }
   /** A star's measurements as a line this wide and this tall, pixels. */
   const WIDE = 176, TALL = 36, rise = (v: number) => TALL - 4 - (v / 100) * (TALL - 8);
@@ -594,7 +622,7 @@
         stick = drag(fingers, stick);
         if (auto && stick && Math.hypot(stick.dx, stick.dy) > 14) take();
       }
-      else if (e.pointerType === 'mouse') { const was = aim; aim = { x: e.clientX, y: e.clientY }; if (!auto && was && Math.hypot(aim.x - was.x, aim.y - was.y) > 1.5) { moved = true; idle.reset(); } }
+      else if (e.pointerType === 'mouse' && (!e.buttons || input.hasBoost(e.pointerId))) { const was = aim; aim = { x: e.clientX, y: e.clientY }; if (!auto && was && Math.hypot(aim.x - was.x, aim.y - was.y) > 1.5) { moved = true; idle.reset(); } }
       return;
     }
     const f = fingers.get(e.pointerId); if (!f) { if (e.pointerType === 'mouse') engine.point({ x: e.clientX, y: e.clientY }); return; }
@@ -605,7 +633,22 @@
     else { from.far += Math.hypot(dx, dy); if (from.far > 160) tried(); if (from.far > (touch ? 9 : 4)) engine.drag(dx, dy, (e.timeStamp - lastMove) / 1000); }
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); lastMove = e.timeStamp;
   }
+  function clearAim() {
+    aim = null;
+    moved = false;
+    aimed_for = 0;
+  }
+  // A drag or aim belongs to one viewport. Keep independent key presses.
+  function releasePointers() {
+    if (fingers.size && stage === 'explore') engine?.release(true);
+    input.clearPointers();
+    stick = null;
+    clearAim();
+  }
   function up(e: PointerEvent) {
+    // A cancelled mouse takeover loses both aim and thrust. Normal release
+    // also sends lostpointercapture, after lift has removed that contact.
+    if (e.type !== 'pointerup' && e.pointerType === 'mouse' && input.hasBoost(e.pointerId)) clearAim();
     if (!input.lift(e.pointerId)) return;
     if (stick) stick = drag(fingers, stick);
     if (!engine || stage !== 'explore') return;
@@ -667,9 +710,10 @@
 
   function releaseControls() {
     input.clear();
-    stick = aim = null;
-    was = moved = boosting = false;
-    pulled = aimed_for = steps.x = steps.y = 0;
+    stick = null;
+    clearAim();
+    was = boosting = false;
+    pulled = steps.x = steps.y = 0;
     idle.pause();
     if (!engine) return;
     engine.release(true);
@@ -707,7 +751,7 @@
   });
 </script>
 
-<svelte:document onvisibilitychange={() => { visible = !document.hidden; if (!visible) releaseControls(); }} />
+<svelte:document onvisibilitychange={visibilityChanged} />
 <svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={releaseControls} />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}

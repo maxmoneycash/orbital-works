@@ -1,12 +1,110 @@
 /** npx tsx scripts/voyage/gallery-check.ts
  * Real gallery and texture ownership, synthetic image delivery and time. */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mock } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
+import { transformSync } from 'esbuild';
 import * as THREE from 'three';
+import { HeldControls, IdleTimer, Keys, drag, gamepadReader, thumb } from '../../src/voyage/hands';
 import { Line } from '../../src/world/line';
 import type { Lead } from '../../src/world/lead';
 import { LINE } from '../../src/world/stops';
+
+// Run the picture's own input and address handlers, without a DOM or GPU.
+const viewer = readFileSync('src/ui/VoyageView.svelte', 'utf8');
+const part = (from: string, to: string) => viewer.slice(viewer.indexOf(from), viewer.indexOf(to, viewer.indexOf(from)));
+const exercise = (code: string, fixture: object) => runInNewContext(transformSync(code, { loader: 'ts', target: 'es2022' }).code, fixture);
+for (const end of ['pointercancel', 'lostpointercapture', 'pointerup', 'resize']) {
+  const engine = { stage: 'fly', take(temporary: boolean) { assert(temporary); } };
+  const flight = exercise([
+    part('function take(', 'function give('),
+    part('const input = new HeldControls()', '/** Pulled back'),
+    '({ down, move, up, releasePointers, input, frame() { hands(engine, 1 / 60); return engine.steer; } })',
+  ].join('\n'), {
+    engine, auto: true, open: true, sheet: false, still: false, stage: 'fly', stick: null, boosting: false,
+    HeldControls, Keys, drag, gamepadReader, thumb, idle: new IdleTimer(), navigator: {}, document: { hasFocus: () => false },
+    stir() {}, put() {}, cross: null, worldStore: { rest() {} },
+  });
+  const press = { pointerType: 'mouse', pointerId: 5, button: 0, clientX: 240, clientY: 90, currentTarget: { setPointerCapture() {} } };
+  flight.down(press);
+  assert.equal(flight.frame().to.x, 240);
+  assert(flight.frame().boost);
+  flight.up({ ...press, pointerId: 6, type: 'pointercancel' });
+  assert.equal(flight.frame().to.y, 90, 'another pointer must not cancel mouse steering');
+  flight.input.press({ code: 'Space', repeat: false });
+  if (end === 'resize') {
+    flight.releasePointers();
+    for (const clientX of [170, 200]) flight.move({ ...press, clientX, buttons: 1 });
+  } else flight.up({ ...press, type: end });
+  flight.up({ ...press, type: 'lostpointercapture' });
+  assert(flight.frame().boost, 'Space still owns thrust');
+  flight.input.keys.clear();
+  const next = flight.frame();
+  assert(!next.boost);
+  assert.equal(!!next.to, end === 'pointerup', end + ' must leave only deliberate mouse aim');
+}
+console.log('ok   interrupted mouse takeover releases aim without dropping independent controls');
+
+{
+  const location = new URL('https://example.test/sky/orion');
+  const worldStore = { scene: 'place', shown: { place: true }, going: false, riding: false, ride() {} };
+  const engine = {
+    stage: 'explore', waiting: 0, readout: { travelling: false }, fly() {},
+    view: { at: [0.2, 0.3, 0.1], az: 0.5, el: 0.2, d: 1, on: null },
+  };
+  const page = exercise([
+    part('worldStore.place = {', '// ── By herself'),
+    part('function give(', 'function togglePilot('),
+    part('/** The address is the view', 'async function share('),
+    part('function fly()', '/** A star'),
+    '({ remember, give, fly, visibilityChanged, pictureSearch, viewFrom, place: worldStore.place })',
+  ].join('\n'), {
+    engine, location, URLSearchParams, worldStore, performance: { now: () => 2100 }, document: { hidden: true },
+    history: { replaceState(_state: unknown, _title: string, url: string) { location.href = new URL(url, location).href; } },
+    stage: 'explore', mode: 'orion', place: { id: 'orion' }, home: '/sky', chosen: {}, people: false, open: true,
+    auto: false, failed: false, won: null, stir() {}, line() {}, tried() {}, releaseControls() {},
+  });
+  page.remember(engine, 2000);
+  engine.view.d = 0.41;
+  page.remember(engine, 2050);
+  assert.equal(location.searchParams.get('r'), '1', 'ordinary frames are throttled');
+  page.fly();
+  assert.equal(location.searchParams.get('r'), '0.41', 'Fly keeps the final zoom');
+  engine.view.az = 0.67;
+  page.give();
+  assert.equal(location.searchParams.get('az'), '0.67', 'Autopilot keeps the final drag');
+  engine.view.at[0] = 0.55;
+  page.place.remember();
+  assert.equal(location.searchParams.get('at'), '0.55,0.3,0.1', 'Back out keeps the final pan');
+  engine.view.el = -0.35;
+  page.visibilityChanged();
+  const restored = page.viewFrom(page.pictureSearch('orion'));
+  assert.equal(restored.el, -0.35, 'a phone can discard the tab before the next frame');
+  assert.equal(page.pictureSearch('tree'), null, 'a preloaded picture cannot inherit a camera');
+  const saved = location.href;
+  engine.view.d = 1;
+  engine.readout.travelling = true;
+  page.place.remember();
+  engine.readout.travelling = false;
+  worldStore.riding = true;
+  page.place.remember();
+  worldStore.riding = false;
+  worldStore.going = true;
+  page.remember(engine, 4000);
+  worldStore.going = false;
+  worldStore.scene = 'line';
+  page.remember(engine, 6000);
+  assert.equal(location.href, saved, 'a departing canvas cannot publish a new view');
+  worldStore.scene = 'place';
+  location.pathname = '/found/orion';
+  page.remember(engine, 8000);
+  assert.equal(location.pathname, '/found/orion', 'a late frame cannot overwrite a different visit');
+  location.search = '?lap=other';
+  assert.equal(page.pictureSearch('orion'), null, 'a lap from a different collection is ignored');
+}
+console.log('ok   save the last settled camera on departure without overwriting the new address');
 
 const textures = new Set<THREE.Texture>();
 let uploads = 0, bitmaps = 0, treeRequests = 0;

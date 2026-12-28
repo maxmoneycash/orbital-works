@@ -1,6 +1,8 @@
 /** tsx scripts/world/earth-input-check.ts. Drive the canvas event listeners
  * with a manual clock. No WebGL context, keyboard stores or network. */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
 import { ViewMode } from '../../src/types';
 
@@ -36,15 +38,31 @@ const camera = {
   pinchZoom3d: record('pinch'), startInertia: record('coast'), stopInertia: record('stop'),
   updateCamera2dProjection() {},
 };
-const size = { setSize() {} };
-const input = new InputHandler(canvas, size, camera, { updateProjectionMatrix() {} }, size, {
+// The app can wait indefinitely for trackerReleased while the shared canvas
+// is drawing the planet route or gallery. Rotate before input is attached.
+const app = readFileSync('src/app.ts', 'utf8');
+const resize = app.indexOf("window.addEventListener('resize'");
+assert(resize > 0 && resize < app.indexOf('worldStore.attach('));
+const sizes: number[][] = [];
+const target = { setSize(w: number, h: number) { sizes.push([w, h]); } };
+const camera3d = { aspect: 0, updateProjectionMatrix() {} };
+runInNewContext(app.slice(resize, app.indexOf('\n    });', resize) + 8), {
+  window: view, renderer: target, postProcessing: target, camera, camera3d, worldStore: {},
+});
+for (const [w, h] of [[568, 320], [390, 844]]) {
+  Object.assign(view, { innerWidth: w, innerHeight: h });
+  view.dispatchEvent(new Event('resize'));
+  assert.equal(camera3d.aspect, w / h);
+  assert.deepEqual(sizes.splice(0), [[w, h], [w, h]], 'resize the canvas and post-processing before tracker startup');
+}
+const input = new InputHandler(canvas, camera, {
   getViewMode: () => mode, getOrreryMode: () => false, getMinZoom: () => 1,
   onZoom: (delta: number) => assert(Number.isFinite(delta)),
   onSelect(e: Touch | MouseEvent) { actions.push('select'); picks.push([e.clientX, e.clientY]); },
   onDoubleClick3D: record('lock'), clearTargetLock: record('unlock'),
   onDoubleClick2D: record('map lock'), onDoubleClickSky: record('sky lock'), onSkyClick: record('aim'),
   tryStartObserverDrag: () => marker, tryStartOrbitScrub: () => orbit,
-  onObserverDrag: record('move marker'), onOrbitScrub: record('scrub'), onResize() {},
+  onObserverDrag: record('move marker'), onOrbitScrub: record('scrub'),
 });
 function pointer(type: string, pointerId: number, clientX: number) {
   canvas.dispatchEvent(Object.assign(new Event(type), { pointerId, pointerType: 'touch', clientX, clientY: 100 }));
@@ -118,6 +136,7 @@ for (const event of ['pointercancel', 'lostpointercapture', 'resize', 'blur', 'v
   else if (event === 'resize') {
     [view.innerWidth, view.innerHeight] = [view.innerHeight, view.innerWidth];
     view.dispatchEvent(new Event(event));
+    assert.equal(sizes.splice(0).length, 2, 'the tracker does not install a second canvas resize handler');
   } else view.dispatchEvent(new Event(event));
   assert.equal(captures.size, 0, event);
   pointer('pointermove', 3, 170);

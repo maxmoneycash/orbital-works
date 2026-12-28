@@ -38,6 +38,7 @@ export interface SpaceScene {
 /** The way out past the planets (out.ts), Starship ahead all along it. */
 export interface OutScene {
   ready: Promise<void>;
+  readonly atHome: boolean;
   readonly now: { km: number; speed: number };
   readonly next: { id: string; km: number } | null;
   steer: { x: number; y: number; boost: boolean };
@@ -56,6 +57,7 @@ export interface OutScene {
 export interface LineScene {
   ready: Promise<void>;
   readonly along: number;
+  readonly nearestId: string;
   /** Out of the planets, with Starship ahead and the first of the pictures in the distance. */
   arrive(): void;
   /** She flies up to a picture. No, if it was stopped on the way. */
@@ -64,7 +66,8 @@ export interface LineScene {
   through(id: string): void;
   /** Only the pictures in which people have found something. */
   people: boolean;
-  /** From far out in space, looking back at Earth, or with a picture filling the screen. */
+  /** Looking back at Earth from the tracker ('space') or the returning
+   * planet flight ('home'), or with a named picture filling the screen. */
   enter(from: 'space' | string): void;
   go(id: string): Promise<void>;
   halt(): void;
@@ -77,6 +80,8 @@ export interface LineScene {
   leave(): void;
 }
 export interface PlaceScene {
+  /** Save any final movement before pushing a new history entry. */
+  remember?(): void;
   /** Resolves false if the 3D scene failed or a new destination interrupted it.
    * Direct visits still show the picture and let the visitor retry. */
   open(id: string, people: boolean): Promise<boolean>;
@@ -156,9 +161,11 @@ export abstract class Ways {
   /** A scene may keep loading for later. A change of course should release
    * the flight that's waiting to enter it immediately. */
   private cancelTransfer: (() => void) | null = null;
-  private async waitForScene(ready: Promise<void>) {
-    const cancelled = new Promise<void>(done => this.cancelTransfer = done);
-    try { await Promise.race([ready, cancelled]); }
+  private async waitForScene<T>(ready: Promise<T>, abandon = () => true) {
+    const cancelled = new Promise<void>(done => {
+      this.cancelTransfer = () => { if (abandon()) done(); };
+    });
+    try { return await Promise.race([ready, cancelled]); }
     finally { this.cancelTransfer = null; }
   }
   /** Start when this particular trip to Earth finishes. A newer choice supersedes it. */
@@ -168,6 +175,7 @@ export abstract class Ways {
 
   /** Go somewhere. */
   go(to: Spot, push = true) {
+    if (push && this.scene === 'place' && !this.going) this.place?.remember?.();
     if (to.stop === 'deep') { const near = closest(to.at ?? to.near ?? this.near, to.people); to = { ...to, near, at: to.at && near === to.at ? to.at : undefined }; this.people = !!to.people; }
     // Along the pictures the address stays the same: nothing to go back through.
     if (push && addressOf(to) !== this.host.address()) this.host.setAddress(addressOf(to), true);
@@ -206,7 +214,19 @@ export abstract class Ways {
     }
     this.running = this.riding = true;
     this.behind = null;
-    try { for (let n = 0; this.riding && !this.goal && n < 400; n++) if (!(await this.stretch())) break; } catch (e) { console.warn('world', e); }
+    // A pad launch already pushed a visit. Starting among the pictures
+    // keeps one way back to the pilot's view, not a step per flyby.
+    let keepStart = this.scene === 'place' || this.scene === 'line';
+    const settle = (at: Spot) => {
+      this.at = at;
+      this.stop = at.stop;
+      this.near = at.near ?? at.at ?? this.near;
+      const url = addressOf(at);
+      if (url === this.host.address()) return;
+      this.host.setAddress(url, keepStart);
+      keepStart = false;
+    };
+    try { for (let n = 0; this.riding && !this.goal && n < 400; n++) if (!(await this.stretch(settle))) break; } catch (e) { console.warn('world', e); }
     this.running = this.riding = false;
     this.tidy();
     if (this.goal) void this.run();
@@ -214,9 +234,8 @@ export abstract class Ways {
   /** Somebody has taken her, or the next stretch is not to begin: she stays where she is. */
   rest() { if (this.riding) this.halt(); }
   /** One stretch of it. False: it is over. */
-  private async stretch(): Promise<boolean> {
+  private async stretch(settle: (at: Spot) => void): Promise<boolean> {
     const s = this.scene, on = () => this.riding && !this.goal;
-    const settle = (at: Spot) => { this.at = at; this.stop = at.stop; if (at.near ?? at.at) this.near = (at.near ?? at.at)!; if (addressOf(at) !== this.host.address()) this.host.setAddress(addressOf(at), false); };
     if (s === 'pad' || s === 'base' || s === 'space') {
       const from = s === 'space' ? this.at.stop : s === 'pad' ? 'earth' : 'moon';
       this.host.wake();
@@ -274,7 +293,7 @@ export abstract class Ways {
     this.line!.through(id);
     this.behind = id;
     this.scene = 'line';
-    this.at = { stop: 'deep', near: id };
+    settle({ stop: 'deep', near: id });
     await this.fade('place', false);
     this.place!.close();
     return on();
@@ -352,35 +371,45 @@ export abstract class Ways {
     const s = this.scene, a = this.at, there = () => this.goal === g;
     // ── Out of wherever this is ──
     if (s === 'out') {
+      const out = this.out!;
       if (g.stop === 'deep') {
-        if (!(await this.out!.rush()) || this.goal?.stop !== 'deep') return false;
-        await this.patient(this.lineUp());
-        if (this.goal?.stop !== 'deep') return false;
-        this.line!.arrive();
-        this.out!.leave();
+        if (!out.atHome && (!(await out.rush()) || !there())) return false;
+        await this.patient(this.waitForScene(this.lineUp()));
+        if (!there()) return false;
+        if (out.atHome) this.line!.enter('home');
+        else this.line!.arrive();
+        out.leave();
         this.scene = 'line';
         this.at = { stop: 'deep', people: g.people };
         return false;
       }
       this.host.release();
-      await Promise.all([this.out!.home(), this.patient(this.spaceUp())]);
-      if (this.goal?.stop === 'deep') return false;
+      await Promise.all([out.home(), this.patient(this.waitForScene(this.spaceUp()))]);
+      if (!there()) return false;
       this.space!.put('far');
-      this.out!.leave();
+      out.leave();
       this.scene = 'space';
       this.at = { stop: 'earth' };
       return false;
     }
     if ((s === 'pad' && g.stop !== 'pad') || (s === 'base' && g.stop !== 'moon')) {
       const pad = s === 'pad', from = pad ? this.pad! : this.base!;
+      const home = pad ? 'pad' : 'moon', edge = pad ? 'pad' : 'pole';
       this.host.release();
       await from.up();
-      await this.patient(this.spaceUp().then(() => this.space!.prepare(pad ? 'pad' : 'pole')));
-      // Changed their mind on the way up: down again.
-      if (this.goal?.stop === (pad ? 'pad' : 'moon')) { await from.down(); return false; }
-      this.space!.put(pad ? 'pad' : 'pole');
+      // Every onward destination shares this climb. Only a return to the
+      // surface needs to abandon the transfer while the tracker loads.
+      const returning = () => this.goal?.stop === home;
+      const ready = !returning() && await this.patient(this.waitForScene(this.spaceUp().then(async () => {
+        if (this.scene !== s || returning()) return false;
+        await this.space!.prepare(edge);
+        return true;
+      }), returning));
+      if (returning()) { await from.down(); return false; }
+      if (!ready) return false;
+      this.space!.put(edge);
       this.scene = 'space';
-      this.at = { stop: pad ? 'pad' : 'moon' };
+      this.at = { stop: home };
       void this.fade(s, false);
       return false;
     }
@@ -401,8 +430,8 @@ export abstract class Ways {
     }
     if (s === 'line' && g.stop !== 'deep') {
       this.host.release();
-      await Promise.all([this.line!.back(), this.patient(this.spaceUp())]);
-      if (this.goal?.stop === 'deep') return false;
+      await Promise.all([this.line!.back(), this.patient(this.waitForScene(this.spaceUp()))]);
+      if (!there()) return false;
       this.space!.put('far');
       this.line!.leave();
       this.scene = 'space';
@@ -477,7 +506,7 @@ export abstract class Ways {
       if (!there()) return false;
       if (!ready) { await space.fly('coast'); if (!there()) return false; }
       this.pad!.load();
-      const ok = await this.patient(this.pad!.ready());
+      const ok = await this.patient(this.waitForScene(this.pad!.ready()));
       if (!there()) return false;
       await space.fly('pad');
       if (!there()) return false;
@@ -505,7 +534,7 @@ export abstract class Ways {
     this.at = { stop: 'earth' };
     await space.fly('far');
     if (!there()) return false;
-    await this.patient(this.lineUp());
+    await this.patient(this.waitForScene(this.lineUp()));
     if (!there()) return false;
     this.line!.enter('space');
     this.scene = 'line';
