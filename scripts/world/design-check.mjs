@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { gzipSync } from 'node:zlib';
 import { build, transformSync } from 'esbuild';
 import { compileModule } from 'svelte/compiler';
 
@@ -41,7 +42,7 @@ function tab(entries = [original], mode = 'normal') {
   const browser = {
     module: { exports: {} }, location: new URL('https://test.local/earth'),
     URL, URLSearchParams, TextEncoder, TextDecoder, CompressionStream, DecompressionStream,
-    Blob, Response, btoa, atob, queueMicrotask, mode, data, writes: 0,
+    Blob, Response, btoa, atob, DOMException, queueMicrotask, mode, data, writes: 0,
     history: {
       state,
       replaceState(next, _, url) {
@@ -79,6 +80,16 @@ const saved = t.data[key];
 t.location = link('/');
 assert.equal((await t.openDesignLink(active)).id, incoming.id);
 assert.equal(t.location.href, 'https://test.local/earth?story=0#look');
+assert.equal(t.writes, 1);
+assert.equal(t.data[key], saved);
+
+// A field-order change in the part or its dimensions is still the same craft.
+const reversed = object => Object.fromEntries(Object.entries(object).reverse());
+const part = shared.customParts[0];
+t.location.searchParams.set('d', await t.encodeDesign({
+  ...shared, customParts: [{ ...reversed(part), geom: reversed(part.geom) }],
+}));
+assert.equal((await t.openDesignLink(active)).id, incoming.id);
 assert.equal(t.writes, 1);
 assert.equal(t.data[key], saved);
 
@@ -135,6 +146,17 @@ assert.deepEqual(copy(first.loadHistory()), [copy(branch), copy(newer)]);
 assert.equal(first.programStore.refreshDesigns(newer.id).id, 'own:Visitor');
 assert.notEqual(first.programStore.refreshDesigns(branch.id).id, 'own:Visitor');
 
+// A link can exactly match the local design. Adapting it makes a copy
+// even when the result has the same name and the same original entry id.
+const remix = tab();
+remix.location.searchParams.set('d', await remix.encodeDesign(local));
+const existing = await remix.openDesignLink(active);
+assert.equal(existing.id, original.id);
+const adapted = remix.saveDesign({ ...local, altKm: 570 }, { fork: true, revision: existing.id });
+assert.deepEqual(copy(remix.loadHistory()), [copy(adapted), original]);
+assert.equal(remix.programStore.refreshDesigns(original.id).id, 'own:Visitor');
+assert.notEqual(remix.programStore.refreshDesigns(adapted.id).id, 'own:Visitor');
+
 for (const mode of ['blocked', 'full']) {
   const b = tab([original], mode);
   b.location = link();
@@ -152,12 +174,43 @@ for (const mode of ['blocked', 'full']) {
   assert.equal(b.location.href, 'https://test.local/earth?story=0#look');
 }
 
+// With no namesake in storage, a selected temporary design used to turn
+// into the Standard bus on revision or after storage became available.
+const draft = tab([], 'blocked');
+draft.location = link();
+const temp = await draft.openDesignLink(active);
+checkFly(draft, temp.id);
+const tempKey = draft.programStore.craft.id;
+const changed = draft.saveDesign({ ...shared, altKm: 700 }, { revision: temp.id });
+assert.notEqual(changed.id, temp.id);
+assert.equal(draft.programStore.refreshDesigns(changed.id).id, tempKey);
+assert.equal(draft.programStore.craft.name, shared.name);
+assert.equal(draft.writes, 0);
+draft.mode = 'normal';
+draft.location.searchParams.set('d', await draft.encodeDesign(changed.design));
+const promoted = await draft.openDesignLink(active);
+assert.equal(promoted.temporary, undefined);
+assert.equal(draft.programStore.refreshDesigns(promoted.id).id, tempKey);
+assert.equal(draft.programStore.craft.name, shared.name);
+assert.deepEqual(copy(draft.loadHistory()), [copy(promoted)]);
+
+// A failed revision leaves both vehicles flyable under separate keys.
+const noRoom = tab([original, oldCopy], 'full');
+const unsaved = noRoom.saveDesign({ ...shared, altKm: 750 }, { revision: oldCopy.id });
+checkFly(noRoom, unsaved.id);
+assert.notEqual(noRoom.programStore.refreshDesigns(oldCopy.id).id, noRoom.programStore.craft.id);
+assert.equal(noRoom.data[key], JSON.stringify([original, oldCopy]));
+
 const full = tab(Array.from({ length: 10 }, (_, i) => ({
   id: 'craft-' + i, design: { ...local, name: 'Craft ' + i }, savedAt: i,
 })));
 // A revision can change the vehicle name. If that creates a new entry,
 // protect the previous namesake even if it occupies the oldest slot.
 const beforeRename = full.data[key];
+const fork = full.saveDesign({ ...shared, name: 'Craft 9' }, { fork: true });
+assert.equal(fork.temporary, true);
+assert.equal(full.data[key], beforeRename);
+assert.equal(full.removeDesign(fork.id).length, 10);
 const renamed = full.saveDesign({ ...shared, name: 'Craft 9' }, { revision: 'craft-0' });
 assert.equal(renamed.temporary, true);
 assert.equal(full.data[key], beforeRename);
@@ -170,6 +223,8 @@ assert.equal(overflow.temporary, true);
 assert.equal(full.writes, 0);
 assert.equal(full.location.href, link().href);
 checkFly(full, overflow.id);
+assert.equal(full.saveDesign(shared).temporary, true);
+assert.equal(full.data[key], beforeRename);
 const edit = full.saveDesign({ ...shared, altKm: 800 }, { revision: overflow.id });
 assert.equal(edit.temporary, true);
 assert.equal(full.removeDesign(edit.id).length, 10);
@@ -178,12 +233,43 @@ full.removeDesign('craft-1');
 assert.equal((await full.openDesignLink(active)).temporary, undefined);
 assert.equal(full.loadHistory().length, 10);
 
-const broken = tab();
-broken.data[key] = '{';
-broken.location = link();
-assert.equal((await broken.openDesignLink(active)).temporary, true);
-assert.equal(broken.location.href, link().href);
-assert.equal(broken.data[key], '{');
+// Tab-only drafts can be the user's only copy. Opening more links or
+// adapting one must not push any of those ten out of memory.
+const blocked = tab([], 'blocked');
+const originals = Array.from({ length: 10 }, (_, i) => blocked.saveDesign({ ...local, name: 'Local ' + i }));
+for (const altKm of [580, 590, 600]) {
+  blocked.location.searchParams.set('d', await blocked.encodeDesign({ ...shared, altKm }));
+  const opened = await blocked.openDesignLink(active);
+  checkFly(blocked, opened.id);
+  const forked = blocked.saveDesign({ ...shared, altKm: altKm + 1 }, { fork: true });
+  checkFly(blocked, forked.id);
+  assert.deepEqual(copy(blocked.loadHistory()).slice(2), copy(originals).reverse());
+}
+assert.equal(blocked.writes, 0);
+
+// An older history can exceed the current visible limit. Removing one
+// vehicle must not also erase a hidden neighbour.
+const overLimit = tab(Array.from({ length: 11 }, (_, i) => ({
+  id: 'craft-' + i, design: { ...local, name: 'Craft ' + i }, savedAt: i,
+})));
+assert.equal(overLimit.loadHistory().length, 10);
+const protectedEdit = overLimit.saveDesign({ ...shared, name: 'Craft 4' }, { revision: 'craft-4' });
+assert.equal(protectedEdit.temporary, true);
+assert.equal(overLimit.writes, 0);
+overLimit.removeDesign(protectedEdit.id);
+const afterRemove = overLimit.removeDesign('craft-4');
+assert.equal(afterRemove.length, 10);
+assert.equal(afterRemove.at(-1).id, 'craft-10');
+assert.equal(JSON.parse(overLimit.data[key]).length, 10);
+
+for (const raw of ['{', '']) {
+  const broken = tab();
+  broken.data[key] = raw;
+  broken.location = link();
+  assert.equal((await broken.openDesignLink(active)).temporary, true);
+  assert.equal(broken.location.href, link().href);
+  assert.equal(broken.data[key], raw);
+}
 
 const stopped = tab();
 stopped.location = link();
@@ -206,6 +292,9 @@ assert.equal(stopped.writes, 0);
 for (const change of [
   { altKm: null }, { operator: null }, { customParts: [{ id: 'incomplete' }] },
   { libraryParts: undefined, customParts: undefined }, { libraryParts: [], customParts: [] },
+  { libraryParts: ['missing-id'], customParts: [] }, { libraryParts: ['constructor'] },
+  { customParts: [{ ...part, thrust: 'unknown' }] }, { customParts: [{ ...part, burst: 3 }] },
+  { customParts: [{ ...part, geom: { kind: 'wing', panels: {} } }] },
 ]) {
   stopped.location.searchParams.set('d', await t.encodeDesign({ ...shared, ...change }));
   assert.equal(await stopped.openDesignLink(active), null);
@@ -229,4 +318,45 @@ locked.location = link();
 assert.deepEqual(copy((await locked.openDesignLink(active)).design), shared);
 assert.equal(locked.location.href, link().href);
 assert.equal(locked.writes, 1);
+
+// Exercise the delivery options without invoking any system share UI or clipboard.
+const sender = tab();
+const repeated = { ...shared, libraryParts: ['bus-cubesat', 'bus-eo', 'wing-eo', 'bus-eo'] };
+const multi = sender.saveDesign(repeated, { shared: true });
+const assembly = sender.programStore.refreshDesigns(multi.id);
+assert.deepEqual(copy(assembly.parts.map(p => p.id)), ['bus-eo', 'bus-cubesat', 'wing-eo', 'bus-eo', 'special']);
+assert.deepEqual(copy(sender.loadHistory()[0].design), repeated);
+const unicode = { ...shared, name: 'Héron ١', blurb: '氷 · ice' };
+const url = await sender.designUrl(unicode);
+assert.ok(url.startsWith('https://test.local/s?d='));
+const encoded = new URL(url).searchParams.get('d');
+assert.deepEqual(copy(await sender.decodeDesign(encoded)), unicode);
+const writes = [];
+sender.navigator = {
+  share: async value => writes.push(copy(value)),
+  clipboard: { writeText: async text => writes.push(text) },
+};
+assert.equal(await sender.shareDesign(unicode.name, url, true), 'native');
+assert.equal(await sender.shareDesign(unicode.name, url, false), 'clipboard');
+assert.deepEqual(writes, [{ title: 'Héron ١ — Orbital Works', url }, url]);
+sender.navigator.share = async () => { throw new DOMException('Dismissed', 'AbortError'); };
+assert.equal(await sender.shareDesign(unicode.name, url, true), 'cancelled');
+sender.navigator.share = async () => { throw new DOMException('Disabled', 'NotAllowedError'); };
+assert.equal(await sender.shareDesign(unicode.name, url, true), 'manual');
+sender.navigator = {};
+assert.equal(await sender.shareDesign(unicode.name, url, false), 'manual');
+assert.equal(writes.length, 2);
+
+// Never remove another design's URL after a deferred save.
+sender.location = new URL(url + '&story=0#craft');
+sender.clearSavedLink('other');
+assert.equal(sender.location.searchParams.get('d'), encoded);
+sender.clearSavedLink(encoded);
+assert.equal(sender.location.href, 'https://test.local/earth?story=0#craft');
+
+const oversized = 'x'.repeat(65536);
+await assert.rejects(sender.encodeDesign({ ...local, rationale: oversized }), /too large/);
+const inflated = gzipSync(JSON.stringify({ v: 1, l: ['bus-eo'], c: [], r: oversized })).toString('base64url');
+assert.equal(await sender.decodeDesign(inflated), null);
+assert.equal(await sender.decodeDesign(oversized.repeat(3)), null);
 console.log('Designer links, local edits, Command selection, storage failures and teardown passed.');

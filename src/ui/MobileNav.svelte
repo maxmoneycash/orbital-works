@@ -4,7 +4,7 @@
   import MobileSheet from './shared/MobileSheet.svelte';
   import {
     ICON_STARSHIP, ICON_DATA_SOURCES, ICON_SELECTION, ICON_PASSES, ICON_TIME, ICON_MORE,
-    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_CENSUS, ICON_TELEMETRY, ICON_PLANET } from './shared/icons';
+    ICON_OBSERVER, ICON_VIEW, ICON_SETTINGS, ICON_DATABASE, ICON_HELP, ICON_RADAR, ICON_SKY, ICON_FEEDBACK, ICON_DESIGNER, ICON_ANATOMY, ICON_CENSUS, ICON_TELEMETRY, ICON_PLANET } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { careerStore } from '../stores/career.svelte';
 
@@ -22,6 +22,7 @@
     { id: 'census', label: 'Orbital census', icon: ICON_CENSUS },
     { id: 'telemetry', label: 'Live telemetry', icon: ICON_TELEMETRY },
     { id: 'designer', label: 'Designer', icon: ICON_DESIGNER },
+    { id: 'anatomy', label: 'Anatomy', icon: ICON_ANATOMY },
     { id: 'sat-database', label: 'SatNOGS Database', icon: ICON_DATABASE },
     { id: 'rotator', label: 'Rotator', icon: ICON_RADAR },
     { id: 'observer', label: 'Observer', icon: ICON_OBSERVER },

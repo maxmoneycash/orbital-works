@@ -2,7 +2,8 @@
   import * as THREE from 'three';
   import { onMount } from 'svelte';
   import type { Part } from '../../data/spacecraft';
-  import { assemble, buildPart } from '../../data/spacecraft-geometry';
+  import { spacecraftGesture } from './spacecraft-gesture';
+  import { SpacecraftView } from './spacecraft-view';
   import { addSpacecraftLighting, configureRenderer, makeGlintComposer, makePreviewTextures, makeSpaceEnvironment } from '../../scene/spacecraft-render';
   import { worldStore } from '../../stores/world.svelte';
   import Button from './Button.svelte';
@@ -24,36 +25,24 @@
   let active = $state(false);
   let preview = $state.raw<ReturnType<typeof createPreview> | null>(null);
 
-  function clearParts(group: THREE.Group) {
-    group.traverse(object => {
-      const mesh = object as THREE.Mesh;
-      mesh.geometry?.dispose();
-      if (mesh.material) {
-        const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const material of list) material.dispose();
-      }
-    });
-    group.clear();
-  }
-
   // Keep the pose when the renderer goes away during scrolling or context loss.
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const view = {
-    theta: 0.75, phi: 1.12, zoom: 1, fit: 10, scale: 1,
-    exploded: 0, deployed: 1, rotate: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+    theta: 0.75, phi: 1.12, zoom: 1, exploded: 0, deployed: 1, rotate: !still,
   };
   let previousParts: Part[] | undefined;
   function fail() { unavailable = true; }
 
   function createPreview(canvas: HTMLCanvasElement) {
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 3000);
-    const model = new THREE.Group();
+    const craft = new SpacecraftView();
+    const { camera, model } = craft;
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     let glint: ReturnType<typeof makeGlintComposer> = null;
     const grid = designer ? new THREE.GridHelper(20, 20, 0x2b4256, 0x1b2b38) : null;
     const textures = makePreviewTextures();
     function dispose() {
-      clearParts(model);
+      craft.clear();
       textures.dispose();
       grid?.dispose();
       scene.environment?.dispose();
@@ -88,27 +77,12 @@
       glint?.setSize(w, h);
     }
     function build(list: Part[]) {
-      clearParts(model);
+      const box = craft.build(list);
       if (!list.length) { dims = null; return; }
-      const { placed, bg } = assemble(list);
-      for (const pl of placed) {
-        const g = buildPart(pl.part, bg);
-        g.position.copy(pl.pos);
-        g.userData = {
-          partId: pl.part.id, base: pl.pos.clone(), dir: new THREE.Vector3().fromArray(pl.dir),
-          rank: pl.rank, deployable: designer && pl.part.geom?.kind === 'wing',
-        };
-        model.add(g);
-      }
       textures.apply(model);
-      const box = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
       dims = [box.x, box.y, box.z];
-      const span = Math.max(box.x, box.y, box.z) || 3;
-      view.scale = Math.max(0.9, span * 0.16);
-      view.fit = span * (designer ? 1.6 : 1.5);
       if (grid) {
-        grid.scale.setScalar(Math.max(0.25, span / 20));
-        grid.position.y = -box.y / 2 - 0.4;
+        grid.scale.setScalar(Math.max(0.25, Math.max(box.x, box.y, box.z) / 20));
       }
     }
     function highlight(id: string | null) {
@@ -127,32 +101,21 @@
     }
     function draw(dt: number) {
       if (view.rotate) view.theta += dt * 0.14;
-      view.exploded += (explode - view.exploded) * Math.min(1, dt * 7);
-      view.deployed += (deploy - view.deployed) * Math.min(1, dt * 3.5);
-      for (const p of model.children) {
-        const u = p.userData;
-        const k = view.exploded * (0.55 + u.rank * 0.42) * view.scale;
-        p.position.copy(u.base).addScaledVector(u.dir, k);
-        if (u.deployable) p.scale.x = 0.05 + 0.95 * view.deployed;
+      view.exploded = still || Math.abs(explode - view.exploded) < 0.001 ? explode
+        : view.exploded + (explode - view.exploded) * Math.min(1, dt * 7);
+      view.deployed = still || Math.abs(deploy - view.deployed) < 0.001 ? deploy
+        : view.deployed + (deploy - view.deployed) * Math.min(1, dt * 3.5);
+      craft.pose(view);
+      if (grid && model.children.length) {
+        grid.position.set(craft.center.x, craft.bounds.min.y - 0.4, craft.center.z);
       }
-      const distance = view.fit * view.zoom;
-      camera.position.set(
-        distance * Math.sin(view.phi) * Math.sin(view.theta),
-        distance * Math.cos(view.phi),
-        distance * Math.sin(view.phi) * Math.cos(view.theta),
-      );
-      camera.lookAt(0, 0, 0);
       if (glint) glint.composer.render();
       else renderer.render(scene, camera);
     }
-    const ray = new THREE.Raycaster(), pointer = new THREE.Vector2();
     function pick(e: PointerEvent): string | null {
       const r = canvas.getBoundingClientRect();
-      pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
-      ray.setFromCamera(pointer, camera);
-      let hit: THREE.Object3D | null = ray.intersectObjects(model.children, true)[0]?.object;
-      while (hit && !hit.userData.partId) hit = hit.parent;
-      return hit?.userData.partId ?? null;
+      if (!r.width || !r.height) return null;
+      return craft.pick(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
     }
     let last = 0;
     let raf = 0;
@@ -192,49 +155,28 @@
     });
     resize.observe(host);
 
-    let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
-    function start(e: PointerEvent) {
-      if (drag || e.button !== 0) return;
-      canvas.setPointerCapture(e.pointerId);
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-    }
-    function move(e: PointerEvent) {
-      if (!drag) { if (designer) hovered = scene.pick(e); return; }
-      if (drag.id !== e.pointerId) return;
-      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
-      drag.moved = true;
-      view.rotate = false;
-      scene.invalidate();
-      drag.x = e.clientX;
-      drag.y = e.clientY;
-      view.theta -= dx * 0.006;
-      view.phi = Math.max(0.12, Math.min(3, view.phi - dy * 0.006));
-    }
-    function end(e: PointerEvent) {
-      if (e.pointerId !== drag?.id) return;
-      if (e.type === 'pointerup' && !drag.moved && designer) {
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    spacecraftGesture(canvas, events.signal, {
+      turn(dx, dy) {
+        view.rotate = false;
+        view.theta -= dx * 0.006;
+        view.phi = Math.max(0.12, Math.min(3, view.phi - dy * 0.006));
+        scene.invalidate();
+      },
+      tap(e) {
         const id = scene.pick(e);
         selected = id === selected ? null : id;
-      }
-      drag = null;
-    }
+      },
+      hover(e) { if (designer) hovered = e ? scene.pick(e) : null; },
+    });
     function wheel(e: WheelEvent) {
       e.preventDefault();
       view.zoom = Math.max(designer ? 0.25 : 0.35, Math.min(3.2, view.zoom * (1 + e.deltaY * 0.0012)));
       scene.invalidate();
     }
-    const events = new AbortController();
-    const options = { signal: events.signal };
-    canvas.addEventListener('pointerdown', start, options);
-    canvas.addEventListener('pointermove', move, options);
-    canvas.addEventListener('pointerup', end, options);
-    canvas.addEventListener('pointercancel', end, options);
-    canvas.addEventListener('lostpointercapture', end, options);
-    canvas.addEventListener('pointerleave', () => { hovered = null; }, options);
     canvas.addEventListener('wheel', wheel, { ...options, passive: false });
     canvas.addEventListener('webglcontextlost', fail, options);
-    window.addEventListener('blur', () => { drag = null; }, options);
 
     return () => {
       resize.disconnect();
@@ -259,6 +201,9 @@
   $effect(() => {
     void parts;
     preview?.highlight(selected ?? hovered);
+    preview?.invalidate();
+  });
+  $effect(() => {
     void explode;
     void deploy;
     preview?.invalidate();

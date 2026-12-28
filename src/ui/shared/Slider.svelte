@@ -8,6 +8,7 @@
     max,
     step = 1,
     size = 'sm',
+    touch = false,
     oninput,
     tip,
   }: {
@@ -18,14 +19,15 @@
     max: number;
     step?: number;
     size?: 'xs' | 'sm' | 'md';
+    touch?: boolean;
     oninput: (e: Event) => void;
     tip?: Snippet;
   } = $props();
 </script>
 
-<div class="slider-row">
+<div class="slider-row" class:touch>
   <label><span class="label-group">{label}{#if tip}{@render tip()}{/if}</span><span class="value-label">{display}</span></label>
-  <input type="range" class="slider slider-{size}" {min} {max} {step} {value} {oninput}>
+  <input type="range" class="slider slider-{size}" aria-label={label} aria-valuetext={display} {min} {max} {step} {value} {oninput}>
 </div>
 
 <style>
@@ -88,4 +90,12 @@
   :global(html:not([data-theme-style])) .slider { border-radius: 4px; background: color-mix(in srgb, var(--text) 16%, transparent); }
   :global(html:not([data-theme-style])) .slider::-webkit-slider-thumb { border-radius: 50%; background: var(--text); }
   :global(html:not([data-theme-style])) .slider::-moz-range-thumb { border-radius: 50%; background: var(--text); }
+
+  /* Keep a thin track while making the space around it draggable too. */
+  .slider-row.touch { margin: 4px 0 0; gap: 0; }
+  .slider-row.touch .slider {
+    height: 44px; box-sizing: border-box; margin: -6px 0 -4px;
+    border-block: 20px solid transparent; background-clip: padding-box;
+  }
+  .slider:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 </style>

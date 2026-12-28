@@ -4,7 +4,7 @@
   import { careerStore } from '../stores/career.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
-  import { ICON_SEARCH, ICON_STARSHIP, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
+  import { ICON_SEARCH, ICON_STARSHIP, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ANATOMY, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
   import { observerStore } from '../stores/observer.svelte';
   import { ViewMode } from '../types';
 
@@ -39,6 +39,7 @@
     { label: 'Engineering', tools: [
       { tip: 'SatNOGS database', icon: ICON_DATABASE, on: () => uiStore.satDatabaseOpen, run: toggle('satDatabaseOpen') },
       { tip: 'Designer', icon: ICON_DESIGNER, on: () => uiStore.designerOpen, run: toggle('designerOpen') },
+      { tip: 'Anatomy', icon: ICON_ANATOMY, on: () => uiStore.anatomyOpen, run: () => uiStore.toggleSpacecraftTool('anatomy') },
       { tip: 'Phased array', icon: ICON_ARRAY, on: () => uiStore.phasedArrayOpen, run: toggle('phasedArrayOpen') },
       { tip: 'Waveform', icon: ICON_WAVEFORM, on: () => uiStore.waveformOpen, run: toggle('waveformOpen') },
     ] },
@@ -244,5 +245,11 @@
     .source-label { display: none; }
     .icon-btn { width: 30px; }
     .sep { margin: 0 3px; }
+  }
+  @media (max-width: 960px) {
+    .dock, .group { gap: 0; }
+    .icon-btn { width: clamp(27px, 3.5vw, 30px); }
+    .feature, .source-btn { padding: 0 5px; }
+    .sep { margin: 0 1px; }
   }
 </style>

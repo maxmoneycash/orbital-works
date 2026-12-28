@@ -157,13 +157,16 @@ export function buildPart(part: Part, busGeom: any): THREE.Group {
        * soft-edged look that photographs of actual spacecraft have, instead of
        * one smooth slab.
        */
-      const cols = Math.max(2, Math.round(gm.w / 0.6));
-      const rows = Math.max(2, Math.round(gm.d / 0.6));
+      // Large custom structures should still span their full design dimensions.
+      // Bound only the decorative repeat density, including trusses and pipes.
+      const cols = Math.min(12, Math.max(2, Math.round(gm.w / 0.6)));
+      const rows = Math.min(12, Math.max(2, Math.round(gm.d / 0.6)));
       const cw = (gm.w * 0.98) / cols, cd = (gm.d * 0.98) / rows;
       const quiltMat = mkMat("gold");
+      const tile = roundedBox(cw * 0.9, gm.t * 0.34, cd * 0.9);
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          const q = new THREE.Mesh(roundedBox(cw * 0.9, gm.t * 0.34, cd * 0.9), quiltMat);
+          const q = new THREE.Mesh(tile, quiltMat);
           q.position.set(
             -gm.w / 2 + cw * (c + 0.5),
             gm.t * 0.55,
@@ -190,7 +193,8 @@ export function buildPart(part: Part, busGeom: any): THREE.Group {
       break;
     }
     case "wing": {
-      const sides = gm.sides || 1;
+      // The only positions are left and right. Extra copies overlap exactly.
+      const sides = Math.min(2, gm.sides || 1);
       const segL = gm.len / gm.panels;
       const solarMat = mkMat("solar");
       const frameMat = mkMat("shell");
@@ -267,12 +271,11 @@ export function buildPart(part: Part, busGeom: any): THREE.Group {
       const tw = (gm.w / gm.cols) * 0.86;
       const td = (gm.d / gm.rows) * 0.86;
       const th = gm.thin ? 0.012 : 0.03;
+      const tile = new THREE.BoxGeometry(tw, th, td);
+      const copper = mkMat("copper");
       for (let r = 0; r < gm.rows; r++)
         for (let c = 0; c < gm.cols; c++) {
-          const t = new THREE.Mesh(
-            new THREE.BoxGeometry(tw, th, td),
-            mkMat("copper")
-          );
+          const t = new THREE.Mesh(tile, copper);
           t.position.set(
             -gm.w / 2 + (gm.w / gm.cols) * (c + 0.5),
             -0.04,
@@ -565,7 +568,7 @@ export function buildPart(part: Part, busGeom: any): THREE.Group {
      */
     case "boom": {
       const len = gm.len || 3;
-      const bays = Math.max(3, Math.round(len / 0.45));
+      const bays = Math.min(24, Math.max(3, Math.round(len / 0.45)));
       const w = gm.r || 0.11;
       const strut = mkMat("white");
       const bayLen = len / bays;
@@ -609,7 +612,7 @@ export function buildPart(part: Part, busGeom: any): THREE.Group {
       const face = new THREE.Mesh(roundedBox(w, 0.022, d), mkMat("white"));
       face.castShadow = true; face.receiveShadow = true;
       g.add(face);
-      const pipes = Math.max(3, Math.round(w / 0.14));
+      const pipes = Math.min(32, Math.max(3, Math.round(w / 0.14)));
       for (let i = 0; i < pipes; i++) {
         const pipe = new THREE.Mesh(
           new THREE.CylinderGeometry(0.011, 0.011, d * 0.94, 8),

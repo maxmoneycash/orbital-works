@@ -28,13 +28,12 @@ export function watchCommandVisibility() {
 /** The same design can be requested twice while a mission is already being
  * planned. Give each request its own chance to bring Launch to the front. */
 export function flyDesign(entryId: string | undefined) {
-  if (!gameStore.canFlyDesign) return false;
-  const craft = programStore.refreshDesigns(entryId);
-  if (!craft) return false;
-  gameStore.chooseCraft(craft.id);
-  if (gameStore.phase === 'over') gameStore.restart();
-  gameStore.open();
-  return true;
+  if (entryId === undefined || !gameStore.canFlyDesign) return false;
+  return programStore.withDesign(entryId, craft => {
+    gameStore.chooseCraft(craft.id);
+    if (gameStore.phase === 'over') gameStore.restart();
+    gameStore.open();
+  });
 }
 
 /** The panel owns its tabs and first-visit tour only while mounted. */

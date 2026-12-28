@@ -178,6 +178,135 @@ console.log('Command desktop open and close, shared links, phone sheets and auto
 }
 console.log('Designer to Command, delayed mobile load, Back, career tour, repeated Fly and rotation passed.');
 
+// A shared spacecraft beyond the history limit is local to this tab. Fly,
+// upgrades and earnings must leave the next visit's chosen satellite intact.
+{
+  const history = Array.from({ length: 10 }, (_, i) => ({
+    id: 'local-' + i, savedAt: i, design: { ...craft, name: 'Local ' + i },
+  }));
+  const data = new Map([
+    ['orbital_designs', JSON.stringify(history)],
+    ['orbital_program', JSON.stringify({ funds: 70, levels: {}, craft: 'own:Local 0' })],
+  ]);
+  const f = fixture(true, false, { data });
+  assert.equal(f.program.craft.name, 'Local 0');
+  f.fly();
+  assert.equal(f.game.craft.name, craft.name);
+  assert.equal(JSON.parse(data.get('orbital_program')).craft, 'own:Local 0');
+  assert.equal(f.game.buy('optics'), true);
+  f.program.earn({ total: 5, lines: [] });
+  f.game.close();
+  f.game.open();
+  assert.equal(f.game.craft.name, craft.name);
+  const next = fixture(false, false, { data });
+  assert.equal(next.program.craft.name, 'Local 0');
+  assert.equal(next.program.levels.optics, 1);
+  assert.equal(next.program.funds, 35);
+  next.program.choose('vault');
+  f.program.earn({ total: 4, lines: [] });
+  assert.equal(f.game.craft.name, craft.name);
+  assert.equal(JSON.parse(data.get('orbital_program')).craft, 'vault');
+  f.game.chooseCraft('own:Local 1');
+  assert.equal(f.game.craft.name, 'Local 1');
+  assert.equal(JSON.parse(data.get('orbital_program')).craft, 'own:Local 1');
+  assert.equal(data.get('orbital_designs'), JSON.stringify(history));
+  f.destroy();
+  next.destroy();
+}
+
+// A failed program read is not an empty program. Keep the original even
+// when writes would work, and recover the funds when reads become available.
+{
+  const key = 'orbital_program';
+  const original = JSON.stringify({ funds: 123, levels: { optics: 2 }, craft: 'vault' });
+  const data = new Map([[key, original]]);
+  const read = data.get.bind(data);
+  let blocked = true;
+  data.get = k => {
+    if (blocked && k === key) throw new DOMException('Unavailable', 'SecurityError');
+    return read(k);
+  };
+  const f = fixture(false, false, { data });
+  f.fly();
+  assert.equal(f.game.craft.name, craft.name);
+  assert.equal(read(key), original);
+  blocked = false;
+  f.program.choose('wide-eye');
+  assert.equal(f.program.funds, 123);
+  assert.equal(f.program.levels.optics, 2);
+  assert.equal(JSON.parse(data.get(key)).craft, 'wide-eye');
+  f.destroy();
+  data.set(key, '{');
+  const malformed = fixture(false, false, { data });
+  malformed.program.choose('vault');
+  assert.equal(data.get(key), '{');
+  malformed.destroy();
+}
+
+// A name is not a unique satellite. Keep it unchanged in the design and
+// make the picker, including the ready-made fleet, unambiguous.
+{
+  const f = fixture(false);
+  f.program.refreshDesigns();
+  assert.equal(f.program.own[0].label, 'Kestrel');
+  const high = f.saveDesign({ ...craft, altKm: 720 }, { shared: true });
+  const twin = f.saveDesign({ ...craft, operator: 'Other lab' }, { shared: true });
+  const sameAsBus = f.saveDesign({ ...craft, name: 'Standard bus' }, { shared: true });
+  for (const [entry, label] of [[high, 'Kestrel · 720 km'], [twin, 'Kestrel · 550 km · 1'], [sameAsBus, 'Standard bus · 550 km']]) {
+    const choice = f.program.refreshDesigns(entry.id);
+    assert.equal(choice.name, entry.design.name);
+    assert.equal(choice.label, label);
+  }
+  f.fly();
+  assert.equal(f.game.craft.label, 'Kestrel · 550 km · 2');
+  f.destroy();
+}
+
+// The preview in this tab can be stale. A failed Fly must not quietly
+// install the other tab's newer model into an existing mission plan.
+{
+  const data = new Map();
+  const plan = fixture(false, false, { data });
+  plan.fly();
+  const selected = plan.game.craft;
+  const editor = fixture(false, false, { data });
+  const revision = JSON.parse(data.get('orbital_designs'))[0].id;
+  const newer = editor.saveDesign({ ...craft, libraryParts: ['bus-eo'] }, { revision });
+  assert.equal(plan.tryFly(), false);
+  assert.equal(plan.flyDesign(undefined), false);
+  assert.equal(plan.game.craft, selected);
+  assert.equal(plan.flyDesign(newer.id), true);
+  assert.equal(plan.game.craft.parts[0].id, 'bus-eo');
+  plan.destroy();
+  editor.destroy();
+}
+
+// Both opening Command and restarting from a result used to read the
+// history twice. Losing storage in between silently flew Standard bus.
+{
+  const data = new Map();
+  const f = fixture(false, false, { data });
+  const read = data.get.bind(data);
+  let available = true;
+  data.get = key => {
+    if (key === 'orbital_designs') {
+      if (!available) throw new DOMException('Unavailable', 'SecurityError');
+      available = false;
+    }
+    return read(key);
+  };
+  for (const phase of ['off', 'over']) {
+    f.game.phase = phase;
+    available = true;
+    f.fly();
+    assert.equal(f.game.craft.name, craft.name);
+    assert.equal(f.tryFly(), false);
+    assert.equal(f.game.craft.name, craft.name);
+  }
+  f.destroy();
+}
+console.log('Temporary spacecraft, persistent selections, stale previews and duplicate names passed.');
+
 // Keep a real, partly deployed Roman flight for reload tests. All trajectory
 // reads below are local fixtures, including Try again after a failed request.
 const ephemeris = JSON.parse(readFileSync('public/data/deep-space.json', 'utf8'));

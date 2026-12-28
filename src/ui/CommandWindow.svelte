@@ -373,7 +373,7 @@
   {:else}
     <div class="craft">
       {#each pg.fleet as x (x.id)}
-        <Button size="xs" active={g.craft.id === x.id} aria-pressed={g.craft.id === x.id} title={x.note} onclick={() => g.chooseCraft(x.id)}>{x.name}</Button>
+        <Button size="xs" active={g.craft.id === x.id} aria-pressed={g.craft.id === x.id} title={x.note} onclick={() => g.chooseCraft(x.id)}>{x.label ?? x.name}</Button>
       {/each}
     </div>
     <p class="note">{g.craft.note}</p>
@@ -475,7 +475,7 @@
 
       {#if folds && !craftOpen}
         <button class="buildline" onclick={() => (craftOpen = true)}>
-          <span>{g.craft.name}{g.fair ? ', the same for everyone' : ''}</span>
+          <span class="satellite-name">{g.craft.label ?? g.craft.name}{g.fair ? ', the same for everyone' : ''}</span>
           <span class="change" class:live={!g.fair && pg.affordable.length > 0}>{g.fair ? 'See' : pg.affordable.length ? `${money(pg.funds)} to spend` : 'Change'}</span>
         </button>
       {:else}
@@ -576,7 +576,7 @@
         {#if details}<div class="grid">
           <span class="dl">Target</span><span class="dv strong">{rv.name}{rv.total > 1 ? ` · ${rv.idx + 1} of ${rv.total}` : ''}</span>
           {#if !verdict}
-            <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
+            <span class="dl">Satellite</span><span class="dv satellite-name">{g.craft.name}</span>
             <span class="dl">Link</span>
             <span class="dv" class:live={!!s.contact}>{s.contact ? s.contact : waiting ? waiting : 'none in sight'}</span>
             <span class="dl">Gap</span><span class="dv">{gapWords(rv.gapDeg)} · {Math.round(rv.rangeKm).toLocaleString('en-US')} km</span>
@@ -605,7 +605,7 @@
       {#if !verdict && !details}<p class="brisk"><span class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact}, jammed` : s.contact) : waiting ? `Contact ${waiting}` : 'No contact'}</span> · {burnsLeft} {burnsLeft === 1 ? 'burn' : 'burns'} left</p>{/if}
       {#if details}<div class="grid">
         {#if !verdict}
-          <span class="dl">Satellite</span><span class="dv">{g.craft.name}</span>
+          <span class="dl">Satellite</span><span class="dv satellite-name">{g.craft.name}</span>
           <span class="dl">Link</span>
           <span class="dv" class:live={!!s.contact && !s.jammed} class:bad={!!s.jammed}>{s.contact ? (s.jammed ? `${s.contact} · jammed` : s.contact) : waiting ? waiting : 'none in sight'}</span>
           <span class="dl">Altitude</span><span class="dv">{s.altKm} km</span>
@@ -822,6 +822,7 @@
 
   /* The satellite: a button each, then a bar for each thing it is good or bad at. */
   .craft { display: flex; flex-wrap: wrap; gap: 4px; }
+  .craft :global(button), .satellite-name { max-width: 100%; overflow-wrap: anywhere; }
   .note.first { margin-top: 0; }
   .stats { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }
   .stat { display: grid; grid-template-columns: auto 1fr 98px; column-gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }

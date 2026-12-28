@@ -7,9 +7,11 @@
 import { CRAFT, NO_LEVELS, STANDARD, UPGRADES, backPay, craftFromDesign, nextPrice, type Craft, type Earned, type Levels, type UpgradeId } from '../game/program';
 import { SCENARIOS } from '../game/sim';
 import { loadHistory } from '../data/design-history';
+import { designLabel } from '../data/design-label';
 import { preferences } from '../data/preferences';
 
 const KEY = 'orbital_program';
+const FLEET_NAMES = CRAFT.map(c => c.name);
 
 function read(key: string): unknown {
   try { return JSON.parse(preferences.getItem(key) ?? 'null'); } catch { return null; }
@@ -20,8 +22,12 @@ class ProgramStore {
   /** Money in hand, in millions. */
   funds = $state(0);
   levels = $state<Levels>({ ...NO_LEVELS });
-  /** The satellite chosen to fly. One that no longer exists falls back to the standard bus. */
-  craftId = $state(STANDARD.id);
+  // A link opened with full or blocked storage can fly in this tab without
+  // saving an ID that no other visit could resolve.
+  private preferredId = $state(STANDARD.id);
+  private tabId = $state<string>();
+  private temporaryIds = new Set<string>();
+  get craftId() { return this.tabId ?? this.preferredId; }
   /** The player's own designs, from the AI Designer's history. */
   own = $state.raw<Craft[]>([]);
 
@@ -43,28 +49,42 @@ class ProgramStore {
   /** Levels bought, and how many there are. */
   get bought() { return UPGRADES.reduce((n, u) => n + this.levels[u.id], 0); }
 
+  private writable = false;
   /** Take what storage holds; false if it holds nothing readable. */
   private load(): boolean {
     const v = read(KEY);
-    if (!isObject(v) || typeof v.funds !== 'number' || !Number.isFinite(v.funds)) return false;
+    if (!isObject(v) || typeof v.funds !== 'number' || !Number.isFinite(v.funds)) {
+      // Preferences returns null for blocked reads too. Confirm an empty
+      // slot before writing defaults over a saved craft, funds or upgrades.
+      try { this.writable = localStorage.getItem(KEY) === null; }
+      catch { this.writable = false; }
+      return false;
+    }
+    this.writable = true;
     this.funds = Math.max(0, Math.round(v.funds));
     const l = isObject(v.levels) ? v.levels : {};
     this.levels = Object.fromEntries(UPGRADES.map((u) => {
       const n = Number(l[u.id]);
       return [u.id, Number.isFinite(n) ? Math.min(u.prices.length, Math.max(0, Math.floor(n))) : 0];
     })) as Levels;
-    if (typeof v.craft === 'string') this.craftId = v.craft;
+    if (typeof v.craft === 'string') this.preferredId = v.craft;
     return true;
   }
 
   private save() {
-    preferences.setItem(KEY, JSON.stringify({ funds: this.funds, levels: this.levels, craft: this.craftId }));
+    if (!this.writable) return;
+    preferences.setItem(KEY, JSON.stringify({ funds: this.funds, levels: this.levels, craft: this.preferredId }));
   }
 
   choose(id: string) {
     // Another tab may have earned or spent since: start from what is kept.
     this.load();
-    this.craftId = id;
+    if (this.temporaryIds.has(id)) {
+      this.tabId = id;
+      return;
+    }
+    this.tabId = undefined;
+    this.preferredId = id;
     this.save();
   }
 
@@ -86,19 +106,40 @@ class ProgramStore {
     return true;
   }
 
+  /** Fly and mission setup run synchronously. Use one snapshot even if the
+   * next read would see a different revision or storage has become blocked. */
+  private startingDesign = false;
+  withDesign(entryId: string, start: (craft: Craft) => void) {
+    const craft = this.refreshDesigns(entryId);
+    if (!craft) return false;
+    this.startingDesign = true;
+    try { start(craft); }
+    finally { this.startingDesign = false; }
+    return true;
+  }
+
   /** Resolve Fly by history entry. Names alone can refer to different vehicles. */
   refreshDesigns(entryId?: string) {
+    if (this.startingDesign) return;
     const fleet: Craft[] = [];
     let chosen: Craft | undefined;
-    for (const entry of loadHistory()) {
+    const history = loadHistory();
+    const temporaryIds = new Set<string>();
+    for (const entry of history) {
       const craft = craftFromDesign(entry.design);
       if (!craft) continue;
       // Keep the existing own:<name> selection for the original.
-      const variantId = entry.temporary ? entry.id : entry.variantId;
-      if (variantId) craft.id = 'saved:' + variantId;
+      if (entry.variantId) craft.id = 'saved:' + entry.variantId;
+      if (entry.temporary) temporaryIds.add(craft.id);
+      craft.label = designLabel(entry, history, FLEET_NAMES);
       if (entry.id === entryId) chosen = craft;
       fleet.push(craft);
     }
+    // If another tab replaced the requested preview, a failed Fly must
+    // leave an existing plan and its forecast on the same spacecraft.
+    if (entryId !== undefined && !chosen) return;
+    this.temporaryIds = temporaryIds;
+    if (this.tabId && !fleet.some(c => c.id === this.tabId)) this.tabId = undefined;
     this.own = fleet;
     return chosen;
   }

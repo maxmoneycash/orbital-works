@@ -17,6 +17,9 @@ import type { Design } from './design-parts';
 
 /** Bump when the payload shape changes so old links fail loudly rather than half-render. */
 const VERSION = 1;
+// A design carries a short brief and a parts list. Bound both directions of
+// the codec so a pasted link can't inflate into an unbounded in-memory file.
+const MAX_BYTES = 64 * 1024;
 
 /** URL-safe base64 — the standard alphabet's +/= are all unsafe in a query string. */
 function toBase64Url(bytes: Uint8Array): string {
@@ -43,8 +46,19 @@ async function gzip(bytes: Uint8Array): Promise<Uint8Array> {
 
 async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream('gzip');
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(ds).getReader();
+  const result = new Uint8Array(MAX_BYTES);
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return result.subarray(0, length);
+    if (length + value.byteLength > MAX_BYTES) {
+      await reader.cancel();
+      throw new RangeError('Design too large');
+    }
+    result.set(value, length);
+    length += value.byteLength;
+  }
 }
 
 /**
@@ -73,13 +87,15 @@ export async function encodeDesign(d: Design): Promise<string> {
     l: d.libraryParts, c: d.customParts,
   };
   const bytes = new TextEncoder().encode(JSON.stringify(wire));
+  if (bytes.length > MAX_BYTES) throw new RangeError('Design too large');
   return toBase64Url(await gzip(bytes));
 }
 
 /** Returns null rather than throwing — a mangled link is a normal thing to receive. */
 export async function decodeDesign(s: string): Promise<Design | null> {
+  if (!s || s.length > MAX_BYTES * 2) return null;
   try {
-    const json = new TextDecoder().decode(await gunzip(fromBase64Url(s)));
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(await gunzip(fromBase64Url(s)));
     const w = JSON.parse(json) as Wire;
     if (w.v !== VERSION || !Array.isArray(w.l) || !Array.isArray(w.c)) return null;
     if (!w.l.length && !w.c.length) return null;

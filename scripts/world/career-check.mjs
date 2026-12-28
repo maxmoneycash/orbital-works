@@ -168,9 +168,11 @@ for (const stop of [false, true]) {
   const f = fixture(true);
   const step = id => f.STEPS.find(s => s.id === id);
   const more = { textContent: 'More' }, launch = { textContent: 'Launch' };
+  const anatomy = { textContent: 'Anatomy' };
   const tabs = [more, { textContent: 'Sats' }, { textContent: 'Passes' }];
   f.page.document.querySelectorAll = selector => {
     if (selector === '.mobile-nav .nav-tab') return tabs;
+    if (selector === '.more-item') return [anatomy];
     if (selector === '.sheet[aria-label="Command"] button:not(:disabled)') return [launch];
     return [];
   };
@@ -186,6 +188,14 @@ for (const stop of [false, true]) {
   assert.equal(step('refuel').point(), null);
   f.ui.switchMobileSheet('more');
   assert.equal(step('first-watch').point(), null);
+  assert.equal(step('anatomy').point(), anatomy);
+  assert.equal(step('anatomy').check(), false);
+  step('anatomy').show();
+  assert.equal(f.ui.activeMobileSheet, 'anatomy');
+  assert.equal(step('anatomy').check(), true);
+  f.ui.closeMobileSheet();
+  assert.equal(f.ui.activeMobileSheet, 'more');
+  assert.equal(step('anatomy').check(), false);
   f.destroy();
 }
 

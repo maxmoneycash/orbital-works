@@ -29,6 +29,8 @@ export interface Spec {
 export interface Craft {
   id: string;
   name: string;
+  /** Distinguishes designs with the same name in the satellite picker. */
+  label?: string;
   /** One line: what it is good at and what it gives up. */
   note: string;
   spec: Spec;
@@ -57,10 +59,18 @@ export const STANDARD = CRAFT[0];
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
-/** A design's hardware, library parts first. */
+/** Designer and Command must assemble the same vehicle. The first structure
+ * is the assembly datum, so put the heaviest one ahead of any smaller boom.
+ * Move only that occurrence, preserving repeated components and the source. */
 export function designParts(d: Design): Part[] {
   const own = (Array.isArray(d.customParts) ? d.customParts : []).filter((c) => c && typeof c === 'object').map((c) => customToPart(c) as unknown as Part);
-  return [...lib(...(Array.isArray(d.libraryParts) ? d.libraryParts : [])), ...own];
+  const parts = [...lib(...(Array.isArray(d.libraryParts) ? d.libraryParts : [])), ...own];
+  let bus = -1;
+  for (const [i, part] of parts.entries()) {
+    if (part.cat === 'STRUCTURE' && (bus < 0 || part.mass > parts[bus].mass)) bus = i;
+  }
+  if (bus > 0) parts.unshift(...parts.splice(bus, 1));
+  return parts;
 }
 
 /**

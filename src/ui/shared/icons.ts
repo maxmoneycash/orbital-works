@@ -51,7 +51,9 @@ export const ICON_BACK = '<svg viewBox="0 0 12 12" fill="none" stroke="currentCo
 
 export const ICON_DATABASE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="4" rx="6" ry="2.5"/><path d="M2 4v8c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5V4"/><path d="M2 8c0 1.38 2.69 2.5 6 2.5s6-1.12 6-2.5"/></svg>';
 
-export const ICON_DESIGNER = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6.5" y="6.5" width="3" height="3"/><path d="M6.5 8h-2M11.5 8h-2"/><path d="M2 6v4h2.5V6zM11.5 6H14v4h-2.5z"/><path d="M12.6 1.4v2.4M11.4 2.6h2.4"/></svg>';
+const spacecraft = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="6.5" y="6.5" width="3" height="3"/><path d="M6.5 8h-2M11.5 8h-2"/><path d="M2 6v4h2.5V6zM11.5 6H14v4h-2.5z"/>';
+export const ICON_ANATOMY = spacecraft + '</svg>';
+export const ICON_DESIGNER = spacecraft + '<path d="M12.6 1.4v2.4M11.4 2.6h2.4"/></svg>';
 
 export const ICON_ARRAY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 14V9"/><path d="M2.5 14a5.5 5.5 0 0 1 11 0" opacity=".55"/><path d="M4.8 14a3.2 3.2 0 0 1 6.4 0"/><rect x="2" y="2" width="2.4" height="2.4"/><rect x="6.8" y="2" width="2.4" height="2.4"/><rect x="11.6" y="2" width="2.4" height="2.4"/></svg>';
 

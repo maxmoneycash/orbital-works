@@ -32,10 +32,13 @@
     // shared design opens on either form factor, even on a returning visit.
     const shared = !!new URLSearchParams(location.search).get('d');
     if (shared) {
-      uiStore.designerOpen = true;
-      if (uiStore.isMobile) uiStore.openMobileSheet('designer');
+      if (uiStore.isMobile) {
+        uiStore.openMobileSheet('designer');
+        // A direct link should show the whole vehicle alongside its controls.
+        uiStore.mobileSheetPosition.expanded = true;
+      } else uiStore.designerOpen = true;
     }
-    const onResize = () => uiStore.updateMobileState();
+    const onResize = () => uiStore.updateMobileState(gameStore.windowOpen && gameStore.phase !== 'off');
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   });
@@ -79,7 +82,7 @@
     load={() => import('./PolarPlot.svelte')} />
   <DeferredPanel label="Doppler Shift" id="doppler" bind:open={uiStore.dopplerWindowOpen} needed={uiStore.dopplerPrefillHz > 0}
     load={() => import('./DopplerWindow.svelte')} />
-  <DeferredPanel label="Anatomy" open={uiStore.anatomyOpen}
+  <DeferredPanel label="Anatomy" sheet="anatomy" open={uiStore.anatomyOpen}
     load={() => import('./AnatomyWindow.svelte')} />
   <DeferredPanel label="Designer" sheet="designer" open={uiStore.designerOpen}
     load={() => import('./DesignerWindow.svelte')} />

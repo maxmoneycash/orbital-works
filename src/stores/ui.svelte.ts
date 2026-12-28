@@ -509,12 +509,38 @@ class UIStore {
     return Math.max(0, 1 - (this.mobileSheetHeight || 66) / Math.max(1, window.innerHeight));
   }
 
-  updateMobileState() {
+  toggleSpacecraftTool(tool: 'anatomy' | 'designer') {
+    if (this.isMobile) {
+      if (this.activeMobileSheet === tool) this.closeMobileSheet();
+      else this.openMobileSheet(tool);
+    } else {
+      const key = tool === 'anatomy' ? 'anatomyOpen' : 'designerOpen';
+      this[key] = !this[key];
+      if (tool === 'anatomy') this.anatomyFocus++;
+      else this.designerFocus++;
+    }
+  }
+
+  updateMobileState(keepCommand = false) {
     // Most phones cross 768px on rotation. Keep the mounted sheet (including
     // focus and its Back stack) on short touch screens in either orientation.
+    const wasMobile = this.isMobile;
     this.isMobile = window.innerWidth < MOBILE_BREAKPOINT ||
       (window.innerHeight <= 500 && window.matchMedia('(pointer: coarse)').matches);
+    // The editors keep the craft and part selection mounted across a change
+    // of shell. A flight in progress has first claim on the phone sheet.
+    if (!wasMobile && this.isMobile && !keepCommand && !this.activeMobileSheet) {
+      if (this.designerOpen) {
+        this.designerOpen = false;
+        this.openMobileSheet('designer');
+      } else if (this.anatomyOpen) {
+        this.anatomyOpen = false;
+        this.openMobileSheet('anatomy');
+      }
+    }
     if (!this.isMobile) {
+      if (this.activeMobileSheet === 'designer') this.designerOpen = true;
+      if (this.activeMobileSheet === 'anatomy') this.anatomyOpen = true;
       this.activeMobileSheet = null;
       this._mobileSheetStack = [];
       this.mobileSheetPosition = { expanded: false, scrollTop: 0 };
