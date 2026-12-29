@@ -1,8 +1,14 @@
 /** Exercise real orbit propagation and Three buffers without a browser or GPU. */
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { WebGLAttributes } from 'three/src/renderers/webgl/WebGLAttributes.js';
+import { WebGLBindingStates } from 'three/src/renderers/webgl/WebGLBindingStates.js';
+import type { WebGLProgram } from 'three/src/renderers/webgl/WebGLProgram.js';
+import { latLonToSurface } from '../../src/astro/coordinates';
 import { defaultConfig } from '../../src/config';
-import { DRAW_SCALE, TWO_PI } from '../../src/constants';
+import { DRAW_SCALE, EARTH_RADIUS_KM, TWO_PI, satColorGl } from '../../src/constants';
 import { orbitOmm } from '../../src/game/sim';
 import type { Satellite } from '../../src/types';
 
@@ -16,6 +22,7 @@ Object.assign(globalThis, {
 const { calculatePosition, parseOMM } = await import('../../src/astro/propagator');
 const { OrbitRenderer } = await import('../../src/scene/orbit-renderer');
 const { uiStore } = await import('../../src/stores/ui.svelte');
+const { observerStore } = await import('../../src/stores/observer.svelte');
 const noop = () => {};
 const ctx = { beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop, fill: noop, fillRect: noop };
 Object.assign(globalThis, {
@@ -35,9 +42,14 @@ const line = renderer['normalLines'];
 const bytes = () => [line.geometry.getAttribute('position')?.array, renderer['precomputedAll'], renderer['perifocalAll']]
   .reduce((n, array) => n + (array?.byteLength ?? 0), 0);
 let epoch = a.epochDays;
+let selection: Satellite[] = [], selectionVersion = 0;
 function draw(sats: Satellite[], selected: Satellite[] = [], hover: Satellite | null = null, fade = 1, orbits = 3) {
   now += 50;
-  renderer.update(sats, epoch, hover, new Set(selected), selected.length, fade, orbits, defaultConfig);
+  if (selection.length !== selected.length || selected.some((sat, i) => sat !== selection[i])) {
+    selection = selected;
+    selectionVersion++;
+  }
+  renderer.update(sats, epoch, hover, new Set(selected), selectionVersion, fade, orbits, defaultConfig);
 }
 function checkSGP4(sats: Satellite[], segments: number) {
   assert(line.visible);
@@ -169,11 +181,120 @@ assert.equal(bytes(), 0);
 console.log('Replacement, settings changes and toggling rebuild at the current epoch and dispose the old geometry.');
 
 const capped: Satellite[] = Array(25000).fill(a);
+capped[12500] = b;
+capped[24999] = c;
 capped.push(forbidden);
 draw(capped);
 assert.equal(line.geometry.drawRange.count, 25000 * 16 * 2);
 assert.equal(line.geometry.getAttribute('position').count, line.geometry.drawRange.count);
+const precomputed = renderer['precomputedAll']!;
+const view = precomputed.subarray.bind(precomputed);
+let views = 0;
+precomputed.subarray = (start, end) => { views++; return view(start, end); };
+draw(capped, [b]);
+console.log('Temporary array views to omit one of 25,000 tracks:', views);
+assert(views <= 2);
+const filtered = line.geometry.getAttribute('position').array;
+const floats = 16 * 6;
+assert.equal(line.geometry.drawRange.count, 24999 * 16 * 2);
+assert.deepEqual(filtered.subarray(0, 12500 * floats), view(0, 12500 * floats));
+assert.deepEqual(filtered.subarray(12500 * floats, 24999 * floats), view(12501 * floats));
 draw([]);
 assert.equal(bytes(), 0);
 assert(!line.visible);
 console.log('The 25,000-orbit cap applies to propagation, assembly and the draw buffer.');
+
+// Exercise Three's real upload and instancing paths without a GPU. One
+// selection on the first frame must not cap every subsequent draw at one.
+uiStore.passes = [];
+catalogue[1] = b;
+observerStore.location.lat = observerStore.location.lon = 0;
+renderer.showNormalOrbits = false;
+let created = 0, written = 0;
+const gl = {
+  FLOAT: 5126, createBuffer() { created++; return {}; },
+  bindBuffer: noop, bufferData: noop, getParameter: () => 16, createVertexArray: () => ({}),
+  bindVertexArray: noop, enableVertexAttribArray: noop, vertexAttribDivisor: noop, vertexAttribPointer: noop,
+  bufferSubData(_: number, _offset: number, source: Float32Array, start = 0, count = source.length) {
+    assert.equal(start, 0);
+    written += count * source.BYTES_PER_ELEMENT;
+  },
+} as unknown as WebGL2RenderingContext;
+const buffers = new WebGLAttributes(gl);
+const bindings = new WebGLBindingStates(gl, buffers);
+const program = { id: 1, getAttributes: () => ({ instanceStart: { location: 0, locationSize: 1 } }) } as WebGLProgram;
+function upload() {
+  written = 0;
+  buffers.update(positions, 0);
+  buffers.update(renderer['highlightColorBuffer'], 0);
+  const highlightBytes = written;
+  for (const line of [renderer['nadirLine'], renderer['observerLine']]) {
+    assert(line.visible);
+    const geo = line.geometry;
+    for (const [name, attr] of Object.entries(geo.attributes)) {
+      if (name.startsWith('instance')) buffers.update(attr, 0);
+    }
+    bindings.setup(line, line.material, program, geo, geo.index!);
+  }
+  return highlightBytes;
+}
+a.currentPos.set(6800, 0, 0);
+b.currentPos.set(6900, 100, 0);
+c.currentPos.set(-7000, 0, 0);
+draw(catalogue, [a]);
+upload(); // First uploads allocate storage for the full capacity.
+created = 0;
+let highlightBytes = 0;
+for (let frame = 0; frame < 120; frame++) {
+  const sat = Math.floor(frame / 6) % 2 ? a : b;
+  if (frame % 6 === 0) renderer.clear();
+  epoch += 0.05 / 86400;
+  sat.currentPos.z = frame;
+  draw(catalogue, [sat]);
+  highlightBytes += upload();
+  assert.equal(renderer['nadirGeo'].getAttribute('instanceEnd').getZ(0), Math.fround(frame / DRAW_SCALE));
+}
+console.log('120 single-track frames, highlight bytes and new ground-line buffers:', highlightBytes, created);
+draw(catalogue, [a, b], c);
+upload();
+const nadir = renderer['nadirGeo'], observer = renderer['observerGeo'];
+const drawn = (geo: THREE.InstancedBufferGeometry & { _maxInstanceCount?: number }) =>
+  Math.min(geo.instanceCount, geo._maxInstanceCount ?? 0);
+console.log('After expanding selection, drawable nadir and above-horizon lines:', drawn(nadir), drawn(observer));
+assert.equal(highlightBytes, 120 * 400 * 2 * 3 * 4 * 2);
+assert.equal(created, 0);
+assert.equal(drawn(nadir), 3);
+assert.equal(drawn(observer), 2);
+assert.equal(observer.getAttribute('instanceEnd').getX(1), Math.fround(EARTH_RADIUS_KM / DRAW_SCALE));
+// Verify the old Three path's bounds, dash continuity, colors and coordinates.
+const expected = new LineSegmentsGeometry();
+const ground = latLonToSurface(0, 0, 0, 0).toArray();
+expected.setPositions([a, b].flatMap(sat => [...sat.currentPos.toArray().map(v => v / DRAW_SCALE), ...ground]));
+expected.setColors([0, 1].flatMap(i => [...satColorGl(i), ...satColorGl(i)]));
+new LineSegments2(expected).computeLineDistances();
+assert.deepEqual(observer.boundingSphere, expected.boundingSphere);
+for (const [name, attr] of Object.entries(expected.attributes)) {
+  if (!name.startsWith('instance')) continue;
+  const actual = observer.getAttribute(name);
+  for (let i = 0; i < attr.count; i++) {
+    for (let k = 0; k < attr.itemSize; k++) assert.equal(actual.getComponent(i, k), attr.getComponent(i, k), name);
+  }
+}
+uiStore.toggleSatVisibility(a.noradId);
+draw(catalogue, [a, b], c);
+assert.equal(drawn(nadir), 2);
+assert.equal(drawn(observer), 1);
+assert.equal(observer.getAttribute('instanceColorStart').getX(0), Math.fround(satColorGl(1)[0]));
+assert.equal(observer.getAttribute('instanceDistanceStart').getX(0), 0);
+expected.setPositions([...b.currentPos.toArray().map(v => v / DRAW_SCALE), ...ground]);
+assert.deepEqual(observer.boundingSphere, expected.boundingSphere, 'hidden satellites leave the sorting bounds');
+draw(catalogue, [c]);
+assert(!renderer['observerLine'].visible);
+draw(catalogue, [a]);
+assert(!renderer['highlightLine'].visible && !renderer['nadirLine'].visible && !renderer['observerLine'].visible);
+const crowded = Array.from({ length: 21 }, (_, i) => ({ ...b, noradId: 91000 + i }));
+draw(crowded, crowded);
+assert.equal(upload(), 20 * 400 * 2 * 3 * 4 * 2);
+assert.equal(drawn(nadir), 20);
+assert.equal(drawn(observer), 20);
+assert.equal(created, 0);

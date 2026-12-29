@@ -14,6 +14,8 @@ import * as THREE from 'three';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { GroundLines } from './ground-lines';
 import { DRAW_SCALE } from '../constants';
 import { geodeticToEci } from '../astro/geodetic';
 import { loadDeepSpace, positionAt, span, wayOut, bridged, nextHole, l2At, C_KM_S, type DeepSpace, type BodyName } from '../roman/ephem';
@@ -119,7 +121,8 @@ export class DeepSpaceLayer {
   /** Roman's path beyond a hole in the file it comes from. */
   private romanOn: Line2 | null = null;
   private moonRing: Line2 | null = null;
-  private beam: Line2;
+  private beam: LineSegments2;
+  private beamGeo = new GroundLines(1, true);
   private beamMat: LineMaterial;
   private mats: LineMaterial[] = [];
   private markers = new Map<string, THREE.Sprite>();
@@ -169,8 +172,7 @@ export class DeepSpaceLayer {
     this.beamMat = this.mat(0x44ff44, 2.4, 0.95, true);
     this.beamMat.dashSize = 2.2;
     this.beamMat.gapSize = 3.4;
-    this.beam = new Line2(new LineGeometry(), this.beamMat);
-    (this.beam.geometry as LineGeometry).setPositions([0, 0, 0, 0, 0, 1]);
+    this.beam = new LineSegments2(this.beamGeo, this.beamMat);
     this.beam.frustumCulled = false;
     this.beam.visible = false;
     this.group.add(this.beam);
@@ -479,8 +481,8 @@ export class DeepSpaceLayer {
       // From the dish's feed when the observatory is drawn, so the stream
       // leaving the antenna runs on unbroken down to the station.
       const from = this.modelShown ? this.orbit.feedWorld() : draw;
-      (this.beam.geometry as LineGeometry).setPositions([from.x, from.y, from.z, gs.x, gs.y, gs.z]);
-      this.beam.computeLineDistances();
+      this.beamGeo.write(0, from.x, from.y, from.z, gs.x, gs.y, gs.z);
+      this.beamGeo.finish(1);
       this.beamMat.dashOffset -= dt * 60;
       this.beamMat.opacity = 0.95 * view.beam;
       this.beam.visible = true;
@@ -552,7 +554,7 @@ export class DeepSpaceLayer {
   }
 
   dispose() {
-    this.group.traverse((o) => { if ((o as Line2).isLine2) (o as Line2).geometry.dispose(); });
+    this.group.traverse((o) => { if (o instanceof LineSegments2) o.geometry.dispose(); });
     for (const m of this.mats) m.dispose();
     this.orbit.dispose();
     this.labelHost.remove();

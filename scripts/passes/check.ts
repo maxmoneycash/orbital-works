@@ -268,6 +268,7 @@ assert.equal(ui.selectedPass?.aosEpoch, refined.aosEpoch);
 forecasts.clearNearby();
 assert.equal(ui.selectedPass?.aosEpoch, refined.aosEpoch, 'the other tab can refresh independently');
 forecasts.clearSelected();
+forecasts.selected.dispose();
 console.log('ok   updated elements replace old worker results and preserve the matching pass');
 
 ui.isMobile = true;

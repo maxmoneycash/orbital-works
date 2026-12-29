@@ -1,9 +1,11 @@
 import type { PassRequest, PassResponse, PassPartial, SatellitePass, PassProgress } from './pass-types';
 
 type Job = PassRequest | { type: 'resume' };
+const WORKER_IDLE_MS = 30_000;
 
 export class PassPredictor {
   private worker: Worker | null = null;
+  private idle: ReturnType<typeof setTimeout> | undefined;
   private computing = false;
   private streaming = false;
   private partialPasses: SatellitePass[] = [];
@@ -52,6 +54,10 @@ export class PassPredictor {
           this.computing = false;
           this.streaming = false;
           this.partialPasses = [];
+          // Reuse the module across quick reselections. A result can also
+          // arrive just after the tab goes into the background.
+          if (globalThis.document?.hidden && !this.keepRunning()) this.retireWorker();
+          else this.idle = setTimeout(this.retireWorker, WORKER_IDLE_MS);
           this.onResult?.(result);
         } else if (e.data.type === 'partial' && this.streaming) {
           // The panel may close mid-scan. Still retain the prefix for onResult.
@@ -72,9 +78,14 @@ export class PassPredictor {
     return this.worker;
   }
 
-  compute(request: PassRequest) {
-    // Terminate stale computation if still running
+  /** Stop stale replies immediately. An idle worker can finish its grace period. */
+  cancel() {
     if (this.computing) this.dispose();
+  }
+
+  compute(request: PassRequest) {
+    this.cancel();
+    clearTimeout(this.idle);
     this.computing = true;
     this.partialPasses = [];
     this.streaming = this.onPartial !== null;
@@ -83,6 +94,8 @@ export class PassPredictor {
 
   private submit(job: Job) {
     if (globalThis.document?.hidden && !this.keepRunning()) {
+      // A checkpoint owns a suspended scan. A new request owns no worker yet.
+      if (job.type === 'compute') this.retireWorker();
       this.parked = job;
       document.addEventListener('visibilitychange', this.wake);
       return;
@@ -110,10 +123,15 @@ export class PassPredictor {
     return this.computing;
   }
 
-  dispose() {
-    this.clearWake();
+  private readonly retireWorker = () => {
+    clearTimeout(this.idle);
     this.worker?.terminate();
     this.worker = null;
+  };
+
+  dispose() {
+    this.clearWake();
+    this.retireWorker();
     this.computing = false;
     this.streaming = false;
     this.partialPasses = [];

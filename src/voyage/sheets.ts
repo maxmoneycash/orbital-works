@@ -132,7 +132,7 @@ export class Sheets {
     const x = new THREE.DataTexture(t, n, 4, THREE.RGBAFormat, THREE.FloatType); x.needsUpdate = true; return x;
   }
   /** What is in sight from here, for draw() and for what has to be sharp. */
-  look(eye: THREE.Vector3, cam: THREE.PerspectiveCamera, dt: number) { this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, new THREE.Matrix4().extractRotation(cam.matrixWorldInverse))); this.slots = this.e.see(eye, cam, dt, this.lite ? 0.5 : 0.95); return this.slots; }
+  look(eye: THREE.Vector3, cam: THREE.PerspectiveCamera, dt: number) { this.box.setFromProjectionMatrix(this.m.extractRotation(cam.matrixWorldInverse).premultiply(cam.projectionMatrix)); this.slots = this.e.see(eye, cam, dt, this.lite ? 0.5 : 0.95); return this.slots; }
   /** Where a square of a copy is from the eye, as it is seen. */
   private where(q: Square, c: Copy, s: Slot) { const p = this.p.copy(q.laid); p.set(c.o.x + s.s * c.t * p.x, c.o.y + c.t * p.y, c.o.z + s.s * p.z); return this.e.bend(p, c.o.z, this.e.lean(s.v)); }
   /** How far the nearest copy of a square is, and whether it is in sight. soon: how far the eye will have moved in a moment. */

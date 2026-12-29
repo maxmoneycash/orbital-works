@@ -10,7 +10,8 @@ export function eciToDrawPos(posKm: THREE.Vector3): THREE.Vector3 {
 export function getMapCoordinates(
   pos: { x: number; y: number; z: number },
   gmstDeg: number,
-  earthOffset: number
+  earthOffset: number,
+  out = { x: 0, y: 0 },
 ): { x: number; y: number } {
   const r = Math.sqrt(pos.x * pos.x + pos.y * pos.y + pos.z * pos.z);
   const phi = Math.acos(pos.y / r);
@@ -24,10 +25,9 @@ export function getMapCoordinates(
   while (thetaTex < -Math.PI) thetaTex += 2.0 * Math.PI;
 
   const u = thetaTex / (2.0 * Math.PI) + 0.5;
-  return {
-    x: (u - 0.5) * MAP_W,
-    y: (v - 0.5) * MAP_H,
-  };
+  out.x = (u - 0.5) * MAP_W;
+  out.y = (v - 0.5) * MAP_H;
+  return out;
 }
 
 export function latLonToSurface(

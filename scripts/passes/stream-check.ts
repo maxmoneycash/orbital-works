@@ -148,4 +148,5 @@ start(nearby).deliver();
 assert.deepEqual(results.at(-1), expected);
 LocalWorker.last.onerror?.({ message: 'idle failure' });
 assert.equal(failures, 4, 'an idle worker failure keeps the last successful result');
+selected.dispose();
 console.log('ok   request, missing-batch, decode and worker errors discard incomplete forecasts and recover');

@@ -20,7 +20,7 @@ export class PassForecasts {
   get moving() { return this.pending; }
 
   clearSelected() {
-    this.selected.dispose();
+    this.selected.cancel();
     this.selectedClock.clear();
     this.ui.passes = [];
     this.ui.passesComputing = false;
@@ -30,7 +30,7 @@ export class PassForecasts {
   }
 
   clearNearby() {
-    this.nearby.dispose();
+    this.nearby.cancel();
     this.nearbyClock.clear();
     this.ui.nearbyPasses = [];
     this.ui.nearbyComputing = false;

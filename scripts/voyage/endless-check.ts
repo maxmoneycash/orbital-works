@@ -48,12 +48,21 @@ for (const p of PLACES) {
 
   // ── Whichever way: for any look from anywhere, a sheet of it. (A bend by angle is worth 1.57 round to the eye's level.) ──
   const cam = new THREE.PerspectiveCamera(64, 1.6, 0.0015, 60); let holes = 0, copies = 0;
+  const records = new Set(), origins = new Set();
+  let peak = 0;
   for (let q = 0; q < 300; q++) {
     const eye = new V(between(-5, 5), between(-5, 5), between(-5, 5)), d = new V().randomDirection(); { const g = E.gap(eye), lo = E.high(g, eye.x, eye.y) + 0.06, hi = E.high(g + 1, eye.x, eye.y) - 0.06; eye.z = Math.min(hi, Math.max(lo, eye.z)); } cam.position.copy(eye); cam.up.set(0, 0, 1); cam.lookAt(eye.clone().add(d)); cam.updateMatrixWorld(); const slots = E.see(eye, cam, 1, 0.95); copies = Math.max(copies, ...slots.map((x) => x.copies.length));
+    // Every visible copy needs its own shader inputs for the entire frame.
+    // A turn should reuse them up to the greatest demand seen so far.
+    const visible = slots.flatMap(slot => slot.copies);
+    peak = Math.max(peak, visible.length);
+    is(new Set(visible.map(c => c.o)).size === visible.length, p.id + ': distinct origins across sheets');
+    for (const c of visible) { records.add(c); origins.add(c.o); }
     // Which part of a sheet is seen straight along the look: the bend undone, for the level of the sheet.
     const at = (x: Slot) => { const level = x.k * APART - eye.z, up = Math.atan2(d.z, Math.hypot(d.x, d.y)); let lo = 0, hi = 2.15; for (let i = 0; i < 40; i++) { const psi = (lo + hi) / 2, e = Math.atan2(level * Math.cos(psi), ROUND * Math.sin(psi)); if (level < 0 ? e < up : e > up) lo = psi; else hi = psi; } const l = Math.hypot(d.x, d.y) || 1, rad = lo * ROUND, X = eye.x + (d.x / l) * rad, Y = eye.y + (d.y / l) * rad, c = E.copy(x.k, X, Y), cx = c.x - eye.x, cy = c.y - eye.y; return { psi: lo, there: x.copies.some((o) => Math.hypot(o.o.x - cx, o.o.y - cy) < 1e-3), hit: Math.abs(Math.atan2(level * Math.cos(lo), ROUND * Math.sin(lo)) - up) < 0.03 }; };
     let dark = 1; for (const x of slots) { const h = at(x); if (!h.hit || h.psi > 2.1 || !h.there) continue; const own = Math.atan2(Math.abs(x.v) * Math.cos(h.psi), ROUND * Math.sin(h.psi)), f = Math.min(1, Math.max(0, (own - x.edge[0]) / (x.edge[1] - x.edge[0]))); dark *= 1 - (1 - (1 - x.firm) * (1 - f * f * (3 - 2 * f))); } if (dark > 0.12) holes++;
   }
+  is(records.size === peak && origins.size === peak, `${p.id}: ${records.size} records, ${origins.size} origins for ${peak} copies at peak`);
   is(holes === 0, `${p.id}: something to see whichever way (${holes} of 300 looks went nowhere)`); is(copies <= 4 * 48, `${p.id}: no more copies than can be drawn (${copies})`);
   console.log(bad === was ? 'ok  ' : 'BAD ', p.id.padEnd(8), `a copy every ${E.map.px.toFixed(2)} by ${E.map.py.toFixed(2)}, covered to ${(thin * 100).toFixed(0)}% at the thinnest, up to ${copies} in sight on a sheet`);
 }

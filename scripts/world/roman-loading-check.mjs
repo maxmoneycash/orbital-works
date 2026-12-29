@@ -83,6 +83,33 @@ for (const direct of [false, true]) {
   assert.equal(preparations, loads.length, 'no extra shading on Earth');
   assert.equal(uiStore.romanModel, direct ? 'loading' : 'idle');
   assert(!shadow.autoUpdate && !shadow.needsUpdate);
+  // A station in range draws the dashed link even from ordinary Earth.
+  // Follow one full turn, including handoffs and a hidden interval.
+  const beam = layer.beam, attributes = new Set();
+  let linked = 0;
+  for (let i = 0; i < 120; i++) {
+    const hidden = i >= 50 && i < 55;
+    layer.update(Date.UTC(2026, 11, 28, 13), i * Math.PI / 60, 1 / 60, w, h,
+      hidden ? { ...TRACKER_VIEW, beam: 0 } : TRACKER_VIEW);
+    assert.equal(beam.visible, !hidden && !!layer.roman.contact);
+    if (!beam.visible) continue;
+    linked++;
+    const { instanceStart: start, instanceEnd: end, instanceDistanceEnd: distance } = beam.geometry.attributes;
+    attributes.add(start.data);
+    attributes.add(distance.data);
+    const from = layer.roman.draw, to = layer.labels.get('beam').at;
+    let squared = 0;
+    for (const axis of ['X', 'Y', 'Z']) {
+      const a = start['get' + axis](0), b = end['get' + axis](0);
+      assert.equal(a, Math.fround(from[axis.toLowerCase()]));
+      assert.equal(b, Math.fround(to[axis.toLowerCase()]));
+      squared += (a - b) ** 2;
+    }
+    assert.equal(distance.getX(0), Math.fround(Math.sqrt(squared)));
+  }
+  console.log('Roman downlink frames:', linked, 'distinct instance buffers:', attributes.size);
+  assert(linked > 60 && attributes.size <= 2);
+  draw();
   layer.setLive('#22aa22');
 
   camera.position.copy(layer.roman.draw);
@@ -126,6 +153,9 @@ for (const direct of [false, true]) {
   layer.loadModel();
   assert.equal(loads.length, direct ? 1 : 2, 'reuse the installed model');
   assert.equal(preparations, loads.length, 'one preparation per model request');
+  let released = 0;
+  beam.geometry.addEventListener('dispose', () => released++);
   layer.dispose();
+  assert.equal(released, 1);
 }
 console.log('Roman tracks without its model, loads once on intent or approach, and recovers on explicit retry.');

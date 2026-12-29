@@ -125,12 +125,16 @@ export class Endless {
   lean(v: number) { return clamp(-v / 0.6, -1, 1); }
 
   private box = new THREE.Frustum(); private m = new THREE.Matrix4(); private ball = new THREE.Sphere();
-  /** The sheets in sight, in the order in which to draw them. dt: seconds since the last time; close: how near a copy has to be to need its sharp squares. */
+  private copyPool: Copy[] = [];
+  private used = 0;
+  /** The sheets in drawing order. Their copies are valid until the next see().
+   * dt: seconds since the last time; close: how near a copy has to be to need its sharp squares. */
   see(eye: THREE.Vector3, cam: THREE.PerspectiveCamera, dt: number, close: number): Slot[] {
+    this.used = 0;
     const g = this.gap(eye), below = Math.min(-0.02, this.about(g, eye) - eye.z), above = Math.max(0.02, this.about(g + 1, eye) - eye.z), down = -below <= above, x = Math.min(-below, above) / (above - below);
     // Where the two meet, a little to the side of the nearer one; and once somebody is close to it, the one behind it shows as well.
     const c = 0.085 * Math.sin(TAU * x), w = 0.05 + 0.11 * Math.sin(Math.PI * x), thin = 1 - smooth(Math.min(-below, above), 0.16, 0.5), near = down ? g : g + 1, out: Slot[] = [];
-    this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, new THREE.Matrix4().extractRotation(cam.matrixWorldInverse)));
+    this.box.setFromProjectionMatrix(this.m.extractRotation(cam.matrixWorldInverse).premultiply(cam.projectionMatrix));
     const add = (k: number, v: number, edge: [number, number], firm: number) => { const s = this.lies(k).s, to = s * v < 0 ? 1 : -1, was = this.faces.get(k) ?? to, face = was + clamp(to - was, -dt * 4, dt * 4); this.faces.set(k, face); out.push({ k, s, v, edge, firm, face, copies: this.copies(k, eye, v, close) }); };
     if (thin > 0) { const k = down ? g - 1 : g + 2; add(k, this.about(k, eye) - eye.z, [-9, -8], 1); }
     add(down ? g + 1 : g, down ? above : below, [-c - w, -c + w], 1 - thin); add(near, down ? below : above, [c - w, c + w], 0);
@@ -140,8 +144,19 @@ export class Endless {
     const L = this.lies(k), { px, py, ox } = this.map, far = ROUND * LAST, r = Math.hypot(this.A, this.B), x = L.s * (eye.x - L.x), y = eye.y - L.y, out: Copy[] = [], lean = this.lean(v), at = this.ball.center;
     for (let j = Math.floor((y - far - 1) / py); j <= Math.ceil((y + far + 1) / py); j++) for (let i = Math.floor((x - far - this.A - j * ox) / px); i <= Math.ceil((x + far + this.A - j * ox) / px); i++) {
       const cx = i * px + j * ox, cy = j * py, dx = Math.max(0, Math.abs(cx - x) - px / 2), dy = Math.max(0, Math.abs(cy - y) - py / 2), off = Math.hypot(dx, dy); if (off > far) continue;
-      const o = new THREE.Vector3(L.s * cx + L.x - eye.x, cy + L.y - eye.y, L.z - eye.z); this.bend(at.copy(o), o.z, lean); this.ball.radius = r * 1.08 + 0.5; if (off > 0 && !this.box.intersectsSphere(this.ball)) continue;
-      out.push({ o, t: (this.turned(i, j) * L.t) as 1 | -1, kind: (i & 1) + 2 * (j & 1), home: !k && !i && !j, near: Math.hypot(off, v) < close });
+      const X = L.s * cx + L.x - eye.x, Y = cy + L.y - eye.y, Z = L.z - eye.z;
+      this.bend(at.set(X, Y, Z), Z, lean);
+      this.ball.radius = r * 1.08 + 0.5;
+      if (off > 0 && !this.box.intersectsSphere(this.ball)) continue;
+      // Only visible copies need storage. Each sheet gets its own slice
+      // of the frame's pool, even when the camera crosses a sheet.
+      const copy = this.copyPool[this.used++] ??= { o: new THREE.Vector3(), t: 1, kind: 0, home: false, near: false };
+      copy.o.set(X, Y, Z);
+      copy.t = (this.turned(i, j) * L.t) as 1 | -1;
+      copy.kind = (i & 1) + 2 * (j & 1);
+      copy.home = !k && !i && !j;
+      copy.near = Math.hypot(off, v) < close;
+      out.push(copy);
     }
     return out.sort((a, b) => a.kind - b.kind);
   }

@@ -100,6 +100,26 @@ for (const lite of [true, false]) {
 }
 console.log('ok   Back out keeps the picture on screen without streaming new detail');
 
+// Each frame and each near copy asks for the ground and all its close-ups.
+// Repeated selections should add each detail exactly once.
+{
+  const view = terrain(true);
+  const lists = new Set();
+  for (const id of ['one', 'two', 'three', 'one', 'three', 'two']) {
+    view.ground.bring(id, 0.5, 0.5, 0.1);
+    for (let i = 0; i < 12; i++) {
+      await view.draw(1);
+      lists.add(view.ground.pieces);
+    }
+  }
+  const pieces = view.ground.pieces;
+  assert.equal(pieces.length, 43);
+  assert(pieces.slice(40).every(q => q.soft && q.full));
+  assert.equal(lists.size, 1, 'reuse the list across frames, turns and close-ups');
+  view.leave();
+}
+console.log('ok   terrain and close-ups share a stable drawing list');
+
 // A rapid turn can queue six uploads before the next visibility update.
 const phone = terrain(true);
 await phone.draw(72);

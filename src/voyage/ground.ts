@@ -52,8 +52,10 @@ export class Ground {
     this.none.needsUpdate = true; this.all = d.picture; const [cols, rows] = d.grid, step = lite ? 2 : 1, w = d.relief.nx / cols, h = d.relief.ny / rows;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const q = this.piece([c / cols, r / rows, 1 / cols, 1 / rows], w / step, h / step, (s) => file(`${d.id}/${s ? 'hd' : 'md'}/${c}_${r}.webp`)); this.squares.push(q); this.scene.add(q.mesh); }
   }
-  /** Every square, and every close-up that has been wanted. */
-  get pieces(): Square[] { return this.near.size ? [...this.squares, ...this.near.values()] : this.squares; }
+  // A sheet can visit the same list several times per frame. Extend it only
+  // when adding a close-up, keeping the grid alone for the tile budget.
+  private withDetails?: Square[];
+  get pieces(): Square[] { return this.withDetails ?? this.squares; }
   /** Told of every new one. */
   added: ((q: Square) => void) | null = null;
   /** A piece of the picture (left, top, width, height: fractions of it) on its piece of the shape. */
@@ -68,7 +70,12 @@ export class Ground {
   }
   /** Roman's full size round a find, laid over the squares: once it is wanted. */
   bring(id: string, x: number, y: number, w: number, /** Somebody's own close-up of what they found. */ theirs = false) {
-    if (this.near.has(id)) return; const h = w * this.d.aspect, q = this.piece([x - w / 2, y - h / 2, w, h], 48, 48, () => file(`${this.d.id}/${theirs ? `found/${id}` : `${id}-true`}.webp`), true, theirs); this.near.set(id, q); this.finds.add(q.mesh); this.fetch(q, true);
+    if (this.near.has(id)) return;
+    const h = w * this.d.aspect, q = this.piece([x - w / 2, y - h / 2, w, h], 48, 48, () => file(`${this.d.id}/${theirs ? `found/${id}` : `${id}-true`}.webp`), true, theirs);
+    this.near.set(id, q);
+    (this.withDetails ??= this.squares.slice()).push(q);
+    this.finds.add(q.mesh);
+    this.fetch(q, true);
   }
   private fetch(q: Square, sharp: boolean) {
     const item = sharp ? q.hd : q.md;
@@ -187,7 +194,7 @@ export class Ground {
     this.makeRoom();
   }
   /** Everything that has come in shown at once, not faded in. */
-  finish() { for (const q of [...this.squares, ...this.near.values()]) { const u = q.mesh.material.uniforms; if (q.half) u.uHalf.value = 1; if (q.full) u.uFull.value = 1; } }
+  finish() { for (const q of this.pieces) { const u = q.mesh.material.uniforms; if (q.half) u.uHalf.value = 1; if (q.full) u.uFull.value = 1; } }
   /** Whether everything in view is as sharp as it is going to be. */
   get settled() { return !this.loading && !this.ready.length; }
   draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) {

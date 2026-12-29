@@ -2,8 +2,9 @@
  * Web Worker for satellite pass prediction.
  * Runs SGP4 propagation and az/el computation off the main thread.
  */
-import { twoline2satrec, json2satrec, propagate } from 'satellite.js';
+import { twoline2satrec, json2satrec } from 'satellite.js';
 import { epochToUnix, epochToGmst } from '../astro/epoch';
+import { propagateAtMillis } from '../astro/sgp4';
 import { getAzEl } from '../astro/az-el';
 import { geodeticToEcef } from '../astro/geodetic';
 import { sunDirectionECI } from '../astro/sun-core';
@@ -19,7 +20,7 @@ const EARTH_RATE = 360.98564736629 * DEG2RAD / 86400; // derivative of GMST in r
 const EDGE_DAYS = 1; // allow long passes, but bound searches for continuously visible satellites
 
 function stateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {
-  return propagate(satrec, new Date(epochToUnix(epoch) * 1000));
+  return propagateAtMillis(satrec, epochToUnix(epoch) * 1000);
 }
 
 function propagateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {

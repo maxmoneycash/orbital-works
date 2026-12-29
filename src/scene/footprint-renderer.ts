@@ -1,102 +1,87 @@
 import * as THREE from 'three';
-import { FP_FILL_FLOATS, FP_BORDER_FLOATS, computeFootprintFill, computeFootprintBorder } from '../astro/footprint';
+import { DRAW_SCALE, FP_PTS } from '../constants';
+import { FP_INDICES, FP_VERTICES, computeFootprintGrid, writeFootprintIndices } from '../astro/footprint';
 
 export interface FootprintEntry {
   position: THREE.Vector3;
   color: [number, number, number]; // RGB 0-1
 }
 
-/** Pre-allocated pool entry: one fill mesh + one border line, permanently in the scene. */
-interface PoolEntry {
-  fillMesh: THREE.Mesh;
-  fillAttr: THREE.BufferAttribute;
-  fillMat: THREE.MeshBasicMaterial;
-  borderLine: THREE.LineLoop;
-  borderAttr: THREE.BufferAttribute;
-  borderMat: THREE.LineBasicMaterial;
-}
-
 const POOL_SIZE = 21; // 20 selected + 1 hovered
 
-// Shared scratch buffers for computation (avoid per-call allocations)
-const _fillBuf = new Float32Array(FP_FILL_FLOATS);
-const _borderBuf = new Float32Array(FP_BORDER_FLOATS);
+/** Create a slot on first use, then retain it across selections and map trips. */
+function createSlot(scene: THREE.Scene, index: THREE.BufferAttribute) {
+  const positions = new Float32Array(FP_VERTICES * 3);
+  const fill = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+  const mesh = new THREE.Mesh(
+    new THREE.BufferGeometry().setIndex(index).setAttribute('position', fill),
+    new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  // The last ring is also the border. Keep its separate bounds for transparent sorting.
+  const border = new THREE.BufferAttribute(positions.subarray(-FP_PTS * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const line = new THREE.LineLoop(
+    new THREE.BufferGeometry().setAttribute('position', border),
+    new THREE.LineBasicMaterial({ transparent: true }),
+  );
+  mesh.frustumCulled = line.frustumCulled = false;
+  scene.add(mesh, line);
+  return { positions, fill, mesh, border, line, last: new THREE.Vector3() };
+}
 
 export class FootprintRenderer {
-  private pool: PoolEntry[] = [];
+  private pool: ReturnType<typeof createSlot>[] = [];
+  private index?: THREE.BufferAttribute;
 
-  constructor(private scene: THREE.Scene) {
-    for (let i = 0; i < POOL_SIZE; i++) {
-      const fillPositions = new Float32Array(FP_FILL_FLOATS);
-      const fillAttr = new THREE.BufferAttribute(fillPositions, 3);
-      fillAttr.setUsage(THREE.DynamicDrawUsage);
-      const fillGeo = new THREE.BufferGeometry();
-      fillGeo.setAttribute('position', fillAttr);
-      const fillMat = new THREE.MeshBasicMaterial({
-        transparent: true,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const fillMesh = new THREE.Mesh(fillGeo, fillMat);
-      fillMesh.visible = false;
-      fillMesh.frustumCulled = false;
-      this.scene.add(fillMesh);
-
-      const borderPositions = new Float32Array(FP_BORDER_FLOATS);
-      const borderAttr = new THREE.BufferAttribute(borderPositions, 3);
-      borderAttr.setUsage(THREE.DynamicDrawUsage);
-      const borderGeo = new THREE.BufferGeometry();
-      borderGeo.setAttribute('position', borderAttr);
-      const borderMat = new THREE.LineBasicMaterial({ transparent: true });
-      const borderLine = new THREE.LineLoop(borderGeo, borderMat);
-      borderLine.visible = false;
-      borderLine.frustumCulled = false;
-      this.scene.add(borderLine);
-
-      this.pool.push({ fillMesh, fillAttr, fillMat, borderLine, borderAttr, borderMat });
-    }
-  }
+  constructor(private scene: THREE.Scene) {}
 
   update(entries: FootprintEntry[], baseOpacity = 0.13, borderOpacity = 0.53) {
     let used = 0;
-
-    for (const entry of entries) {
+    for (const { position, color } of entries) {
       if (used >= POOL_SIZE) break;
+      let slot = this.pool[used];
+      if (!slot || !slot.last.equals(position)) {
+        const grid = computeFootprintGrid(position);
+        if (!grid) continue;
+        if (!this.index) {
+          const indices = new Uint16Array(FP_INDICES);
+          writeFootprintIndices(indices, 0, 0);
+          this.index = new THREE.BufferAttribute(indices, 1);
+        }
+        if (!slot) {
+          slot = createSlot(this.scene, this.index);
+          this.pool.push(slot);
+        }
+        const scale = 1.01 / DRAW_SCALE;
+        let offset = 0;
+        for (const ring of grid) {
+          for (const point of ring) {
+            slot.positions[offset++] = point.x * scale;
+            slot.positions[offset++] = point.y * scale;
+            slot.positions[offset++] = point.z * scale;
+          }
+        }
+        slot.fill.needsUpdate = slot.border.needsUpdate = true;
+        slot.last.copy(position);
+      }
 
-      if (!computeFootprintFill(entry.position, _fillBuf)) continue;
-      computeFootprintBorder(entry.position, _borderBuf);
-
-      const slot = this.pool[used];
-      const [cr, cg, cb] = entry.color;
-
-      // Update fill
-      (slot.fillAttr.array as Float32Array).set(_fillBuf);
-      slot.fillAttr.needsUpdate = true;
-      slot.fillMat.color.setRGB(cr, cg, cb);
-      slot.fillMat.opacity = baseOpacity;
-      slot.fillMesh.visible = true;
-
-      // Update border
-      (slot.borderAttr.array as Float32Array).set(_borderBuf);
-      slot.borderAttr.needsUpdate = true;
-      slot.borderMat.color.setRGB(cr, cg, cb);
-      slot.borderMat.opacity = borderOpacity;
-      slot.borderLine.visible = true;
-
+      slot.mesh.material.color.setRGB(...color);
+      slot.mesh.material.opacity = baseOpacity;
+      slot.line.material.color.setRGB(...color);
+      slot.line.material.opacity = borderOpacity;
+      slot.mesh.visible = slot.line.visible = true;
       used++;
     }
+    this.hideFrom(used);
+  }
 
-    // Hide unused pool entries
-    for (let i = used; i < POOL_SIZE; i++) {
-      this.pool[i].fillMesh.visible = false;
-      this.pool[i].borderLine.visible = false;
+  private hideFrom(used: number) {
+    for (let i = used; i < this.pool.length; i++) {
+      const slot = this.pool[i];
+      slot.mesh.visible = slot.line.visible = false;
     }
   }
 
   clear() {
-    for (const slot of this.pool) {
-      slot.fillMesh.visible = false;
-      slot.borderLine.visible = false;
-    }
+    this.hideFrom(0);
   }
 }

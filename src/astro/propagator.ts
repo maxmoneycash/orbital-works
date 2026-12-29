@@ -1,7 +1,8 @@
 import * as satellite from 'satellite.js';
 import * as THREE from 'three';
 import type { Satellite } from '../types';
-import { elementEpoch, epochToDate, epochToUnix } from './epoch';
+import { elementEpoch, epochToUnix } from './epoch';
+import { propagateAtMillis } from './sgp4';
 import { J2, EARTH_RADIUS_EQ_KM, MU } from '../constants';
 import { getStdmag } from '../data/catalog';
 
@@ -114,7 +115,7 @@ export function getCorrectedElements(sat: Satellite, currentEpoch: number): { ra
 
 export function calculatePosition(sat: Satellite, currentEpoch: number, target?: THREE.Vector3): THREE.Vector3 {
   const out = target ?? new THREE.Vector3();
-  const result = satellite.propagate(sat.satrec, epochToDate(currentEpoch));
+  const result = propagateAtMillis(sat.satrec, Math.round(epochToUnix(currentEpoch) * 1000));
 
   if (!result) {
     return out.set(0, 0, 0);

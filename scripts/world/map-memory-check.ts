@@ -35,7 +35,7 @@ const map = new MapRenderer(new THREE.Scene(), {
 const layers = [map['hlTrack2d'], map['footprint2dMesh'], map['footprint2dBorder']];
 const geometries = () => layers.map(layer => layer.geometry);
 const bytes = () => geometries().reduce((sum, g) =>
-  sum + Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, 0), 0);
+  sum + (g.index?.array.byteLength ?? 0) + Object.values(g.attributes).reduce((n, a) => n + a.array.byteLength, 0), 0);
 function draw(count: number, hover: Satellite | null = null, orbitsToDraw = defaultConfig.orbitsToDraw) {
   map.update({
     epoch: satellites[0].epochDays, gmstDeg: 0, cfg: { ...defaultConfig, orbitsToDraw }, satellites,
@@ -43,20 +43,27 @@ function draw(count: number, hover: Satellite | null = null, orbitsToDraw = defa
   });
 }
 const fill = FP_RINGS * FP_PTS * 6 * 3, border = FP_PTS * 2 * 3;
+const points = (FP_RINGS + 1) * FP_PTS * 3;
 function checkHighlights(count: number, segments: number) {
   // All fixture footprints are clear of the date line. Only tracks wrap.
   const drawn = layers.map(layer => layer.visible ? layer.geometry.drawRange.count : 0);
   assert(drawn[0] > count * segments * 5 && drawn[0] <= count * segments * 6);
   assert.deepEqual(drawn.slice(1), [count * fill, count * border]);
   for (const [i, geometry] of geometries().entries()) {
+    const vertices = i === 1 ? count * points : drawn[i];
+    if (i === 1) {
+      const index = geometry.index!;
+      assert.deepEqual(index.updateRanges, [{ start: 0, count: drawn[i] }]);
+      assert.equal(index.getX(drawn[i] - 1), vertices - FP_PTS, 'last cell wraps on the right map copy');
+    }
     for (const name of ['position', 'color']) {
       const attr = geometry.getAttribute(name) as THREE.BufferAttribute;
-      assert(attr.count >= drawn[i]);
-      assert.deepEqual(attr.updateRanges, [{ start: 0, count: drawn[i] * 3 }]);
+      assert(attr.count >= vertices);
+      assert.deepEqual(attr.updateRanges, [{ start: 0, count: vertices * 3 }]);
     }
     if (count === 1) {
       const pos = geometry.getAttribute('position');
-      assert(Math.abs(pos.getX(drawn[i] / 3) - pos.getX(0) - MAP_W) < 0.001);
+      assert(Math.abs(pos.getX(vertices / 3) - pos.getX(0) - MAP_W) < 0.001);
     }
   }
 }
@@ -76,7 +83,7 @@ checkHighlights(1, 1200);
 assert.deepEqual([...layers[1].geometry.getAttribute('color').array.slice(0, 3)], satColorGl(1).map(Math.fround));
 uiStore.hiddenSelectedSats.clear();
 const first = geometries();
-assert.equal(bytes(), (1200 * 6 + fill + border) * 2 * 3 * 4);
+assert.equal(bytes(), (1200 * 6 + points + border) * 2 * 3 * 4 + fill * 2);
 draw(0);
 assert(layers.every(layer => !layer.visible));
 draw(0, satellites[0]);
@@ -84,6 +91,30 @@ draw(1, satellites[0]);
 checkHighlights(1, 1200);
 assert(geometries().every((g, i) => g === first[i]));
 console.log('One default highlight reuses ' + bytes() + ' bytes across hover, deselection and reselection.');
+
+// The camera moves independently of the paused simulation. All buffers,
+// including the clipped index, should stay untouched until inputs change.
+const versions = () => geometries().flatMap(g => [
+  ...Object.values(g.attributes).map(a => (a as THREE.BufferAttribute).version), g.index?.version,
+]);
+const paused = versions();
+camera2d.left -= 2;
+draw(1);
+assert.deepEqual(versions(), paused);
+const sat = satellites[0], original = sat.currentPos.clone();
+sat.currentPos.set(-6900, 0, 0);
+draw(1);
+assert.notDeepEqual(versions(), paused);
+const seam = first[1], x = seam.getAttribute('position');
+assert(seam.drawRange.count > fill * 0.8 && seam.drawRange.count < fill);
+for (let i = 0; i < seam.drawRange.count; i += 3) {
+  const xs = [0, 1, 2].map(j => x.getX(seam.index!.getX(i + j)));
+  assert(Math.max(...xs) - Math.min(...xs) < MAP_W * 0.4, 'no triangle across the date line');
+}
+sat.currentPos.copy(original);
+draw(1);
+checkHighlights(1, 1200);
+console.log('Paused map highlights skip unchanged uploads and refresh across the date line.');
 
 const disposed = [0, 0, 0];
 first.forEach((geometry, i) => {
@@ -109,6 +140,19 @@ draw(20, satellites[20], 0.5);
 checkHighlights(20, 200);
 assert.deepEqual(disposed, [1, 1, 1]);
 console.log('Growth disposes replaced buffers, keeps the visible map copies and honors the 20-satellite cap.');
+
+// One SGP4 track contains 1,201 samples, plus both apsides. No Date per sample.
+const NativeDate = Date;
+let dates = 0;
+try {
+  globalThis.Date = new Proxy(NativeDate, {
+    construct(target, args) { dates++; return Reflect.construct(target, args); },
+  });
+  for (let i = 0; i < 10; i++) draw(1, null, i % 2 ? 3 : 2);
+} finally {
+  globalThis.Date = NativeDate;
+}
+assert.equal(dates, 0);
 
 // A dot's hit area is in CSS pixels, independent of zoom, rotation or
 // the projection offset used to keep a selected satellite above a sheet.

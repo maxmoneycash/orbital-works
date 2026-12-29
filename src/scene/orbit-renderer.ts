@@ -3,7 +3,7 @@ import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
-import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { GroundLines } from './ground-lines';
 import type { Satellite } from '../types';
 import { DRAW_SCALE, EARTH_RADIUS_KM, TWO_PI, MU, ORBIT_RECOMPUTE_INTERVAL_S, satColorGl } from '../constants';
 import { parseHexColor } from '../config';
@@ -17,6 +17,7 @@ import { observerStore } from '../stores/observer.svelte';
 import { latLonToSurface } from '../astro/coordinates';
 import { palette } from '../ui/shared/theme';
 import { createSquareTexture, createDiamondTexture } from './marker-manager';
+import { uploadVertices } from './upload-vertices';
 
 
 // Default segment counts for orbit visualization
@@ -42,12 +43,12 @@ export class OrbitRenderer {
 
   // Nadir lines (fat, one per highlighted sat)
   private nadirLine: LineSegments2;
-  private nadirGeo: LineSegmentsGeometry;
+  private nadirGeo: GroundLines;
   private nadirMat: LineMaterial;
 
   // Observer lines (dashed, sat → observer ground position)
   private observerLine: LineSegments2;
-  private observerGeo: LineSegmentsGeometry;
+  private observerGeo: GroundLines;
   private observerMat: LineMaterial;
 
   // Normal orbits (batched LineSegments)
@@ -138,7 +139,7 @@ export class OrbitRenderer {
     scene.add(this.highlightLine);
 
     // Fat nadir lines (sat → earth center, one segment per highlighted sat)
-    this.nadirGeo = new LineSegmentsGeometry();
+    this.nadirGeo = new GroundLines(this.maxHighlightOrbits);
     this.nadirMat = new LineMaterial({ linewidth: 2, vertexColors: true, transparent: true });
     this.nadirLine = new LineSegments2(this.nadirGeo, this.nadirMat);
     this.nadirLine.frustumCulled = false;
@@ -146,7 +147,7 @@ export class OrbitRenderer {
     scene.add(this.nadirLine);
 
     // Dashed observer lines (sat → observer ground position)
-    this.observerGeo = new LineSegmentsGeometry();
+    this.observerGeo = new GroundLines(this.maxHighlightOrbits, true);
     this.observerMat = new LineMaterial({ linewidth: 2, vertexColors: true, transparent: true, dashed: true, dashSize: 0.06, gapSize: 0.025 });
     this.observerLine = new LineSegments2(this.observerGeo, this.observerMat);
     this.observerLine.frustumCulled = false;
@@ -590,72 +591,42 @@ export class OrbitRenderer {
           }
         }
 
-        this.highlightBuffer.needsUpdate = true;
-        this.highlightColorBuffer.needsUpdate = true;
+        uploadVertices(this.highlightBuffer, vi / 3);
+        uploadVertices(this.highlightColorBuffer, vi / 3);
         this.highlightLine.geometry.setDrawRange(0, vi / 3);
       }
 
       this.highlightMat.color.setRGB(1, 1, 1); // vertex colors handle tinting
       this.highlightMat.opacity = cHL.a;
-      this.highlightLine.visible = true;
+      this.highlightLine.visible = this.highlightLine.geometry.drawRange.count > 0;
 
-      // Nadir lines (fat, one per highlighted sat: earth center → sat)
-      {
-        const ndPos: number[] = [];
-        const ndCol: number[] = [];
-        for (let si = 0; si < highlightSats.length; si++) {
-          const sat = highlightSats[si];
-          if (hiddenIds.has(sat.noradId)) continue;
-          const [cr, cg, cb] = satColorGl(si);
-          ndPos.push(0, 0, 0, sat.currentPos.x / DRAW_SCALE, sat.currentPos.y / DRAW_SCALE, sat.currentPos.z / DRAW_SCALE);
-          ndCol.push(cr, cg, cb, cr, cg, cb);
-        }
-        if (ndPos.length > 0) {
-          this.nadirGeo.setPositions(ndPos);
-          this.nadirGeo.setColors(ndCol);
-          this.nadirMat.resolution.set(window.innerWidth, window.innerHeight);
-          this.nadirMat.opacity = cHL.a * 0.5;
-          this.nadirLine.visible = true;
-        } else {
-          this.nadirLine.visible = false;
+      // Earth center → satellite, and satellite → observer above the horizon.
+      const obsLoc = observerStore.location;
+      const obs = observerStore.isSet
+        ? latLonToSurface(obsLoc.lat, obsLoc.lon, gmstDeg, earthRotationOffset)
+        : null;
+      let nadirs = 0, observers = 0;
+      for (let si = 0; si < highlightSats.length; si++) {
+        const sat = highlightSats[si];
+        if (hiddenIds.has(sat.noradId)) continue;
+        const sx = sat.currentPos.x / DRAW_SCALE;
+        const sy = sat.currentPos.y / DRAW_SCALE;
+        const sz = sat.currentPos.z / DRAW_SCALE;
+        const color = satColorGl(si);
+        this.nadirGeo.write(nadirs++, 0, 0, 0, sx, sy, sz, color);
+        if (obs && (sx - obs.x) * obs.x + (sy - obs.y) * obs.y + (sz - obs.z) * obs.z > 0) {
+          this.observerGeo.write(observers++, sx, sy, sz, obs.x, obs.y, obs.z, color);
         }
       }
-
-      // Observer lines (dashed, sat → observer ground position)
-      {
-        const obsLoc = observerStore.location;
-        const obsPos = observerStore.isSet
-          ? latLonToSurface(obsLoc.lat, obsLoc.lon, gmstDeg, earthRotationOffset)
-          : null;
-        if (obsPos) {
-          const olPos: number[] = [];
-          const olCol: number[] = [];
-          for (let si = 0; si < highlightSats.length; si++) {
-            const sat = highlightSats[si];
-            if (hiddenIds.has(sat.noradId)) continue;
-            const sx = sat.currentPos.x / DRAW_SCALE;
-            const sy = sat.currentPos.y / DRAW_SCALE;
-            const sz = sat.currentPos.z / DRAW_SCALE;
-            // Skip if sat is below observer's horizon (line would go through Earth)
-            const toSatX = sx - obsPos.x, toSatY = sy - obsPos.y, toSatZ = sz - obsPos.z;
-            if (toSatX * obsPos.x + toSatY * obsPos.y + toSatZ * obsPos.z <= 0) continue;
-            const [cr, cg, cb] = satColorGl(si);
-            olPos.push(sx, sy, sz, obsPos.x, obsPos.y, obsPos.z);
-            olCol.push(cr, cg, cb, cr, cg, cb);
-          }
-          if (olPos.length > 0) {
-            this.observerGeo.setPositions(olPos);
-            this.observerGeo.setColors(olCol);
-            this.observerLine.computeLineDistances();
-            this.observerMat.resolution.set(window.innerWidth, window.innerHeight);
-            this.observerMat.opacity = cHL.a;
-            this.observerLine.visible = true;
-          } else {
-            this.observerLine.visible = false;
-          }
-        } else {
-          this.observerLine.visible = false;
-        }
+      this.nadirLine.visible = this.nadirGeo.finish(nadirs);
+      if (this.nadirLine.visible) {
+        this.nadirMat.resolution.set(window.innerWidth, window.innerHeight);
+        this.nadirMat.opacity = cHL.a * 0.5;
+      }
+      this.observerLine.visible = this.observerGeo.finish(observers);
+      if (this.observerLine.visible) {
+        this.observerMat.resolution.set(window.innerWidth, window.innerHeight);
+        this.observerMat.opacity = cHL.a;
       }
 
       // --- Fat pass arc (AOS → LOS) ---
@@ -818,18 +789,20 @@ export class OrbitRenderer {
         arr.set(this.precomputedAll);
         vertIdx = this.precomputedAll.length;
       } else {
-        // Selective copy: skip highlighted sats (drawn separately)
-        for (let i = 0; i < count; i++) {
-          const sat = satellites[i];
-          if (sat === hoveredSat || selectedSats.has(sat)) continue;
-
-          const srcOffset = i * fpo;
-          arr.set(this.precomputedAll.subarray(srcOffset, srcOffset + fpo), vertIdx);
-          vertIdx += fpo;
+        // Copy contiguous runs between highlights. A single selection needs
+        // at most two views, even for a catalogue of 25,000 orbits.
+        let start = 0;
+        for (let i = 0; i <= count; i++) {
+          if (i < count && satellites[i] !== hoveredSat && !selectedSats.has(satellites[i])) continue;
+          if (start < i) {
+            arr.set(this.precomputedAll.subarray(start * fpo, i * fpo), vertIdx);
+            vertIdx += (i - start) * fpo;
+          }
+          start = i + 1;
         }
       }
 
-      this.normalBuffer.needsUpdate = true;
+      uploadVertices(this.normalBuffer, vertIdx / 3);
       this.assembledVertFloats = vertIdx;
     }
 
