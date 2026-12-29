@@ -240,6 +240,8 @@ class Fake extends Ways {
   const focus = app.slice(focusAt, app.indexOf('    if (this.viewMode === ViewMode.VIEW_3D || isSkyView)', focusAt));
   const methods = app.slice(app.indexOf('private over('), app.indexOf('private lit(')) +
     app.slice(app.indexOf('private get travelWidth'), app.indexOf('private zoomed(')) +
+    app.slice(app.indexOf('private enterCensus()'), app.indexOf('private leaveCensus()')) +
+    'wire() {' + app.slice(app.indexOf('uiStore.onLockCameraToSat ='), app.indexOf('uiStore.onReleaseSatLock =')) + '}\n' +
     'focus(commandOn, lookoutAt, gmstDeg) {\n' + focus + '\n}';
   const code = transformSync(constants + '\nclass Flight {\n' + methods + '\n}\nFlight', { loader: 'ts', target: 'es2022' }).code;
   for (const [innerWidth, innerHeight] of [[1366, 768], [390, 844]]) for (const still of [false, true]) {
@@ -280,8 +282,10 @@ class Fake extends Ways {
   for (const [innerWidth, innerHeight] of [[1366, 768], [358, 780]]) {
     const worldStore = { start: spotOf('/earth'), stop: 'earth', still: false, k: 1 };
     const gameStore = { phase: 'ops', focus: 7, isFlagship: false };
+    const uiStore = { isMobile: innerWidth < 768, hiddenSelectedSats: new Set(), onLockCameraToSat: null as null | ((n: number) => void) };
     const Flight = vm.runInNewContext(code, {
       THREE, Arc, glide, settle, turnTo, DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM,
+      window: { innerWidth, innerHeight }, uiStore, ViewMode: { VIEW_SKY: 2, VIEW_2D: 1 },
       gameStore, RAD2DEG: 180 / Math.PI,
       STARBASE, latLonToSurface, innerWidth, innerHeight, worldStore, timeStore: { epoch: 0 }, TargetLock: { EARTH: 'earth', SAT: 'sat' },
     });
@@ -291,24 +295,32 @@ class Fake extends Ways {
       plain() {}, prepare() {}, catchUp() {}, hold() {},
     });
     const earth = 11 / flight.travelWidth;
-    for (const fps of [60, 30, 15, 5, 4]) {
+    // An expensive draw alternating with a cheap one is not an isolated
+    // stall on every other frame. Both take time on screen.
+    const steady = [60, 30, 15, 5, 4, 3, 2].map(fps => [1 / fps]);
+    for (const cadence of [...steady, [0.016, 0.384], [0.30, 0.02], [0.016, 0.12]]) {
+      const rate = cadence.length === 1 ? 1 / cadence[0] + 'fps' : 'alternating ' + cadence + 's';
       camera.snapDistance(earth);
       const time = async (to: string) => {
         const done = flight.fly(to), trip = flight.trip;
-        let frames = 0;
-        while (trip.t < trip.soon && frames < 600) { flight.advance(1 / fps); frames++; }
+        let frames = 0, seconds = 0;
+        while (trip.t < trip.soon && frames < 600) {
+          const dt = cadence[frames++ % cadence.length];
+          flight.advance(dt);
+          seconds += dt;
+        }
         if (trip.t < trip.soon) throw Error('Flight never reached ' + to);
         await done;
-        const seconds = frames / fps, expected = trip.dur * trip.soon;
-        is(seconds >= expected - 1e-8 && seconds <= expected + 2 / fps, `${to} at ${fps}fps took ${seconds}s, expected ${expected}s`);
+        const expected = trip.dur * trip.soon;
+        is(seconds >= expected - 1e-8 && seconds <= expected + 2 * Math.max(...cadence), `${to} at ${rate} took ${seconds}s, expected ${expected}s`);
         return seconds;
       };
       const down = await time('coast') + await time('pad');
       is(flight.trip?.t < 1, 'pad takes over during the dive');
       flight.put('pad');
       const up = await time('earth');
-      is(Math.abs(camera.distance - earth) < 1e-5 && worldStore.k === 1, 'return to Earth at ' + fps + 'fps');
-      console.log(`     ${innerWidth}px ${fps}fps: coast + dive ${down.toFixed(3)}s, back ${up.toFixed(3)}s`);
+      is(Math.abs(camera.distance - earth) < 1e-5 && worldStore.k === 1, 'return to Earth at ' + rate);
+      console.log(`     ${innerWidth}px ${rate}: coast + dive ${down.toFixed(3)}s, back ${up.toFixed(3)}s`);
     }
     const down = flight.fly('pad');
     for (let n = 0; n < 60; n++) flight.advance(1 / 60);
@@ -355,6 +367,40 @@ class Fake extends Ways {
     flight.put('orbit');
     flight.focus(true, lookout, 0);
     is(!flight.trip, 'Continue leaves Roman in control of its own camera');
+
+    // The dock is live on approach, even before the first camera frame.
+    // Taking control must release the route waiting on that camera.
+    const iss = { noradId: 25544 };
+    Object.assign(flight, {
+      camera3d: { fov: 45 }, satByNorad: new Map([[iss.noradId, iss]]), selectedSats: new Set([iss]),
+      hold(lock: string) { this.activeLock = lock; },
+    });
+    flight.wire();
+    for (const still of [false, true]) for (const tool of ['Census', 'Follow']) {
+      const w = new Fake({ stop: 'earth' }, () => 0, false);
+      Object.assign(worldStore, { still, k: 0 });
+      flight.lockedSat = null;
+      flight.put('pad');
+      w.space!.ready = Promise.resolve();
+      const next = w.space!.fly;
+      w.space!.fly = to => flight.fly(to);
+      w.go({ stop: 'earth' });
+      await new Promise<void>(done => setImmediate(done));
+      if (!flight.trip) throw Error('Missing approach');
+      if (!still) flight.advance(1 / 60);
+      if (tool === 'Census') flight.enterCensus();
+      else uiStore.onLockCameraToSat!(iss.noradId);
+      await new Promise<void>(done => setImmediate(done));
+      const label = `${tool} at ${innerWidth}px still=${still}`;
+      is(w.resting && !flight.trip && !flight.overPad, label + ' releases the flight');
+      is(tool === 'Census' ? camera.targetDistance > 11 :
+        flight.lockedSat === iss && Math.abs(camera.targetDistance - earth) < 1e-5 &&
+        (!still || Math.abs(camera.distance - earth) < 1e-5), label + ' keeps the chosen view');
+      w.space!.fly = next;
+      w.go({ stop: 'roman' });
+      await new Promise<void>(done => setImmediate(done));
+      is(w.steps.includes('fly roman'), label + ' can leave Earth again');
+    }
   }
   part('Earth and pad handoffs at low frame rates, after a stall, on reversal and on Continue', before);
 }

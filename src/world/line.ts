@@ -464,16 +464,40 @@ export class Line implements LineScene {
   private nearest(s: number) { return this.stops.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a)); }
   get nearestId() { return this.cards[this.nearest(this.s)].id; }
   /** Moved along by hand, in stops: a wheel, or a finger, which holds on to it until release(). Below the first picture is the way back to Earth. */
-  nudge(by: number, held = false) { if (this.go_ || this.in > 0 || this.inTo) return; const l = this.stops; if (!this.loose) this.since = this.nearest(this.s); this.loose = true; this.held = held; this.idle = 0; this.want = clamp(this.want + by, HOME, l[l.length - 1]); }
+  nudge(by: number, held = false) {
+    if (this.go_ || this.in > 0 || this.inTo) return;
+    if (!this.loose || this.settling !== null) this.since = this.want;
+    this.settling = null;
+    this.loose = true;
+    this.held = held;
+    this.idle = 0;
+    this.want = clamp(this.want + by, HOME, this.stops[this.stops.length - 1]);
+  }
   private held = false;
-  /** The picture a push began at: a small one is enough to go on to the next. */
+  /** Where this push began. A second push can interrupt a glide. */
   private since = 0;
-  private meant() { const l = this.stops, to = this.nearest(this.want), d = this.want - this.since; return to === this.since && Math.abs(d) > 0.15 ? l[clamp(l.indexOf(to) + Math.sign(d), 0, l.length - 1)] : to; }
+  private settling: number | null = null;
+  private meant() {
+    const l = this.stops, to = this.nearest(this.want), d = this.want - this.since;
+    // A small push goes one stop. Reversing toward the same picture
+    // during its glide must not skip past it in the opposite direction.
+    const by = Math.sign(d);
+    if (to === this.nearest(this.since) && Math.abs(d) > 0.15 && (this.want - to) * by > 0.15) {
+      return l[clamp(l.indexOf(to) + by, 0, l.length - 1)];
+    }
+    return to;
+  }
   /** Let go: to whichever is meant. True when that is back past the first of them, home. */
-  release(speed = 0): boolean {
-    this.held = false; if (!this.loose) return false; const l = this.stops; this.idle = 1;
-    if (this.since === l[0] && (speed < -0.5 || this.want < l[0] - 0.25)) { this.want = l[0]; return true; }
-    this.want = Math.abs(speed) > 0.5 ? l[clamp(l.indexOf(this.since) + Math.sign(speed), 0, l.length - 1)] : this.meant(); return false;
+  release(speed = 0, cancelled = false): boolean {
+    if (!this.loose || !this.held) return false;
+    this.held = false;
+    this.idle = 1;
+    const l = this.stops, start = this.nearest(this.since);
+    if (cancelled) { this.want = this.settling = start; return false; }
+    const flick = Math.abs(speed) > 0.5;
+    const home = start === l[0] && (flick ? speed < 0 : this.want < l[0] - 0.25);
+    this.want = this.settling = flick ? l[clamp(l.indexOf(start) + Math.sign(speed), 0, l.length - 1)] : this.meant();
+    return home;
   }
   /** Normalise away the camera's head start when it comes through a picture.
    * The distance readout starts at the object we just left. */
@@ -486,7 +510,14 @@ export class Line implements LineScene {
   /** How far before the first picture the hand has pushed: from about -0.5 on, back toward Earth. */
   get lag() { return this.want - this.stops[0]; }
   /** The one after the one in front, or before it: null past either end. */
-  next(by: 1 | -1): string | null { const l = this.stops, at = l.indexOf(this.nearest(this.go_?.to ?? this.want)); return l[at + by] === undefined ? null : this.cards[l[at + by]].id; }
+  next(by: 1 | -1): string | null {
+    // A reversal steps back from the intended picture. Accelerating
+    // through the wheel threshold is still part of the same push.
+    const l = this.stops, reversing = (this.want - this.since) * by < 0;
+    let at = this.nearest(this.go_?.to ?? this.want);
+    if (this.loose) at = this.settling ?? (reversing ? this.meant() : at);
+    return this.cards[l[l.indexOf(at) + by]]?.id ?? null;
+  }
   /** Looked round, as far as a picture can be: -1 to 1 each way. */
   look(x: number, y: number) { this.lean.tx = clamp(x, -1, 1); this.lean.ty = clamp(y, -1, 1); }
   /** What is under a point of the page. */
@@ -516,12 +547,19 @@ export class Line implements LineScene {
     // Glides and dives sample a fixed path by time. Only dragging needs
     // the smaller step that keeps a fresh input from moving too far.
     const go = this.go_;
-    dt = clamp(dt, 0, go || this.inTo ? 0.5 : 0.05);
+    const coasting = this.loose && !this.held && this.idle > 0;
+    dt = clamp(dt, 0, go || this.inTo ? 0.5 : coasting ? 0.25 : 0.05);
     this.clock += dt;
     if (go) { go.t += dt; const u = clamp(go.t / go.T, 0, 1), e = go.sail === undefined ? glide(u) : lerp(glide(u), 1 - Math.pow(1 - u, 2.6), go.sail); this.s = this.want = lerp(go.from, go.to, e); if (go.t >= go.T) { this.s = this.want = go.to; go.done(); } }
     else if (this.loose) {
-      // Pushed along by hand, it comes to rest at a picture.
-      if (!this.held) this.idle += dt; if (this.idle > 0.22 && this.want > -0.6) { const to = this.meant(); if (to !== this.since) this.since = to; this.want += (to - this.want) * (1 - Math.exp(-dt * 6)); if (Math.abs(this.want - to) < 0.001) this.want = to; }
+      // Choose once when the push ends. Reinterpreting the remaining
+      // distance as new input made the view oscillate between pictures.
+      if (!this.held) this.idle += dt;
+      if (this.idle > 0.22 && this.want > -0.6) {
+        const to = this.settling ??= this.meant();
+        this.want += (to - this.want) * (1 - Math.exp(-dt * 6));
+        if (Math.abs(this.want - to) < 0.001) this.want = to;
+      }
       this.s += (this.want - this.s) * (1 - Math.exp(-dt * 7)); if (this.idle > 1 && Math.abs(this.s - this.want) < 0.0005) { this.s = this.want; this.loose = false; }
     }
     const I = this.inTo; if (I) { I.t += dt; this.in = lerp(I.from, I.to, glide(clamp(I.t / I.T, 0, 1))); if (I.t >= I.T) { this.in = I.to; I.done(); } }

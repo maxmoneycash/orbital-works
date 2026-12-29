@@ -641,6 +641,47 @@ try {
   gallery.releasePictures();
   assert.equal(textures.size, 0);
   console.log('ok   cancellation during upload and late decodes after teardown');
+
+  // Small trackpad events move the camera continuously. After the hand
+  // stops, the view and title must settle together, including across the
+  // gap between Orion and Carina in Found.
+  const missed: string[] = [];
+  const coast = new Line(renderer, Promise.resolve(new THREE.Texture()), true, false, {
+    onMove() {}, onNear(id) { front = id; },
+  }, lead);
+  await coast.ready;
+  for (const people of [false, true]) {
+    coast.people = people;
+    const ids = people ? FOUND_IN : LINE.map(p => p.id);
+    for (const hz of [2, 4, 20, 60, 120]) for (const [i, start] of ids.entries()) for (const by of [-1, 1]) {
+      const target = ids[i + by];
+      if (!target) continue;
+      coast.enter('space');
+      const ready = coast.go(start);
+      for (let n = 0; n < 10; n++) coast.frame(0.5);
+      await ready;
+      const push = (direction: number) => { for (let n = 0; n < 4; n++) coast.nudge(direction * 20 * 0.0024); };
+      const arrived = () => {
+        for (let n = 0; n < Math.max(8, hz * 3); n++) coast.frame(1 / hz);
+        return front === target && coast.along === LINE.findIndex(p => p.id === target);
+      };
+      push(by);
+      if (!arrived()) missed.push(`${start} → ${target}, ${hz} fps`);
+      else if (hz === 60) {
+        // Change direction just after the glide starts, before halfway.
+        push(-by);
+        for (let n = 0; n < 15; n++) coast.frame(1 / hz);
+        push(by);
+        assert(arrived(), 'a reversal must not skip past ' + target);
+      }
+    }
+  }
+  coast.leave();
+  coast.releasePictures();
+  await turn();
+  assert.equal(textures.size + bitmaps, 0);
+  assert.equal(missed.length, 0, 'failed trackpad arrivals: ' + missed.slice(0, 3).join(', '));
+  console.log('ok   both directions between every Sky and Found picture, 2–120 fps');
 } finally {
   mock.timers.reset();
 }

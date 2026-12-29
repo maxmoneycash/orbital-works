@@ -41,7 +41,7 @@ export type DoorWay = 'launch' | 'catch' | 'pad' | 'earth' | 'moon' | 'roman' | 
 declare global {
   interface Window {
     /** Set by index.html: a choice made before the app was up, when, and who hears the next one. */
-    __door?: { pick: DoorWay | null; at: number; on: ((way: DoorWay) => void) | null };
+    __door?: { pick: DoorWay | null; at: number; on: ((way: DoorWay) => void) | null; holding?: () => boolean };
   }
 }
 

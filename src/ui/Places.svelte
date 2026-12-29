@@ -102,6 +102,7 @@
   function wheel(e: WheelEvent) {
     e.preventDefault();
     if (!browse()) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { spin = 0; return; }
     const d = (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1) * e.deltaY;
     if (!d) return;
     if (e.ctrlKey) { if (d < -4 && !w.going) on(); return; }
@@ -129,6 +130,8 @@
   }
   function home() { w.go({ stop: 'earth' }); }
   function step(by: 1 | -1, target?: EventTarget | null) {
+    // A key or wheel notch supersedes even a swipe held through startup.
+    cancelDrag();
     // Tabbing can put the focus label ahead of the camera. Navigate from
     // that thumbnail, keeping the next Enter on the picture it names.
     if (target instanceof HTMLButtonElement && target.dataset.picture) {
@@ -155,8 +158,8 @@
     if (hands?.hasPointerCapture(id)) hands.releasePointerCapture(id);
     const l = the();
     l?.look(0, 0);
-    // Settle at a picture. An interrupted drag is never a flick home.
-    if (!from.loading && !w.still && from.far >= 8) l?.release(0);
+    // Settle back at the start, even if a drag crossed another picture.
+    if (!from.loading && !w.still && from.far >= 8) l?.release(0, true);
   }
   $effect(() => {
     if (!browse()) { direction = 0; cancelDrag(); }
@@ -168,12 +171,14 @@
     // A second finger cancels the single-finger gesture, even when the
     // first never moves. Neither release should fly into the picture.
     if (from.id >= 0 || e.isPrimary === false) { cancelDrag(); return; }
-    hands!.setPointerCapture(e.pointerId);
+    try { hands!.setPointerCapture(e.pointerId); }
+    catch { return; } // The contact ended before the page could capture it.
     from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId, loading: w.going || !w.line };
     lastY = e.clientY;
     lastT = e.timeStamp;
     speed = 0;
   }
+  const sideways = (e: PointerEvent) => Math.abs(e.clientX - from.x) > Math.abs(e.clientY - from.y);
   function move(e: PointerEvent) {
     if (!browse()) return;
     const l = the();
@@ -181,18 +186,28 @@
     if (e.pointerId !== from.id) return; const dy = e.clientY - lastY; from.far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
     if (from.far < 8) return;
     if (e.pointerType === 'mouse') { if (!w.going) l?.look(((e.clientX - from.x) / innerWidth) * 3, ((e.clientY - from.y) / innerHeight) * 3); return; }
-    if (l && !from.loading && !w.still) { l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0); l.nudge(-dy / (innerHeight * 0.62), true); }
+    const live = l && !from.loading && !w.still;
+    if (live) l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0);
+    if (sideways(e)) { speed = 0; return; }
+    if (live) l.nudge(-dy / (innerHeight * 0.62), true);
     speed = speed * 0.5 + (-dy / Math.max(1, e.timeStamp - lastT)) * 0.5; lastY = e.clientY; lastT = e.timeStamp;
   }
   function up(e: PointerEvent) {
     if (e.pointerId !== from.id) return;
     if (e.type !== 'pointerup' || !browse()) { cancelDrag(); return; }
+    if (e.pointerType !== 'mouse') {
+      // A busy frame can coalesce the last part of a swipe, even its
+      // reversal. Without any move event, require a full step of travel.
+      const distance = Math.abs(e.clientY - from.y);
+      if (from.far >= 8 && (sideways(e) || distance < 8)) { cancelDrag(); return; }
+      if (Math.abs(e.clientY - lastY) >= 8 && (from.far >= 8 || distance > innerHeight * 0.62 * 0.15)) move(e);
+    }
     from.id = -1;
     const flick = e.timeStamp - lastT > 90 ? 0 : speed * 2.2;
     // A swipe that started before the camera arrived stays a single
     // gesture even if the first frame appeared under the finger.
     if ((from.loading || w.still) && from.far >= 8) {
-      if (e.pointerType === 'mouse' || Math.abs(e.clientX - from.x) > Math.abs(from.y - lastY)) return;
+      if (e.pointerType === 'mouse' || sideways(e)) return;
       const d = (from.y - lastY) / (innerHeight * 0.62);
       if (Math.abs(flick) > 0.5) step(flick > 0 ? 1 : -1);
       else if (Math.abs(d) > (d < 0 && first() ? 0.25 : 0.15)) step(d > 0 ? 1 : -1);

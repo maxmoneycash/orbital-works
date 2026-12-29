@@ -119,6 +119,9 @@
       cancelLift = finish;
       const step = () => {
         if (frames.park(step)) return;
+        // Back before handoff. Let the route descend from this exact
+        // height instead of continuing the climb to the edge of space.
+        if (to && worldStore.scene === 'pad' && worldStore.stop === 'pad') { finish(); return; }
         elapsed += frames.take();
         const t = Math.min(1, elapsed / secs);
         climb = from + (to - from) * (to ? Math.pow(t, 2.2) : 1 - Math.pow(1 - t, 2.7));
@@ -164,7 +167,8 @@
       if (!live) { door('open'); return; }
       if (climb > 0) {
         if (!catching) site()?.lift(climb);
-        await lift(0, 2.7);
+        // The remaining portion of the same (1 - t)^2.7 descent.
+        await lift(0, 2.7 * Math.pow(climb, 1 / 2.7));
       }
       door(catching ? 'catch' : 'back');
     },
@@ -222,6 +226,8 @@
       name();
       return;
     }
+    // A scroll or swipe can straddle the last tick. Give it time to finish.
+    if (seconds === 0 && window.__door?.holding?.()) seconds = 1;
     if (seconds > 0) {
       name(seconds);
       cancelCountdown = afterVisible(document, 1000, () => byHerself(seconds - 1));
@@ -383,7 +389,11 @@
     if (mode === 'pad' || e.key === 'Escape') e.stopImmediatePropagation();
     if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || e.isComposing) return;
     if (mode !== 'pad' || queuedLaunch || pressed || catching) leave();
-    else if (worldStore.auto && !worldStore.going) {
+    else if (worldStore.going && worldStore.stop !== 'pad' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      // The pad still owns the screen while the first tracker frame loads.
+      e.preventDefault();
+      choose('pad');
+    } else if (worldStore.auto && !worldStore.going) {
       // Stop the countdown without changing the visit or losing the strip.
       worldStore.auto = false;
       cancelCountdown();

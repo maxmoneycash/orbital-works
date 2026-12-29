@@ -152,7 +152,7 @@ export class App {
   }
   private _romanLook = new THREE.Vector3();
   /** The camera on its way from one place to another (src/world/arc.ts); `to` moves with what it is going to. */
-  private trip: { arc: Arc; t: number; dur: number; lastFrame?: number; ease: (t: number) => number; from: THREE.Vector3; to: () => THREE.Vector3; x: [number, number]; y: [number, number]; k: [number, number]; floor: [number, number]; soon: number; then?: () => void; done: () => void } | null = null;
+  private trip: { arc: Arc; t: number; dur: number; lastFrame?: number; priorFrame?: number; ease: (t: number) => number; from: THREE.Vector3; to: () => THREE.Vector3; x: [number, number]; y: [number, number]; k: [number, number]; floor: [number, number]; soon: number; then?: () => void; done: () => void } | null = null;
   /** NASA's pictures along the line past Roman, drawn here in place of the globe. */
   private line: Line | null = null;
   private out: Out | null = null;
@@ -421,7 +421,7 @@ export class App {
       put: (where) => this.put(where),
       fly: (to) => this.fly(to),
       prepare: (where) => this.prepare(where),
-      halt: () => { const t = this.trip; this.trip = null; t?.done(); },
+      halt: () => this.stopTravel(),
     });
     this.animate();
     // She is about to fly past the planets: the globe can wait until somebody wants it.
@@ -643,7 +643,7 @@ export class App {
     this.romanMission.stop();
     // Back over the globe, as far out as it was. A story opened since has the camera, and a lock chosen since is the player's.
     if (uiStore.romanStoryActive || this.activeLock !== TargetLock.ROMAN) return;
-    this.trip = null;
+    this.stopTravel();
     this.activeLock = TargetLock.EARTH;
     this.camera.setTargetDistance(this.romanCameraDistance);
   }
@@ -751,7 +751,7 @@ export class App {
   }
   /** The camera at once to where another scene hands over. */
   private put(where: 'pad' | 'moon' | 'pole' | 'far' | 'orbit') {
-    this.trip = null; this.plain(); this.catchUp(); this.timeSystem.currentEpoch = timeStore.epoch;
+    this.stopTravel(); this.plain(); this.catchUp(); this.timeSystem.currentEpoch = timeStore.epoch;
     // Continue can return to a paused mission with no new focus event.
     // Only request its pullback once the handoff has actually happened.
     this.fromPad = where === 'orbit' && !gameStore.isFlagship;
@@ -779,6 +779,13 @@ export class App {
       uiStore.romanPath = 'failed';
       console.warn('[deep-space] ephemeris failed to load', e);
     }
+  }
+  /** The route is waiting for the current leg. When another view takes the
+   * camera, release that wait without starting the leg's follow-up drift. */
+  private stopTravel() {
+    const trip = this.trip;
+    this.trip = null;
+    trip?.done();
   }
   /**
    * Fly there. Down onto the pad or the Moon's pole it speeds up all the way, and says it is there while it is still moving: the scene that takes over
@@ -811,7 +818,7 @@ export class App {
       }
       if (!this.deepSpace.roman) return;
     }
-    this.landedOnce = true; this.trip?.done(); this.trip = null;
+    this.landedOnce = true; this.stopTravel();
     const wide = this.travelWidth, low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
     if (to === 'coast') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); void this.prepare('pad'); this.hold(TargetLock.EARTH); return this.travel(() => zero, EARTH_R + 1.7 / wide, x, y, 0.6, { f0, f1: EARTH_R, soon: 0.82, then: () => void this.travel(() => zero, EARTH_R + 0.95 / wide, x, y, 0.5, { f0: EARTH_R, f1: EARTH_R, ease: DRIFT, dur: 16 }) }); }
     if (to === 'pad') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); this.hold(TargetLock.EARTH); this.overPad = true; void this.prepare('pad'); return this.travel(() => zero, EARTH_R + 0.008, x, y, 0, { ease: DIVE, dur: 2.8, f0, f1: EARTH_R, soon: 0.8 }); }
@@ -852,9 +859,11 @@ export class App {
   /** One frame of a flight. */
   private advance(dt: number) {
     const T = this.trip!, c = this.camera;
-    // Keep a single stall from skipping the approach. On a consistently slow
-    // device, follow the visible frame cadence instead of stretching every leg.
-    const limit = THREE.MathUtils.clamp((T.lastFrame ?? 0) * 1.5, 0.05, 0.25);
+    // Limit an isolated stall. Look back two draws so alternating cheap and
+    // expensive frames keep pace with the visible clock, down to 2 fps.
+    const cadence = Math.max(T.lastFrame ?? 0, T.priorFrame ?? 0);
+    const limit = THREE.MathUtils.clamp(cadence * 1.5, 0.05, 0.5);
+    T.priorFrame = T.lastFrame;
     T.lastFrame = dt;
     T.t = Math.min(1, T.t + Math.min(dt, limit) / T.dur);
     const e = T.ease(T.t), a = T.arc.across(e), dive = T.ease === DIVE, turned = dive ? glide(Math.min(1, T.t * 1.35)) : e;
@@ -1448,7 +1457,7 @@ export class App {
       this.deepSpace.loadModel();
       this.plain();
       this.storyPose = null;
-      this.trip = null;
+      this.stopTravel();
       if (romanStore.active) { romanStore.stepAside(); this.romanMission.hush(); this.deepSpace.setPath(romanStore.path); }
       uiStore.romanStoryActive = true;
     };
@@ -1552,6 +1561,15 @@ export class App {
         return;
       }
       if (uiStore.hiddenSelectedSats.has(noradId)) uiStore.toggleSatVisibility(noradId);
+      if (this.trip && worldStore.stop === 'earth') {
+        // Keep the intended framing, but let the satellite own the target
+        // and angles immediately, even on the first frame off the pad.
+        const d = this.trip.floor[1] + this.trip.arc.distance(1);
+        this.stopTravel();
+        this.overPad = false;
+        if (worldStore.still) this.camera.snapDistance(d);
+        else this.camera.setTargetDistance(d);
+      }
       this.hold(TargetLock.SAT);
       this.lockedSat = sat;
       uiStore.lockedSatNoradId = noradId;
@@ -2314,7 +2332,7 @@ export class App {
     if (this.romanMissionOn) {
       const at = this.romanMission.steer(romanStore.sim, this.missionFrame(dt, epoch));
       if (at) {
-        if (at.take && this.activeLock !== TargetLock.ROMAN) { if (this.lockedSat) this.exitSatLock(); this.trip = null; this.activeLock = this.prevLock = TargetLock.ROMAN; }
+        if (at.take && this.activeLock !== TargetLock.ROMAN) { if (this.lockedSat) this.exitSatLock(); this.stopTravel(); this.activeLock = this.prevLock = TargetLock.ROMAN; }
         const { x, y } = RomanStory.anglesOf(at.dir);
         this.camera.stopInertia();
         this.camera.snapTarget3d(at.target);
@@ -2943,7 +2961,8 @@ export class App {
     if (this.lockedSat) this.exitSatLock();
     if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
     if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
-      this.trip = null;
+    this.stopTravel();
+    this.overPad = false;
     this.activeLock = this.prevLock = TargetLock.EARTH;
     // Pull back until the geostationary belt fits: above the sheet, on a phone.
     const R = (EARTH_RADIUS_KM + 37000) / DRAW_SCALE;

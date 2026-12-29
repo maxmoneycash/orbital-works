@@ -13,16 +13,16 @@ const component = readFileSync('src/ui/StarshipFilm.svelte', 'utf8')
   .split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
 const { code } = transformSync(component, { loader: 'ts' });
 
-function pad(still = false) {
+function pad(still = false, opening = 'open') {
   const trips: string[] = [];
   const leave = (spot?: { stop: string }) => {
-    if (spot) { trips.push(spot.stop); dataset.at = spot.stop; worldStore.scene = 'space'; }
+    if (spot) { trips.push(spot.stop); dataset.at = spot.stop; worldStore.scene = spot.stop === 'pad' ? 'pad' : 'space'; }
   };
   const worldStore = {
     stop: 'pad', shown: { pad: true }, scene: 'pad', start: { stop: 'pad' }, auto: !still, still, going: false, go: leave, begin: leave,
     ride() { trips.push('tour'); }, async orbit() { trips.push('orbit'); },
   };
-  const dataset = { at: 'pad', door: 'open' };
+  const dataset = { at: 'pad', door: opening };
   const strip = new EventTarget(), summary = Object.assign(new EventTarget(), { focus() {} });
   const credits = Object.assign(new EventTarget(), { open: false, querySelector: () => summary });
   const label = { textContent: 'Launch' };
@@ -39,9 +39,10 @@ function pad(still = false) {
   const door = { pick: null as string | null, on: null as null | ((way: string) => void) };
   const timers = new Map<number, () => void>();
   const defer = (fn: () => void) => { timers.set(1, fn); return 1; };
-  let tick: (() => void) | undefined;
+  let tick: (() => void) | undefined, now = 0;
   const context = {
     document, AbortController, history: { pushState() {} }, innerHeight: 844, window: { __door: door, setTimeout: defer },
+    performance: { now: () => now },
     addEventListener: body.addEventListener.bind(body), setTimeout: defer, clearTimeout: (id: number) => timers.delete(id),
     uiStore: { starship: 'pad', wakeRenderer() {}, releaseTracker() {} }, worldStore, careerStore: { load() {} },
     gameStore: { inFlight: false }, earthAddress: () => '/earth',
@@ -55,7 +56,7 @@ function pad(still = false) {
   const send = (type: string, data: object = {}) => {
     const event = new Event(type, { cancelable: true });
     for (const [key, value] of Object.entries(data)) Object.defineProperty(event, key, { value });
-    (type === 'keydown' || type === 'blur' ? body : front).dispatchEvent(event);
+    (type === 'click' ? document : type === 'keydown' || type === 'blur' ? body : front).dispatchEvent(event);
     return event.defaultPrevented;
   };
   return {
@@ -64,7 +65,7 @@ function pad(still = false) {
       hovered = on ? target : '';
       (target === '#strip' ? strip : summary).dispatchEvent(new Event(on ? 'pointerenter' : 'pointerleave'));
     },
-    seconds(n: number) { while (n-- > 0 && tick) { const fn = tick; tick = undefined; fn(); } },
+    seconds(n: number) { while (n-- > 0 && tick) { now += 1000; const fn = tick; tick = undefined; fn(); } },
     mount: (fetchChunk?: (path: string) => Promise<unknown>) => runInNewContext(
       code.replaceAll('import(', 'fetchChunk(') + `
       ({ onKey, onPad, leave, loadGame, open: worldStore.pad.open, get game() { return CatchGame; }, get failed() { return gameFailed; } })`,
@@ -73,6 +74,9 @@ function pad(still = false) {
     flush: () => timers.forEach(fn => fn()),
     wheel: (deltaY: number, timeStamp = 0, deltaMode = 0) => send('wheel', { deltaX: 0, deltaY, deltaMode, timeStamp }),
     touch: (type: string, ...ys: number[]) => send('touch' + type, { touches: ys.map(clientY => ({ clientX: 10, clientY })) }),
+    lift: (y: number, ...remaining: number[]) => send('touchend', {
+      touches: remaining.map(clientY => ({ clientX: 10, clientY })), changedTouches: [{ clientX: 10, clientY: y }],
+    }),
     home: () => { dataset.at = worldStore.scene = 'pad'; },
   };
 }
@@ -135,6 +139,91 @@ p.dataset.door = 'back';
 p.wheel(120);
 assert.deepEqual(p.trips, ['earth', 'earth'], 'the live pad still responds on return');
 console.log('ok   wheel, trackpad, swipe, pinch and keyboard across a cold launch pad');
+
+// A slow frame can coalesce the last part of a flick into touchend.
+const missed: string[] = [];
+for (const still of [false, true]) for (const when of ['cold', 'across', 'mounted']) {
+  for (const kind of ['swipe', 'pinch']) {
+    const p = pad(still);
+    if (when === 'mounted') p.mount();
+    if (kind === 'swipe') p.touch('start', 300);
+    else p.touch('start', 100, 300);
+    if (when === 'across') p.mount();
+    if (kind === 'swipe') { p.touch('move', 245); p.lift(205); }
+    else { p.lift(160, 300); p.lift(300); }
+    if (when === 'cold') p.mount();
+    if (p.trips.join() !== 'earth') missed.push([kind, when, still].join(' '));
+  }
+}
+
+// Before the module arrives, Escape should keep this visit on the pad.
+for (const pending of ['countdown', 'earth', 'catch', 'moon']) {
+  const p = pad();
+  if (pending === 'earth') p.wheel(100);
+  if (pending === 'catch' || pending === 'moon') p.send('click', { target: { closest: () => ({ dataset: { go: pending } }) } });
+  p.send('keydown', { key: 'Escape' });
+  const stopped = p.door.pick === 'pad' && p.dataset.door === 'open';
+  p.mount().onPad('pad');
+  p.seconds(4);
+  if (!stopped || p.worldStore.auto) missed.push('Escape before ' + pending);
+  else {
+    assert.deepEqual(p.trips, ['pad']);
+    assert.equal(p.label.textContent, 'Launch');
+    p.door.on!('launch');
+    assert.equal(p.dataset.door, 'go', 'manual launch after cancelling the countdown');
+  }
+}
+for (const opening of ['', 'catch']) {
+  const p = pad(false, opening);
+  assert(!p.send('keydown', { key: 'Escape' }) && !p.door.pick, 'Escape does not redirect a direct link');
+}
+
+// After startup but before the tracker is ready, the pad still has the
+// keyboard. Once the screen belongs to another scene, let it handle Escape.
+for (const stop of ['earth', 'moon', 'roman', 'deep']) {
+  const p = pad(), controls = p.mount();
+  Object.assign(p.worldStore, { stop, going: true, auto: false });
+  const escape = { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} };
+  for (const key of ['repeat', 'ctrlKey', 'defaultPrevented', 'isComposing']) controls.onKey({ ...escape, [key]: true });
+  assert(!p.trips.length);
+  controls.onKey(escape);
+  assert.deepEqual(p.trips, ['pad']);
+  p.worldStore.scene = 'space';
+  controls.onKey({ ...escape, stopImmediatePropagation() { assert.fail('Escape belongs to space'); } });
+}
+
+// The final timer can run between two samples of the same gesture.
+for (const phase of ['pad', 'fail']) for (const kind of ['trackpad', 'swipe', 'pinch']) {
+  const p = pad();
+  p.mount().onPad(phase);
+  p.seconds(2);
+  if (kind === 'trackpad') p.wheel(64, 2990);
+  else if (kind === 'swipe') p.touch('start', 300);
+  else p.touch('start', 100, 300);
+  p.seconds(1);
+  if (kind === 'trackpad') p.wheel(40, 3010);
+  else if (kind === 'swipe') p.touch('move', 215);
+  else p.touch('move', 150, 300);
+  p.seconds(4);
+  if (p.trips.join() !== 'earth' || p.dataset.door === 'go') missed.push([kind, phase].join(' '));
+}
+assert.deepEqual(missed, [], 'early pad reversals, coalesced touches and countdown races');
+for (const kind of ['cancel', 'tap', 'partial scroll', 'blur']) {
+  const p = pad();
+  p.mount().onPad('pad');
+  p.seconds(2);
+  if (kind === 'partial scroll') p.wheel(50, 2990);
+  else p.touch('start', 300);
+  p.seconds(1);
+  assert.equal(p.label.textContent, 'Launch in 1');
+  assert.notEqual(p.dataset.door, 'go');
+  if (kind === 'cancel') p.touch('cancel');
+  if (kind === 'blur') p.send('blur');
+  if (kind !== 'partial scroll') p.lift(kind === 'tap' ? 300 : 205);
+  p.seconds(1);
+  assert(!p.trips.length && p.dataset.door === 'go', 'countdown resumes after ' + kind);
+}
+console.log('ok   early pad reversals, final touch samples and countdown races');
 
 // Reading another destination must not start a flight from under the pointer.
 const lost: string[] = [];

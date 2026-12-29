@@ -81,7 +81,6 @@
   const controls = $derived(stirred || details || steering);
   const input = new HeldControls();
   const { keys, fingers } = input;
-  let hands = $state<HTMLDivElement>();
   let detailButton = $state<HTMLButtonElement>();
   const directions: Record<string, [number, number]> = {
     ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
@@ -101,24 +100,18 @@
     steering = !!(x || y || boost);
     if (w.out) w.out.steer = { x: x / magnitude, y: y / magnitude, boost };
   }
-  function releasePointers() {
-    for (const id of fingers.keys()) {
-      if (hands?.hasPointerCapture(id)) hands.releasePointerCapture(id);
-    }
-    fingers.clear();
-    stick = null;
-  }
   function release() {
     if (fingers.size || keys.size) stir();
-    releasePointers();
     input.clear();
+    stick = null;
     steer();
     w.out?.lean(0, 0);
   }
   function resize() {
     // A thumb's origin belongs to the previous viewport. Keys still work.
     if (!fingers.size) return;
-    releasePointers();
+    input.clearPointers();
+    stick = null;
     steer();
     stir();
   }
@@ -132,12 +125,17 @@
       return () => { release(); clearTimeout(calm); stirred = details = false; angle = ANGLE_NRAD; };
     }
   });
-  $effect(() => { if (!out || w.graphicsLost) release(); });
+  // Fly Starship can spend a few seconds preparing over the tracker.
+  // Out.enter centres the ship before handing it the keys still held.
+  const preparing = $derived(w.riding && w.scene === 'space');
+  $effect(() => {
+    if (w.graphicsLost || (!out && !preparing)) release();
+    else if (out && keys.size) steer();
+  });
 
   function down(e: PointerEvent) {
     details = false;
-    if (!out || w.graphicsLost || e.button !== 0) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (!out || w.graphicsLost || e.button !== 0 || !input.capture(e)) return;
     touch = e.pointerType !== 'mouse';
     w.out?.lean(0, 0);
     track(e);
@@ -169,14 +167,22 @@
     if (e.detail > 0 && e.currentTarget instanceof HTMLButtonElement) e.currentTarget.blur();
   }
   function exit() {
-    if (w.scene === 'line') w.go({ stop: 'deep', near: w.line?.nearestId ?? w.near });
+    if (preparing) w.rest();
+    else if (w.scene === 'line') w.go({ stop: 'deep', near: w.line?.nearestId ?? w.near });
     else w.go({ stop: 'earth' });
   }
   function key(e: KeyboardEvent) {
-    if (!up) return;
+    if (!up && !preparing) return;
     // Releasing a direction while a modifier is held must still centre the ship.
-    if (e.type === 'keyup' && keys.delete(e.code)) { steer(); stir(); e.stopImmediatePropagation(); return; }
-    if (e.type !== 'keydown') return;
+    if (e.type === 'keyup' && keys.delete(e.code)) {
+      if (out) steer();
+      stir();
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (e.type !== 'keydown' || (w.graphicsLost && w.scene !== 'place')) return;
+    // The tracker is still visible. Leave its focused controls alone.
+    if (preparing && (e.target !== document.body || e.defaultPrevented)) return;
     stir();
     if (e.key === 'Escape' && details) {
       e.preventDefault();
@@ -200,11 +206,11 @@
       if (!e.repeat) exit();
       return;
     }
-    if (!out || w.graphicsLost || (!(e.code in directions) && e.code !== 'Space')) return;
+    if ((!out && !preparing) || (!(e.code in directions) && e.code !== 'Space')) return;
     if (e.code === 'Space' && (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) return;
     e.preventDefault();
     input.press(e);
-    steer();
+    if (out) steer();
   }
 </script>
 
@@ -215,7 +221,7 @@
 {#if up}
   {#if w.scene !== 'place'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="hands" bind:this={hands} class:shown={controls} data-world onwheel={stir} onpointerdown={down} onpointermove={move}
+    <div class="hands" class:shown={controls} data-world onwheel={stir} onpointerdown={down} onpointermove={move}
       onpointerup={end} onpointercancel={end} onlostpointercapture={end}>
       {#if stick}<FlightStick {stick} />{/if}
     </div>

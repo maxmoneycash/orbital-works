@@ -479,6 +479,7 @@
   <script>
     (function () {
       var html = document.documentElement, cred = document.querySelector('#front-door details'), now;
+      var openedOnPad = html.dataset.door === 'open';
       function point(at) {
         if (now) now.removeAttribute('aria-current');
         html.dataset.at = at;
@@ -510,6 +511,9 @@
       // Listen from the still picture onward. A swipe or scroll can straddle
       // app startup, so keep one gesture and one choice across the handoff.
       var pad = document.getElementById('front-door'), far = 0, last = 0, finger = null, pinch = 0;
+      window.__door.holding = function () {
+        return !!(finger || pinch || (far && Math.abs(performance.now() - last) <= 260));
+      };
       function reset() { far = pinch = 0; finger = null; }
       function choose(way) {
         reset();
@@ -529,13 +533,15 @@
       function modified(e) { return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey; }
       addEventListener('keydown', function (e) {
         if (e.repeat || e.isComposing || e.defaultPrevented || modified(e)) return;
+        if (e.key === 'Escape') reset();
         if (e.key === 'Escape' && cred.open) {
           e.preventDefault();
           cred.open = false;
           cred.querySelector('summary').focus({ preventScroll: true });
           return;
         }
-        if (e.key === 'Escape' && window.__door.pick === 'launch') {
+        // Cancel even an upcoming countdown, without changing a deep link.
+        if (e.key === 'Escape' && openedOnPad && !window.__door.on) {
           e.preventDefault();
           choose('pad');
           return;
@@ -559,13 +565,17 @@
         if (e.touches.length === 1) finger = e.touches[0];
         if (e.touches.length === 2) pinch = span(e.touches);
       }, { passive: true });
-      pad.addEventListener('touchmove', function (e) {
+      function swipe(t) {
         if (!free()) return reset();
-        var t = e.touches;
         if (pinch && t.length === 2 && span(t) < pinch * 0.8) choose('earth');
         if (finger && t.length === 1 && finger.clientY - t[0].clientY > 70 && Math.abs(t[0].clientX - finger.clientX) < 60) choose('earth');
-      }, { passive: true });
-      pad.addEventListener('touchend', reset);
+      }
+      pad.addEventListener('touchmove', function (e) { swipe(e.touches); }, { passive: true });
+      pad.addEventListener('touchend', function (e) {
+        // On a slow first frame the lift can carry the last movement.
+        if (e.changedTouches && e.changedTouches.length) swipe([...e.touches, ...e.changedTouches]);
+        reset();
+      });
       pad.addEventListener('touchcancel', reset);
       document.addEventListener('visibilitychange', reset);
       addEventListener('blur', reset);

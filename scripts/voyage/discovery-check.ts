@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { transformSync } from 'esbuild';
-import { line, type Spot } from '../../src/world/stops';
+import { Line } from '../../src/world/line';
+import { LINE, line, type Spot } from '../../src/world/stops';
 
 const source = readFileSync('src/ui/Places.svelte', 'utf8');
 const handlers = transformSync([
@@ -18,6 +19,11 @@ function gallery(people = true) {
   const nudges: number[] = [];
   let now = 0;
   const captured = new Set<number>();
+  const surface = {
+    setPointerCapture(id: number) { captured.add(id); },
+    hasPointerCapture(id: number) { return captured.has(id); },
+    releasePointerCapture(id: number) { captured.delete(id); },
+  };
   class Button {
     nextElementSibling?: Button;
     previousElementSibling?: Button;
@@ -44,11 +50,7 @@ function gallery(people = true) {
     innerHeight: 844, innerWidth: 390, HTMLButtonElement: Button, HTMLAnchorElement: class {},
     HTMLInputElement: class {}, HTMLTextAreaElement: class {},
     $state: (x: unknown) => x, $effect: (f: () => void) => effects.push(f),
-    surface: {
-      setPointerCapture(id: number) { captured.add(id); },
-      hasPointerCapture(id: number) { return captured.has(id); },
-      releasePointerCapture(id: number) { captured.delete(id); },
-    },
+    surface,
   });
   function key(key: string, target?: Button) {
     let prevented = false;
@@ -64,7 +66,7 @@ function gallery(people = true) {
     w.galleryGoal = { stop: 'deep', near: w.near, people };
     w.line = null;
   }
-  return { w, page, trips, releases, captured, effects, key, Button, wheel, nudges, loading, camera };
+  return { w, page, trips, releases, captured, surface, effects, key, Button, wheel, nudges, loading, camera };
 }
 
 const finger = (type: string, pointerId: number, clientY = 200, timeStamp = 20) => ({
@@ -180,6 +182,89 @@ test('release outside the tap radius without a move event is not a tap', () => {
   page.down(finger('pointerdown', 1));
   page.up(finger('pointerup', 1, 250, 50));
   assert.equal(trips.length, 0);
+});
+
+test('horizontal trackpad and touch glances cannot step through pictures or leave for Earth', () => {
+  const failures: string[] = [];
+  for (const mode of ['loading', 'still', 'live']) for (const input of ['trackpad', 'touch']) for (const by of [-1, 1]) {
+    const { loading, w, page, trips, nudges, releases } = gallery();
+    if (mode === 'loading') loading();
+    w.still = mode === 'still';
+    if (input === 'trackpad') {
+      page.wheel({ deltaX: 240, deltaY: by * 90, timeStamp: 70, preventDefault() {} });
+    } else {
+      const glance = { clientX: 310, clientY: 200 + by * 12 };
+      page.down(finger('pointerdown', 1));
+      page.move({ ...finger('pointermove', 1, 200, 36), ...glance });
+      page.up({ ...finger('pointerup', 1, 200, 42), ...glance });
+    }
+    if (trips.length || nudges.some(Boolean) || releases.some(Boolean)) failures.push([mode, input, by].join(' '));
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('a quick swipe or reversal can reach its final position in pointerup', () => {
+  const failures: string[] = [];
+  for (const mode of ['loading', 'still', 'live']) for (const reverse of [false, true]) for (const by of [-1, 1]) {
+    const { loading, w, page, trips, releases } = gallery();
+    if (mode === 'loading') loading();
+    w.still = mode === 'still';
+    page.down(finger('pointerdown', 1));
+    if (reverse) page.move(finger('pointermove', 1, 200 + by * 40, 80));
+    page.up(finger('pointerup', 1, 200 - by * 160, 120));
+    const ok = by < 0 ? trips[0]?.stop === 'earth'
+      : mode === 'live' ? !trips.length && releases[0] > 0.5 : trips[0]?.near === 'carina';
+    if (!ok) failures.push([mode, reverse, by].join(' '));
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('a held finger cannot undo a newer keyboard choice during gallery startup', () => {
+  const { loading, page, key, trips, captured } = gallery();
+  loading();
+  page.down(finger('pointerdown', 1));
+  page.move(finger('pointermove', 1, 320, 100));
+  key('ArrowUp');
+  page.up(finger('pointerup', 1, 320, 110));
+  assert.deepEqual(trips.map(t => t.near), ['carina']);
+  assert.equal(captured.size, 0);
+});
+
+test('an expired contact during startup leaves the next finger free', () => {
+  const { page, loading, trips, surface } = gallery();
+  loading();
+  const capture = surface.setPointerCapture;
+  surface.setPointerCapture = () => { throw new DOMException('contact ended', 'NotFoundError'); };
+  page.down(finger('pointerdown', 1));
+  surface.setPointerCapture = capture;
+  page.down(finger('pointerdown', 3));
+  page.up(finger('pointerup', 3, 40, 120));
+  assert.deepEqual(trips.map(t => t.near), ['carina']);
+});
+
+test('returning the finger to its start cancels the entire drag, even at an edge', () => {
+  for (const by of [-1, 1]) for (const start of [0, 1, LINE.length - 1]) {
+    const { page, w, trips } = gallery(false);
+    // Use the actual camera's limits and release decision without drawing.
+    w.line = Object.assign(Object.create(Line.prototype), { cards: LINE, s: start, want: start, look() {} });
+    page.down(finger('pointerdown', 1, 420));
+    page.move(finger('pointermove', 1, 420 - by * 350, 150));
+    page.up(finger('pointerup', 1, 420 - by * 5, 270));
+    assert.equal(trips.length, 0);
+    assert.equal(w.line!.next(-1), LINE[start - 1]?.id ?? null);
+    assert.equal(w.line!.next(1), LINE[start + 1]?.id ?? null);
+  }
+});
+
+test('a continuous push that becomes a wheel notch steps once, or reverses back to its start', () => {
+  for (const by of [-1, 1]) {
+    const { wheel, w, trips } = gallery();
+    w.line = Object.assign(Object.create(Line.prototype), { found: true, cards: LINE, s: 1, want: 1 });
+    wheel(30, 10);
+    wheel(50, 25);
+    wheel(90 * by, 60);
+    assert.deepEqual(trips.map(t => t.near), [by > 0 ? 'carina' : 'orion']);
+  }
 });
 
 test('interrupted gallery swipes settle without carrying a flick back to Earth', () => {
