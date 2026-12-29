@@ -64,7 +64,7 @@ export function readChallenge(q: URLSearchParams): Challenge | null {
   const id = q.get('m');
   if (!id || !SCENARIOS.some((x) => x.id === id)) return null;
   const num = (k: string, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined; };
-  const stations = (q.get('st') ?? '').split(',').filter((s) => STATIONS.some((x) => x.id === s));
+  const stations = [...new Set((q.get('st') ?? '').split(','))].filter((s) => STATIONS.some((x) => x.id === s));
   return { id, altKm: num('alt', 400, 800), incDeg: num('inc', 30, 98), stations: stations.length ? stations : undefined, t: num('t', 1.5e9, 4e9) };
 }
 
@@ -384,9 +384,7 @@ class GameStore {
     timeStore.paused = true;
     this.buildT0 = epochToUnix(timeStore.epoch);
     this.phase = 'build';
-    this.refreshForecast();
     this.suggestBuild();
-    this.sync();
     this.focus++;
   }
 
@@ -408,7 +406,6 @@ class GameStore {
   private refit() {
     if (this.phase !== 'build') return;
     this.fitStations();
-    this.refreshForecast();
     this.suggestBuild();
   }
 
@@ -424,12 +421,11 @@ class GameStore {
   private suggestBuild() {
     // One still working for another mission or satellite must not land on this one.
     const token = ++this.suggestToken, n = this.stationLimit;
-    if (this.tuned || !this.forecast) return;
-    if (this.isRendezvous) {
-      // Below every target, so it closes from the start: the height the balance bot wins from most.
-      if (this.altKm !== RENDEZVOUS_START) { this.altKm = RENDEZVOUS_START; this.refreshForecast(); }
-      return;
-    }
+    // Start below the rendezvous targets. Set the height before simulating
+    // the entire mission so we never forecast an orbit we won't use.
+    if (this.isRendezvous && !this.tuned) this.altKm = RENDEZVOUS_START;
+    this.refreshForecast();
+    if (this.tuned || this.isRendezvous || !this.forecast) return;
     const seen = new Set([JSON.stringify(this.config)]);
     const presets = BUILD_PRESETS.map((c) => ({ ...c, stations: [...c.stations, ...SPARE_STATIONS.filter((x) => !c.stations.includes(x))].slice(0, n) })).filter((c) => {
       const k = JSON.stringify(c);
@@ -451,12 +447,14 @@ class GameStore {
       this.stations = [...best.cfg.stations];
       this.forecast = best.f;
       this.sync();
+      this.writeChallenge();
     };
     setTimeout(next, 0);
   }
 
   /** Release the previous simulation and never let its jump move the next plan. */
   private clearFlight() {
+    clearTimeout(this.forecastTimer);
     if (this.sim && !this.firstSavePending) forgetFlight();
     timeStore.cancelMotion();
     this.jump = this.back = null;
@@ -498,26 +496,37 @@ class GameStore {
    */
   openChallenge(c: Challenge) {
     if (this.phase === 'choose' || romanStore.restoring) return;
+    const scenario = SCENARIOS.find(sc => sc.id === c.id);
+    if (!scenario) return;
     timeStore.cancelMotion();
-    const prior = this.savedClock ?? trackerClock();
-    // Ending a mission under way here must not start a jump back to now: the clock is about to be set.
-    if (this.phase === 'ops' || this.phase === 'over') { this.challengeTime = false; this.close(); }
-    if (c.t) { timeStore.paused = true; timeStore.epoch = unixToEpoch(c.t); this.challengeTime = true; }
+    this.savedClock ??= trackerClock();
+    if (this.isFlagship) romanStore.leave();
+    this.scenario = scenario;
     this.challenged = c.id;
-    this.challengeT = c.t ?? null;
+    this.challengeT = c.t ?? epochToUnix(timeStore.epoch);
+    this.challengeTime ||= c.t != null;
     this.invitedAt = Date.now();
-    // Planning already: change mission and plan again at the challenge's moment. Otherwise start planning.
-    if (this.phase === 'build') { this.pick(c.id); this.toBuild(); this.showMission(); }
-    else this.open(c.id);
-    // Leaving the game gives back the clock as it was before the link moved it.
-    this.savedClock = prior;
-    if (c.altKm) this.altKm = Math.round(c.altKm / 25) * 25;
-    if (c.incDeg) this.incDeg = Math.round(c.incDeg);
-    if (c.stations) this.stations = c.stations.slice(0, this.stationLimit);
-    if (c.altKm || c.incDeg || c.stations) this.tuned = true;
-    this.refreshForecast();
-    // The address bar keeps the challenge, so a reload flies the same one.
-    try { history.replaceState(history.state, '', this.challengeUrl().replace(/^https?:\/\/[^/]+/, '')); } catch { /* no history API */ }
+    // Start a new invitation from the same defaults even if Career interrupted
+    // an unfinished plan. Forecast only after the link's whole build is in place.
+    const base = BUILD_PRESETS[0];
+    this.altKm = c.altKm ? Math.round(c.altKm / 25) * 25 : this.isRendezvous ? RENDEZVOUS_START : base.altKm;
+    this.incDeg = c.incDeg ? Math.round(c.incDeg) : base.incDeg;
+    this.stations = [...(c.stations?.length ? c.stations : base.stations)];
+    this.tuned = !!(c.altKm || c.incDeg || c.stations?.length);
+    this.toBuild();
+    this.showMission();
+    this.writeChallenge(true);
+  }
+
+  /** Keep the last launchable plan. A late forecast mustn't navigate away
+   * from another destination or publish a half-edited station list. */
+  private writeChallenge(opening = false) {
+    if (!this.fair || !this.stations.length) return;
+    try {
+      if (!opening && location.pathname !== '/command') return;
+      const url = new URL(this.challengeUrl());
+      history.replaceState(history.state, '', url.pathname + url.search);
+    } catch { /* no history API */ }
   }
   /** The mission a link invited this visitor to, which opens whatever their level. */
   challenged = $state<string | null>(null);
@@ -548,7 +557,7 @@ class GameStore {
     if (this.phase === 'build' && was !== this.isFlagship) { if (was) romanStore.leave(); this.toBuild(); return; }
     if (this.isFlagship) return;
     this.fitStations();
-    if (this.phase === 'build') { this.refreshForecast(); this.suggestBuild(); }
+    if (this.phase === 'build') this.suggestBuild();
   }
 
   setBuild(patch: { altKm?: number; incDeg?: number }) {
@@ -557,7 +566,7 @@ class GameStore {
     if (patch.incDeg != null) this.incDeg = patch.incDeg;
     // The forecast flies the whole mission: wait for the slider to rest.
     clearTimeout(this.forecastTimer);
-    this.forecastTimer = window.setTimeout(() => this.refreshForecast(), 90);
+    this.forecastTimer = window.setTimeout(() => this.applyEdit(), 90);
   }
 
   toggleStation(id: string) {
@@ -565,10 +574,17 @@ class GameStore {
     if (this.stations.includes(id)) this.stations = this.stations.filter((s) => s !== id);
     else if (this.stations.length < this.stationLimit) this.stations = [...this.stations, id];
     else this.stations = [...this.stations.slice(1), id];
+    this.applyEdit();
+  }
+
+  private applyEdit() {
+    if (this.phase !== 'build' || this.isFlagship) return;
     this.refreshForecast();
+    this.writeChallenge();
   }
 
   private refreshForecast() {
+    clearTimeout(this.forecastTimer);
     if (this.isFlagship) return;
     this.forecast = this.stations.length ? forecast(this.config, this.buildT0, appEnv, this.scenario, this.rules) : null;
     this.sync();
@@ -659,7 +675,9 @@ class GameStore {
 
   /** A phone may discard the page as soon as it leaves the foreground. */
   suspend() {
-    if (!this.sim || this.phase !== 'ops') return;
+    if (this.phase !== 'ops') return;
+    if (this.isFlagship) return romanStore.suspend();
+    if (!this.sim) return;
     timeStore.cancelMotion();
     timeStore.paused = true;
     this.checkClock();

@@ -320,6 +320,8 @@
       <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
       {#if romanStore.restoring}
         {#if romanStore.failed}<Button size="sm" active onclick={() => romanStore.load()}>Try again</Button>{/if}
+      {:else if g.isFlagship && paused && !romanStore.snap?.behind}
+        <Button size="sm" active onclick={() => timeStore.togglePause()}>Resume</Button>
       {:else if g.isFlagship}<Button size="sm" active={!!romanStore.snap?.idle || !!romanStore.snap?.behind} disabled={timeStore.warping || romanBusy} onclick={() => romanStore.next()} title="Fly on to the next thing that happens or needs deciding">{romanStore.snap?.behind ? 'Back to the flight' : 'Next event'}</Button>
       {:else}
         <span class="pair">
@@ -673,7 +675,7 @@
           {#if s.orders.length}
             <p>Your queued burns go up {sendOnResume ? 'when you resume' : s.contact ? 'on this pass' : waiting ? `at ${waiting}` : 'at the next contact'}.</p>
           {:else if !p}
-            <p>No plan reaches {s.rv.name} in time with the propellant left. Try it by hand, or abandon and fly again; Next event runs out the clock.</p>
+            <p>No plan found for {finalTarget} with the time and propellant left. Try manual burns or abandon and fly again. Next event can run out the clock.</p>
           {:else if p.kind === 'match'}
             <p>{p.at > s.t + 30 ? `Match its height at ${p.station} in ${clock(p.at - s.t)}` : `Match its height now, over ${p.station},`} and you are alongside. {p.dv} m/s.</p>
             <Button size="xs" active onclick={() => g.goTo(p.altKm)}>Queue the match</Button>

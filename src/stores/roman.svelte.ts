@@ -178,6 +178,20 @@ class RomanStore {
   /** What a reload interrupted: a flight, its planning, or nothing. */
   get kept(): string | null { try { return sessionStorage.getItem(ROMAN_KEY); } catch { return null; } }
 
+  /** A jump can cover hours between periodic saves. Stop it before the
+   * tab sleeps, leaving the story's own clock alone if it has the screen. */
+  suspend() {
+    if (!this.sim || this.sim.outcome) return;
+    if (this.aside) this.aside.paused = true;
+    else {
+      timeStore.cancelMotion();
+      timeStore.paused = true;
+      this.crossing = 0;
+      this.publish(true);
+    }
+    this.keep();
+  }
+
   /** Give the clock back as it was: the present, if that is what it showed. */
   leave() {
     if (!this.active && !this.pending) return;
@@ -223,7 +237,8 @@ class RomanStore {
     this.crossing = 0;
     this.paced = null;
     this.setClock(this.sim.t);
-    this.run(1);
+    timeStore.multiplier = 1;
+    timeStore.paused = restored;
     this.focus++;
     if (!restored) this.keep();
     this.publish(true);
@@ -279,7 +294,15 @@ class RomanStore {
     if (s.pace != null) return;
     const to = s.nextStop() + 5, span = to - s.t;
     this.run(1);
-    if (span < 90) { s.advanceTo(to); this.setClock(s.t); this.after(); this.publish(true); return; }
+    if (span < 90) {
+      // A short jump can end the flight before tick sees it.
+      s.advanceTo(to);
+      this.setClock(s.t);
+      this.after();
+      this.keep();
+      this.publish(true);
+      return;
+    }
     this.crossing = span;
     timeStore.warpToEpoch(unixToEpoch(to), jumpTime(span));
   }
@@ -288,6 +311,11 @@ class RomanStore {
   tick(unix: number): boolean {
     const s = this.sim;
     if (!s || s.outcome) return false;
+    if (timeStore.paused) {
+      this.crossing = 0;
+      if (this.snap?.t !== s.t || this.snap.behind !== this.lag(s)) this.publish(false);
+      return false;
+    }
     const alert = s.alert;
     let guard = 0;
     while (s.t < unix && s.alert === alert && !s.outcome && guard++ < 20000) s.advanceTo(unix);

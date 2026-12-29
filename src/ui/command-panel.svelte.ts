@@ -41,11 +41,18 @@ export function createCommandTabs() {
   let view = $state<'career' | 'mission'>(gameStore.phase === 'off' ? 'career' : 'mission');
   let lastPhase = gameStore.phase;
   let lastFocus = gameStore.missionFocus;
+  let wasOpen = shown();
   $effect(() => {
-    const phase = gameStore.phase;
-    if ((lastPhase === 'off' && phase !== 'off') || gameStore.missionFocus !== lastFocus) view = 'mission';
+    const phase = gameStore.phase, open = shown();
+    // A flight keeps running behind Career. Show its controls on return and
+    // its result once, without opening Command over another phone sheet.
+    const started = lastPhase === 'off' && phase !== 'off';
+    const returning = !wasOpen && open && gameStore.inFlight;
+    const finished = lastPhase === 'ops' && phase === 'over';
+    if (started || returning || finished || gameStore.missionFocus !== lastFocus) view = 'mission';
     lastPhase = phase;
     lastFocus = gameStore.missionFocus;
+    wasOpen = open;
   });
 
   let toured = false;

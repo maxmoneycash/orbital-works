@@ -1,6 +1,7 @@
 // Play First watch from the suggested build using only the visible guidance.
 // Each reload creates fresh Svelte stores with the same tab's two storage maps.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fixture } from './command-fixture.mjs';
 
 const key = 'orbital_command_flight';
@@ -184,3 +185,93 @@ for (const bad of ['{', '{"version":1,"link":null}', '{"version":2}', JSON.strin
   broken.destroy();
 }
 console.log('Unreadable checkpoints still allow planning, launch and exit.');
+
+// Roman flies on the same tracker clock but saves its own trajectory.
+// Interrupt Next event before its first two-second periodic save.
+{
+  const key = 'orbital_roman_flight', tab = new Map([[key, 'planning']]);
+  const sky = JSON.parse(readFileSync('public/data/deep-space.json', 'utf8'));
+  let now = 0;
+  const visit = async mobile => {
+    const p = fixture(mobile, false, { session: tab, path: '/command', now: () => now });
+    p.page.fetch = async () => ({ ok: true, json: async () => sky });
+    await p.game.reopen();
+    return p;
+  };
+  const a = await visit(true);
+  a.game.flyRoman(a.roman.newSim(47));
+  const start = a.roman.sim.t;
+  a.roman.next();
+  now += 1500;
+  a.clock.tickWarp();
+  a.game.tick(a.epochToUnix(a.clock.epoch));
+  const interrupted = a.roman.sim.pack();
+  assert.ok(a.clock.warping && a.roman.sim.t - start > 5000);
+  a.game.suspend();
+  assert.ok(a.clock.paused && !a.clock.warping && !a.roman.crossing);
+  assert.equal(tab.get(key), interrupted);
+  a.destroy();
+
+  const b = await visit(false);
+  const { game, roman, clock, epochToUnix } = b;
+  const engine = new b.TimeSystem();
+  function advance(delay) {
+    now += delay;
+    if (clock.warping) clock.tickWarp();
+    else {
+      engine.currentEpoch = clock.epoch;
+      engine.timeMultiplier = clock.multiplier;
+      engine.paused = clock.paused;
+      engine.update(delay / 1000);
+      clock.syncFromEngine(engine.currentEpoch, engine.timeMultiplier, engine.paused);
+    }
+    game.tick(epochToUnix(clock.epoch));
+  }
+  assert.ok(clock.paused);
+  advance(3000);
+  assert.equal(roman.sim.pack(), interrupted);
+  clock.togglePause();
+  for (let i = 0; i < 2; i++) { roman.next(); advance(3100); }
+  assert.ok(roman.sim.battery > 0 && roman.sim.battery < 20);
+  const low = roman.sim.pack();
+  game.suspend();
+  advance(3600000);
+  assert.equal(roman.sim.pack(), low, 'a sleeping tab ran the battery flat');
+  clock.togglePause();
+  // Run into the last minute. A short Next event lands synchronously.
+  advance(2350000);
+  assert.ok(roman.sim.nextStop() - roman.sim.t < 90);
+  roman.next();
+  advance(100);
+  assert.equal(roman.sim.outcome, 'lost-power');
+  assert.equal(game.phase, 'over');
+  assert.equal(tab.get(key), 'planning', 'reload would revive a failed flight');
+  game.restart();
+  assert.equal(game.phase, 'build');
+  game.flyRoman(roman.newSim(48));
+  roman.unfold('array');
+  advance(250);
+  advance(500);
+  assert.ok(roman.sim.deploy?.moving && roman.sim.parts.array > 0);
+  const moving = roman.sim.pack();
+  roman.stepAside();
+  const storyClock = clock.epoch;
+  game.suspend();
+  assert.ok(!clock.paused && clock.epoch === storyClock);
+  roman.stepBack();
+  assert.ok(clock.paused);
+  assert.equal(tab.get(key), moving);
+  b.destroy();
+
+  const c = await visit(true);
+  assert.ok(c.clock.paused);
+  assert.equal(c.roman.sim.pack(), moving);
+  c.clock.togglePause();
+  c.game.tick(c.roman.sim.t + 1);
+  assert.equal(c.clock.multiplier, c.roman.sim.pace);
+  c.game.abandon();
+  c.game.close();
+  assert.ok(!tab.has(key));
+  c.destroy();
+}
+console.log('Roman retained its jump and deployment across sleep, reload, the story and a restart.');

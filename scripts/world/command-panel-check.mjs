@@ -178,6 +178,49 @@ console.log('Command desktop open and close, shared links, phone sheets and auto
 }
 console.log('Designer to Command, delayed mobile load, Back, career tour, repeated Fly and rotation passed.');
 
+// Career can be the last tab used when a burn lands. Show the decision
+// on return, then the result if time runs out while reading Career.
+for (const mobile of [false, true]) {
+  const f = fixture(mobile);
+  const { game, ui, clock, flushSync } = f;
+  game.openChallenge({ id: 'refuel', t: Date.UTC(2026, 11, 28, 1) / 1000 });
+  game.launch();
+  f.loadCommand();
+  game.order('lower');
+  f.tabs.showCareer();
+  flushSync();
+  assert.equal(f.tabs.view, 'career');
+  if (mobile) ui.switchMobileSheet('more');
+  else game.windowOpen = false;
+  flushSync();
+
+  // Advance the tracker through each stop, without using the hidden panel.
+  const advance = () => {
+    clock.snapToDate(new Date((game.sim.deadline + 1) * 1000));
+    game.tick(f.epochToUnix(clock.epoch));
+    flushSync();
+  };
+  advance();
+  assert.equal(game.phase, 'ops');
+  assert.equal(game.snap.orders.length, 0);
+  if (mobile) {
+    assert.equal(ui.activeMobileSheet, 'more');
+    ui.switchMobileSheet('command');
+    flushSync();
+  } else assert.equal(game.windowOpen, true);
+  assert.equal(f.tabs.view, 'mission', 'the burn alert reopened Career');
+
+  f.tabs.showCareer();
+  flushSync();
+  for (let i = 0; i < 3 && game.phase === 'ops'; i++) advance();
+  assert.equal(game.snap.outcome, 'lost-time');
+  assert.equal(f.tabs.view, 'mission', 'Career hid the result and Fly again');
+  f.tabs.showCareer();
+  flushSync();
+  assert.equal(f.tabs.view, 'career', 'the result should only take over once');
+  f.destroy();
+}
+
 // A shared spacecraft beyond the history limit is local to this tab. Fly,
 // upgrades and earnings must leave the next visit's chosen satellite intact.
 {

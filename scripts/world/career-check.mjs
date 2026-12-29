@@ -71,6 +71,71 @@ const saved = () => new Map([[key, JSON.stringify(previous)]]);
   next.destroy();
 }
 
+// Switching to Career with the day's mission half planned must not leave
+// Daily without stations, or let an old slider update replace its forecast.
+for (const [day, id, mobile] of [[22, 'first-watch', true], [24, 'assembly', false]]) {
+  const f = fixture(mobile);
+  const { game, clock } = f;
+  const wall = Date.UTC(2026, 11, day, 15);
+  f.page.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [wall])); }
+    static now() { return wall; }
+  };
+  const prior = clock.epoch = f.unixToEpoch(wall / 1000 - 3600);
+  clock.paused = true;
+  game.open(id);
+  f.loadCommand();
+  for (const station of [...game.stations]) game.toggleStation(station);
+  game.setBuild({ altKm: 800 });
+  f.tabs.showCareer();
+  f.flushSync();
+  f.career.flyDaily();
+  const forecast = game.forecast;
+  f.runTimeouts(90);
+  assert.equal(game.forecast, forecast, 'old orbit edit ran another forecast');
+  for (let i = 0; i < 8; i++) f.runTimeouts(0);
+  assert.equal(f.tabs.view, 'mission');
+  assert.equal(game.scenario.id, id);
+  assert.ok(game.fair && game.forecast?.contacts);
+  assert.equal(game.stations.length, game.stationLimit);
+  assert.notEqual(game.altKm, 800);
+  const { pathname, search } = f.page.location;
+  const back = fixture(!mobile, false, { path: pathname + search });
+  back.world.trackerReady(() => {});
+  assert.equal(JSON.stringify(back.game.config), JSON.stringify(game.config), 'reload lost the suggested orbit');
+  assert.equal(back.game.buildT0, game.buildT0);
+  back.destroy();
+  game.launch();
+  assert.equal(game.phase, 'ops');
+  game.abandon();
+  game.close();
+  assert.equal(clock.epoch, prior);
+  assert.ok(clock.paused);
+  f.destroy();
+}
+
+// A duplicate station cannot consume two leases. Reload an edited invitation
+// before launch, then leave during another edit without losing the new address.
+{
+  const f = fixture(true, false, { path: '/command?m=refuel&alt=475&st=inuvik,inuvik,punta&t=1798416000' });
+  f.world.trackerReady(() => {});
+  assert.equal(f.game.stations.join(), 'inuvik,punta');
+  assert.equal(f.game.altKm, 475);
+  f.game.toggleStation('svalbard');
+  f.game.setBuild({ altKm: 500 });
+  f.runTimeouts(90);
+  const back = fixture(false, false, { path: f.page.location.href });
+  back.world.trackerReady(() => {});
+  assert.equal(back.game.stations.join(), 'punta,svalbard');
+  assert.equal(back.game.altKm, 500);
+  back.game.setBuild({ altKm: 525 });
+  back.page.history.replaceState({}, '', '/sky');
+  back.runTimeouts(90);
+  assert.equal(back.page.location.pathname, '/sky');
+  back.destroy();
+  f.destroy();
+}
+
 // A full store is still readable. Loading the tracker later should not
 // lose anything learned in this tab while writes were failing.
 {

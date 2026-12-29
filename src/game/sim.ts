@@ -525,10 +525,10 @@ export class Sim {
   }
   /** How fast you gain on the target along the orbit, degrees a second (negative: it gains on you). */
   get closingRate() { const o = this.targetOrbit; return o ? phaseRate(this.orbit) - phaseRate(o) : 0; }
-  /** What a burn costs now: more with a module aboard. */
-  burnCost(kind: 'raise' | 'lower' | 'trim-up' | 'trim-down') {
+  /** What a burn costs, including the extra weight when carrying a module. */
+  burnCost(kind: 'raise' | 'lower' | 'trim-up' | 'trim-down', carrying = this.rv?.carrying) {
     const base = kind === 'raise' || kind === 'lower' ? this.r.burnDv : this.r.trimDv;
-    return this.rv?.carrying ? Math.round(base * this.r.carry) : base;
+    return carrying ? Math.round(base * this.r.carry) : base;
   }
 
   private say(text: string, tone: Tone) {
@@ -769,9 +769,9 @@ export class Sim {
     this.rev++;
   }
 
-  /** Propellant to go from one height to another now. */
-  costBetween(fromKm: number, toKm: number) {
-    return burnsBetween(fromKm, toKm, this.r).reduce((a, b) => a + this.burnCost(b.kind) * b.n, 0);
+  /** Propellant to go from one height to another. */
+  costBetween(fromKm: number, toKm: number, carrying = this.rv?.carrying) {
+    return burnsBetween(fromKm, toKm, this.r).reduce((a, b) => a + this.burnCost(b.kind, carrying) * b.n, 0);
   }
 
   /**
@@ -843,9 +843,34 @@ export class Sim {
     const first = { name: this.contact?.name ?? next.name };
     const gap1 = rv.gapDeg - this.closingRate * (c1 - this.t);
     const tol = this.r.dockDeg * 0.85, alt = this.orbit.altKm, tgtRate = rateAt(o, o.altKm);
-    if (Math.abs(gap1) <= tol) {
+    // Check the pickup against the rest of Assembly without flying a second
+    // simulation. Reserve the loaded burns to CORE. If CORE has fallen behind
+    // by then, we also have to climb past it and let it catch up before time
+    // runs out. Allow the camera's reach at both ends of the transfer.
+    const delivery = rv.orbits[rv.idx + 1];
+    const budget = this.dv - (delivery ? this.costBetween(o.altKm, delivery.altKm, true) : 0);
+    const canDeliver = (at: number, spent: number) => {
+      if (!delivery) return true;
+      if (at >= this.deadline) return false;
+      const behind = wrap180(phaseDeg(o, at) - phaseDeg(delivery, at)) - 2 * this.r.dockDeg;
+      if (behind <= 0) return true;
+      for (let h = delivery.altKm + this.r.trimKm; h <= this.r.maxAlt; h += this.r.trimKm) {
+        const cost = this.costBetween(o.altKm, h, true) + this.costBetween(h, delivery.altKm, true);
+        if (spent + cost > this.dv) {
+          // Four trims can cost more than the next full burn on an upgraded
+          // craft. Stop only when even the full burns exceed the budget.
+          if ((h - o.altKm) % this.r.burnKm === 0 && (h - delivery.altKm) % this.r.burnKm === 0) break;
+          continue;
+        }
+        if ((phaseRate(delivery) - rateAt(delivery, h)) * (this.deadline - at) >= behind) return true;
+      }
+      return false;
+    };
+    // Keep the forecast margin on approach. Once within reach, a match is
+    // still safe if the target stays in reach through the expected uplink.
+    if (Math.abs(gap1) <= tol || Math.max(Math.abs(rv.gapDeg), Math.abs(gap1)) <= this.r.dockDeg) {
       const dv = this.costBetween(alt, o.altKm);
-      return dv <= this.dv ? { kind: 'match', at: c1, station: first.name, altKm: o.altKm, arriveAt: c1, arriveStation: first.name, dv } : null;
+      return dv <= budget && canDeliver(c1, dv) ? { kind: 'match', at: c1, station: first.name, altKm: o.altKm, arriveAt: c1, arriveStation: first.name, dv } : null;
     }
     const margin = 3 * 3600;
     // Every height you can afford that closes the gap, with when it gets there.
@@ -855,8 +880,9 @@ export class Sim {
       const rate = rateAt(o, A) - tgtRate;
       if (rate * gap1 <= 0) continue;
       const dv = this.costBetween(alt, A) + this.costBetween(A, o.altKm);
-      if (dv > this.dv) continue;
-      options.push({ A, rate, eta: c1 + Math.abs(gap1) / Math.abs(rate), dv });
+      if (dv > budget) continue;
+      const eta = c1 + Math.abs(gap1) / Math.abs(rate);
+      if (canDeliver(eta - tol / Math.abs(rate), dv)) options.push({ A, rate, eta, dv });
     }
     if (!options.length) return null;
     // The approach: hold this height if it gets there in time; else the cheapest height that does; else the fastest.
@@ -868,17 +894,19 @@ export class Sim {
     const approach = hold ? asPlan(hold)
       : inTime.length ? asPlan(inTime.reduce((a, b) => (b.dv < a.dv || (b.dv === a.dv && b.eta < a.eta) ? b : a)))
       : asPlan(options.filter((x) => x.eta < this.deadline).reduce((a, b) => (b.eta < a.eta ? b : a)));
-    // An arrival lined up with a pass, if one comes within two hours of the approach's estimate: the
-    // stretch of time the target is within reach at that height, and whether a station sees that orbit then.
+    // Prefer a pass within two hours of the estimate. For a fixed target,
+    // try the first later match if all early ones fall in a radio gap.
+    // At each height the gap closes at a fixed rate, so the earliest
+    // arrival also enters docking range first.
     let best: RvPlan | null = null, bestScore = Infinity;
     const found: RvPlan[] = [];
-    for (const x of options) {
+    for (const x of options.sort((a, b) => a.eta - b.eta)) {
       const tIn = c1 + (Math.abs(gap1) - tol) / Math.abs(x.rate), tOut = c1 + (Math.abs(gap1) + tol) / Math.abs(x.rate);
-      if (tIn > this.deadline || tIn > approach.arriveAt! + 2 * 3600) continue;
+      if (tIn > this.deadline || (tIn > approach.arriveAt! + 2 * 3600 && (best || this.scenario.evade))) break;
       const moved = Math.abs(x.A - alt) >= 1;
       const flown = moved ? reanchor(this.orbit, c1, { altKm: x.A }) : this.orbit;
       const hit = this.firstContact(flown, Math.max(tIn, c1), Math.min(tOut, this.deadline));
-      if (!hit) continue;
+      if (!hit || !canDeliver(hit.t, x.dv)) continue;
       // Staying where you are is worth an hour over moving, so a working plan holds; spending the last trims costs two more.
       const score = (hit.t - this.t) / 60 + 15 * x.dv + (moved ? 60 : 0) + (x.dv > this.dv - 2 * this.r.trimDv ? 120 : 0);
       const p: RvPlan = { kind: 'arrive', at: c1, station: first.name, altKm: x.A, arriveAt: hit.t, arriveStation: hit.name, dv: x.dv };
