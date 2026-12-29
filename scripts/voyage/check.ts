@@ -125,6 +125,10 @@ function lap(p: PlaceDef) {
   // Packed and read again, it is the same flight.
   const code = one.L.code(l.v), again = unpack(code, 'x', way, l.v)!; let far = 0; for (let t = 0; t < r.time; t += 0.1) far = Math.max(far, again.place(t).distanceTo(r.place(t))); is(far < WIDE / 3 && Math.abs(again.time - one.L.time) < 0.002 && Math.abs((timeOf(code) ?? 0) - again.time) < 0.002, `${p.id}: the same flight out of a link (${far.toFixed(3)} off)`); is(code.length < 420, `${p.id}: short enough for a link (${code.length})`);
   is(unpack(code, 'x', way, l.v + 1)?.at.length === 0 && unpack(code.slice(0, -3), 'x', way, l.v) === null && unpack('hello', 'x', way, l.v) === null && timeOf('hello') === null, `${p.id}: links that do not fit are turned away`);
+  for (const broken of [code.slice(0, -3), code + 'abcd']) {
+    is(timeOf(broken) === null && unpack(broken, 'x', way, l.v) === null,
+      `${p.id}: a damaged link cannot hold the camera for a missing race`);
+  }
   return `${n} rings, gold under ${mark(l.gold)}`;
 }
 is(clock(31.44) === '0:31.4' && clock(59.96) === '1:00.0' && clock(75) === '1:15.0' && mark(29) === '0:29' && medalFor(29, 29) === 'gold' && medalFor(34.9, 29) === 'silver' && medalFor(35.1, 29) === 'bronze', 'the clock and the medals');

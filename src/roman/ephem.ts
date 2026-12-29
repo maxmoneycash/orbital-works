@@ -24,9 +24,20 @@ let pending: Promise<DeepSpace> | null = null;
 
 /** Load once, on first use. */
 export function loadDeepSpace(): Promise<DeepSpace> {
-  pending ??= fetch('/data/deep-space.json?v=20261225b').then((r) => {
+  pending ??= fetch('/data/deep-space.json?v=20261225b', { signal: globalThis.AbortSignal?.timeout?.(12_000) }).then(async (r) => {
     if (!r.ok) throw new Error(`deep-space.json: ${r.status}`);
-    return r.json() as Promise<DeepSpace>;
+    const data: DeepSpace = await r.json();
+    // Never cache an incomplete response. The next frame needs each track.
+    for (const id of ['roman', 'jwst', 'euclid', 'moon', 'sun'] as const) {
+      let series: Series | undefined = data?.bodies?.[id];
+      if (!series) throw new Error(`Missing ${id} trajectory`);
+      for (; series; series = series.later) {
+        if (!(series.step > 0 && series.n >= 2 && series.xyz?.length === series.n * 3 && Number.isFinite(series.t0))) {
+          throw new Error(`Incomplete ${id} trajectory`);
+        }
+      }
+    }
+    return data;
   });
   // A failed load may be tried again.
   pending.catch(() => { pending = null; });

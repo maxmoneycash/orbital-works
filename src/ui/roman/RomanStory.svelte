@@ -107,8 +107,10 @@
     { name: 'Misasa', where: 'Japan' },
   ];
 
-  /** Past the Earth chapters the story needs the model; say so while it is on its way, or if it failed. */
-  const modelNote = $derived(t >= CHAPTERS.arrive[0] - 0.2 && t < CHAPTERS.end[1] && stageCover(t) < 0.5 ? uiStore.romanModel : 'ready');
+  /** The camera needs the trajectory from the start, the model only on approach. */
+  const modelNote = $derived(stageCover(t) >= 0.5 ? 'ready'
+    : uiStore.romanPath !== 'ready' ? uiStore.romanPath
+    : t >= CHAPTERS.arrive[0] - 0.2 && t < CHAPTERS.end[1] ? uiStore.romanModel : 'ready');
 
   // Recording: the recorder's place applies at once, not on the next animation frame.
   $effect(() => {
@@ -414,8 +416,8 @@
         {#if modelNote === 'loading'}
           <i class="breathe" aria-hidden="true"></i>Bringing the observatory in
         {:else}
-          <span>The observatory’s 3D model didn’t load.</span>
-          <button type="button" onclick={() => uiStore.onRetryRomanModel?.()}>Try again</button>
+          <span>{uiStore.romanPath === 'failed' ? 'Couldn’t load Roman’s path.' : 'Couldn’t load the telescope.'}</span>
+          <button type="button" onclick={() => uiStore.onRetryRoman?.()}>Try again</button>
         {/if}
       </div>
     {/if}
@@ -593,9 +595,9 @@
   .skip:hover { color: var(--ink); }
 
   .model-note {
-    position: fixed; left: 62%; top: 46%; transform: translate(-50%, -50%);
+    position: fixed; left: 73%; top: 46%; transform: translate(-50%, -50%);
     display: flex; flex-direction: column; align-items: center; gap: 10px;
-    font: 400 14px/1 var(--mono); color: var(--ink-2); text-align: center; white-space: nowrap;
+    font: 400 14px/1.4 var(--sans); color: var(--ink); text-align: center; white-space: nowrap; text-shadow: 0 1px 6px #000;
   }
   .model-note .breathe { width: 5px; height: 5px; border-radius: 50%; background: var(--live, #44ff44); animation: breathe 1.2s ease-in-out infinite alternate; }
   @keyframes breathe { from { opacity: 1; } to { opacity: 0.25; } }
@@ -639,6 +641,7 @@
   /* Phones, portrait: the scene takes the top of the screen (the app frames
      it there) and the words sit below it, over a scrim, clear of the home bar. */
   @media (max-width: 760px) and (orientation: portrait) {
+    .model-note { left: 50%; top: 26%; }
     .scrim, .scrim.deep { background: linear-gradient(to top, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.78) 30%, rgba(0, 0, 0, 0.35) 48%, rgba(0, 0, 0, 0) 60%); }
     .ch {
       top: auto; bottom: calc(26px + var(--safe-b)); transform: none;

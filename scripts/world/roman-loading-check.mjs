@@ -21,13 +21,17 @@ const element = () => ({
 const settle = () => new Promise(done => setImmediate(done));
 for (const direct of [false, true]) {
   const [w, h] = direct ? [1366, 768] : [390, 844];
+  let requests = 0;
   const page = {
     module: {}, performance, devicePixelRatio: 2, window: { innerWidth: w, innerHeight: h },
     URLSearchParams, location: { pathname: direct ? '/roman' : '/earth', search: '' },
     document: { createElement: element, createElementNS: element },
     $state: Object.assign(same, { raw: same }), $derived: { by: fn => fn() },
-    async fetch(url) {
+    AbortSignal,
+    async fetch(url, { signal }) {
       assert(url.startsWith('/data/deep-space.json'));
+      assert(signal instanceof AbortSignal);
+      if (direct && ++requests === 1) return Response.json({ bodies: {} });
       return new Response(readFileSync('public/data/deep-space.json'));
     },
   };
@@ -56,12 +60,18 @@ for (const direct of [false, true]) {
     };
   };
 
+  if (direct) {
+    await assert.rejects(layer.load(), /trajectory/);
+    draw();
+    assert.equal(layer.roman, null, 'no partial path on a failed first visit');
+  }
   const path = layer.load();
   if (direct) {
     layer.loadModel();
     assert.equal(loads.length, 1, 'Roman intent starts before the trajectory arrives');
   }
   await path;
+  if (direct) assert.equal(requests, 2, 'an explicit retry replaces an incomplete path');
   draw();
   layer.quiet = true; // A regular Command mission silences Roman's downlink label.
   draw();

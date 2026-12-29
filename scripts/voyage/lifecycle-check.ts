@@ -158,6 +158,7 @@ console.log('ok   keyboard focus after a replacement canvas');
     export const mount = found => $effect.root(() => {
       const uiStore = $state({ voyage: 'fornax', voyageFound: found });
       ${script}
+      worldStore.backOut = leave;
       canvas = new EventTarget();
     });
   `, { loader: 'ts', target: 'es2022' }).code.replaceAll('import(', 'chunk(');
@@ -180,7 +181,9 @@ console.log('ok   keyboard focus after a replacement canvas');
       goOn() { launches++; }
       dispose() {} size() {} take() {} fold() {} release() {} point() {} slide() {}
     }
-    const worldStore = { scene: 'place', shown: { place: true }, hold() {}, place: null as PlaceScene | null };
+    let departures = 0;
+    const worldStore = { scene: 'place', shown: { place: true }, hold() {}, place: null as PlaceScene | null,
+      go() { departures++; }, backOut() {} };
     const module = { exports: {} as { mount(found: boolean): () => void } };
     const env = {
       module, EventTarget, queueMicrotask, document: Object.assign(new EventTarget(), { hidden: true }),
@@ -196,7 +199,10 @@ console.log('ok   keyboard focus after a replacement canvas');
     if (delay === 'maps') engine.resolve({ Voyage: Camera });
     await turn();
     const visit = worldStore.place!;
+    worldStore.backOut();
     await visit.fold();
+    worldStore.backOut();
+    assert.equal(departures, 1, 'the still cannot redirect another trip during the fold');
     assert.equal(requests.length, Number(delay === 'maps'));
     assert(requests.every(s => s.aborted), 'abandon maps before the gallery is ready');
     engine.resolve({ Voyage: Camera });
@@ -209,7 +215,10 @@ console.log('ok   keyboard focus after a replacement canvas');
     await turn();
     assert(await visit.open('fornax', delay === 'catalog'));
     const active = requests.at(-1)!;
+    worldStore.backOut();
     await visit.fold();
+    worldStore.backOut();
+    assert.equal(departures, 2, 'the new visit has its own single departure');
     visit.halt();
     assert.equal(launches, 1, 'only a fresh visit can launch, never a change of course after folding');
     assert(!active.aborted, 'keep the rendered picture until the gallery takes over');

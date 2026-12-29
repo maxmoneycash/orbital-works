@@ -66,6 +66,8 @@ export interface LineScene {
   through(id: string): void;
   /** Only the pictures in which people have found something. */
   people: boolean;
+  /** Get the folded photograph ready before it takes over from the viewer. */
+  prepareExit(id: string): void;
   /** Looking back at Earth from the tracker ('space') or the returning
    * planet flight ('home'), or with a named picture filling the screen. */
   enter(from: 'space' | string): void;
@@ -434,7 +436,7 @@ export abstract class Ways {
       }
       if (g.stop === 'deep') this.host.wake();
       await this.place!.fold();
-      await this.patient(this.lineUp());
+      await this.patient(this.lineUp(id));
       this.line!.enter(id);
       this.scene = 'line';
       this.at = { stop: 'deep', near: id, people: a.people };
@@ -507,8 +509,12 @@ export abstract class Ways {
     const there = () => this.goal === g, space = this.space!;
     if (g.stop === 'earth' || g.stop === 'roman') {
       // Its story, from the beginning, when that is what the address asks for; from here on, once there.
-      const story = g.at === 'story';
-      if (story && this.host.storyOn()) return there();
+      const story = g.at === 'story' || g.at === 'path';
+      const from = g.at === 'path' ? 1.3 : a.stop === 'roman' && !a.at ? ROMAN_AT : 0;
+      if (story && this.host.storyOn()) {
+        if (g.at !== a.at) this.host.openStory(from);
+        return there();
+      }
       if (this.host.storyOn()) this.host.closeStory();
       // Turned back halfway, it is nowhere in particular: as good as at Earth.
       if (!story) {
@@ -517,7 +523,7 @@ export abstract class Ways {
         return there();
       }
       if (a.stop !== 'roman' && a.stop !== 'earth') { this.at = { stop: 'earth' }; await space.fly('earth'); }
-      if (there()) this.host.openStory(a.stop === 'roman' ? ROMAN_AT : 0);
+      if (there()) this.host.openStory(from);
       return there();
     }
     if (this.host.storyOn()) this.host.closeStory();
@@ -565,6 +571,11 @@ export abstract class Ways {
   }
   /** The tracker, once it is there at all. */
   private async spaceUp() { if (!this.space) await this.attached; await this.space!.ready; }
-  private async lineUp() { if (!this.wantLine) await this.attached; this.wantLine!(); await this.line!.ready; }
+  private async lineUp(folded?: string) {
+    if (!this.wantLine) await this.attached;
+    this.wantLine!();
+    if (folded) this.line!.prepareExit(folded);
+    await this.line!.ready;
+  }
   private async outUp() { if (!this.wantOut) await this.attached; this.wantOut!(); await this.out!.ready; }
 }

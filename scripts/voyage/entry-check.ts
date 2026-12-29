@@ -11,7 +11,7 @@ const script = (name: string) => readFileSync(`src/ui/${name}.svelte`, 'utf8')
   .split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
 const js = (ts: string) => transformSync(ts, { loader: 'ts', target: 'es2022' }).code;
 const entry = js(script('VoyageEntry') + `
-  ({ key, tap, load, firstVisit, get view() { return View; }, get failed() { return failed; },
+  ({ key, tap, load, leave, firstVisit, get view() { return View; }, get failed() { return failed; },
      get styleFailed() { return styleFailed; } })
 `).replaceAll('import(', 'fetchChunk(');
 const viewer = script('VoyageView');
@@ -90,6 +90,29 @@ for (const intent of ['Enter', ' ', 'tap', 'button', 'secondary']) {
   assert(!page.api.view, 'a late import cannot start a departing picture');
   page.world.place.close();
   assert.equal(page.uiStore.voyage, null);
+}
+for (const failed of [false, true]) {
+  const page = fixture('carina', true);
+  if (failed) { page.reject('offline'); await turn(); }
+  page.api.leave();
+  await page.world.place.fold();
+  // Command is now the destination. The picture is still drawn while
+  // waiting for the gallery to take over; it must not accept old actions.
+  page.world.go({ stop: 'earth' });
+  const before = page.chunks.length;
+  page.press('Escape');
+  page.api.leave();
+  if (failed) page.api.load();
+  await page.deliver();
+  assert.equal(page.routes.length, 2, 'no stale Back out or Escape after requesting Command');
+  assert.equal(page.chunks.length, before, 'a departing picture cannot start a retry');
+  assert(!page.api.view, 'the old viewer cannot appear over the gallery');
+  page.world.place.close();
+  const next = page.world.place.open('orion', false);
+  await page.deliver();
+  page.mount().tell(true);
+  assert(await next);
+  assert.equal(page.uiStore.voyage, 'orion', 'a fresh visit can still mount');
 }
 {
   const page = fixture();

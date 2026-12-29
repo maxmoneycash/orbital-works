@@ -87,6 +87,43 @@ for (const mobile of [true, false]) {
   f.destroy();
 }
 
+// A cold phone link has two independent gates. The strip is the way
+// out until the sheet's own Close button can be reached.
+for (const path of ['/command', '/?d=fixture', '/s?d=fixture#part']) {
+  for (const sheetFirst of [false, true]) {
+    const f = visit(path, true);
+    const { ui, world } = f;
+    const sheet = path === '/command' ? 'command' : 'designer';
+    let visible;
+    const stop = f.observe(() => { visible = ui.mobileSheetVisible; });
+    world.showSharedDesign();
+    world.trackerReady(() => {});
+    f.flushSync();
+    assert.equal(ui.activeMobileSheet, sheet);
+    assert.equal(visible, false, 'requested, still loading');
+    const measure = () => ui.measureMobileSheet(sheet, 300, sheet === 'command' ? 320 : 0);
+    if (sheetFirst) measure();
+    else ui.trackerDrawn = true;
+    f.flushSync();
+    assert.equal(visible, false, sheetFirst ? 'covered by loading screen' : 'sheet delayed or failed');
+    if (sheetFirst) ui.trackerDrawn = true;
+    else measure();
+    f.flushSync();
+    assert.equal(visible, true, 'sheet takes over after both arrive');
+    world.scene = 'place';
+    f.flushSync();
+    assert.equal(visible, false, 'the tracker can warm up behind an outgoing picture');
+    world.scene = 'space';
+    f.flushSync();
+    assert.equal(visible, true);
+    ui.closeMobileSheet();
+    f.flushSync();
+    assert.equal(visible, false, 'closing restores the strip before the outgoing animation');
+    stop();
+    f.destroy();
+  }
+}
+
 {
   const f = visit('/moon?land', true);
   assert.equal(f.world.shown.base, false, 'a direct landing must not reveal an unverified frame');

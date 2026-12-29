@@ -247,6 +247,10 @@ export class App {
   /** Clear entire selection. */
   private clearSelection() {
     const hadSats = this.selectedSats.size > 0;
+    // Match deselecting the locked satellite individually. The orrery
+    // already uses the inertial frame and supplies its own camera target.
+    if (this.activeLock === TargetLock.SAT && !this.orreryCtrl.isOrreryMode) this.exitSatLock();
+    else this.lockedSat = null;
     this.selectedSats.clear();
     this.selectedSatsVersion++;
     uiStore.hiddenSelectedSats = new Set();
@@ -737,27 +741,48 @@ export class App {
     if (where === 'far') { this.camera.snapAngles(this.farPose.x, this.farPose.y); this.camera.snapDistance(FAR); return; }
     const [x, y] = this.over(STARBASE.lat, STARBASE.lon); this.camera.snapAngles(where === 'orbit' ? x + 0.12 : x, where === 'orbit' ? y - 0.05 : y); this.camera.snapDistance(EARTH_R + (where === 'orbit' ? 0.9 : 0.014)); this.overPad = where === 'pad';
   }
+  private async loadRomanPath() {
+    uiStore.romanPath = 'loading';
+    try {
+      await this.deepSpace.load();
+      this.romanMoonCrossing = this.deepSpace.moonCrossing;
+      uiStore.romanPath = 'ready';
+    } catch (e) {
+      uiStore.romanPath = 'failed';
+      console.warn('[deep-space] ephemeris failed to load', e);
+    }
+  }
   /**
    * Fly there. Down onto the pad or the Moon's pole it speeds up all the way, and says it is there while it is still moving: the scene that takes over
    * comes up in the same movement, and slows down in it.
    */
   private async fly(to: 'earth' | 'moon' | 'roman' | 'coast' | 'pad' | 'pole' | 'far'): Promise<void> {
+    // Direct mission and design links start in their own view. Returning
+    // from a flight still needs the approach, even on the first visit.
+    if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') {
+      // A fast import may have removed the design parameter already.
+      if (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d') ||
+          uiStore.designerOpen || uiStore.activeMobileSheet === 'designer') {
+        this.landedOnce = true;
+        worldStore.k = 1;
+        return;
+      }
+      this.camera.snapAngles(this.lit(this.camera.angleX), this.camera.angleY);
+    }
+    // Only the 3D view computes Roman's position. Leave the map or orrery
+    // before waiting for it, even on a cold tracker.
+    this.plain();
     // Use the flight to load the model. Only its position is needed to set off.
     if (to === 'roman') {
       this.deepSpace.loadModel();
       for (let n = 0; !this.deepSpace.roman && n < 200; n++) {
+        if (uiStore.romanPath === 'failed') return;
         await new Promise((next) => setTimeout(next, 60));
         if (worldStore.stop !== 'roman') return;
       }
       if (!this.deepSpace.roman) return;
     }
-    // Direct mission and design links start in their own view. Returning
-    // from a flight still needs the approach, even on the first visit.
-    if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') {
-      if (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d')) { this.landedOnce = true; worldStore.k = 1; return; }
-      this.camera.snapAngles(this.lit(this.camera.angleX), this.camera.angleY);
-    }
-    this.landedOnce = true; this.plain(); this.trip?.done(); this.trip = null;
+    this.landedOnce = true; this.trip?.done(); this.trip = null;
     const wide = this.travelWidth, low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
     if (to === 'coast') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); void this.prepare('pad'); this.hold(TargetLock.EARTH); return this.travel(() => zero, EARTH_R + 1.7 / wide, x, y, 0.6, { f0, f1: EARTH_R, soon: 0.82, then: () => void this.travel(() => zero, EARTH_R + 0.95 / wide, x, y, 0.5, { f0: EARTH_R, f1: EARTH_R, ease: DRIFT, dur: 16 }) }); }
     if (to === 'pad') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); this.hold(TargetLock.EARTH); this.overPad = true; void this.prepare('pad'); return this.travel(() => zero, EARTH_R + 0.008, x, y, 0, { ease: DIVE, dur: 2.8, f0, f1: EARTH_R, soon: 0.8 }); }
@@ -1002,10 +1027,7 @@ export class App {
     this.story = new RomanStory(this.deepSpace);
     // Direct links can begin decoding alongside the trajectory, before takeoff.
     if (worldStore.stop === 'roman') this.deepSpace.loadModel();
-    this.deepSpace.load().then(() => {
-      // The moon crossing for the story's words, once the ephemeris is in.
-      this.romanMoonCrossing = this.deepSpace.moonCrossing;
-    }).catch((e) => console.warn('[deep-space] ephemeris failed to load', e));
+    void this.loadRomanPath();
 
     // Geographic overlays (country outlines + lat/lon grid)
     this.geoOverlay = new GeoOverlay(this.scene3d, this.scene2d);
@@ -1342,14 +1364,13 @@ export class App {
     // The Roman story. It opens on arrival (not on a share link) and hands
     // the camera back where it leaves it.
     uiStore.onEnterStory = (t = 0) => {
+      uiStore.romanStoryStart = t;
       if (uiStore.romanStoryActive) return;
       this.deepSpace.loadModel();
-      if (this.lockedSat) this.exitSatLock();
-      if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
-      if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
+      this.plain();
+      this.storyPose = null;
       this.trip = null;
       if (romanStore.active) { romanStore.stepAside(); this.romanMission.hush(); this.deepSpace.setPath(romanStore.path); }
-      uiStore.romanStoryStart = t;
       uiStore.romanStoryActive = true;
     };
     // A phone's first time in the tracker: open Command on the career, as a wide
@@ -1374,7 +1395,12 @@ export class App {
       this.renderer.toneMappingExposure = 1.0;
       this.camera.setViewOffset(0, 0);
       const p = this.storyPose;
-      if (!p) return;
+      if (!p) {
+        // Close still works before the first frame or without a path.
+        // During Back/Forward the incoming visit already owns the URL.
+        if (!worldStore.going) worldStore.settle({ stop: this.activeLock === TargetLock.ROMAN ? 'roman' : 'earth' });
+        return;
+      }
       const { x, y } = RomanStory.anglesOf(p.dir);
       const earthRot = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
       this.camera.snapTarget3d(p.target);
@@ -1392,7 +1418,13 @@ export class App {
         if (!worldStore.going) worldStore.settle({ stop: 'earth' });
       }
     };
-    uiStore.onRetryRomanModel = () => this.deepSpace.loadModel(true);
+    uiStore.onRetryRoman = () => {
+      if (worldStore.stop !== 'roman' || worldStore.going) return;
+      this.deepSpace.loadModel(true);
+      if (uiStore.romanPath !== 'failed') return;
+      void this.loadRomanPath();
+      if (!uiStore.romanStoryActive) worldStore.go({ stop: 'roman' }, false);
+    };
     uiStore.onStoryDrag = (dx, dy, held) => {
       this.story.dragging = held;
       this.story.yaw -= dx * 0.005;
@@ -2609,6 +2641,7 @@ export class App {
     if (this.loadingScreen) {
       this.loadingScreen.style.display = 'none';
       this.loadingScreen = null;
+      uiStore.trackerDrawn = true;
     }
 
     // Keep reactive sat count in sync for UI components (view-independent)

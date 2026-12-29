@@ -288,15 +288,25 @@ export class Line implements LineScene {
     const t = new THREE.Texture(b as unknown as HTMLImageElement); t.flipY = false; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.generateMipmaps = mips; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
     return uploadTexture(this.renderer, letGo(t), signal);
   }
+  /** The viewer already asked for the full photograph. If its thumbnail
+   * is still missing after the fold, either can carry the same handoff. */
+  prepareExit(id: string) {
+    const c = this.card(id);
+    if (c.mesh.visible) return;
+    const preview = this.ready, photo = this.sharpen(c, true);
+    if (photo) this.ready = Promise.race([preview, photo.then(() => c.mesh.visible ? undefined : preview)]);
+  }
+
   /** The picture in front, sharper, once it is stopped at. The one before gives its own back. */
-  private sharpen(c: Card) {
+  private sharpen(c: Card, folded = false) {
     if (c.fine !== 'no' || this.pictures.signal.aborted) return;
     c.fine = 'asked';
     const network = this.network;
     const request = c.request = new AbortController();
-    bitmap(file(`${c.id}/picture.webp`), request.signal).then((b) => {
+    return bitmap(file(`${c.id}/picture.webp`), request.signal).then((b) => {
       if (request.signal.aborted) { b.close(); return; }
-      if (!this.on || (Math.abs(c.i - this.s) > 0.6 && this.go_?.to !== c.i)) {
+      const wanted = this.on ? Math.abs(c.i - this.s) <= 0.6 || this.go_?.to === c.i : folded;
+      if (!wanted) {
         b.close();
         c.fine = 'no';
         return;

@@ -24,7 +24,7 @@
   const w = worldStore, still = w.still;
 
   /** Somewhere else has the screen to itself: a flight, a story, the tracker's own sheets on a phone. */
-  const away = $derived(w.busy || (w.riding && !stirred) || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
+  const away = $derived(w.busy || (w.riding && !stirred) || uiStore.romanStoryActive || (w.stop === 'earth' && uiStore.mobileSheetVisible));
   // The Moon base, pad and individual photographs have their own canvases.
   const interrupted = $derived(w.graphicsLost && (w.scene === 'space' || w.scene === 'out' || w.scene === 'line'));
   let recovery = $state<HTMLDialogElement>();
@@ -51,7 +51,8 @@
   /** What can be done here now. */
   const missingBase = $derived(w.stop === 'moon' && w.scene === 'space' && w.baseless);
   const here = $derived(!w.going && (missingBase || (w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
-  const waitingForRoman = $derived(words && here && w.stop === 'roman' && uiStore.romanModel === 'loading');
+  const missingPath = $derived(w.stop === 'roman' && uiStore.romanPath === 'failed');
+  const waitingForRoman = $derived(words && here && w.stop === 'roman' && !missingPath && uiStore.romanModel === 'loading');
   const missingRoman = $derived(w.stop === 'roman' && uiStore.romanModel === 'failed');
 
   function on() { if (deep && near) w.go({ stop: 'deep', at: near.id, people: w.people }); else if (w.stop === 'moon') w.go({ stop: 'moon', at: 'land' }); else if (w.stop === 'roman') w.go({ stop: 'roman', at: 'story' }); }
@@ -256,16 +257,19 @@
       {/if}
       {#if here}
         {#if missingBase}<p role="status">Couldn’t load the base.</p>{/if}
-        {#if missingRoman}<p role="status">Couldn’t load the telescope.</p>{/if}
+        {#if missingPath}<p role="status">Couldn’t load Roman’s path.</p>
+        {:else if missingRoman}<p role="status">Couldn’t load the telescope.</p>{/if}
         <div class="pl-acts" in:fade={{ duration: still ? 0 : 420, delay: still ? 0 : 160 }}>
           {#if missingBase}
             <button class="pl-go" onclick={() => w.go(w.at, false)}>Try again</button>
+          {:else if missingPath}
+            <button class="pl-go" onclick={() => uiStore.onRetryRoman?.()}>Try again</button>
           {:else if w.stop === 'moon'}
             <button class="pl-go" onclick={on}>{@html LAND}Land</button>
             <button class="pl-glass" onclick={() => w.base?.open('explore')}>Explore</button>
           {:else if w.stop === 'roman'}
             <button class="pl-go" onclick={on}>{@html IN}Look inside</button>
-            {#if missingRoman}<button class="pl-glass" onclick={() => uiStore.onRetryRomanModel?.()}>Try again</button>{/if}
+            {#if missingRoman}<button class="pl-glass" onclick={() => uiStore.onRetryRoman?.()}>Try again</button>{/if}
           {:else}
             <button class="pl-go" onclick={on}>{@html ICON_STARSHIP}Fly in</button>
             <button class="pl-glass" onclick={() => w.go({ stop: 'deep', near: w.near, people: !w.people })}>{w.people ? 'All of them' : 'Found by people'}</button>

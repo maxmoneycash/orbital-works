@@ -247,7 +247,7 @@ class UIStore {
   wakeRenderer: () => void = () => {};
   rendererWanted: Promise<void> = new Promise((done) => { this.wakeRenderer = done; });
   /** Where the story starts when it opens, in screens of scroll. */
-  romanStoryStart = 0;
+  romanStoryStart = $state(0);
   /** How far the story has been scrolled, in screens (set by the story's page each frame). */
   romanStoryT = 0;
   /** Recording: the story is put at this `t` directly, with no easing and no scroll. */
@@ -304,10 +304,12 @@ class UIStore {
     else this.telemetryOpen = true;
   }
 
+  /** The camera needs the trajectory even when the model is available. */
+  romanPath = $state<'loading' | 'ready' | 'failed'>('loading');
   /** Whether the observatory's 3D model has loaded (set by the deep-space layer). */
   romanModel = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
-  /** Try loading the model again after a failure (set by the app). */
-  onRetryRomanModel: (() => void) | null = null;
+  /** Retry only the missing parts of the view. */
+  onRetryRoman: (() => void) | null = null;
   /**
    * Where the story's words and controls sit on screen, in CSS pixels: names
    * on the model stay out of them (set by the story's page).
@@ -483,6 +485,7 @@ class UIStore {
   // Mobile
   isMobile = $state(false);
   activeMobileSheet = $state<string | null>(null);
+  trackerDrawn = $state(false);
   // Keep a separate reading position for each visit, even when two sheets
   // lead to one another. Switching tabs starts a new navigation stack.
   mobileSheetPosition = { expanded: false, scrollTop: 0 };
@@ -491,7 +494,7 @@ class UIStore {
   skipSheetTransition = $state(false);
 
   // Only the visible panel owns the camera offset during a sheet swap.
-  private mobileSheetSize = { id: '', height: 0, side: 0 };
+  private mobileSheetSize = $state.raw({ id: '', height: 0, side: 0 });
   measureMobileSheet(id: string, height: number, side = 0) {
     if (height > 0 && id !== this.activeMobileSheet) return;
     if (!height && id !== this.mobileSheetSize.id) return;
@@ -508,6 +511,12 @@ class UIStore {
     if (!this.isMobile || !this.activeMobileSheet) return 0;
     const { id, side } = this.mobileSheetSize;
     return id === this.activeMobileSheet ? side : 0;
+  }
+
+  /** Keep the strip until the sheet mounts and its Close button is reachable.
+   * The first tracker frame can be drawn behind a departing picture. */
+  get mobileSheetVisible() {
+    return this.trackerDrawn && !this.covered && !!(this.mobileSheetHeight || this.mobileSheetWidth);
   }
 
   get mobileFreeFraction() {

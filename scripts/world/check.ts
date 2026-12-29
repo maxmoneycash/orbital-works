@@ -22,7 +22,7 @@ const part = (name: string, was: number) => console.log(bad === was ? 'ok  ' : '
 // ── Addresses ──
 {
   const was = bad;
-  const spots: Spot[] = [{ stop: 'pad' }, { stop: 'pad', at: 'catch' }, { stop: 'pad', at: 'free' }, { stop: 'earth' }, { stop: 'moon' }, { stop: 'moon', at: 'land' }, { stop: 'roman' }, { stop: 'roman', at: 'story' }, { stop: 'deep' }, { stop: 'deep', people: true },
+  const spots: Spot[] = [{ stop: 'pad' }, { stop: 'pad', at: 'catch' }, { stop: 'pad', at: 'free' }, { stop: 'earth' }, { stop: 'moon' }, { stop: 'moon', at: 'land' }, { stop: 'roman' }, { stop: 'roman', at: 'story' }, { stop: 'roman', at: 'path' }, { stop: 'deep' }, { stop: 'deep', people: true },
     ...LINE.map((p) => ({ stop: 'deep' as const, at: p.id })), ...FOUND_IN.map((id) => ({ stop: 'deep' as const, at: id, people: true }))];
   for (const s of spots) { const u = new URL(addressOf(s), 'https://x.test'), b = spotOf(u.pathname, u.search); is(b.stop === s.stop && b.at === s.at && !!b.people === !!s.people, `${addressOf(s)} and back (${JSON.stringify(b)})`); }
   // What has been sent around before.
@@ -101,6 +101,7 @@ class Fake extends Ways {
     };
     const L = this.L; this.wantLine = () => { this.line ??= {
       ready: t(3), people: false, along: 0, nearestId: 'orion',
+      prepareExit: id => log(`prepare exit ${id}`),
       arrive: () => { L.on = true; L.in = 0; log('past planets'); },
       through: id => { L.on = true; L.at = id; L.in = 0; },
       sail: async id => { const was = this.halts; await nap(2); L.at = id; return this.halts === was; },
@@ -208,6 +209,7 @@ class Fake extends Ways {
     if (stage === 'fade') card.resolve();
     await new Promise<void>(done => setImmediate(done));
     is(!requested && w.shown.place && w.L.on === (stage === 'fade'), 'stay in the picture during ' + stage);
+    is(w.steps.includes('prepare exit orion') === (stage !== 'fold'), 'prepare the handoff only once the picture is flat');
     w.addr.now = '/command';
     w.go(spotOf(w.addr.now), false);
     is(requested && w.shown.place && !w.steps.includes('put far'), 'start Earth during ' + stage + ' without cutting away');
@@ -226,10 +228,15 @@ class Fake extends Ways {
   const methods = app.slice(app.indexOf('private get travelWidth'), app.indexOf('private zoomed('));
   const code = transformSync(constants + '\nclass Flight {\n' + methods + '\n}\nFlight', { loader: 'ts', target: 'es2022' }).code;
   for (const [innerWidth, innerHeight] of [[1366, 768], [390, 844]]) for (const still of [false, true]) {
-    for (const path of ['/command', '/?d=fixture']) for (const direct of [false, true]) {
+    for (const path of ['/command', '/?d=fixture', '/earth']) for (const direct of [false, true]) {
       const location = new URL(path, 'https://x.test');
       const worldStore = { start: direct ? spotOf(location.pathname, location.search) : spotOf('/sky/orion'), still, k: 4 };
+      // A fast Designer module can save a shared spacecraft and replace
+      // the invitation with /earth before the tracker has its first frame.
+      const imported = path === '/earth', phone = innerWidth < 760;
+      const uiStore = { designerOpen: imported && !phone, activeMobileSheet: imported && phone ? 'designer' : null };
       const Flight = vm.runInNewContext(code, {
+        uiStore,
         THREE, Arc, glide, settle, turnTo, DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM,
         innerWidth, innerHeight, worldStore, gameStore: { phase: path === '/command' ? 'build' : 'off' },
         timeStore: { epoch: 0 }, TargetLock: { EARTH: 'earth' }, URLSearchParams, location,

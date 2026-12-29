@@ -162,7 +162,7 @@
   /** The same picture with what people found in it, or back to NASA's. */
   function swap() { worldStore.go({ stop: 'deep', at: mode!, people: !people }); }
   /** Out of it, to where it hangs among the others. */
-  function leave() { worldStore.go({ stop: 'deep', near: mode!, people }); }
+  function leave() { if (!departing) worldStore.go({ stop: 'deep', near: mode!, people }); }
   /** Who waits for the picture to be on the screen; and whether it was there before this was, brought by the line. */
   let pending: ((ready: boolean) => void) | null = null, seen = false;
   ({ pending, seen, hurryOnArrival } = untrack(() => firstVisit()));
@@ -874,7 +874,7 @@
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
-  <div class="deep" use:isolate class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root}
+  <div class="deep" use:isolate class:quiet inert={departing || !worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root}
     onpointerdowncapture={beginTap} onclickcapture={guardClick} onfocusin={stir}
     role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
     {#key `${home}${mode}${again}`}

@@ -10,6 +10,7 @@
 
   let View = $state.raw<typeof import('./VoyageView.svelte').default>();
   let failed = $state(false), styleFailed = $state(false);
+  let departing = $state(false);
   let pending: ((ready: boolean) => void) | null = null;
   let seen = false, hurryOnArrival = false;
   let stop: (() => void) | undefined;
@@ -27,6 +28,7 @@
   onDestroy(cancel);
 
   function load() {
+    if (departing) return;
     failed = false;
     const deadline = loadDeadline(document, () => { failed = true; halt(); });
     stop = deadline.stop;
@@ -55,6 +57,7 @@
   world.place = {
     open(id, found) {
       cancel();
+      departing = false;
       seen = world.scene !== 'place';
       uiStore.voyageFound = found;
       uiStore.voyage = id;
@@ -62,7 +65,8 @@
       return new Promise<boolean>(done => { pending = done; });
     },
     halt,
-    async fold() { cancel(); },
+    // Keep the still while the gallery loads, but retire its actions now.
+    async fold() { departing = true; cancel(); },
     close() { cancel(); uiStore.voyage = null; },
     async sail() { return false; },
   };
@@ -95,7 +99,7 @@
   }
 
   function leave() {
-    world.go({ stop: 'deep', near: uiStore.voyage!, people: uiStore.voyageFound });
+    if (!departing) world.go({ stop: 'deep', near: uiStore.voyage!, people: uiStore.voyageFound });
   }
   function tap(event: PointerEvent) {
     if (!failed && event.button === 0 && event.target === event.currentTarget) hurryOnArrival = true;
@@ -103,7 +107,7 @@
   function key(event: KeyboardEvent) {
     if (View || !uiStore.voyage || world.scene !== 'place') return;
     event.stopImmediatePropagation();
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    if (departing || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
     if (event.key === 'Escape') { event.preventDefault(); leave(); }
     else if (!failed && (event.key === 'Enter' || event.key === ' ') &&
         !(event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)) {
@@ -118,7 +122,7 @@
 {#if View}
   <View {firstVisit} {isolate} />
 {:else if uiStore.voyage}
-  <div class="deep pl" use:isolate class:up={world.shown.place} inert={!world.shown.place} role="dialog" tabindex="-1" aria-label="Deep space"
+  <div class="deep pl" use:isolate class:up={world.shown.place} inert={departing || !world.shown.place} role="dialog" tabindex="-1" aria-label="Deep space"
     style="--blend: {BLEND}ms" onpointerdown={tap}>
     <div class="behind"><VoyagePhoto id={uiStore.voyage} /></div>
     <button class="back" aria-label="Back out" onclick={leave}>

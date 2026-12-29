@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { build } from 'esbuild';
+import { build, transformSync } from 'esbuild';
 import { getMapCoordinates } from '../../src/astro/coordinates';
 import { epochToGmst } from '../../src/astro/epoch';
 import { calculateMoonPosition } from '../../src/astro/moon';
@@ -43,6 +43,32 @@ const camera = {
   updateCamera2dProjection() {},
 };
 const app = readFileSync('src/app.ts', 'utf8');
+
+// Clearing all satellites must release an ISS lock just like removing
+// the station alone. A later catalogue refresh must have no lock to revive.
+{
+  const methods = app.slice(app.indexOf('private deselectSat('), app.indexOf('private activeLock =')) +
+    app.slice(app.indexOf('private exitSatLock()'), app.indexOf('// Orbit scrub state'));
+  const code = transformSync('class Selection {' + methods + '} Selection', { loader: 'ts' }).code;
+  const Selection = runInNewContext(code, {
+    TargetLock, epochToGmst, DEG2RAD: Math.PI / 180, timeStore: { epoch: 26355 },
+    uiStore: { hiddenSelectedSats: new Set() }, feedbackStore: { fire() {} }, FeedbackEvent: {},
+  });
+  const iss = { name: 'ISS', noradId: 25544 };
+  for (const action of ['deselectSat', 'clearSelection']) {
+    const selection = Object.assign(new Selection(), {
+      selectedSats: new Set([iss]), selectedSatsVersion: 0, activeLock: TargetLock.SAT, lockedSat: iss,
+      cfg: { earthRotationOffset: 12 }, orreryCtrl: { isOrreryMode: false },
+      camera: { angleX: 1, setAngleX(x: number) { this.angleX = x; } },
+    });
+    selection[action](iss);
+    assert.equal(selection.selectedSats.size, 0);
+    assert.equal(selection.lockedSat, null, action);
+    assert.equal(selection.activeLock, TargetLock.EARTH, action);
+    assert(Math.abs(selection.camera.angleX + (epochToGmst(26355) + 12) * Math.PI / 180 - 1) < 1e-8,
+      'keep the same camera angle when Earth rotation resumes');
+  }
+}
 
 // M retains a double-clicked Moon lock. Follow the clock on both cameras
 // without asking for surface detail while the map is up.

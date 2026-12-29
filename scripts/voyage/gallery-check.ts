@@ -10,7 +10,8 @@ import * as THREE from 'three';
 import { HeldControls, IdleTimer, Keys, drag, gamepadReader, thumb } from '../../src/voyage/hands';
 import { Line } from '../../src/world/line';
 import type { Lead } from '../../src/world/lead';
-import { FOUND_IN, LINE } from '../../src/world/stops';
+import { FOUND_IN, LINE, spotOf } from '../../src/world/stops';
+import { Ways, type SceneId } from '../../src/world/ways';
 
 // Run the picture's own input and address handlers, without a DOM or GPU.
 const viewer = readFileSync('src/ui/VoyageView.svelte', 'utf8');
@@ -243,6 +244,81 @@ try {
   line.releasePictures();
   assert.equal(textures.size, 0);
   console.log('ok   a stalled preview cannot hold up a later choice');
+
+  // Back out of a direct visit, then return to Command while the matching
+  // thumbnail is stuck. Drive the real fold handoff, fade and flight home.
+  async function returnToCommand(calm: boolean, found: boolean, full: 'ready' | 'failed' | 'stalled') {
+    const path = found ? '/found/orion' : '/sky/orion', picture = '/voyage/orion/picture.webp';
+    const fold = calm ? 10 : 1250, blend = calm ? 220 : 620;
+    const card = Promise.withResolvers<void>(), photo = Promise.withResolvers<void>();
+    stalled.set('/voyage/orion/card.webp', card.promise);
+    stalled.set(picture, photo.promise);
+    files.length = 0;
+    const gallery = new Line(renderer, Promise.resolve(new THREE.Texture()), true, calm, {
+      onMove() {}, onNear() {},
+    }, lead, undefined, 'orion', found);
+    let address: string = path, released = false, arrived = false, elapsed = 0, handoff = -1, closed = -1;
+    const world = new class extends Ways {
+      stop = this.start.stop; scene: SceneId = 'place'; near = 'orion'; people = found;
+      going = false; riding = false; slow = false; baseless = false;
+      shown = { pad: false, base: false, place: true };
+    }({
+      address: () => address, setAddress: next => { address = next; },
+      wake() {}, release() { released = true; },
+      storyOn: () => false, openStory() {}, closeStory() {},
+    }, spotOf(path), blend);
+    world.attach({ ready: Promise.resolve(), put() {}, async fly() {}, halt() {}, async prepare() {} });
+    world.wantLine = () => { world.line = gallery; gallery.restorePictures('orion', found); };
+    world.place = {
+      async open() { return true; }, async sail() { return false; }, halt() {},
+      fold: () => new Promise(done => setTimeout(done, fold)), close() { closed = elapsed; },
+    };
+    world.onArrive = at => { arrived = at.stop === 'earth'; };
+    world.go({ stop: 'deep', near: 'orion', people: found });
+    await turn();
+    for (elapsed = 10; !arrived && elapsed <= 10000; elapsed += 10) {
+      mock.timers.tick(10);
+      if (elapsed === fold + 120 && full !== 'stalled') {
+        if (full === 'failed') fault = 'before';
+        photo.resolve();
+      }
+      if (elapsed === fold + 300 && full === 'failed') card.resolve();
+      await turn();
+      fault = null;
+      if (elapsed === fold) {
+        assert(!released && world.shown.place && !gallery.on);
+        address = '/command';
+        world.go(spotOf(address), false);
+        assert(released, 'start Earth before the preview arrives');
+      }
+      if (gallery.on) {
+        if (handoff < 0) {
+          handoff = elapsed;
+          assert.equal(gallery.nearestId, 'orion');
+          const image = gallery['cards'].find(c => c.id === 'orion')!;
+          assert.equal(image.mesh.visible, full !== 'stalled');
+          assert.equal(image.mesh.material.uniforms.uFine.value, full === 'ready' ? 1 : 0);
+        }
+        gallery.frame(0.01);
+      }
+    }
+    assert.equal(handoff, full === 'stalled' ? 2500 : fold + (full === 'ready' ? 120 : 300));
+    assert(arrived && address === '/command' && !gallery.on && !world.shown.place);
+    assert.equal(closed - handoff, 150 + blend, 'complete the fade before closing the picture');
+    assert.equal(files.filter(f => f === picture).length, 1, 'one full picture per handoff');
+    gallery.releasePictures();
+    const sent = uploads;
+    stalled.clear();
+    card.resolve();
+    photo.resolve();
+    await turn();
+    assert.equal(uploads, sent, 'ignore a thumbnail arriving after release');
+    assert.equal(textures.size + bitmaps, 0);
+  }
+  for (const calm of [false, true]) for (const found of [false, true]) await returnToCommand(calm, found, 'ready');
+  await returnToCommand(false, false, 'failed');
+  await returnToCommand(true, true, 'stalled');
+  console.log('ok   a folded picture hands off to the first working image without delaying Command');
 
   const decode = Promise.withResolvers<void>();
   const old = '/voyage/orion/picture.webp';

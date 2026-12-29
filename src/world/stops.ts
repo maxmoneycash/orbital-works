@@ -10,7 +10,7 @@ export type StopId = 'pad' | 'earth' | 'moon' | 'roman' | 'deep';
 /** Somewhere to be: a stop, and what is open there. */
 export interface Spot {
   stop: StopId;
-  /** The pad: 'catch' or 'free'. The Moon: 'land'. Roman: 'story'. Deep space: the picture gone into. */
+  /** The pad: 'catch' or 'free'. The Moon: 'land'. Roman: 'story' or 'path'. Deep space: the picture gone into. */
   at?: string;
   /** Deep space, with what people have found in the pictures. */
   people?: boolean;
@@ -64,7 +64,7 @@ export function spotOf(path: string, search = '', gallery?: unknown): Spot {
   }
   if (is('command') || is('earth') || ['command', 'm', 'd'].some((k) => q.has(k)) || q.get('story') === '0') return { stop: 'earth' };
   if (is('roman')) return { stop: 'roman' };
-  if (q.has('story') || q.has('record')) return { stop: 'roman', at: 'story' };
+  if (q.has('story') || q.has('record')) return { stop: 'roman', at: q.get('story') === 'path' ? 'path' : 'story' };
   return { stop: 'pad' };
 }
 
@@ -72,7 +72,7 @@ export function spotOf(path: string, search = '', gallery?: unknown): Spot {
 export function addressOf(s: Spot): string {
   if (s.stop === 'pad') return s.at === 'catch' ? '/catch' : s.at === 'free' ? '/starship' : '/';
   if (s.stop === 'moon') return s.at === 'land' ? '/moon?land' : '/moon';
-  if (s.stop === 'roman') return s.at === 'story' ? '/?story' : '/roman';
+  if (s.stop === 'roman') return s.at === 'path' ? '/?story=path' : s.at === 'story' ? '/?story' : '/roman';
   if (s.stop === 'deep') return `/${s.people ? 'found' : 'sky'}${s.at ? `/${s.at}` : ''}`;
   return '/earth';
 }
