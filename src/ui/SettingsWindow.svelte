@@ -183,7 +183,7 @@
           <div>~1 MB planet textures on demand in orrery</div>
         </div>
       </InfoTip></label>
-      <Select size="xs" value={liteMode ? 'lite' : 'full'} onchange={setTextureQuality}>
+      <Select aria-label="Texture Quality" size="xs" value={liteMode ? 'lite' : 'full'} onchange={setTextureQuality}>
         <option value="full">Full</option>
         <option value="lite">Lite</option>
       </Select>
@@ -200,19 +200,19 @@
   </div>
   <div class="row">
     <label>Bloom<InfoTip>UnrealBloomPass post-processing. Samples bright fragments and applies a Gaussian blur to simulate light bleeding — visible on the sun disc, city lights, and atmosphere rim.</InfoTip></label>
-    <Checkbox bind:checked={settingsStore.graphics.bloom} onchange={onGfxChange} />
+    <label class="check"><Checkbox aria-label="Bloom" bind:checked={settingsStore.graphics.bloom} onchange={onGfxChange} /></label>
   </div>
   <div class="row">
     <label>Anti-Aliasing<InfoTip>SMAA (Enhanced Subpixel Morphological Anti-Aliasing). Multi-pass edge-detection filter that smooths jagged edges on orbit lines, satellite sprites, and the earth limb.</InfoTip></label>
-    <Checkbox checked={settingsStore.graphics.antiAliasing === 'smaa'} onchange={onAaChange} />
+    <label class="check"><Checkbox aria-label="Anti-Aliasing" checked={settingsStore.graphics.antiAliasing === 'smaa'} onchange={onAaChange} /></label>
   </div>
   <div class="row">
     <label>Bump Mapping<InfoTip>Perturbs surface normals in the fragment shader using a height map. Adds visible terrain detail (mountains, craters) to Earth, Moon, and planets without increasing vertex count. Uses 4 neighboring texel samples to estimate the local gradient.</InfoTip></label>
-    <Checkbox bind:checked={settingsStore.graphics.bumpMapping} onchange={onGfxChange} />
+    <label class="check"><Checkbox aria-label="Bump Mapping" bind:checked={settingsStore.graphics.bumpMapping} onchange={onGfxChange} /></label>
   </div>
   <div class="row">
     <label>Curvature AO<InfoTip>Curvature-based ambient occlusion. Computes a Laplacian from 4 height map neighbors vs. the center texel — concave areas (crater floors, valleys) get darkened, adding depth without a separate AO pass.</InfoTip></label>
-    <Checkbox bind:checked={settingsStore.graphics.curvatureAO} onchange={onGfxChange} />
+    <label class="check"><Checkbox aria-label="Curvature AO" bind:checked={settingsStore.graphics.curvatureAO} onchange={onGfxChange} /></label>
   </div>
   <div class="row">
     <label>Sphere Detail<InfoTip>
@@ -225,7 +225,7 @@
         <div><b>Ultra</b> (512×512) — 524k tris, sharpest relief</div>
       </div>
     </InfoTip></label>
-    <Select size="xs" value={String(settingsStore.graphics.sphereDetail)} onchange={onSphereDetailChange}>
+    <Select aria-label="Sphere Detail" size="xs" value={String(settingsStore.graphics.sphereDetail)} onchange={onSphereDetailChange}>
       <option value="32">Low</option>
       <option value="64">Medium</option>
       <option value="128">High</option>
@@ -233,22 +233,22 @@
       <option value="512">Ultra</option>
     </Select>
   </div>
-  <Slider label="Surface Relief" display={reliefDisplay} min={0} max={100} value={settingsStore.graphics.surfaceRelief} oninput={onReliefInput}>
+  <Slider label="Surface Relief" touch={uiStore.isMobile} display={reliefDisplay} min={0} max={100} value={settingsStore.graphics.surfaceRelief} oninput={onReliefInput}>
     {#snippet tip()}<InfoTip>Perturbs vertex positions along normals using the height map. Controls the exaggeration multiplier — 0× is flat, 10× is extreme terrain relief.</InfoTip>{/snippet}
   </Slider>
 
   <h4 class="section-header">Earth</h4>
   <div class="row">
     <label>Atmosphere Glow<InfoTip>Fresnel-based atmospheric rim around Earth — adds a blue scatter tint at the limb and a separate glow shell. Includes surface rim scatter on the day side.</InfoTip></label>
-    <Checkbox bind:checked={settingsStore.graphics.atmosphereGlow} onchange={onGfxChange} />
+    <label class="check"><Checkbox aria-label="Atmosphere Glow" bind:checked={settingsStore.graphics.atmosphereGlow} onchange={onGfxChange} /></label>
   </div>
   <div class="row">
     <label>Cloud Shadows<InfoTip>Ray-sphere intersection per fragment to project cloud layer shadows onto the surface. Only active when clouds are visible.</InfoTip></label>
-    <Checkbox bind:checked={settingsStore.graphics.cloudShadows} onchange={onGfxChange} />
+    <label class="check"><Checkbox aria-label="Cloud Shadows" bind:checked={settingsStore.graphics.cloudShadows} onchange={onGfxChange} /></label>
   </div>
   <div class="row">
     <label>Ocean Specular<InfoTip>Sun glint on ocean surfaces using Fresnel reflectance and a two-lobe specular model. Suppressed under cloud shadows.</InfoTip></label>
-    <Checkbox bind:checked={settingsStore.graphics.oceanSpecular} onchange={onGfxChange} />
+    <label class="check"><Checkbox aria-label="Ocean Specular" bind:checked={settingsStore.graphics.oceanSpecular} onchange={onGfxChange} /></label>
   </div>
 
   <h4 class="section-header">Simulation</h4>
@@ -268,7 +268,7 @@
         <div><b>SGP4</b> — full SGP4/SDP4 numerical propagation for every satellite. Includes J2–J4, drag, lunar/solar perturbations. Most accurate but O(n × segments) propagation calls on every recompute.</div>
       </div>
     </InfoTip></label>
-    <Select size="xs" value={settingsStore.simulation.orbitMode} onchange={onOrbitModeChange}>
+    <Select aria-label="Orbit Mode" size="xs" value={settingsStore.simulation.orbitMode} onchange={onOrbitModeChange}>
       <option value="analytical">Analytical</option>
       <option value="sgp4">SGP4</option>
     </Select>
@@ -283,14 +283,14 @@
         <div><b>Ultra</b> (90) — near-continuous, heaviest</div>
       </div>
     </InfoTip></label>
-    <Select size="xs" value={String(settingsStore.simulation.orbitSegments)} onchange={onOrbitSegmentsChange}>
+    <Select aria-label="Orbit Segments" size="xs" value={String(settingsStore.simulation.orbitSegments)} onchange={onOrbitSegmentsChange}>
       <option value="16">Low</option>
       <option value="30">Medium</option>
       <option value="60">High</option>
       <option value="90">Ultra</option>
     </Select>
   </div>
-  <Slider label="Orbits to Draw" display={orbitsDisplay} min={5} max={50} step={5} value={settingsStore.simulation.orbitsToDraw * 10} oninput={onOrbitsToDrawInput}>
+  <Slider label="Orbits to Draw" touch={uiStore.isMobile} display={orbitsDisplay} min={5} max={50} step={5} value={settingsStore.simulation.orbitsToDraw * 10} oninput={onOrbitsToDrawInput}>
     {#snippet tip()}<InfoTip>How many full orbital periods to render for highlighted satellite orbit paths. Higher values show more of the trajectory but cost more GPU/CPU.</InfoTip>{/snippet}
   </Slider>
   {#if isAnalytical}
@@ -302,7 +302,7 @@
           <div><b>Off</b> — orbits stay frozen at TLE epoch angles</div>
         </div>
       </InfoTip></label>
-      <Checkbox bind:checked={settingsStore.simulation.j2Precession} onchange={onSimChange} />
+      <label class="check"><Checkbox aria-label="J2 Precession" bind:checked={settingsStore.simulation.j2Precession} onchange={onSimChange} /></label>
     </div>
     <div class="row">
       <label>Atmospheric Drag<InfoTip>
@@ -312,7 +312,7 @@
           <div><b>Off</b> — orbits keep their original size</div>
         </div>
       </InfoTip></label>
-      <Checkbox bind:checked={settingsStore.simulation.atmosphericDrag} onchange={onSimChange} />
+      <label class="check"><Checkbox aria-label="Atmospheric Drag" bind:checked={settingsStore.simulation.atmosphericDrag} onchange={onSimChange} /></label>
     </div>
   {/if}
   <div class="row">
@@ -327,7 +327,7 @@
       </div>
       <div>Errors for LEO at ~550 km altitude (~7.6 km/s), 1× speed, 60 FPS. Scales linearly with frame rate — at 30 FPS errors double. Higher orbits are slower and have proportionally less error.</div>
     </InfoTip></label>
-    <Select size="xs" value={String(settingsStore.simulation.updateQuality)} onchange={onUpdateQualityChange}>
+    <Select aria-label="Update Quality" size="xs" value={String(settingsStore.simulation.updateQuality)} onchange={onUpdateQualityChange}>
       <option value="1">Ultra</option>
       <option value="8">High</option>
       <option value="16">Balanced</option>
@@ -345,11 +345,13 @@
       {/each}
     </Select>
   </div>
-  <Slider label="FPS Limit" display={fpsLabelText} min={0} max={482} value={settingsStore.fpsSliderValue} oninput={onFpsInput} />
-  {#if showFpsWarning}
-    <div class="warning">May reduce UI responsiveness</div>
-  {/if}
-  <Slider label="Field of View" display={fovDisplay} min={10} max={120} value={settingsStore.fov} oninput={onFovInput}>
+  <div>
+    <Slider label="FPS Limit" touch={uiStore.isMobile} display={fpsLabelText} min={0} max={482} value={settingsStore.fpsSliderValue} oninput={onFpsInput} />
+    {#if showFpsWarning}
+      <div class="warning">May reduce UI responsiveness</div>
+    {/if}
+  </div>
+  <Slider label="Field of View" touch={uiStore.isMobile} display={fovDisplay} min={10} max={120} value={settingsStore.fov} oninput={onFovInput}>
     {#snippet tip()}<InfoTip>Camera vertical field of view. Lower values give a telephoto/zoomed-in effect, higher values give a wide-angle/fisheye look. Default is 45°.</InfoTip>{/snippet}
   </Slider>
   <div class="row">
@@ -366,7 +368,7 @@
 
 {#if uiStore.isMobile}
   <MobileSheet id="settings" title="Settings" icon={settIcon}>
-    {@render windowContent()}
+    <div class="phone">{@render windowContent()}</div>
   </MobileSheet>
 {:else}
   <DraggableWindow id="settings" title="Settings" icon={settIcon} bind:open={uiStore.settingsOpen} initialX={10} initialY={490}>
@@ -380,7 +382,8 @@
     color: var(--text-ghost);
     font-weight: normal;
     margin: 10px 0 6px;
-    padding-bottom: 4px;  }
+    padding-bottom: 4px;
+  }
   .section-header:first-child { margin-top: 0; }
   .row {
     display: flex;
@@ -390,6 +393,7 @@
     margin-bottom: 6px;
   }
   .row label, .layout-label { color: var(--text-dim); font-size: 12px; }
+  .check { display: grid; place-items: center; cursor: pointer; }
   :global(.tz-select) {
     max-width: 180px;
     overflow: hidden;
@@ -407,4 +411,31 @@
     .section-header { margin: 14px 0 8px; }
   }
 
+  /* Use the sheet's scroller even in landscape. Let rows wrap when zoomed. */
+  .phone {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    gap: 4px 20px;
+    align-items: center;
+  }
+  .phone .section-header, .phone p { grid-column: 1 / -1; }
+  .phone .row {
+    min-width: 0;
+    min-height: 44px;
+    margin-bottom: 0;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .phone .row label, .phone .layout-label { font-size: 14px; }
+  .phone .row :global(.sel), .phone .row :global(.btn) {
+    min-height: 44px;
+    max-width: 100%;
+    font-size: 16px;
+    overflow-wrap: anywhere;
+  }
+  .phone .row :global(.btn) { font-size: 13px; }
+  .phone .row :global(.tz-select) { max-width: min(180px, 100%); }
+  .phone .check { width: 44px; height: 44px; }
+  .phone .check :global(.cb) { width: 16px; height: 16px; }
+  .phone .warning { margin: 4px 0; }
 </style>

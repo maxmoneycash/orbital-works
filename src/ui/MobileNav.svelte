@@ -108,8 +108,8 @@
        stays visible behind the blur. --mobile-nav-footprint accounts for both
        this offset and the bar's height. */
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    left: 12px;
-    right: 12px;
+    left: max(12px, env(safe-area-inset-left, 0px));
+    right: max(12px, env(safe-area-inset-right, 0px));
     margin-inline: auto;
     max-width: 400px;
     height: 54px;
@@ -128,10 +128,18 @@
       0 1px 2px rgba(0, 0, 0, 0.3),
       0 16px 44px rgba(0, 0, 0, 0.5);
   }
-  :global(#ui-overlay:has(.sheet.keyboard)) .mobile-nav { visibility: hidden; }
+  :global(#ui-overlay:has(.sheet.keyboard, .sheet.short)) .mobile-nav { visibility: hidden; }
   /* Leave the column of destinations tappable down to the launch pad. */
   @media (max-height: 500px) and (min-width: 400px) {
     .mobile-nav { max-width: min(400px, calc(100% - 124px - 2 * env(safe-area-inset-right, 0px))); }
+  }
+  /* At high zoom the pad would cover More. Keep the tabs in place when
+     the strip steps aside, so a second tap can close the same tool. */
+  @media (max-width: 399px) and (max-height: 360px) {
+    .mobile-nav {
+      left: max(6px, env(safe-area-inset-left, 0px));
+      right: calc(62px + env(safe-area-inset-right, 0px));
+    }
   }
   /* Blur is expensive and, on a browser without it, a 72%-opaque bar over a
      moving globe is unreadable. Fall back to the opaque panel colour. */

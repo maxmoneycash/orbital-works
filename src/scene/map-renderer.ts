@@ -374,16 +374,17 @@ export class MapRenderer {
     cfg: AppConfig,
     hideUnselected: boolean,
     selectedSats: Set<Satellite>,
-    cam2dZoom: number,
     touchCount: number,
   ): Satellite | null {
     // Convert mouse position to world 2D coords (screen Y is inverted vs Three.js Y)
     const mouseWorldX = camera2d.left + (mousePos.x / window.innerWidth) * (camera2d.right - camera2d.left);
     const mouseWorldY = camera2d.top + (mousePos.y / window.innerHeight) * (camera2d.bottom - camera2d.top);
 
-    const touchScale = touchCount > 0 || ('ontouchstart' in window) ? 2.0 : 1.0;
-    const hitRadius = 12.0 * 1.0 * touchScale / cam2dZoom;
-    let closestDist = 9999;
+    // The zoom is already in the visible frustum. Express the radius in
+    // CSS pixels so rotating a phone doesn't shrink the same tap target.
+    const radiusPx = touchCount > 0 || 'ontouchstart' in window ? 24 : 12;
+    const worldPerPx = (camera2d.top - camera2d.bottom) / window.innerHeight;
+    let closestSq = (radiusPx * worldPerPx) ** 2;
     let hoveredSat: Satellite | null = null;
 
     for (const sat of satellites) {
@@ -392,12 +393,13 @@ export class MapRenderer {
 
       const mc = getMapCoordinates(sat.currentPos, gmstDeg, cfg.earthRotationOffset);
       // Check all 3 x-offsets for wrap-around
-      for (const off of [-MAP_W, 0, MAP_W]) {
-        const dx = (mc.x + off) - mouseWorldX;
-        const dy = -mc.y - mouseWorldY;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < hitRadius && dist < closestDist) {
-          closestDist = dist;
+      const dy = -mc.y - mouseWorldY;
+      if (dy * dy >= closestSq) continue;
+      for (let off = -MAP_W; off <= MAP_W; off += MAP_W) {
+        const dx = mc.x + off - mouseWorldX;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < closestSq) {
+          closestSq = distSq;
           hoveredSat = sat;
         }
       }

@@ -277,6 +277,15 @@
     @media (hover: hover) { #strip a:hover i { transform: scale(1.22); opacity: 1; } #strip a:hover span { opacity: 1; transform: none; } }
     @media (max-width: 767px) { #strip { right: calc(6px + env(safe-area-inset-right, 0px)); } }
     @media (max-height: 420px) { #strip { --step: 40px; right: calc(10px + env(safe-area-inset-right, 0px)); } }
+    @media (max-height: 240px) {
+      html[data-at="earth"] #strip {
+        --edge: max(env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px));
+        --step: min(40px, calc((100dvh - 12px - 2 * var(--edge)) / 5));
+      }
+      html[data-at="earth"] #strip i { width: min(27px, var(--step) * 0.7); height: min(27px, var(--step) * 0.7); }
+      html[data-at="earth"] #strip b { bottom: 2px; width: calc(var(--step) - 4px); height: calc(var(--step) - 4px); left: calc(24px - var(--step) / 2); }
+      html[data-at="earth"] #strip a + a::after { height: 0; }
+    }
     /* Pressed before the 3D is in: say so, but not for the blink it usually takes. */
     #door-wait { z-index: 3001; left: calc(20px + env(safe-area-inset-left, 0px)); top: calc(16px + env(safe-area-inset-top, 0px)); font: 400 14px/44px 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); pointer-events: none; }
     html[data-door="go"] #door-wait { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out 0.6s; }

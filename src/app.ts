@@ -1819,7 +1819,7 @@ export class App {
   private tryStartOrbitScrub(): boolean {
     if (this.viewMode !== ViewMode.VIEW_3D) return false;
     this.raycaster.setFromCamera(this.input.mouseNDC, this.camera3d);
-    this.scrubSat = this.selectedSats.values().next().value ?? null;
+    this.scrubSat = this.orbitRenderer.scrubTarget(this.selectedSats);
     if (!this.scrubSat) return false;
     const hit = this.orbitRenderer.scrubOrbitFromRay(
       this.raycaster, this.camera3d, this.input.mousePos, timeStore.epoch, 40, this.scrubSat,
@@ -1896,7 +1896,7 @@ export class App {
       } else if (this.viewMode === ViewMode.VIEW_3D) {
         this.detectHover3D();
       } else {
-        this.hoveredSat = this.mapRenderer.detectHover(this.input.mousePos, this.camera2d, this.satellites, this.timeSystem.getGmstDeg(), this.cfg, this.hideUnselected, this.selectedSats, this.camera.zoom2d, this.input.touchCount);
+        this.hoveredSat = this.mapRenderer.detectHover(this.input.mousePos, this.camera2d, this.satellites, this.timeSystem.getGmstDeg(), this.cfg, this.hideUnselected, this.selectedSats, this.input.touchCount);
       }
     }
     if (this.hoveredSat) this.toggleSat(this.hoveredSat);
@@ -2242,7 +2242,7 @@ export class App {
       if (this.viewMode === ViewMode.VIEW_3D) {
         this.detectHover3D();
       } else {
-        this.hoveredSat = this.mapRenderer.detectHover(this.input.mousePos, this.camera2d, this.satellites, this.timeSystem.getGmstDeg(), this.cfg, this.hideUnselected, this.selectedSats, this.camera.zoom2d, this.input.touchCount);
+        this.hoveredSat = this.mapRenderer.detectHover(this.input.mousePos, this.camera2d, this.satellites, this.timeSystem.getGmstDeg(), this.cfg, this.hideUnselected, this.selectedSats, this.input.touchCount);
       }
     }
 
@@ -2257,7 +2257,7 @@ export class App {
       if (this.hitTestObserver()) {
         this.renderer.domElement.style.cursor = 'grab';
       } else if (this.viewMode === ViewMode.VIEW_3D && this.selectedSats.size > 0) {
-        const firstSel = this.selectedSats.values().next().value;
+        const firstSel = this.orbitRenderer.scrubTarget(this.selectedSats);
         if (firstSel) {
           this.raycaster.setFromCamera(this.input.mouseNDC, this.camera3d);
           const near = this.orbitRenderer.scrubOrbitFromRay(this.raycaster, this.camera3d, this.input.mousePos, timeStore.epoch, 40, firstSel);

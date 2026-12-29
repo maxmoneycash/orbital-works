@@ -35,9 +35,9 @@ const line = renderer['normalLines'];
 const bytes = () => [line.geometry.getAttribute('position')?.array, renderer['precomputedAll'], renderer['perifocalAll']]
   .reduce((n, array) => n + (array?.byteLength ?? 0), 0);
 let epoch = a.epochDays;
-function draw(sats: Satellite[], selected: Satellite[] = [], hover: Satellite | null = null, fade = 1) {
+function draw(sats: Satellite[], selected: Satellite[] = [], hover: Satellite | null = null, fade = 1, orbits = 3) {
   now += 50;
-  renderer.update(sats, epoch, hover, new Set(selected), selected.length, fade, 3, defaultConfig);
+  renderer.update(sats, epoch, hover, new Set(selected), selected.length, fade, orbits, defaultConfig);
 }
 function checkSGP4(sats: Satellite[], segments: number) {
   assert(line.visible);
@@ -78,7 +78,7 @@ uiStore.passes = [{
 Object.defineProperty(uiStore, 'selectedPassIdx', { value: 0 });
 draw(catalogue, [a], b);
 assert(renderer['highlightLine'].visible && renderer['nadirLine'].visible);
-assert(renderer.orbitScrubPoints.length && renderer.orbitScrubPeriod > 0);
+assert(renderer['highlightLine'].geometry.drawRange.count > 0);
 assert(renderer['passArcLine'].visible && renderer['passTcaMarker'].visible);
 assert.equal(uiStore.labels.tca.text, 'TCA 45°');
 renderer.showNormalOrbits = true;
@@ -94,7 +94,45 @@ const uploaded = line.geometry.getAttribute('position') as THREE.BufferAttribute
 const revision = uploaded.version;
 draw(catalogue);
 assert.equal(uploaded.version, revision, 'unchanged frame reuses the upload');
-console.log('Highlights, scrub points and pass arcs work independently of the background tracks.');
+console.log('Highlights and pass arcs work independently of the background tracks.');
+
+// With the clock paused, the settings slider alone must move the end of the track.
+const positions = renderer['highlightBuffer'];
+draw(catalogue, [a]);
+let matches = 0;
+for (const orbits of [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5]) {
+  draw(catalogue, [a], null, 1, orbits);
+  const end = renderer['highlightLine'].geometry.drawRange.count - 1;
+  const expected = calculatePosition(a, epoch + orbits * TWO_PI / a.meanMotion / 86400);
+  const actual = new THREE.Vector3().fromBufferAttribute(positions, end).multiplyScalar(DRAW_SCALE);
+  if (actual.distanceTo(expected) < 0.001) matches++;
+  const previous = positions.version;
+  draw(catalogue, [a], null, 1, orbits);
+  assert.equal(positions.version, previous, 'unchanged paused highlight reuses its upload');
+}
+console.log('Paused trajectory endpoints within one meter:', matches, '/ 10');
+assert.equal(matches, 10);
+
+// A jump ends on the same epoch. The next paused frame restores full quality.
+epoch += 1 / 86400;
+draw(catalogue, [a], null, 1, 0.5);
+const fastPoints = renderer['highlightLine'].geometry.drawRange.count;
+draw(catalogue, [a], null, 1, 0.5);
+assert(renderer['highlightLine'].geometry.drawRange.count > fastPoints, 'restore the full sample count after a jump');
+
+// The first *visible* selected trajectory owns the drag. Hidden passes
+// should also release their arc, markers and labels, including when paused.
+uiStore.toggleSatVisibility(a.noradId);
+draw(catalogue, [a, b, c]);
+assert(!renderer['passArcLine'].visible && !renderer['passTcaMarker'].visible, 'hidden pass');
+assert.equal(uiStore.labels.tca.drawPos, null);
+assert.equal(renderer.scrubTarget(new Set(catalogue)), b);
+assert.equal(renderer.scrubTarget(new Set([a])), null);
+uiStore.toggleSatVisibility(a.noradId);
+draw(catalogue, [a, b, c]);
+assert.equal(renderer.scrubTarget(new Set(catalogue)), a);
+assert(renderer['passArcLine'].visible && renderer['passTcaMarker'].visible && uiStore.labels.tca.drawPos);
+console.log('Hiding a track releases its scrub target and pass arc until restored.');
 
 let released = 0;
 const old = line.geometry;

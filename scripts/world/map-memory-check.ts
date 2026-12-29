@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { defaultConfig } from '../../src/config';
-import { FP_PTS, FP_RINGS, MAP_W, satColorGl } from '../../src/constants';
+import { FP_PTS, FP_RINGS, MAP_H, MAP_W, satColorGl } from '../../src/constants';
 import { orbitOmm } from '../../src/game/sim';
 import type { Satellite } from '../../src/types';
 
@@ -109,3 +109,32 @@ draw(20, satellites[20], 0.5);
 checkHighlights(20, 200);
 assert.deepEqual(disposed, [1, 1, 1]);
 console.log('Growth disposes replaced buffers, keeps the visible map copies and honors the 20-satellite cap.');
+
+// A dot's hit area is in CSS pixels, independent of zoom, rotation or
+// the projection offset used to keep a selected satellite above a sheet.
+const { getMapCoordinates } = await import('../../src/astro/coordinates');
+const mc = getMapCoordinates(satellites[0].currentPos, 0, defaultConfig.earthRotationOffset);
+let hits = 0, misses = 0, cases = 0;
+for (const [width, height, sheet, side, fingers] of [
+  [568, 320, 238, 0, 1], [844, 390, 0, 388, 1], [320, 568, 265, 0, 1],
+  [390, 844, 0, 0, 1], [1280, 720, 0, 0, 0], [2560, 1440, 0, 0, 0],
+]) {
+  Object.assign(window, { innerWidth: width, innerHeight: height });
+  for (const zoom of [0.5, 1, 4]) {
+    const perPixel = MAP_H / zoom / height;
+    const x = (width - side) / 2, y = (height - sheet) / 2;
+    camera2d.left = mc.x - x * perPixel;
+    camera2d.right = camera2d.left + width * perPixel;
+    camera2d.top = -mc.y + y * perPixel;
+    camera2d.bottom = camera2d.top - height * perPixel;
+    const pick = (dx: number) => map.detectHover(new THREE.Vector2(x + dx, y), camera2d,
+      satellites.slice(0, 1), 0, defaultConfig, false, new Set(), fingers);
+    const radius = fingers ? 24 : 12;
+    if (pick(radius - 1) === satellites[0]) hits++;
+    if (pick(radius + 1) === null) misses++;
+    cases++;
+  }
+}
+console.log('Map selections just inside target:', hits, '/', cases, 'rejected outside:', misses, '/', cases);
+assert.equal(hits, cases);
+assert.equal(misses, cases);

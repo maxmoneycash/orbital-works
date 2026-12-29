@@ -22,6 +22,8 @@
     if (currentPreset) {
       const target = currentPreset === 'rtx' ? 'standard' : 'rtx';
       settingsStore.applyGraphics(getPresetSettings(target));
+    } else if (uiStore.isMobile) {
+      uiStore.openMobileSheet('settings');
     } else {
       uiStore.settingsOpen = true;
     }
@@ -33,8 +35,26 @@
 </script>
 
 {#snippet viewIcon()}<span class="title-icon">{@html ICON_VIEW}</span>{/snippet}
+{#snippet satelliteControls()}
+  <div class="section">
+    <div class="section-header">Satellites</div>
+    <label class="toggle-label" title="Focus on selected satellite only">
+      <Checkbox bind:checked={uiStore.hideUnselected}
+        onchange={() => uiStore.setToggle('hideUnselected', uiStore.hideUnselected)} />
+      Spotlight
+    </label>
+    <label class="toggle-label" title="Show orbit trajectories">
+      <Checkbox bind:checked={uiStore.showOrbits}
+        onchange={() => uiStore.setToggle('showOrbits', uiStore.showOrbits)} />
+      Orbits
+    </label>
+  </div>
+{/snippet}
 {#snippet windowContent()}
-  <div class="view-content">
+  <div class="view-content" class:phone={uiStore.isMobile}>
+    {#if uiStore.isMobile && uiStore.satTogglesVisible}
+      {@render satelliteControls()}
+    {/if}
     <div class="section">
       <div class="section-header">Rendering</div>
       {#if isCustomized}
@@ -81,19 +101,7 @@
     {/if}
 
     {#if uiStore.satTogglesVisible}
-      <div class="section">
-        <div class="section-header">Satellites</div>
-        <label class="toggle-label" title="Focus on selected satellite only">
-          <Checkbox bind:checked={uiStore.hideUnselected}
-            onchange={() => uiStore.setToggle('hideUnselected', uiStore.hideUnselected)} />
-          Spotlight
-        </label>
-        <label class="toggle-label" title="Show orbit trajectories">
-          <Checkbox bind:checked={uiStore.showOrbits}
-            onchange={() => uiStore.setToggle('showOrbits', uiStore.showOrbits)} />
-          Orbits
-        </label>
-      </div>
+      {#if !uiStore.isMobile}{@render satelliteControls()}{/if}
 
       {#if uiStore.earthTogglesVisible || uiStore.viewMode === ViewMode.VIEW_SKY}
         <div class="section">
@@ -181,4 +189,13 @@
   .toggle-label:hover { color: var(--text); }
   button.toggle-label { padding: 0; border: 0; background: none; font-family: inherit; }
 
+  .view-content.phone {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(124px, 100%), 1fr));
+    min-width: 0;
+    gap: 12px;
+  }
+  .phone .section { gap: 0; }
+  .phone .toggle-label { min-height: 44px; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .phone .toggle-label :global(.cb) { width: 16px; height: 16px; }
 </style>

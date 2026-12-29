@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEG2RAD, MAP_H } from '../constants';
+import { DEG2RAD, MAP_H, MAP_W } from '../constants';
 
 /**
  * Owns all camera state (3D orbital + 2D orthographic) and per-frame lerp logic.
@@ -243,11 +243,22 @@ export class CameraController {
     this._targetCamDistance = Math.max(minZoom, this._targetCamDistance);
   }
 
-  /** Apply pinch-zoom scale to 2D zoom with clamping. */
-  pinchZoom2d(scale: number): void {
+  /** Unlocked pinches keep the map point between the fingers in place.
+   * A tracked object instead stays at the center of the free viewport. */
+  pinchZoom2d(scale: number, x?: number, y?: number): void {
     if (scale <= 0 || !Number.isFinite(scale)) return;
-    this._targetCam2dZoom *= scale;
-    this._targetCam2dZoom = Math.max(0.1, this._targetCam2dZoom);
+    const from = this._targetCam2dZoom;
+    const to = Math.max(0.1, from * scale);
+    if (!Number.isFinite(to) || from === to) return;
+    this._targetCam2dZoom = to;
+    if (x === undefined || y === undefined) return;
+    const cx = (1 - this._viewOffsetX) * window.innerWidth / 2;
+    const cy = (1 - this._viewOffsetY) * window.innerHeight / 2;
+    const delta = MAP_H / Math.max(1, window.innerHeight) * (1 / from - 1 / to);
+    const target = this._targetCam2dTarget;
+    target.x = THREE.MathUtils.clamp(target.x + (x - cx) * delta, -MAP_W / 2, MAP_W / 2);
+    target.y -= (y - cy) * delta;
+    this.clamp2dBounds();
   }
 
   // ====================== Sky view ======================
@@ -428,7 +439,9 @@ export class CameraController {
 
     // Lerp 2D state
     this._cam2dZoom += (this._targetCam2dZoom - this._cam2dZoom) * smooth;
-    this._cam2dTarget.lerp(this._targetCam2dTarget, smooth);
+    // Projected displacement is proportional to zoom. Interpolate in
+    // screen space so the focal point stays put during the easing too.
+    this._cam2dTarget.lerp(this._targetCam2dTarget, smooth * this._targetCam2dZoom / this._cam2dZoom);
 
     // Lerp 3D state
     this._camAngleX += (this._targetCamAngleX - this._camAngleX) * smooth;

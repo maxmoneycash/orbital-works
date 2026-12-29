@@ -33,8 +33,8 @@
 <style>
   .top-panel {
     position: absolute;
-    top: 14px;
-    left: 18px;
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    left: calc(18px + env(safe-area-inset-left, 0px));
     transition: opacity 0.3s;
   }
   .top-panel.quiet { opacity: 0; }

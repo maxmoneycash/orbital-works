@@ -187,6 +187,9 @@ export class InputHandler {
 
     window.addEventListener('mousedown', (e) => {
       this._pointerOverUI = e.target !== this._canvas;
+      // A slider or sheet drag that crosses onto the map still belongs
+      // to the control where it began.
+      if (this._pointerOverUI) return;
       if (e.button === 0) {
         this._leftDown = true;
         this._leftDownPos.set(e.clientX, e.clientY);
@@ -545,7 +548,14 @@ export class InputHandler {
         if (vm === ViewMode.VIEW_SKY) {
           this.camera.pinchSkyZoom(scale);
         } else if (vm === ViewMode.VIEW_2D) {
-          this.camera.pinchZoom2d(scale);
+          const lock = this.cb.getActiveLock();
+          if (lock === TargetLock.NONE || lock === TargetLock.EARTH) {
+            // Earth otherwise resets the map to (0,0) on every frame.
+            if (lock === TargetLock.EARTH) this.cb.clearTargetLock();
+            this.camera.pinchZoom2d(scale, centerX, centerY);
+          } else {
+            this.camera.pinchZoom2d(scale);
+          }
         } else {
           this.camera.pinchZoom3d(scale, this.cb.getMinZoom());
           this.cb.onZoom(Math.log(scale) * 9);

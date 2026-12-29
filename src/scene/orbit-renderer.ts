@@ -92,6 +92,8 @@ export class OrbitRenderer {
 
   // Highlight orbit dirty tracking — skip SGP4 recompute when nothing changed
   private _lastHighlightEpoch = NaN;
+  private _lastHighlightOrbits = NaN;
+  private _lastHighlightFast = false;
   private _lastHighlightVersion = -1;
   private _lastHighlightHovered: Satellite | null = null;
   private _lastHighlightHiddenVersion = -1;
@@ -103,10 +105,6 @@ export class OrbitRenderer {
     this.normalEnabled = show;
     if (!show) this.releaseNormalOrbits();
   }
-
-  // Orbit scrub: cached time→position for dragging along orbit to change time
-  orbitScrubPoints: { epoch: number; sx: number; sy: number; sz: number }[] = [];
-  orbitScrubPeriod = 0; // orbital period in days (for wrap-around)
 
   // Fat pass arc (AOS → LOS thick line overlay)
   private passArcLine: Line2;
@@ -517,15 +515,20 @@ export class OrbitRenderer {
       const hiddenIds = uiStore.hiddenSelectedSats;
       const ECLIPSE_DIM = 0.3;
 
-      // Dirty check: skip expensive SGP4 recompute when epoch and selection haven't changed
+      // Even while paused, changing the orbit span or settling after a time
+      // jump changes the sampled path, its resolution or its eclipse colors.
       const hiddenVersion = uiStore.hiddenSelectedSatsVersion;
       const hlDirty = currentEpoch !== this._lastHighlightEpoch
+        || orbitsToDraw !== this._lastHighlightOrbits
+        || fastTime !== this._lastHighlightFast
         || selectedSatsVersion !== this._lastHighlightVersion
         || hoveredSat !== this._lastHighlightHovered
         || hiddenVersion !== this._lastHighlightHiddenVersion;
 
       if (hlDirty) {
         this._lastHighlightEpoch = currentEpoch;
+        this._lastHighlightOrbits = orbitsToDraw;
+        this._lastHighlightFast = fastTime;
         this._lastHighlightVersion = selectedSatsVersion;
         this._lastHighlightHovered = hoveredSat;
         this._lastHighlightHiddenVersion = hiddenVersion;
@@ -542,9 +545,6 @@ export class OrbitRenderer {
         const moonEci = moonPositionECI(currentEpoch);
         const moonRender = { x: moonEci.x, y: moonEci.z, z: -moonEci.y };
         const checkSolarEclipse = solarEclipsePossible(moonRender, sunRender);
-
-        // Cache orbit scrub points for the first highlighted sat only
-        const scrubPts: { epoch: number; sx: number; sy: number; sz: number }[] = [];
 
         for (let si = 0; si < highlightSats.length; si++) {
           const sat = highlightSats[si];
@@ -565,10 +565,6 @@ export class OrbitRenderer {
             const t = currentEpoch + i * timeStep;
             calculatePosition(sat, t, this._tmpPos);
             const px2 = this._tmpPos.x, py2 = this._tmpPos.y, pz2 = this._tmpPos.z;
-            // Cache scrub points for first visible highlighted sat (one orbit only)
-            if ((si === 0 || (scrubPts.length === 0 && si > 0)) && t <= currentEpoch + periodDays) {
-              scrubPts.push({ epoch: t, sx: px2 / DRAW_SCALE, sy: py2 / DRAW_SCALE, sz: pz2 / DRAW_SCALE });
-            }
             // Eclipse check: skip during fast time for performance
             let dim = 1.0;
             if (!fastTime) {
@@ -592,11 +588,6 @@ export class OrbitRenderer {
             px = cx; py = cy; pz = cz;
             prevDim = dim;
           }
-        }
-
-        this.orbitScrubPoints = scrubPts;
-        if (highlightSats.length > 0) {
-          this.orbitScrubPeriod = TWO_PI / highlightSats[0].meanMotion / 86400.0;
         }
 
         this.highlightBuffer.needsUpdate = true;
@@ -670,7 +661,7 @@ export class OrbitRenderer {
       // --- Fat pass arc (AOS → LOS) ---
       const passIdx = uiStore.selectedPassIdx;
       const passList = uiStore.activePassList;
-      if (passIdx >= 0 && passIdx < passList.length) {
+      if (passIdx >= 0 && passIdx < passList.length && !hiddenIds.has(passList[passIdx].satNoradId)) {
         const pass = passList[passIdx];
         const arcKey = `${selectedSatsVersion}:${pass.satNoradId}:${pass.aosEpoch}:${pass.losEpoch}`;
         if (arcKey !== this.lastPassArcKey) {
@@ -922,6 +913,17 @@ export class OrbitRenderer {
     this.releaseNormalOrbits();
   }
 
+  /** Hover and drag use the same first visible selection as the rendered
+   * tracks. The ray test below works directly from the orbital elements. */
+  scrubTarget(selected: ReadonlySet<Satellite>): Satellite | null {
+    let index = 0;
+    for (const sat of selected) {
+      if (index++ >= this.maxHighlightOrbits) break;
+      if (!uiStore.hiddenSelectedSats.has(sat.noradId)) return sat;
+    }
+    return null;
+  }
+
   /**
    * Analytical orbit scrub: intersect a camera ray with the orbital plane,
    * find the closest true anomaly on the ellipse, and convert to epoch.
@@ -932,8 +934,7 @@ export class OrbitRenderer {
     mousePos: THREE.Vector2, currentEpoch: number, hitThresholdPx: number,
     sat?: Satellite,
   ): { M: number; dist: number } | null {
-    // Use provided sat, or fall back to the first satellite that has scrub points
-    if (!sat) return null;
+    if (!sat || uiStore.hiddenSelectedSats.has(sat.noradId)) return null;
 
     // Get orbital plane orientation (J2-corrected)
     const corrected = this.j2Enabled ? getCorrectedElements(sat, currentEpoch) : null;

@@ -122,11 +122,27 @@
   #ui-overlay > :global(*) {
     pointer-events: auto;
   }
+  /* A clock at zero opacity and the space between buttons still covered
+     the map. Only actual controls should intercept a tap or pinch here. */
+  #ui-overlay > :global(.top-panel),
+  #ui-overlay > :global(.stats-panel.phone) { pointer-events: none; }
+  #ui-overlay:not(.elsewhere) > :global(.stats-panel.phone button) { pointer-events: auto; }
+
+  /* The source warning shares the top line with Refresh. Let the clock
+     use the next line when the two readings would run into one another. */
+  @media (max-width: 440px) {
+    #ui-overlay:has(> :global(.stats-panel.phone [role="status"]:not(:empty))) > :global(.top-panel) {
+      top: calc(34px + env(safe-area-inset-top, 0px));
+    }
+  }
+  @media (max-width: 350px) and (max-height: 300px) {
+    #ui-overlay > :global(.top-panel) { top: calc(34px + env(safe-area-inset-top, 0px)); }
+  }
 
   /* Keep the flight, its clock and navigation visible next to the mission.
      Other sheets (including the keyboard layout) use the whole width. */
   @media (min-width: 560px) and (max-height: 500px) {
-    #ui-overlay:has(> :global(.sheet.mission:not(.keyboard))) {
+    #ui-overlay:has(> :global(.sheet.mission:not(.keyboard, .short))) {
       --left: env(safe-area-inset-left, 0px);
       --panel: calc(clamp(320px, 46vw, 435px) + env(safe-area-inset-right, 0px));
 
@@ -156,7 +172,7 @@
     }
   }
   @media (min-width: 560px) and (max-width: 749px) and (max-height: 500px) {
-    #ui-overlay:has(> :global(.sheet.mission:not(.keyboard))) > :global(.stats-panel.phone) {
+    #ui-overlay:has(> :global(.sheet.mission:not(.keyboard, .short))) > :global(.stats-panel.phone) {
       top: calc(34px + env(safe-area-inset-top, 0px));
     }
   }

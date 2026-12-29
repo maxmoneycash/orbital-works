@@ -36,9 +36,12 @@ const picks: number[][] = [];
 const record = (name: string) => () => actions.push(name);
 let marker = false, orbit = false;
 let mode = ViewMode.VIEW_3D;
+let activeLock = TargetLock.SAT;
+let focus: number[] = [];
 const camera = {
   orbitWithVelocity: record('rotate'), pan3dWithVelocity: record('pan'),
-  pan2dWithVelocity: record('map pan'), pinchZoom2d: record('map zoom'), pinchSkyZoom: record('sky zoom'),
+  pan2d: record('mouse pan'), pan2dWithVelocity: record('map pan'), pinchSkyZoom: record('sky zoom'),
+  pinchZoom2d(_scale: number, ...anchor: number[]) { focus = anchor; actions.push('map zoom'); },
   pinchZoom3d: record('pinch'), startInertia: record('coast'), stopInertia: record('stop'),
   updateCamera2dProjection() {},
 };
@@ -122,6 +125,7 @@ for (const [w, h] of [[568, 320], [390, 844]]) {
 }
 const input = new InputHandler(canvas, camera, {
   getViewMode: () => mode, getOrreryMode: () => false, getMinZoom: () => 1,
+  getActiveLock: () => activeLock,
   onZoom: (delta: number) => assert(Number.isFinite(delta)),
   onSelect(e: Touch | MouseEvent) { actions.push('select'); picks.push([e.clientX, e.clientY]); },
   onDoubleClick3D: record('lock'), clearTargetLock: record('unlock'),
@@ -284,5 +288,28 @@ for (mode of [ViewMode.VIEW_2D, ViewMode.VIEW_SKY]) {
   touch('touchstart', [103], [103]);
   touch('touchend', [], [103]);
   assert.equal(actions.at(-1), name + ' lock');
+}
+mode = ViewMode.VIEW_2D;
+for (activeLock of [TargetLock.MOON, TargetLock.SAT, TargetLock.NONE, TargetLock.EARTH]) {
+  actions.length = 0;
+  touch('touchstart', [80, 160], [80, 160]);
+  touch('touchmove', [60, 180], [60, 180]);
+  touch('touchend', [], [60, 180]);
+  assert.deepEqual(focus, activeLock === TargetLock.EARTH || activeLock === TargetLock.NONE ? [120, 100] : []);
+  assert.equal(actions.includes('unlock'), activeLock === TargetLock.EARTH, 'keep tracked objects locked');
+}
+
+// Crossing the canvas edge while dragging a sheet must not move the map.
+function mouse(type: string, onCanvas: boolean, x: number) {
+  const e = Object.assign(new Event(type), { button: 0, clientX: x, clientY: 100, movementX: 30, movementY: 0 });
+  Object.defineProperty(e, 'target', { value: onCanvas ? canvas : page });
+  view.dispatchEvent(e);
+}
+for (const onCanvas of [false, true]) {
+  actions.length = 0;
+  mouse('mousedown', onCanvas, 100);
+  mouse('mousemove', true, 130);
+  mouse('mouseup', true, 130);
+  assert.deepEqual(actions, onCanvas ? ['mouse pan', 'unlock'] : []);
 }
 console.log('ok   Earth taps, drag, pinch, observer, orbit and interrupted gestures');

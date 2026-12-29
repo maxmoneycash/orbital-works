@@ -122,6 +122,28 @@ for (const [w, h, offset, zoom] of [[568, 320, 129, 1], [390, 844, 220, 3]]) {
 }
 console.log('ok   touch pans respect screen pixels and only released swipes coast');
 
+// An unlocked map zooms into the point under the fingers, even while
+// the camera is easing or the map is sitting beside/above a sheet.
+let worstDrift = 0;
+for (const [w, h, side, bottom] of [[390, 844, 0, 360], [568, 320, 0, 238], [844, 390, 388, 0]]) {
+  resize(w, h);
+  camera.resetView();
+  camera.setViewOffset(side / 2, bottom / 2);
+  for (let i = 0; i < 30; i++) camera.updateFrame(0.1, 0, false);
+  const x = (w - side) * 0.75, y = (h - bottom) * 0.4;
+  const anchor = new THREE.Vector3(2 * x / w - 1, 1 - 2 * y / h, 0).unproject(map);
+  for (const scale of [1.5, 4 / 3, 0.5]) {
+    camera.pinchZoom2d(scale, x, y);
+    for (let i = 0; i < 40; i++) {
+      camera.updateFrame(1 / 60, 0, false);
+      const p = anchor.clone().project(map);
+      worstDrift = Math.max(worstDrift, Math.hypot((1 + p.x) * w / 2 - x, (1 - p.y) * h / 2 - y));
+    }
+  }
+}
+console.log('Map drift during off-center 2× pinch and return:', worstDrift.toFixed(2), 'px');
+assert(worstDrift < 0.5);
+
 // InputHandler has already recognized a pinch at 206 px. The rest of a
 // slow spread to 240 px arrives as individual moves smaller than one percent.
 function spread(pinch: (scale: number) => void) {

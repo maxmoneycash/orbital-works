@@ -32,6 +32,7 @@
   let searchQuery = $state('');
   let searchOpen = $state(false);
   const listId = $props.id();
+  let revealId = $state<number | null>(null);
 
   // When a new sat is added, collapse all and expand the new one
   $effect(() => {
@@ -39,7 +40,20 @@
     if (id !== null) {
       expandedSats = new Set([id]);
       uiStore.lastAddedSatNoradId = null;
+      if (uiStore.activeMobileSheet === 'selection') revealId = id;
     }
+  });
+
+  // The selection snapshot arrives on the next tracker update. Reveal the
+  // new row once it exists, without following subsequent telemetry updates.
+  $effect(() => {
+    const id = revealId;
+    if (id === null) return;
+    if (uiStore.activeMobileSheet === 'selection' && !searchOpen && expandedSats.has(id)) {
+      if (!uiStore.selectedSatData.some(s => s.noradId === id)) return;
+      document.getElementById(listId + '-sat-' + id)?.scrollIntoView({ block: 'nearest' });
+    }
+    revealId = null;
   });
   let searchResults = $derived(searchOpen ? uiStore.satelliteMatches(searchQuery, 10, true) : []);
   let searchSelectedIdx = $state(0);
@@ -78,7 +92,10 @@
   function toggle(noradId: number) {
     const next = new Set(expandedSats);
     if (next.has(noradId)) next.delete(noradId);
-    else next.add(noradId);
+    else {
+      next.add(noradId);
+      if (uiStore.isMobile) revealId = noradId;
+    }
     expandedSats = next;
   }
 
@@ -94,12 +111,9 @@
 
   let someHidden = $derived(uiStore.hiddenSelectedSats.size > 0);
 
-  function showAll() {
-    uiStore.hiddenSelectedSats = new Set();
-  }
-
-  function hideAll() {
-    uiStore.hiddenSelectedSats = new Set(uiStore.selectedSatData.map(s => s.noradId));
+  function toggleAll() {
+    uiStore.hiddenSelectedSats = someHidden ? new Set() : new Set(uiStore.selectedSatData.map(s => s.noradId));
+    uiStore.hiddenSelectedSatsVersion++;
   }
 
   function colorRgb(sat: SelectedSatInfo) {
@@ -129,7 +143,7 @@
 {#snippet selFooter()}
   <div class="lock-row">
     <span class="lock-label">Lock</span>
-    <span class="lock-value">{uiStore.lockTarget}</span>
+    <span class="lock-value" title={uiStore.lockTarget}>{uiStore.lockTarget}</span>
     <span class="lock-hint">{uiStore.isMobile ? 'Double-tap to change' : 'dblclick to change'}</span>
   </div>
 {/snippet}
@@ -167,10 +181,11 @@
               aria-selected={i === searchSelectedIdx}
               onmousedown={(event) => event.preventDefault()}
               class="search-item"
+              title={sr.name}
               class:selected={i === searchSelectedIdx}
               onclick={() => selectFromSearch(sr.noradId)}
               onmouseenter={() => searchSelectedIdx = i}
-            >{sr.name} <span class="search-norad">#{sr.noradId}</span></button>
+            ><span class="search-name">{sr.name}</span> <span class="search-norad">#{sr.noradId}</span></button>
           {/each}
         </div>
       {:else if searchOpen && searchQuery}
@@ -193,10 +208,12 @@
       {/if}
     {:else}
       <div class="header-row">
-        <Checkbox size="sm" class="master-cb" aria-label="Show selected satellites"
-          checked={!someHidden}
-          mixed={someHidden && uiStore.hiddenSelectedSats.size < uiStore.selectedSatData.length}
-          onchange={() => someHidden ? showAll() : hideAll()} />
+        <label class="visibility" for={listId + '-all'}>
+          <Checkbox id={listId + '-all'} size="sm" class="master-cb" aria-label="Show selected satellites"
+            checked={!someHidden}
+            mixed={someHidden && uiStore.hiddenSelectedSats.size < uiStore.selectedSatData.length}
+            onchange={toggleAll} />
+        </label>
         <span class="count">{uiStore.selectedSatData.length} selected</span>
         <Button size="xs" onclick={() => uiStore.toggleSelectionPasses()} title="Predict passes">{@html ICON_PASSES} Passes</Button>
         <Button size="xs" onclick={clearAll}>Clear</Button>
@@ -204,18 +221,22 @@
       <div class="sat-list">
         {#each uiStore.selectedSatData as sat}
           {@const hidden = uiStore.hiddenSelectedSats.has(sat.noradId)}
-          <div class="sat-row" class:sat-hidden={hidden}>
+          {@const label = aosLabel(sat.noradId)}
+          <div class="sat-row" id={listId + '-sat-' + sat.noradId} class:sat-hidden={hidden}>
             <div class="sat-compact">
-              <Checkbox size="sm" color={colorRgb(sat)} aria-label="Show {sat.name}"
-                checked={!hidden}
-                onchange={() => uiStore.toggleSatVisibility(sat.noradId)} />
-              <button type="button" class="sat-name" aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)}>{sat.name}</button>
-              <span class="pill">Alt {fmt(sat.altKm, 0)} km</span>
-              {#if aosLabel(sat.noradId) != null}
-                {@const label = aosLabel(sat.noradId)!}
-                <span class="pill aos-pill" class:aos-live={label === 'LIVE'}>{label === 'LIVE' ? 'LIVE' : `AOS ${label}`}</span>
-              {/if}
-              <button class="expand-btn" aria-label="{expandedSats.has(sat.noradId) ? 'Collapse' : 'Expand'} {sat.name}" aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)} title={expandedSats.has(sat.noradId) ? 'Collapse' : 'Expand'}>
+              <label class="visibility" for={listId + '-show-' + sat.noradId}>
+                <Checkbox id={listId + '-show-' + sat.noradId} size="sm" color={colorRgb(sat)} aria-label="Show {sat.name}"
+                  checked={!hidden}
+                  onchange={() => uiStore.toggleSatVisibility(sat.noradId)} />
+              </label>
+              <button type="button" class="expand-btn" aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)} title={sat.name}>
+                <span class="sat-summary">
+                  <span class="sat-name">{sat.name}</span>
+                  <span class="pill">Alt {fmt(sat.altKm, 0)} km</span>
+                  {#if label !== null}
+                    <span class="pill aos-pill" class:aos-live={label === 'LIVE'}>{label === 'LIVE' ? 'LIVE' : `AOS ${label}`}</span>
+                  {/if}
+                </span>
                 <svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={expandedSats.has(sat.noradId)}>
                   <polygon points="0,0 10,0 5,6"/>
                 </svg>
@@ -285,7 +306,8 @@
     min-width: 220px;
     max-width: 320px;
   }
-  .sw.phone { max-width: unset; width: 100%; }
+  .sw.phone { min-width: 0; max-width: unset; width: 100%; }
+  :global(.sheet) .sel-mode-bar :global(button) { min-height: 32px; margin-block: -4px; }
   .phone .search-box :global(.search-input) { font-size: 16px; min-height: 44px; }
   .phone .search-results {
     position: static;
@@ -296,9 +318,30 @@
     margin-top: 6px;
   }
   .phone .search-item { min-height: 44px; border-radius: 9px; font-size: 14px; }
+  .phone .search-name, .phone .sat-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
   .phone .search-norad { font-size: 12px; }
   .phone .header-row :global(button) { min-height: 36px; }
   .phone .sat-list { max-height: none; overflow: visible; }
+  .phone .sat-compact { padding: 0; gap: 0; }
+  .phone .expand-btn, .phone .detail-actions :global(button) { min-height: 44px; }
+  .phone .visibility, .phone .deselect-btn {
+    width: 44px;
+    min-height: 44px;
+    flex: none;
+  }
+  .phone .visibility { margin-left: -10px; }
+  .phone .deselect-btn { margin-right: -10px; font-size: 18px; }
+  .phone .sat-summary { flex-wrap: wrap; row-gap: 2px; }
+  .phone .sat-name { flex-basis: 8em; font-size: 14px; }
+  .phone .sat-detail { padding: 4px 0; }
+  .phone .detail-grid { row-gap: 4px; font-size: 12px; }
+  @media (max-width: 339px) {
+    .phone .detail-grid { grid-template-columns: auto 1fr; }
+  }
   @media (min-width: 520px) and (max-height: 500px) {
     .sw.phone:has(.header-row) {
       display: grid;
@@ -324,7 +367,7 @@
     max-height: 180px;
     overflow-y: auto;
   }
-  .search-item, .sat-name {
+  .search-item, .expand-btn {
     font: inherit;
     padding: 0;
     background: none;
@@ -332,12 +375,17 @@
     text-align: left;
   }
   .search-item {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     width: 100%;
     padding: 4px 8px;
     font-size: 12px;
     color: var(--text-dim);
     cursor: pointer;
+  }
+  .search-name {
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -349,6 +397,7 @@
   .search-norad {
     color: var(--text-ghost);
     font-size: 10px;
+    flex: none;
   }
   .search-empty {
     padding: 6px 8px;
@@ -391,10 +440,23 @@
     gap: 5px;
     padding: 3px 0;
   }
+  .visibility {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
   .sat-hidden .sat-name,
   .sat-hidden .pill { opacity: 0.35; }
   .header-row :global(.master-cb) { margin-left: 2px; margin-right: 4px; opacity: 0.45; }
   .header-row :global(.master-cb:hover) { opacity: 0.7; }
+  .sat-summary, .expand-btn {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1;
+    min-width: 0;
+  }
   .sat-name {
     font-size: 12px;
     color: var(--text);
@@ -403,9 +465,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
   }
-  .sat-name:hover { color: var(--text-muted); }
+  .expand-btn:hover .sat-name { color: var(--text-muted); }
   .pill {
     font-size: 10px;
     color: var(--text-faint);
@@ -421,18 +482,16 @@
     color: var(--live);
   }
   .expand-btn {
-    background: none;
-    border: none;
     color: var(--text-ghost);
     cursor: pointer;
-    padding: 2px 3px;
-    line-height: 0;
-    flex-shrink: 0;
+    padding: 2px 3px 2px 0;
   }
   .expand-btn:hover { color: var(--text-dim); }
   .expand-btn svg {
+    flex: none;
     transition: transform 0.15s;
   }
+  @media (prefers-reduced-motion: reduce) { .expand-btn svg { transition: none; } }
   .expand-btn svg.rotated {
     transform: rotate(180deg);
   }
@@ -473,17 +532,23 @@
     align-items: center;
     gap: 6px;
     font-size: 11px;
+    max-width: 320px;
   }
+  :global(.sheet) .lock-row { max-width: none; }
   .lock-label {
     color: var(--text-ghost);
     font-size: 11.5px;
   }
   .lock-value {
     color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .lock-hint {
     color: var(--text-ghost);
     font-size: 10px;
     margin-left: auto;
+    flex: none;
   }
 </style>

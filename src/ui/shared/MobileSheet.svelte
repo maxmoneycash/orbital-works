@@ -26,8 +26,11 @@
 
   let open = $derived(uiStore.activeMobileSheet === id);
   let expanded = $state(false);
-  let keyboard = $state(false);
+  let keyboard = $state.raw<{ top: number; inset: number; height: number } | null>(null);
+  let short = $state(false);
+  let inlineFooter = $derived(short && id === 'selection');
   let overflow = $state(false);
+  let dragHeight = 0;
   let dragY = $state(0);
   let dragging = $state(false);
   let sheetEl: HTMLDivElement | undefined = $state();
@@ -52,16 +55,19 @@
     // Reserve that space inside the sheet so its measured footprint still
     // includes everything below the visible part of the globe.
     const viewport = window.visualViewport;
+    let visibleHeight = window.innerHeight;
     const fitKeyboard = () => {
-      if (!viewport) return;
-      const covered = window.innerHeight - viewport.height;
-      const typing = covered > 80 && viewport.scale === 1 && sheet.matches(':focus-within');
-      keyboard = typing;
-      if (typing) {
-        sheet.style.setProperty('--occluded', Math.max(0, covered - viewport.offsetTop) + 'px');
-        sheet.style.setProperty('--viewport-top', viewport.offsetTop + 'px');
-      }
+      const covered = viewport ? window.innerHeight - viewport.height : 0;
+      const typing = !!viewport && covered > 80 && viewport.scale === 1 && sheet.matches(':focus-within');
+      keyboard = typing ? {
+        top: viewport.offsetTop,
+        inset: Math.max(0, covered - viewport.offsetTop),
+        height: viewport.height,
+      } : null;
+      // Some mobile browsers shrink the layout viewport itself.
+      short = window.innerHeight <= 240 || (typing && viewport.height <= 172);
     };
+    window.addEventListener('resize', fitKeyboard);
     viewport?.addEventListener('resize', fitKeyboard);
     viewport?.addEventListener('scroll', fitKeyboard);
     sheet.addEventListener('focusin', fitKeyboard);
@@ -75,12 +81,26 @@
       const side = sheet.offsetWidth < window.innerWidth - 1;
       uiStore.measureMobileSheet(id, sheet.offsetHeight, side ? sheet.offsetWidth : 0);
       if (!expanded && !dragging) overflow = scroller.scrollHeight > scroller.clientHeight + 1;
+      // The keyboard can finish opening after the browser has scrolled to
+      // the field. Correct only the sheet's scroll, never the page or map.
+      const height = keyboard?.height ?? window.innerHeight;
+      const field = height < visibleHeight ? document.activeElement : null;
+      visibleHeight = height;
+      if (!dragging && field && scroller.contains(field) && field.matches('input, textarea')) {
+        const clip = scroller.getBoundingClientRect();
+        const rect = field.getBoundingClientRect();
+        if (rect.height <= clip.height) {
+          if (rect.top < clip.top) scroller.scrollTop += rect.top - clip.top;
+          else if (rect.bottom > clip.bottom) scroller.scrollTop += rect.bottom - clip.bottom;
+        }
+      }
     });
     observer.observe(sheet, { box: 'border-box' });
     observer.observe(scroller);
     return () => {
       observer.disconnect();
       scroller.removeEventListener('scroll', remember);
+      window.removeEventListener('resize', fitKeyboard);
       viewport?.removeEventListener('resize', fitKeyboard);
       viewport?.removeEventListener('scroll', fitKeyboard);
       sheet.removeEventListener('focusin', fitKeyboard);
@@ -92,7 +112,10 @@
   });
 
   function start(e: PointerEvent) {
-    if (gesture.begin(e)) dragging = true;
+    if (!gesture.begin(e)) return;
+    // Measure at pickup. Focusing the handle may dismiss the keyboard.
+    dragHeight = (sheetEl?.offsetHeight ?? 300) - (keyboard?.inset ?? 0);
+    dragging = true;
   }
 
   function move(e: PointerEvent) {
@@ -101,7 +124,7 @@
   }
 
   function finish(e: PointerEvent) {
-    const action = gesture.end(e, sheetEl?.offsetHeight ?? 300, expanded);
+    const action = gesture.end(e, dragHeight, expanded);
     if (action === 'expand' && overflow) expanded = true;
     if (action === 'collapse') expanded = false;
     if (action === 'close' && open) uiStore.closeMobileSheet();
@@ -116,13 +139,17 @@
   <div
     class="sheet"
     class:mission={id === 'command'}
+    class:selection={id === 'selection'}
     bind:this={sheetEl}
     style:--pull={`${-dragY}px`}
+    style:--occluded={`${keyboard?.inset ?? 0}px`}
+    style:--viewport-top={`${keyboard?.top ?? 0}px`}
     style:transform={`translateY(${expanded ? 0 : Math.max(0, dragY)}px)`}
     class:dragging
     class:tall
     class:expanded
-    class:keyboard
+    class:keyboard={!!keyboard}
+    class:short
     role="region"
     aria-label={title}
     transition:fly={{ y: 400, duration: still || uiStore.skipSheetTransition ? 0 : 250 }}
@@ -145,15 +172,18 @@
     <div class="sheet-titlebar">
       <span class="sheet-title">
         {#if icon}{@render icon()}{/if}
-        {title}
+        <span class="title-name">{title}</span>
       </span>
       {#if headerExtra}{@render headerExtra()}{/if}
       <button class="sheet-close" aria-label={uiStore.canGoBack ? 'Back' : 'Close ' + title} onclick={() => uiStore.closeMobileSheet()}>{@html uiStore.canGoBack ? ICON_BACK : ICON_CLOSE}</button>
     </div>
     <div class="sheet-body" bind:this={body}>
       {@render children()}
+      {#if footer && inlineFooter}
+        {@render footer()}
+      {/if}
     </div>
-    {#if footer}
+    {#if footer && !inlineFooter}
       <div class="sheet-footer">
         {@render footer()}
       </div>
@@ -167,6 +197,7 @@
     --under: calc(var(--mobile-nav-footprint) + env(safe-area-inset-bottom, 0px));
     bottom: 0;
     padding-bottom: var(--under);
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
     left: 0;
     width: 100%;
     --compact: calc(35dvh + var(--under));
@@ -185,14 +216,19 @@
     transition: none;
   }
   .sheet.tall { --compact: calc(46dvh + var(--under)); }
+  /* Keep the first selected satellite below Search and its toolbar. */
+  .sheet.selection { --compact: min(var(--limit), calc(max(35dvh, 232px) + var(--under))); }
   /* Reserve room for a field and a full result on short phones. Keep the
      map controls above even the expanded sheet. */
   @media (max-height: 500px) {
     .sheet, .sheet.tall {
       --limit: calc(100dvh - 54px - env(safe-area-inset-top, 0px));
       --compact: min(var(--limit), calc(max(50dvh, 172px) + var(--under)));
-      padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
     }
+  }
+  @media (min-width: 520px) and (max-height: 500px) {
+    /* Selection puts Search and its toolbar on one line here. */
+    .sheet.selection { --compact: min(var(--limit), calc(max(50dvh, 182px) + var(--under))); }
   }
   .sheet.expanded { max-height: clamp(var(--compact), calc(var(--limit) + var(--pull)), var(--limit)); }
   .sheet.keyboard {
@@ -201,6 +237,16 @@
     --compact: min(var(--limit), calc(max(46dvh, 172px) + var(--under)));
     transition: none;
   }
+  /* With less than a row left between header and nav, use the safe height
+     and keep Close. There's nowhere to expand in either keyboard layout. */
+  .sheet.short:not(.keyboard) {
+    --under: env(safe-area-inset-bottom, 0px);
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px));
+    transition: none;
+  }
+  .sheet.short .sheet-handle { display: none; }
+  .sheet.short .sheet-titlebar { padding-block: 0; min-height: 34px; }
+  .sheet.short .sheet-close::before { inset: -7px -12px; }
   @media (prefers-reduced-motion: reduce) { .sheet { transition: none; } }
   .sheet-handle {
     display: flex;
@@ -239,7 +285,9 @@
     align-items: center;
     gap: 5px;
     flex: 1;
+    min-width: 0;
   }
+  .title-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   :global(html:not([data-theme-style])) .sheet-title :global(.title-icon) { display: none; }
   .sheet-title :global(.title-icon) {
     display: inline-flex;
@@ -251,6 +299,7 @@
     height: 11px;
   }
   .sheet-close {
+    flex: none;
     position: relative;
     background: none;
     border: none;
@@ -260,7 +309,7 @@
     display: flex;
     align-items: center;
   }
-  .sheet-close::before { content: ''; position: absolute; inset: -12px; }
+  .sheet-close::before { content: ''; position: absolute; inset: -16px -12px -8px; }
   .sheet-close:hover { color: var(--text-dim); }
   .sheet-close :global(svg) { width: 12px; height: 12px; }
   .sheet-body {
