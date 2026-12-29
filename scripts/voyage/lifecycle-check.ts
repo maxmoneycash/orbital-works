@@ -251,13 +251,14 @@ const data = {
   aspect: 1, finds: [], ground: { grid: [1, 1], lo: 0, hi: 1, lift: 1, sheet: [1, 1] },
   free: { px: 2, py: 2, ox: 0, turn: [0, 0], lo: 0, hi: 1, span: 1 },
 };
+const grey = (i: number) => (i * 47 + 91) % 256;
 Object.assign(globalThis, {
   Image: Picture,
   createImageBitmap: async (image: Picture) => {
     const name = image.src.split('?')[0].split('/').pop()!;
     if (name === 'free.webp' && conversion) await conversion;
     decoded.set(name, 0);
-    return { width: 2, height: 8, close: () => decoded.set(name, decoded.get(name)! + 1) };
+    return { width: 7, height: 56, close: () => decoded.set(name, decoded.get(name)! + 1) };
   },
   fetch: async () => ({
     ok: true, json: async () => data,
@@ -266,7 +267,9 @@ Object.assign(globalThis, {
   document: { createElement: () => ({
     getContext: () => ({
       drawImage() {},
-      getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      getImageData: (_x: number, _y: number, w: number, h: number) => ({
+        data: Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => i % 4 ? 0 : grey(i / 4)),
+      }),
     }),
   }) },
 });
@@ -310,6 +313,24 @@ const entered = loadPlace('tree', renderer);
 await turn();
 finishRows!(new ArrayBuffer(40));
 const place = await entered;
+// Compare both maps against the direct 2D filter, including every corner
+// where repeated edge pixels must never sample the next map in the file.
+function reference(w: number, h: number, radius: number) {
+  return Float32Array.from({ length: w * h }, (_, i) => {
+    let sum = 0, total = 0;
+    for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+      const x = THREE.MathUtils.clamp(i % w + dx, 0, w - 1);
+      const y = THREE.MathUtils.clamp(Math.floor(i / w) + dy, 0, h - 1);
+      const weight = (radius + 1 - Math.abs(dx)) * (radius + 1 - Math.abs(dy));
+      sum += grey(y * w + x) * weight;
+      total += weight;
+    }
+    return sum / total / 255;
+  });
+}
+assert.deepEqual(place.relief.deep, reference(7, 28, 2));
+assert.deepEqual(place.free!.flat, reference(7, 7, 1));
+console.log('ok   terrain heights match the original filters all the way to the edges');
 assert.equal(decoded.get('relief.webp'), 1);
 assert.equal(decoded.get('free.webp'), 1);
 assert.equal(decoded.get('ground.webp'), 0);

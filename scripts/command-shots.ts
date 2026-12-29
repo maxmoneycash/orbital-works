@@ -227,6 +227,7 @@ G.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 
 /* The layer itself, on a renderer that only counts: once a shot is over, nothing of it is drawn. */
 {
+  const { CommandEncounters } = await import('../src/scene/command-encounters');
   const { EncounterLayer } = await import('../src/scene/encounter');
   const ctx: object = new Proxy({}, { get: (_, k) => k === 'createImageData' || k === 'getImageData' ? (w: number, h: number, a = w, b = h) => ({ data: new Uint8ClampedArray(a * b * 4), width: a, height: b }) : () => ({ addColorStop() {} }), set: () => true });
   const hear: Record<string, (() => void)[]> = {};
@@ -251,7 +252,8 @@ G.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
       getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setClearColor() {}, clear() {}, clearDepth() {}, compile() {}, compileAsync: async () => {},
       render: () => { if (!target) drew++; },
     } as unknown as THREE.WebGLRenderer;
-    const l = new EncounterLayer(r, globe, c, true), sim = mission('first-watch');
+    const l = new CommandEncounters(Layer => new Layer(r, globe, c, true)), sim = mission('first-watch');
+    l.attach(EncounterLayer);
     // The app's order: the shot's camera, the sim, the render.
     const run = (n: number) => {
       drew = 0;

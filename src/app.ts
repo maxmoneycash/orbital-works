@@ -30,7 +30,7 @@ import { MODEL_SCALE } from './scene/roman-orbit';
 import { CensusLayer } from './scene/census-layer';
 import { TelemetryLayer } from './scene/telemetry-layer';
 import { GameLinksLayer } from './scene/game-links';
-import { EncounterLayer } from './scene/encounter';
+import { CommandEncounters } from './scene/command-encounters';
 import { RomanMissionLayer, ROMAN_SHOTS, type MissionFrame, type RomanShot } from './scene/roman-mission';
 import { romanStore } from './stores/roman.svelte';
 import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD } from './stores/game.svelte';
@@ -117,7 +117,7 @@ export class App {
   private telemetry!: TelemetryLayer;
   private gameLinks = new GameLinksLayer();
   /** Command's close shots: the camera flies in on the hardware for a few seconds. */
-  private encounter!: EncounterLayer;
+  private encounter!: CommandEncounters;
   private encounterSun = new THREE.Vector3();
   /** The flagship's flight, shown on Roman, and how far out the camera was before it. */
   private romanMission!: RomanMissionLayer;
@@ -976,7 +976,7 @@ export class App {
     this.scene3d.add(this.skyGround);
 
     // Atmosphere (Fresnel rim glow, rendered before clouds)
-    this.atmosphere = new Atmosphere(detail);
+    this.atmosphere = new Atmosphere(detail, this.moonScene.mesh.geometry);
     this.scene3d.add(this.atmosphere.mesh);
 
     // Clouds
@@ -1026,16 +1026,18 @@ export class App {
     this.scene3d.add(this.telemetry.group);
     // Command: contact links, pictures, burns and dazzles on the globe.
     this.scene3d.add(this.gameLinks.group);
-    this.encounter = new EncounterLayer(this.renderer, this.scene3d, timeStore, this.liteMode);
+    this.encounter = new CommandEncounters(Layer => new Layer(this.renderer, this.scene3d, timeStore, this.liteMode));
     this.romanMission = new RomanMissionLayer(this.deepSpace, this.renderer.domElement);
     this.exposeRomanMission();
     if (import.meta.env.DEV) {
+      const { EncounterLayer } = await import('./scene/encounter');
+      const layer = this.encounter.attach(EncounterLayer);
       // window.__encounter.play('arrival'), or play('dazzle', { at: 3, standIn: true }) to hold one second of it.
       (window as unknown as { __encounter: unknown }).__encounter = {
         names: EncounterLayer.names,
         play: (name: string, opts?: { at?: number; standIn?: boolean }) =>
-          this.encounter.play(name, gameStore.phase === 'ops' || gameStore.phase === 'over' ? gameStore.sim : null, epochToUnix(timeStore.epoch), opts),
-        end: () => this.encounter.director.interrupt(),
+          layer.play(name, gameStore.phase === 'ops' || gameStore.phase === 'over' ? gameStore.sim : null, epochToUnix(timeStore.epoch), opts),
+        end: () => layer.director.interrupt(),
       };
     }
     uiStore.onTelemetryFly = () => {
@@ -1652,7 +1654,7 @@ export class App {
       this.lastSphereDetail = s.sphereDetail;
       this.earth.setSphereDetail(s.sphereDetail);
       this.moonScene.setSphereDetail(s.sphereDetail);
-      this.atmosphere.setSphereDetail(s.sphereDetail);
+      this.atmosphere.setSphereDetail(s.sphereDetail, this.moonScene.mesh.geometry);
     }
   }
 
@@ -2444,10 +2446,10 @@ export class App {
       };
       const globeUp = this.viewMode === ViewMode.VIEW_3D && earthMode && !this.census.group.visible;
       // Close shots: only over the open globe, never under a story, Starship or a flight elsewhere.
-      this.encounter.observe(sim, gameStore.phase === 'off' ? null : gameStore.scenario,
+      this.encounter.observe(sim, gameStore.phase === 'off' || gameStore.phase === 'choose' ? null : gameStore.scenario,
         globeUp && !uiStore.romanStoryActive && !uiStore.covered && !uiStore.censusActive && !this.trip && this.activeLock !== TargetLock.ROMAN && this.activeLock !== TargetLock.SUN);
       // A jump that rested on a picture waits for its close shot to end.
-      gameStore.jumpHeld = this.encounter.active || !!this.encounter.director.pending;
+      gameStore.jumpHeld = this.encounter.holdsJump;
       this.gameLinks.update(sim, commandOn && globeUp && !this.encounter.near,
         at(LOOKOUT_NORAD, 0), sim?.inspectorActive ? at(OBJECT_NORAD, 1) : null, at(sim?.target?.norad, 2),
         gmstDeg, this.cfg.earthRotationOffset, this.camera3d);

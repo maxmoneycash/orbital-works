@@ -74,12 +74,25 @@ const quad = () => { const g = new THREE.InstancedBufferGeometry(); g.setAttribu
 /** What it takes to draw one sheet. There are three: what is behind the nearest, the other one, and the nearest. */
 class Layer {
   readonly scene = new THREE.Scene(); readonly u: Uniforms;
-  private many: { mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>; at: THREE.InstancedBufferAttribute; how: THREE.InstancedBufferAttribute }[] = []; private pool: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>[] = []; private stars: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial> | null = null;
+  private many: {
+    mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>;
+    at: THREE.InterleavedBufferAttribute; how: THREE.InterleavedBufferAttribute;
+    range: { start: number; count: number };
+  }[] = [];
+  private pool: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>[] = []; private stars: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial> | null = null;
   constructor(private d: PlaceData, private g: Ground, coarse: THREE.BufferGeometry, shared: Uniforms, private none: THREE.Texture, table: THREE.DataTexture | null, wide: number) {
     const v = (x: unknown) => ({ value: x }); this.u = { ...shared, uSide: v(1), uLean: v(1), uRound: v(ROUND), uSeenRound: v(ROUND), uLevel: v(1), uFirm: v(1), uEdge: v(new THREE.Vector2()), uHole: v(new THREE.Vector2()), uShip: v(new THREE.Vector3()), uTop: v(1), uFree: v(0), uFrom: v(new THREE.Vector3()), uFace: v(1), uFar: v(1), uSpan: v(d.free!.span), uAspect: v(d.aspect) }; this.u.uWide = v(wide);
     for (let kind = 0; kind < 4; kind++) {
-      const geo = new THREE.InstancedBufferGeometry(); geo.index = coarse.index; for (const n of Object.keys(coarse.attributes)) geo.setAttribute(n, coarse.getAttribute(n)); const at = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 4), 4), how = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 2), 2);
-      at.setUsage(THREE.DynamicDrawUsage); how.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('iAt', at); geo.setAttribute('iHow', how); const mesh = new THREE.Mesh(geo, this.material(true)); mesh.frustumCulled = false; mesh.renderOrder = kind; this.scene.add(mesh); this.many.push({ mesh, at, how });
+      const geo = new THREE.InstancedBufferGeometry(); geo.index = coarse.index; for (const n of Object.keys(coarse.attributes)) geo.setAttribute(n, coarse.getAttribute(n));
+      // A distant copy always moves as one record: origin, turn, kind and home flag.
+      const copies = new THREE.InstancedInterleavedBuffer(new Float32Array(MOST * 6), 6);
+      copies.setUsage(THREE.DynamicDrawUsage);
+      const at = new THREE.InterleavedBufferAttribute(copies, 4, 0);
+      const how = new THREE.InterleavedBufferAttribute(copies, 2, 4);
+      geo.setAttribute('iAt', at); geo.setAttribute('iHow', how);
+      const mesh = new THREE.Mesh(geo, this.material(true)); mesh.frustumCulled = false; mesh.renderOrder = kind;
+      this.scene.add(mesh);
+      this.many.push({ mesh, at, how, range: { start: 0, count: 0 } });
     }
     if (d.cuts && table) {
       this.stars = new THREE.Mesh(quad(), new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: STAR_V, fragmentShader: STAR_F, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor,
@@ -106,7 +119,18 @@ class Layer {
         }
       } else if (n[c.kind] < MOST) { const M = this.many[c.kind], i = n[c.kind]++; M.at.setXYZW(i, c.o.x, c.o.y, c.o.z, c.t); M.how.setXY(i, c.kind, c.home ? 1 : 0); }
     }
-    this.many.forEach((M, k) => { M.mesh.visible = n[k] > 0; M.mesh.geometry.instanceCount = n[k]; if (n[k]) { M.at.needsUpdate = true; M.how.needsUpdate = true; } }); for (let i = near; i < this.pool.length; i++) this.pool[i].visible = false;
+    for (let k = 0; k < this.many.length; k++) {
+      const { mesh, at, range } = this.many[k];
+      mesh.visible = n[k] > 0;
+      mesh.geometry.instanceCount = n[k];
+      if (!mesh.visible) continue;
+      // Three clears updateRanges after each upload. Reuse this single
+      // range and replace any pending frame with the visible prefix.
+      range.count = n[k] * at.data.stride;
+      at.data.updateRanges[0] = range;
+      at.data.needsUpdate = true;
+    }
+    for (let i = near; i < this.pool.length; i++) this.pool[i].visible = false;
     if (this.stars) { const cells = this.stars.material.uniforms.uCells.value as THREE.Vector4[]; let k = 0; for (const c of [...S.copies].sort((a, b) => a.o.lengthSq() - b.o.lengthSq())) if (k < MOST && (c.home || sight.free > 0) && Math.hypot(c.o.x, c.o.y) < STARS + this.d.aspect) cells[k++].set(c.o.x, c.o.y, c.o.z, c.t * (c.home ? 2 : 1)); this.stars.visible = k > 0; this.stars.geometry.instanceCount = k * this.d.cuts!.n; this.stars.material.uniforms.uPx.value = tall; }
   }
   private fresh() { const m = new THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>(undefined, this.material(false)); m.frustumCulled = false; this.scene.add(m); return m; }

@@ -25,7 +25,8 @@ import { latLonToSurface } from '../astro/coordinates';
 import { earthShadowFactor } from '../astro/eclipse';
 import { dotTexture } from './telemetry-layer';
 import { makeSpaceEnvironment } from './spacecraft-render';
-import { Beam, buildCraft, type Craft, type CraftId, type Plume } from './encounter-models';
+import { Beam, buildCraft, type Craft, type CraftId } from './encounter-models';
+import type { Plume } from './plume';
 import { EncounterDirector, DURATION, type Clock, type Cue } from './encounter-director';
 
 const D2R = Math.PI / 180;
@@ -108,9 +109,6 @@ export class EncounterLayer {
   /** One is being asked for: keep what it has built. */
   private asked = false;
   private drawing = false;
-  private lastTouch = -Infinity;
-  private holding = false;
-  private endedAt = -Infinity;
 
   // The local frame: LOOKOUT-1, and its axes, in the globe's frame.
   private at = new THREE.Vector3();
@@ -145,7 +143,6 @@ export class EncounterLayer {
       this.key.shadow.normalBias = 0.03;
     }
     globe.onAfterRender = this.draw;
-    this.listen();
   }
   private still: boolean;
 
@@ -153,32 +150,8 @@ export class EncounterLayer {
   get active() { return this.director.active; }
   /** Close enough in that the tracker's lines, sprites and labels would be in the way. */
   get near() { return this.drawing && this.active && this.director.weight > 0.12; }
-  /** A touch has just ended a shot: it was for that, not for whatever is under it. */
-  get swallowing() { return performance.now() - this.endedAt < 450; }
 
-  /* --------------------------------------------------------------- hands -- */
-
-  /** Any press, scroll or key gives the camera back at once. Nothing is prevented: the press still does what it does. */
-  private listen() {
-    if (typeof window === 'undefined' || !window.addEventListener) return;
-    const touch = () => {
-      this.lastTouch = performance.now();
-      if (this.director.interrupt()) this.endedAt = performance.now();
-    };
-    const o = { capture: true, passive: true };
-    window.addEventListener('pointerdown', () => { this.holding = true; touch(); }, o);
-    const off = () => { this.holding = false; this.lastTouch = performance.now(); };
-    window.addEventListener('pointerup', off, o);
-    window.addEventListener('pointercancel', off, o);
-    window.addEventListener('blur', off);
-    window.addEventListener('wheel', touch, o);
-    // A click with no press before it, from a screen reader or a switch.
-    window.addEventListener('click', touch, o);
-    window.addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) touch(); }, { capture: true });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.stop(); });
-  }
-
-  private stop() {
+  stop() {
     this.director.cut();
     this.drawing = false;
   }
@@ -296,7 +269,7 @@ export class EncounterLayer {
   /* -------------------------------------------------------------- running -- */
 
   /** After the sim has run this frame. `scenario` is null when no game is on. */
-  observe(sim: Sim | null, scenario: Scenario | null, allowed: boolean) {
+  observe(sim: Sim | null, scenario: Scenario | null, allowed: boolean, quiet: number) {
     const now = performance.now();
     if (!allowed && this.active) this.stop();
     // A touch can end a shot between frames, and `frame` is not called for one that is over.
@@ -306,7 +279,6 @@ export class EncounterLayer {
     if (this.jobs.length) this.step();
     // A mission ended under its shot.
     if (this.active && !this.stand && !sim) this.stop();
-    const quiet = this.holding ? 0 : (now - this.lastTouch) / 1000;
     const cue = this.director.observe(sim, now / 1000, allowed && !(this.active && this.stand), quiet, (c) => this.cueCraft(c).every((id) => this.warmed.has(id)));
     if (cue) { this.sim = sim; this.stand = null; this.shot = null; }
   }

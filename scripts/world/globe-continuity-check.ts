@@ -120,6 +120,105 @@ const idle = versions();
 for (let i = 0; i < 60; i++) draw();
 assert.deepEqual(versions(), idle, 'no paused point uploads');
 
+// All dots in a frame share one UTC instant, including objects whose
+// individual element sets are from different days or years.
+const mixed = catalogue();
+mixed.push(parseOMM(orbitOmm({
+  altKm: 35786, incDeg: 3, t0: midnight - 86400, raanDeg: 0, u0Deg: 180,
+}, 'Local GEO', 90100))!);
+const globe = new SatelliteManager(new THREE.Texture(), 1);
+const bytes = () => Object.values(globe.points.geometry.attributes)
+  .reduce((total, attr) => total + attr.array.byteLength, 0);
+const startup = bytes();
+const clockReads: number[] = [];
+const getYear = Date.prototype.getUTCFullYear;
+for (const seconds of [-1.731, 0.521, 86400.123, -23.998]) {
+  const epoch = unixToEpoch(midnight + seconds);
+  let reads = 0;
+  try {
+    Date.prototype.getUTCFullYear = function () { reads++; return getYear.call(this); };
+    globe.propagatePositions(mixed, epoch, null, selected, 1, 1 / 60, 8);
+  } finally {
+    Date.prototype.getUTCFullYear = getYear;
+  }
+  clockReads.push(reads);
+  for (const sat of mixed) assert.deepEqual(sat.currentPos, calculatePosition(sat, epoch));
+}
+console.log('Julian date conversions per full sample:', clockReads, 'point buffer bytes at startup:', startup);
+assert.deepEqual(clockReads, [1, 1, 1, 1]);
+assert.equal(startup, 0);
+
+// Grow the point cloud in place when more sources arrive. The old GPU
+// buffers must be released and no unused point may enter the draw range.
+function resize(list: Satellite[]) {
+  globe.update(list, camera, null, selected, 2, 1, false, colors);
+  const geo = globe.points.geometry;
+  assert.equal(geo.drawRange.count, list.length);
+  for (const [i, sat] of list.entries()) {
+    const p = sat.currentPos;
+    assert.deepEqual(new THREE.Vector3().fromBufferAttribute(geo.getAttribute('position'), i).toArray(),
+      [p.x, p.y, p.z].map(v => Math.fround(v / DRAW_SCALE)));
+    assert.equal(geo.getAttribute('sizeScale').getX(i), selected.has(sat) ? 1.5 : 1);
+  }
+}
+resize([]);
+assert.equal(bytes(), 0);
+resize(mixed);
+const smallBytes = bytes();
+assert(smallBytes >= 36 * mixed.length && smallBytes <= 2 * 36 * mixed.length);
+const small = globe.points.geometry;
+let disposed = 0;
+small.addEventListener('dispose', () => disposed++);
+resize([...mixed, ...mixed, a]);
+assert.equal(disposed, 1);
+const large = globe.points.geometry;
+resize(mixed);
+resize([]);
+resize([b, a]);
+assert.equal(globe.points.geometry, large, 'reuse point buffers after shrinking and emptying');
+console.log('Point buffer bytes with', mixed.length, 'satellites:', smallBytes);
+
+// With a fixed camera only the current batch can have moved. Leaving the
+// globe for the map or moving the camera must still update every stale dot.
+const liveSats = catalogue();
+const touched = new Set<number>();
+for (const [i, sat] of liveSats.entries()) {
+  const pos = sat.currentPos;
+  Object.defineProperty(sat, 'currentPos', { get() { touched.add(i); return pos; } });
+}
+const none = new Set<Satellite>();
+function sampleFrame(frame: number, hover: Satellite | null = null) {
+  globe.propagatePositions(liveSats, unixToEpoch(midnight + frame / 60), hover, none, 1, 1 / 60, 8);
+}
+function paintFrame(hover: Satellite | null = null) {
+  touched.clear();
+  globe.update(liveSats, camera, hover, none, 3, 1, false, colors);
+  const work = touched.size;
+  const attr = globe.points.geometry.getAttribute('position');
+  for (const [i, sat] of liveSats.entries()) {
+    const pos = sat.currentPos;
+    assert.deepEqual(new THREE.Vector3().fromBufferAttribute(attr, i).toArray(),
+      [pos.x, pos.y, pos.z].map(v => Math.fround(v / DRAW_SCALE)));
+  }
+  return work;
+}
+sampleFrame(0);
+paintFrame();
+sampleFrame(0);
+const stillReads = paintFrame();
+let liveReads = 0;
+for (let i = 1; i <= 8; i++) { sampleFrame(i); liveReads += paintFrame(); }
+console.log('Dots checked during a paused frame and eight live frames:', stillReads, liveReads);
+assert.deepEqual([stillReads, liveReads], [0, 40]);
+sampleFrame(9);
+sampleFrame(10);
+paintFrame();
+sampleFrame(11);
+camera.x++;
+assert.equal(paintFrame(), liveSats.length);
+camera.x--;
+for (let i = 12; i <= 20; i++) { sampleFrame(i, liveSats[0]); paintFrame(liveSats[0]); }
+
 // A nearby pass can stay chosen after removing its satellite from selection.
 let now = 100;
 Object.defineProperty(globalThis, 'performance', { value: { now: () => now } });

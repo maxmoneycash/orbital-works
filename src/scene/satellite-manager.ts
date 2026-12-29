@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { constants, jday, sgp4 } from 'satellite.js';
 import type { Satellite } from '../types';
 import { DRAW_SCALE, EARTH_RADIUS_KM } from '../constants';
 import { parseHexColor } from '../config';
-import { calculatePosition } from '../astro/propagator';
 import { epochToUnix } from '../astro/epoch';
 import { satColorGl } from '../constants';
 import { uiStore } from '../stores/ui.svelte';
@@ -14,14 +14,16 @@ import { uploadVertices } from './upload-vertices';
 export class SatelliteManager {
   points: THREE.Points;
   decayVersion = 0;
-  private posAttr: THREE.BufferAttribute;
-  private colorAttr: THREE.BufferAttribute;
-  private alphaAttr: THREE.BufferAttribute;
-  private sizeAttr: THREE.BufferAttribute;
-  private spriteAttr: THREE.BufferAttribute;
+  private posAttr!: THREE.BufferAttribute;
+  private colorAttr!: THREE.BufferAttribute;
+  private alphaAttr!: THREE.BufferAttribute;
+  private sizeAttr!: THREE.BufferAttribute;
+  private spriteAttr!: THREE.BufferAttribute;
   private maxSats: number;
   private updateFrame = 0;
-  private _tmpPos = new THREE.Vector3();
+  private sampleStride = 1;
+  private drawnFrame = -1;
+  private sampleDate = new Date(0);
   private sampledCatalogue?: Satellite[];
   private sampledCount = 0;
   private sampledEpoch = NaN;
@@ -41,31 +43,25 @@ export class SatelliteManager {
   private _prevFade = NaN;
   private _magBloomTimer = 0;
 
+  private createGeometry(capacity: number) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setDrawRange(0, 0);
+    function attribute(name: string, size: number) {
+      const attr = new THREE.BufferAttribute(new Float32Array(capacity * size), size);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute(name, attr);
+      return attr;
+    }
+    this.posAttr = attribute('position', 3);
+    this.colorAttr = attribute('color', 3);
+    this.alphaAttr = attribute('alpha', 1);
+    this.sizeAttr = attribute('sizeScale', 1);
+    this.spriteAttr = attribute('spriteIndex', 1);
+    return geometry;
+  }
+
   constructor(satTexture: THREE.Texture, spriteCount: number, maxSats = 25000) {
     this.maxSats = maxSats;
-    const positions = new Float32Array(maxSats * 3);
-    const colors = new Float32Array(maxSats * 3);
-    const alphas = new Float32Array(maxSats);
-    const sizes = new Float32Array(maxSats).fill(1.0);
-    const sprites = new Float32Array(maxSats);
-
-    const geometry = new THREE.BufferGeometry();
-    this.posAttr = new THREE.BufferAttribute(positions, 3);
-    this.colorAttr = new THREE.BufferAttribute(colors, 3);
-    this.alphaAttr = new THREE.BufferAttribute(alphas, 1);
-    this.sizeAttr = new THREE.BufferAttribute(sizes, 1);
-    this.spriteAttr = new THREE.BufferAttribute(sprites, 1);
-    this.posAttr.setUsage(THREE.DynamicDrawUsage);
-    this.colorAttr.setUsage(THREE.DynamicDrawUsage);
-    this.alphaAttr.setUsage(THREE.DynamicDrawUsage);
-    this.sizeAttr.setUsage(THREE.DynamicDrawUsage);
-    this.spriteAttr.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('position', this.posAttr);
-    geometry.setAttribute('color', this.colorAttr);
-    geometry.setAttribute('alpha', this.alphaAttr);
-    geometry.setAttribute('sizeScale', this.sizeAttr);
-    geometry.setAttribute('spriteIndex', this.spriteAttr);
-
     const material = new THREE.ShaderMaterial({
       uniforms: {
         pointTexture: { value: satTexture },
@@ -178,7 +174,7 @@ export class SatelliteManager {
       vertexColors: true,
     });
 
-    this.points = new THREE.Points(geometry, material);
+    this.points = new THREE.Points(this.createGeometry(0), material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 998;
   }
@@ -224,8 +220,9 @@ export class SatelliteManager {
     // The multiplier doesn't account for clock edits or a sleeping tab.
     // Keep batching during animated warps and drags, then land all points
     // together. Elapsed seconds also work across a packed TLE year boundary.
+    const unix = epochToUnix(currentEpoch);
     const catchUp = replaced || (!seeking && (this.wasSeeking || stopped ||
-      Math.round(Math.abs(epochToUnix(currentEpoch) - epochToUnix(this.sampledEpoch)) * 1000) >= 1000));
+      Math.round(Math.abs(unix - epochToUnix(this.sampledEpoch)) * 1000) >= 1000));
     const simDtPerFrame = dt * Math.abs(timeMultiplier);
     const batchCount = catchUp ? 1 : Math.max(1, Math.min(maxBatch, Math.floor(1.0 / Math.max(simDtPerFrame, 0.001))));
     const batch = this.updateFrame++ % batchCount;
@@ -234,18 +231,27 @@ export class SatelliteManager {
     this.sampledEpoch = currentEpoch;
     this.completeSample = batchCount === 1;
     this.wasSeeking = seeking;
+    if (!count) return;
 
-    for (let i = 0; i < count; i++) {
+    // satellite.js propagate() computes this same Julian date for every
+    // record. Share it while retaining calculatePosition's millisecond rounding.
+    this.sampleDate.setTime(Math.round(unix * 1000));
+    const jd = jday(this.sampleDate);
+    // Without extra hovered or selected dots, visit the batch directly.
+    const stride = !hoveredSat && !selectedSats.size && Number.isInteger(batchCount) ? batchCount : 1;
+    this.sampleStride = stride;
+    for (let i = stride > 1 ? batch : 0; i < count; i += stride) {
       const sat = satellites[i];
-      if (i % batchCount === batch || sat === hoveredSat || selectedSats.has(sat)) {
-        calculatePosition(sat, currentEpoch, this._tmpPos);
-        const r2 = this._tmpPos.x * this._tmpPos.x + this._tmpPos.y * this._tmpPos.y + this._tmpPos.z * this._tmpPos.z;
+      if (stride > 1 || i % batchCount === batch || sat === hoveredSat || selectedSats.has(sat)) {
+        const rec = sat.satrec;
+        const p = sgp4(rec, (jd - rec.jdsatepoch) * constants.minutesPerDay)?.position;
+        const r2 = p ? p.x * p.x + p.z * p.z + p.y * p.y : 0;
         const decayed = !Number.isFinite(r2) || r2 <= EARTH_RADIUS_KM * EARTH_RADIUS_KM;
         if (sat.decayed !== decayed) {
           this.decayVersion++;
           sat.decayed = decayed;
         }
-        if (!decayed) sat.currentPos.copy(this._tmpPos);
+        if (p && !decayed) sat.currentPos.set(p.x, p.z, -p.y);
       }
     }
   }
@@ -276,6 +282,13 @@ export class SatelliteManager {
   ) {
     const count = Math.min(satellites.length, this.maxSats);
     const replaced = satellites !== this.drawnCatalogue || count !== this.points.geometry.drawRange.count;
+    // Grow only when a larger catalogue is actually drawn. Dispose the old
+    // geometry with its attributes still attached so Three frees their buffers.
+    if (count > this.posAttr.count) {
+      const capacity = Math.min(this.maxSats, 2 ** Math.ceil(Math.log2(count)));
+      this.points.geometry.dispose();
+      this.points.geometry = this.createGeometry(capacity);
+    }
     this.drawnCatalogue = satellites;
     this.points.geometry.drawRange.count = count;
 
@@ -315,6 +328,14 @@ export class SatelliteManager {
       for (let i = 0; i < count; i++) this.spriteAttr.array[i] = getSpriteIndex(satellites[i]);
       uploadVertices(this.spriteAttr, count);
     }
+
+    // On a stationary globe only the sampled batch could have crossed
+    // the limb. If we skipped draws in 2D, reconcile the entire catalogue.
+    const pending = this.updateFrame - this.drawnFrame;
+    this.drawnFrame = this.updateFrame;
+    const stationary = !alphaDirty && satellites === this.sampledCatalogue;
+    if (stationary && !pending) return;
+    const stride = stationary && pending === 1 ? this.sampleStride : 1;
 
     // --- Color + Size: only when hover/selection state changes ---
     const cNormal = parseHexColor(colorConfig.normal);
@@ -383,7 +404,7 @@ export class SatelliteManager {
     const earthRadius = EARTH_RADIUS_KM / DRAW_SCALE;
     const positions = this.posAttr.array;
     let moved = false, visibilityChanged = false;
-    for (let i = 0; i < count; i++) {
+    for (let i = (this.updateFrame - 1) % stride; i < count; i += stride) {
       const sat = satellites[i];
       const j = i * 3;
       const dx = sat.decayed ? 0 : Math.fround(sat.currentPos.x / DRAW_SCALE);

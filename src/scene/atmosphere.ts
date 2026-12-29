@@ -59,10 +59,10 @@ export class Atmosphere {
   private material: THREE.ShaderMaterial;
   private radius: number;
 
-  constructor(segments: number) {
+  constructor(segments: number, moon: THREE.BufferGeometry) {
     const radius = (EARTH_RADIUS_KM + 80.0) / DRAW_SCALE;
     this.radius = radius;
-    const geometry = globeGeometry('atmosphere', radius, segments);
+    const geometry = globeGeometry('atmosphere', radius, segments, undefined, moon);
 
     this.material = new THREE.ShaderMaterial({
       uniforms: {
@@ -93,8 +93,8 @@ export class Atmosphere {
     this.material.uniforms.limbWhitening.value = on ? 0.0 : 1.0;
   }
 
-  setSphereDetail(segments: number) {
-    this.mesh.geometry = globeGeometry('atmosphere', this.radius, segments, this.mesh.geometry);
+  setSphereDetail(segments: number, moon: THREE.BufferGeometry) {
+    this.mesh.geometry = globeGeometry('atmosphere', this.radius, segments, this.mesh.geometry, moon);
   }
 
   setScale(s: number) {

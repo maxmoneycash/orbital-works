@@ -98,11 +98,39 @@ export function texture(b: ImageBitmap, renderer: THREE.WebGLRenderer, sharp = 8
 }
 
 interface Meta { aspect: number; finds: number[]; glare?: [number, number]; ground?: { grid: [number, number]; lo: number; hi: number; lift: number; sheet: [number, number]; close?: string[] }; free?: { px: number; py: number; ox: number; turn: [number, number]; lo: number; hi: number; span: number } }
+/** Smooth the first grey map so its 256 shades don't become terraces.
+ * The weights separate by axis. Keep one row of exact vertical sums
+ * (at most 9 × 255), then normalize only after the horizontal pass. */
+function heights(px: Uint8ClampedArray, w: number, h: number, { lo, hi }: { lo: number; hi: number }, weights: number[]) {
+  const radius = (weights.length - 1) / 2;
+  const total = weights.reduce((a, b) => a + b) ** 2;
+  const row = new Uint16Array(w + 2 * radius), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    row.fill(0);
+    for (let k = 0; k < weights.length; k++) {
+      const offset = Math.max(0, Math.min(h - 1, y + k - radius)) * w * 4;
+      for (let x = 0; x < w; x++) row[x + radius] += px[offset + x * 4] * weights[k];
+    }
+    // Repeat the border just as we did for the top and bottom rows.
+    row.fill(row[radius], 0, radius);
+    row.fill(row[w + radius - 1], w + radius);
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = 0; k < weights.length; k++) sum += row[x + k] * weights[k];
+      out[y * w + x] = lo + (sum / total / 255) * (hi - lo);
+    }
+  }
+  return out;
+}
+
 /** The eight maps of free.webp. */
 function freeMap(b: ImageBitmap, F: NonNullable<Meta['free']>): FreeMap {
-  const w = b.width, h = b.height / 8, n = w * h, px = pixels(b), flat = new Float32Array(n), over = new Uint8Array(n * 4), gain = new Uint8Array(n * 4); const g = (x: number, y: number) => px[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * 4];
-  // The heights smoothed as numbers, like the shape below.
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { let s = 0, k = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const q = (2 - Math.abs(u)) * (2 - Math.abs(v)); s += g(x + u, y + v) * q; k += q; } flat[i] = F.lo + (s / k / 255) * (F.hi - F.lo); for (let c = 0; c < 4; c++) over[i * 4 + c] = px[((1 + c) * n + i) * 4]; for (let c = 0; c < 3; c++) gain[i * 4 + c] = px[((5 + c) * n + i) * 4]; }
+  const w = b.width, h = b.height / 8, n = w * h, px = pixels(b);
+  const flat = heights(px, w, h, F, [1, 2, 1]), over = new Uint8Array(n * 4), gain = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 4; c++) over[i * 4 + c] = px[((1 + c) * n + i) * 4];
+    for (let c = 0; c < 3; c++) gain[i * 4 + c] = px[((5 + c) * n + i) * 4];
+  }
   return { px: F.px, py: F.py, ox: F.ox, turn: F.turn, w, h, flat, over, gain, span: F.span };
 }
 /** Of something that has no ground: the same thing over and over, side by side. */
@@ -151,11 +179,12 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
     const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(all, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
     for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
 
-    // The shape: two grey pictures one above the other. Smoothed as numbers, so that 256 greys are not 256 terraces.
+    // The shape: two grey pictures one above the other.
     let relief: Relief = { nx: 1, ny: 1, deep: new Float32Array(4), edge: new Float32Array(4).fill(1) };
     if (G && shape) {
-      const W = shape.width, H = shape.height / 2, px = pixels(shape), n = W * H, deep = new Float32Array(n), edge = new Float32Array(n); const g = (x: number, y: number) => px[(Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4];
-      for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) { let s = 0, w = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const k = (3 - Math.abs(a)) * (3 - Math.abs(b)); s += g(x + a, y + b) * k; w += k; } deep[i] = G.lo + (s / w / 255) * (G.hi - G.lo); edge[i] = px[(n + i) * 4] / 255; }
+      const W = shape.width, H = shape.height / 2, px = pixels(shape), n = W * H;
+      const deep = heights(px, W, H, G, [1, 2, 3, 2, 1]), edge = new Float32Array(n);
+      for (let i = 0; i < n; i++) edge[i] = px[(n + i) * 4] / 255;
       relief = { nx: W - 1, ny: H - 1, deep, edge };
     }
     const glare = meta.glare && cells ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(cells) } : undefined;

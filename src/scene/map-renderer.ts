@@ -20,6 +20,7 @@ import { getSpriteIndex } from './sprite-config';
 import { uploadVertices } from './upload-vertices';
 
 const _yAxis = new THREE.Vector3(0, 1, 0);
+const MAX_DOT_VERTICES = 25000 * 3; // Three map copies per satellite
 const MAX_HIGHLIGHTS = 20;
 const MAX_TRACK_SEGMENTS = 4000;
 const SAMPLE_STRIDE = 5; // absolute sample index, ECI x/y/z and GMST
@@ -80,8 +81,8 @@ class TrackSamples {
 
 /** Reserve only what the first visible layer needs, then grow geometrically.
  * Keep the allocation between hovers. Three can't resize an uploaded attribute,
- * so dispose of the old geometry with both attributes still attached. */
-function mapBuffers(layer: THREE.LineSegments | THREE.Mesh | THREE.Points, needed: number, limit = Infinity, indexedFill = false) {
+ * so dispose of the old geometry with its attributes still attached. */
+function mapBuffers(layer: THREE.LineSegments | THREE.Mesh | THREE.Points, needed: number, limit = Infinity, extra?: 'fill' | 'sprite') {
   const capacity = layer.geometry.getAttribute('position')?.count ?? 0;
   if (needed > capacity) {
     const count = Math.min(limit, Math.max(needed, capacity * 2));
@@ -90,11 +91,15 @@ function mapBuffers(layer: THREE.LineSegments | THREE.Mesh | THREE.Points, neede
       const attr = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
       geometry.setAttribute(name, attr.setUsage(THREE.DynamicDrawUsage));
     }
-    if (indexedFill) {
+    if (extra === 'fill') {
       const Index = count > 65535 ? Uint32Array : Uint16Array;
       const indices = new Index(count / FP_VERTICES * FP_INDICES);
       geometry.setIndex(new THREE.BufferAttribute(indices, 1).setUsage(THREE.DynamicDrawUsage));
+    } else if (extra === 'sprite') {
+      // One byte each for the atlas slot and Spotlight opacity.
+      geometry.setAttribute('sprite', new THREE.BufferAttribute(new Uint8Array(count * 2), 2).setUsage(THREE.DynamicDrawUsage));
     }
+    geometry.setDrawRange(0, 0); // Every dot in a replacement buffer needs its first write.
     layer.geometry.dispose();
     layer.geometry = geometry;
   }
@@ -139,12 +144,7 @@ export class MapRenderer {
   // 2D scene objects
   mapPlane!: THREE.Mesh;
   mapMaterial!: THREE.ShaderMaterial;
-  // Pre-allocated 2D buffers
   private satPoints2d!: THREE.Points;
-  private satPosBuffer2d!: THREE.BufferAttribute;
-  private satColorBuffer2d!: THREE.BufferAttribute;
-  private satSpriteBuffer2d!: THREE.BufferAttribute;
-  private maxSatVerts2d = 25000 * 3; // 3 offsets per sat
   private hlTrack2d!: THREE.LineSegments;
   private footprint2dMesh!: THREE.Mesh;
   private footprint2dBorder!: THREE.LineSegments;
@@ -248,18 +248,8 @@ export class MapRenderer {
       scene2d.add(copy);
     }
 
-    // Pre-allocate 2D satellite points buffer
+    // Allocate the dots on the first map frame with a catalogue.
     const satGeo2d = new THREE.BufferGeometry();
-    this.satPosBuffer2d = new THREE.BufferAttribute(new Float32Array(this.maxSatVerts2d * 3), 3);
-    this.satPosBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    this.satColorBuffer2d = new THREE.BufferAttribute(new Float32Array(this.maxSatVerts2d * 3), 3);
-    this.satColorBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    // One byte each for the atlas slot and Spotlight opacity.
-    this.satSpriteBuffer2d = new THREE.BufferAttribute(new Uint8Array(this.maxSatVerts2d * 2), 2);
-    this.satSpriteBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    satGeo2d.setAttribute('position', this.satPosBuffer2d);
-    satGeo2d.setAttribute('color', this.satColorBuffer2d);
-    satGeo2d.setAttribute('sprite', this.satSpriteBuffer2d);
     satGeo2d.setDrawRange(0, 0);
     this.satPoints2d = new THREE.Points(satGeo2d, new THREE.ShaderMaterial({
       uniforms: {
@@ -327,6 +317,7 @@ export class MapRenderer {
       transparent: true, depthTest: false, vertexColors: true,
     }));
     this.satPoints2d.frustumCulled = false;
+    this.satPoints2d.visible = false;
     scene2d.add(this.satPoints2d);
 
     // The tracker starts in 3D. No map tracks or footprints until a visible selection or hover.
@@ -625,7 +616,7 @@ export class MapRenderer {
 
     // 2D footprints for highlighted sats (per-sat orbit color)
     if (visibleCount) {
-      const fill = mapBuffers(this.footprint2dMesh, visibleCount * FILL_VERTICES, MAX_HIGHLIGHTS * FILL_VERTICES, true);
+      const fill = mapBuffers(this.footprint2dMesh, visibleCount * FILL_VERTICES, MAX_HIGHLIGHTS * FILL_VERTICES, 'fill');
       const index = this.footprint2dMesh.geometry.index!;
       const indices = index.array as Uint16Array | Uint32Array;
       const border = mapBuffers(this.footprint2dBorder, visibleCount * BORDER_VERTICES, MAX_HIGHLIGHTS * BORDER_VERTICES);
@@ -735,6 +726,15 @@ export class MapRenderer {
     this.updateMarkers(camera2d, cam2dZoom);
 
     // Satellite dots on map (rainbow colors for selected, hover = brighter)
+    const dots = this.satPoints2d;
+    if (!satellites.length) {
+      dots.geometry.setDrawRange(0, 0);
+      dots.visible = false;
+      return;
+    }
+    const needed = Math.min(MAX_DOT_VERTICES, satellites.length * 3);
+    const { position, color } = mapBuffers(dots, needed, MAX_DOT_VERTICES, 'sprite');
+    const spriteAttr = dots.geometry.getAttribute('sprite') as THREE.BufferAttribute;
     const hiddenIds = uiStore.hiddenSelectedSats;
     const cNorm = parseHexColor(cfg.satNormal);
 
@@ -749,15 +749,15 @@ export class MapRenderer {
       selIdx2d++;
     }
 
-    const posArr = this.satPosBuffer2d.array as Float32Array;
-    const colArr = this.satColorBuffer2d.array as Float32Array;
-    const sprArr = this.satSpriteBuffer2d.array as Uint8Array;
+    const posArr = position.array as Float32Array;
+    const colArr = color.array as Float32Array;
+    const sprArr = spriteAttr.array as Uint8Array;
     const unselectedAlpha = Math.round(255 * unselectedFade);
-    const previous = this.satPoints2d.geometry.drawRange.count * 3;
+    const previous = dots.geometry.drawRange.count * 3;
     let moved = false, recolored = false, spritesChanged = false;
     let si = 0;
     for (const sat of satellites) {
-      if (si + 9 > this.maxSatVerts2d * 3) break;
+      if (si + 9 > posArr.length) break;
       if (!visibleSatellite(sat, hiddenIds)) continue;
       const rainbow = selColorMap2d.get(sat);
       const isHov = sat === hoveredSat;
@@ -803,9 +803,10 @@ export class MapRenderer {
       }
     }
 
-    if (moved) uploadVertices(this.satPosBuffer2d, si / 3);
-    if (recolored) uploadVertices(this.satColorBuffer2d, si / 3);
-    if (spritesChanged) uploadVertices(this.satSpriteBuffer2d, si / 3);
-    this.satPoints2d.geometry.setDrawRange(0, si / 3);
+    if (moved) uploadVertices(position, si / 3);
+    if (recolored) uploadVertices(color, si / 3);
+    if (spritesChanged) uploadVertices(spriteAttr, si / 3);
+    dots.geometry.setDrawRange(0, si / 3);
+    dots.visible = si > 0;
   }
 }

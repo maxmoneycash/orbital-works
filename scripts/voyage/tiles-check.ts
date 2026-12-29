@@ -3,8 +3,11 @@
 import assert from 'node:assert/strict';
 import { setImmediate as turn } from 'node:timers/promises';
 import * as THREE from 'three';
+import { WebGLAttributes } from 'three/src/renderers/webgl/WebGLAttributes.js';
+import { Endless } from '../../src/voyage/endless';
 import { Ground } from '../../src/voyage/ground';
 import { Voyage } from '../../src/voyage/engine';
+import { Sheets } from '../../src/voyage/sheets';
 import type { PlaceData } from '../../src/voyage/load';
 
 // The camera trails above the ship. A prediction relative to that camera
@@ -77,7 +80,64 @@ function terrain(lite: boolean, cols = 8, rows = 5) {
     assert.equal(live.size, 0);
     assert.equal(decoded, closed);
   }
-  return { ground, draw, leave, tiles, stats };
+  return { ground, data, draw, leave, tiles, stats };
+}
+
+// Fly across the sheets, through a turn and out the other side. Each group
+// of distant copies gets one upload covering just what this camera sees.
+for (const lite of [true, false]) {
+  const { data, ground, leave } = terrain(lite);
+  data.free = {
+    px: 2.6, py: 1.8, ox: 1.3, turn: [1, 0], w: 2, h: 2, span: 1,
+    flat: new Float32Array(4), over: new Uint8Array(16).fill(255), gain: new Uint8Array(16).fill(128),
+  };
+  const sheets = new Sheets(data, new Endless(data.aspect, data.relief, data.free), ground, {}, lite);
+  const cam = new THREE.PerspectiveCamera(64, lite ? 390 / 844 : 1440 / 900, 0.0015, 60);
+  const sight = { free: 1, from: vector(), ship: vector(), hole: 0 };
+  let calls = 0, bytes = 0, updates = 0, instances = 0;
+  const allocated = new Set<THREE.BufferGeometry>();
+  const buffers = new WebGLAttributes({
+    createBuffer: () => ({}), bindBuffer() {}, bufferData() {},
+    bufferSubData(_: number, offset: number, source: Float32Array, start = 0, count = source.length) {
+      assert.equal(offset, 0);
+      assert.equal(start, 0);
+      calls++;
+      bytes += count * source.BYTES_PER_ELEMENT;
+    },
+  } as unknown as WebGL2RenderingContext);
+  for (let i = 0; i < 60; i++) {
+    cam.position.set(i / 15, 0.2, 1 - i / 30);
+    cam.lookAt(cam.position.x + Math.cos(i / 10), 1, cam.position.z + Math.sin(i / 10));
+    cam.updateMatrixWorld();
+    const slots = sheets.look(cam.position, cam, 1 / 30);
+    let layer = 0;
+    sheets.draw({
+      clearDepth() {},
+      render(scene: THREE.Scene) {
+        const slot = slots[layer++];
+        for (const mesh of scene.children as THREE.Mesh<THREE.InstancedBufferGeometry>[]) {
+          const g = mesh.geometry, { iAt: at, iHow: how } = g.attributes;
+          if (!mesh.visible || !at) continue;
+          const copies = slot.copies.filter(c => !c.near && c.kind === mesh.renderOrder);
+          assert.equal(g.instanceCount, copies.length);
+          copies.forEach((c, j) => {
+            assert.deepEqual([at.getX(j), at.getY(j), at.getZ(j), at.getW(j)], [...c.o.toArray().map(Math.fround), c.t]);
+            assert.deepEqual([how.getX(j), how.getY(j)], [c.kind, Number(c.home)]);
+          });
+          if (allocated.has(g)) { updates++; instances += g.instanceCount; }
+          allocated.add(g);
+          buffers.update(at, 0);
+          buffers.update(how, 0);
+        }
+      },
+    } as unknown as THREE.WebGLRenderer, cam, sight, lite ? 844 : 900);
+  }
+  console.log(lite ? 'phone' : 'desktop', 'sheet updates, bytes:', calls, bytes);
+  assert(updates && instances);
+  assert.equal(calls, updates);
+  assert.equal(bytes, instances * 6 * Float32Array.BYTES_PER_ELEMENT);
+  sheets.dispose();
+  leave();
 }
 
 // Back out while one tile is fading in, five await upload and the rest

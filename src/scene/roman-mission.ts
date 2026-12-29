@@ -15,7 +15,7 @@ import type { DeepSpaceLayer, DeepView } from './deep-space';
 import { TRACKER_VIEW } from './deep-space';
 import { MODEL_SCALE, REST, UPRIGHT_SUN, type OrbitLabel, type OrbitState } from './roman-orbit';
 import { latch } from './roman-story';
-import { Plume } from './encounter-models';
+import { Plume } from './plume';
 import { LENGTH } from '../roman/model';
 import type { RomanSim, PartId } from '../game/roman';
 

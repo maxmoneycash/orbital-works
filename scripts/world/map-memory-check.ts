@@ -1,4 +1,4 @@
-/** Measure actual map highlight arrays without a browser or GPU. */
+/** Measure actual map arrays without a browser or GPU. */
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { defaultConfig } from '../../src/config';
@@ -32,6 +32,52 @@ const tex = new THREE.Texture();
 const map = new MapRenderer(new THREE.Scene(), {
   dayTex: tex, nightTex: tex, satTex: tex, spriteCount: 1, markerGroups: [], overlay: {} as HTMLElement, cfg: defaultConfig,
 });
+const dots = map['satPoints2d'];
+const dotBytes = () => Object.values(dots.geometry.attributes).reduce((n, a) => n + a.array.byteLength, 0);
+const dotStartup = dotBytes();
+function drawDots(list: Satellite[]) {
+  map.update({
+    epoch: satellites[0].epochDays, gmstDeg: 0, cfg: defaultConfig, satellites: list,
+    selectedSats: new Set(), hoveredSat: null, cam2dZoom: 1, camera2d,
+  });
+}
+drawDots([]);
+const empty = dotBytes();
+assert(!dots.visible);
+drawDots(satellites);
+assert(dots.visible);
+console.log('Map dot bytes at startup, empty and with 21 satellites:', dotStartup, empty, dotBytes());
+assert.equal(dotStartup, 0);
+assert.equal(empty, 0);
+assert.equal(dotBytes(), satellites.length * 3 * 26);
+const small = dots.geometry;
+const attrs = { ...small.attributes };
+let released = 0;
+small.addEventListener('dispose', () => {
+  for (const [key, attr] of Object.entries(attrs)) assert.equal(small.getAttribute(key), attr);
+  released++;
+});
+const expanded = Array.from({ length: 2000 }, (_, i) => satellites[i % satellites.length]);
+drawDots(expanded);
+assert.equal(released, 1);
+assert.equal(dotBytes(), 2000 * 3 * 26);
+for (const [key, attr] of Object.entries(attrs)) {
+  const grown = dots.geometry.getAttribute(key);
+  assert.deepEqual(grown.array.slice(0, attr.array.length), attr.array, 'rewrite old slots on growth');
+}
+const grown = dots.geometry;
+drawDots([]);
+assert(!dots.visible);
+assert.equal(dots.geometry.drawRange.count, 0);
+drawDots(satellites);
+assert(dots.visible);
+assert.equal(dots.geometry.drawRange.count, satellites.length * 3);
+assert.equal(dots.geometry, grown, 'reuse capacity after clearing or shrinking the catalogue');
+drawDots(new Array(25001).fill(satellites[0]));
+assert.equal(dots.geometry.drawRange.count, 25000 * 3);
+assert.equal(dotBytes(), 25000 * 3 * 26);
+assert.equal(dots.geometry.getAttribute('sprite').getY(25000 * 3 - 1), 255);
+
 const layers = [map['hlTrack2d'], map['footprint2dMesh'], map['footprint2dBorder']];
 const geometries = () => layers.map(layer => layer.geometry);
 const bytes = () => geometries().reduce((sum, g) =>

@@ -4,6 +4,8 @@ import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { SphereGeometry, type Texture, type WebGLRenderer } from 'three';
+import { Atmosphere } from '../../src/scene/atmosphere';
+import { DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM } from '../../src/constants';
 import { globeGeometry } from '../../src/scene/globe-geometry';
 import { slowly } from '../../src/world/maps';
 
@@ -89,6 +91,35 @@ assert.equal(large.index!.array.at(-2), 513 * 513 - 1, 'no 16-bit index overflow
 assert.equal(globeGeometry('earth', radius, 512, large), large);
 assert.equal(globeGeometry('earth', radius, 1e8, large).getAttribute('position').count, 65 * 65);
 console.log('Globe geometry preserves UVs, seams and winding, reuses the selected detail and bounds invalid settings.');
+
+// The two radii differ but both globes have exactly the same normals and triangles.
+// The CPU data are immutable. GL handles must still be independently disposable.
+const moonRadius = MOON_RADIUS_KM / DRAW_SCALE, airRadius = (EARTH_RADIUS_KM + 80) / DRAW_SCALE;
+let lunar = globeGeometry('moon', moonRadius, 512);
+const atmosphere = new Atmosphere(512, lunar);
+for (const segments of [512, 64, 256, 32]) {
+  const old = atmosphere.mesh.geometry;
+  let releases = 0;
+  old.addEventListener('dispose', () => releases++);
+  lunar = globeGeometry('moon', moonRadius, segments, lunar);
+  atmosphere.setSphereDetail(segments, lunar);
+  const shell = atmosphere.mesh.geometry;
+  assert.equal(releases, segments === 512 ? 0 : 1);
+  const independent = globeGeometry('atmosphere', airRadius, segments);
+  const arrays = [lunar, shell].flatMap(g => [g.index!.array, ...Object.values(g.attributes).map(a => a.array)]);
+  const bytes = [...new Set(arrays)].reduce((n, a) => n + a.byteLength, 0);
+  if (segments === 512) console.log('Moon and atmosphere CPU array bytes at default detail:', bytes);
+  assert.deepEqual(shell.getAttribute('position').array, independent.getAttribute('position').array);
+  for (const key of ['normal', 'index']) {
+    const source = key === 'index' ? lunar.index! : lunar.getAttribute(key);
+    const copy = key === 'index' ? shell.index! : shell.getAttribute(key);
+    const expected = key === 'index' ? independent.index! : independent.getAttribute(key);
+    assert.deepEqual(copy.array, expected.array);
+    assert.notEqual(copy, source);
+    assert(copy.array === source.array, 'share only the immutable CPU array');
+  }
+  assert.equal(bytes, (segments + 1) ** 2 * 44 + lunar.index!.array.byteLength);
+}
 
 // Hold both rAF and its fallback, so a visibility change can interrupt an
 // upload at a known strip, even in a tab that never receives another frame.
