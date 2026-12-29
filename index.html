@@ -216,6 +216,8 @@
     #pad-still, #front-door, #door-wait { position: fixed; visibility: hidden; opacity: 0; transition: opacity 0.4s ease-out, visibility 0s 0.4s; }
     html:is([data-door="open"], [data-door="back"]) #front-door,
     html:is([data-door="open"], [data-door="go"], [data-door="catch"], [data-door="still"]) #pad-still { visibility: visible; opacity: 1; transition: opacity 0.4s ease-out; }
+    /* During the fade, input already belongs to the flight. */
+    html:not([data-door="open"], [data-door="back"]) #front-door { pointer-events: none; }
     #pad-still {
       inset: 0; z-index: 2999; background: #14161d;
       background-image: linear-gradient(#1b2740 0%, #3d4a68 38%, #8a7680 60%, #c79a78 72%, #1b1816 72.4%, #0b0a0a 100%);
@@ -225,6 +227,7 @@
     #pad-still { background-image: url('/starship-pad.webp'), linear-gradient(#1b2740 0%, #3d4a68 38%, #8a7680 60%, #c79a78 72%, #1b1816 72.4%, #0b0a0a 100%); background-size: auto 100%, auto; background-position: 65% 0, 0 0; background-repeat: no-repeat; }
     #front-door {
       --side: clamp(22px, 2.8vw, 40px);
+      touch-action: none;
       inset: 0; z-index: 3001; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
       padding: 24px calc(var(--side) + env(safe-area-inset-right, 0px)) calc(var(--side) + env(safe-area-inset-bottom, 0px)) calc(var(--side) + env(safe-area-inset-left, 0px));
       font: 400 15px/1.5 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; color: #fff;
@@ -289,7 +292,12 @@
     @media (max-width: 560px) { .pl-acts { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; } .pl-go { padding: 0 20px 0 17px; } }
     @media (max-width: 391px) { .pl-go { padding: 0 12px; gap: 7px; } }
     @media (max-width: 359px) { .pl-go, .pl-glass { font-size: 15px; } .pl-glass { padding: 0 14px; } }
-    @media (max-height: 420px) { .pl-acts { margin-top: 14px; } }
+    @media (max-height: 420px) {
+      .pl-acts { margin-top: 14px; }
+    }
+    @media (max-height: 420px) and (orientation: landscape) {
+      #front-door { padding-right: calc(62px + env(safe-area-inset-right, 0px)); }
+    }
     @media (prefers-reduced-motion: reduce) { #pad-still, #front-door, #door-wait, .pl *, #strip, #strip * { transition: none !important; } }
     @keyframes neon-bar-pulse {
       0% { box-shadow: 0 0 8px rgba(255,0,180,0.25), 0 0 24px rgba(0,200,255,0.12); }
@@ -380,7 +388,12 @@
       function queue(pick) {
         window.__door.pick = pick;
         window.__door.at = Date.now();
-        if (pick === 'launch') html.dataset.door = 'go'; else if (pick === 'catch') html.dataset.door = 'catch'; else html.dataset.at = pick;
+        if (pick === 'launch') html.dataset.door = 'go';
+        else if (pick === 'catch') html.dataset.door = 'catch';
+        else {
+          html.dataset.at = pick;
+          if (pick === 'pad' && html.dataset.door) html.dataset.door = 'open';
+        }
       }
       // Consume an early choice before it can push a new history entry.
       // Keep the retry limit on this one, so Back never repeats the action.
@@ -391,14 +404,64 @@
           queue(pending);
         }
       } catch (_) {}
+      // Listen from the still picture onward. A swipe or scroll can straddle
+      // app startup, so keep one gesture and one choice across the handoff.
+      var pad = document.getElementById('front-door'), far = 0, last = 0, finger = null, pinch = 0;
+      function reset() { far = pinch = 0; finger = null; }
+      function choose(way) {
+        reset();
+        if (window.__door.on) window.__door.on(way); else queue(way);
+      }
+      function free() {
+        return html.dataset.at === 'pad' && (html.dataset.door === 'open' || html.dataset.door === 'back') &&
+          !html.hasAttribute('data-going') && !cred.open && pad.style.display !== 'none';
+      }
       document.addEventListener('click', function (e) {
-        var t = e.target.closest('[data-go]'), d = window.__door;
+        var t = e.target.closest('[data-go]');
         if (cred.open && !cred.contains(e.target)) cred.open = false;
-        if (!t || !d || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        if (!t || !window.__door || e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
-        if (d.on) { d.on(t.dataset.go); return; }
-        queue(t.dataset.go);
+        choose(t.dataset.go);
       });
+      function modified(e) { return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey; }
+      addEventListener('keydown', function (e) {
+        if (e.repeat || e.isComposing || e.defaultPrevented || modified(e)) return;
+        if (e.key === 'Escape' && window.__door.pick === 'launch') {
+          e.preventDefault();
+          choose('pad');
+          return;
+        }
+        if ((e.key !== 'ArrowUp' && e.key !== 'PageDown') || e.target !== document.body || !free()) return;
+        e.preventDefault();
+        choose('earth');
+      }, true);
+      pad.addEventListener('wheel', function (e) {
+        var mode = e.deltaMode, y = e.deltaY;
+        if (!free() || modified(e) || y <= 0 || Math.abs(e.deltaX) > y) return reset();
+        if (e.timeStamp - last > 260) far = 0;
+        last = e.timeStamp;
+        far += y * (mode === 2 ? innerHeight : mode === 1 ? 32 : 1);
+        if (far > 90) choose('earth');
+      }, { passive: true });
+      function span(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+      pad.addEventListener('touchstart', function (e) {
+        reset();
+        if (!free()) return;
+        if (e.touches.length === 1) finger = e.touches[0];
+        if (e.touches.length === 2) pinch = span(e.touches);
+      }, { passive: true });
+      pad.addEventListener('touchmove', function (e) {
+        if (!free()) return reset();
+        var t = e.touches;
+        if (pinch && t.length === 2 && span(t) < pinch * 0.8) choose('earth');
+        if (finger && t.length === 1 && finger.clientY - t[0].clientY > 70 && Math.abs(t[0].clientX - finger.clientX) < 60) choose('earth');
+      }, { passive: true });
+      pad.addEventListener('touchend', reset);
+      pad.addEventListener('touchcancel', reset);
+      document.addEventListener('visibilitychange', reset);
+      addEventListener('blur', reset);
+      addEventListener('resize', reset);
+      addEventListener('popstate', reset);
     })();
   </script>
   <div id="loading-screen">

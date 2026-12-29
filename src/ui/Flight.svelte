@@ -215,7 +215,7 @@
 {#if up}
   {#if w.scene !== 'place'}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="hands" bind:this={hands} class:shown={controls} data-world onpointerdown={down} onpointermove={move}
+    <div class="hands" bind:this={hands} class:shown={controls} data-world onwheel={stir} onpointerdown={down} onpointermove={move}
       onpointerup={end} onpointercancel={end} onlostpointercapture={end}>
       {#if stick}<FlightStick {stick} />{/if}
     </div>
@@ -345,13 +345,13 @@
     dd b { display: block; font-size: 20px; }
   }
   @media (max-height: 500px) and (min-width: 560px) {
-    .flight { --side: 16px; }
-    .where { bottom: var(--foot); width: calc(100% - 390px); }
+    .flight { --side: 16px; --stats: clamp(300px, 53vw, 334px); }
+    .where { bottom: var(--foot); width: calc(100% - var(--left) - var(--right) - var(--stats) - 16px); }
     .ahead { gap: 8px; font-size: 16px; }
     .ahead small { font-size: 12px; }
     .ahead img { width: 30px; height: 30px; }
     .flight h1, .flight h1.long { font-size: clamp(30px, 5.4vw, 50px); }
-    dl { width: 334px; margin-left: auto; }
+    dl { width: var(--stats); margin-left: auto; }
     dd b { display: block; font-size: 19px; }
     dt, dd span { font-size: 12px; }
     aside {
@@ -366,6 +366,20 @@
     .diagram svg { height: 52px; }
     aside label { grid-area: label; align-self: end; }
     aside input { grid-area: control; margin: 0; }
+  }
+  /* Leave the navigation strip clear of both the title and instruments. */
+  @media (min-height: 421px) and (max-height: 620px) and (max-width: 559px) {
+    .where { width: calc(100% - var(--left) - var(--right) - 44px); }
+  }
+  @media (max-height: 420px) {
+    .flight { --right: calc(62px + env(safe-area-inset-right, 0px)); }
+  }
+  /* When details occupy the space above the readouts, move the title
+     out of view with the strip rather than leaving half a line behind. */
+  @media (max-width: 559px) and (max-height: 600px),
+         (max-width: 960px) and (min-height: 501px) and (max-height: 600px) {
+    .where { transition: opacity 200ms; }
+    .flight:has(aside) .where { opacity: 0; }
   }
   /* Leave room for the deep-space stops on phones with a top inset. */
   @media (min-height: 725px) and (max-height: 1024px) {

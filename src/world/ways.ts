@@ -185,6 +185,9 @@ export abstract class Ways {
     if (push && addressOf(to) !== this.host.address()) this.host.setAddress(addressOf(to), true);
     this.goal = to;
     this.stop = to.stop;
+    // Back can leave deep space while a picture is still folding, waiting
+    // for its preview or fading out. Start Earth now, under that same exit.
+    if (to.stop !== 'deep' && (this.scene === 'place' || this.scene === 'line')) this.host.release();
     if (this.running) this.halt();
     void this.run();
   }
@@ -422,7 +425,6 @@ export abstract class Ways {
       // From one picture straight into the next, and between NASA's and people's of the same one.
       if (g.stop === 'deep' && g.at) { await this.place!.open(g.at, !!g.people); this.near = g.at; this.at = { stop: 'deep', at: g.at, people: g.people }; return there(); }
       if (g.stop === 'deep') this.host.wake();
-      else this.host.release();
       await this.place!.fold();
       await this.patient(this.lineUp());
       this.line!.enter(id);
@@ -434,7 +436,6 @@ export abstract class Ways {
       return false;
     }
     if (s === 'line' && g.stop !== 'deep') {
-      this.host.release();
       // Back can precede the first preview, even the renderer attaching.
       await Promise.all([this.line?.back(), this.patient(this.waitForScene(this.spaceUp()))]);
       if (!there()) return false;

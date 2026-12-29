@@ -1,0 +1,141 @@
+// Drive the page's own listeners on both sides of the Starship mount.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { transformSync } from 'esbuild';
+
+const html = readFileSync('index.html', 'utf8');
+const inline = html.match(/<\/nav>\s*<script>([\s\S]*?)<\/script>/)![1];
+const component = readFileSync('src/ui/StarshipFilm.svelte', 'utf8')
+  .split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
+const { code } = transformSync(component, { loader: 'ts' });
+
+function pad(still = false) {
+  const trips: string[] = [];
+  const leave = (spot?: { stop: string }) => {
+    if (spot) { trips.push(spot.stop); dataset.at = spot.stop; worldStore.scene = 'space'; }
+  };
+  const worldStore = {
+    scene: 'pad', start: { stop: 'pad' }, auto: !still, still, going: false, go: leave, begin: leave,
+    ride() { trips.push('tour'); }, async orbit() { trips.push('orbit'); },
+  };
+  const dataset = { at: 'pad', door: 'open' };
+  const credits = Object.assign(new EventTarget(), { open: false });
+  const body = new EventTarget(), front = Object.assign(new EventTarget(), { style: {}, querySelector: () => null });
+  const document = Object.assign(new EventTarget(), {
+    body, documentElement: { dataset, hasAttribute: (attr: string) => attr === 'data-going' && worldStore.going },
+    querySelector: (q: string) => q === '#front-door details' ? credits : null,
+    getElementById: (id: string) => id === 'front-door' ? front : null,
+  });
+  const door = { pick: null as string | null, on: null as null | ((way: string) => void) };
+  const timers = new Map<number, () => void>();
+  const defer = (fn: () => void) => { timers.set(1, fn); return 1; };
+  const context = {
+    document, history: { pushState() {} }, innerHeight: 844, window: { __door: door, setTimeout: defer },
+    addEventListener: body.addEventListener.bind(body), setTimeout: defer, clearTimeout: (id: number) => timers.delete(id),
+    uiStore: { starship: 'pad', wakeRenderer() {}, releaseTracker() {} }, worldStore, careerStore: { load() {} },
+    gameStore: { inFlight: false }, earthAddress: () => '/earth', afterVisible: () => () => {},
+    $state: (v: unknown) => v, $derived: (v: unknown) => v, $effect() {}, onMount(fn: () => void) { fn(); },
+  };
+  runInNewContext(inline, context);
+  const send = (type: string, data: object = {}) => {
+    const event = new Event(type, { cancelable: true });
+    for (const [key, value] of Object.entries(data)) Object.defineProperty(event, key, { value });
+    (type === 'keydown' || type === 'blur' ? body : front).dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  return {
+    trips, send, credits, worldStore, dataset, door, mount: () => runInNewContext(code + '\n({ onKey, leave })', context),
+    flush: () => timers.forEach(fn => fn()),
+    wheel: (deltaY: number, timeStamp = 0, deltaMode = 0) => send('wheel', { deltaX: 0, deltaY, deltaMode, timeStamp }),
+    touch: (type: string, ...ys: number[]) => send('touch' + type, { touches: ys.map(clientY => ({ clientX: 10, clientY })) }),
+    home: () => { dataset.at = worldStore.scene = 'pad'; },
+  };
+}
+
+for (const cold of [true, false]) {
+  for (const gesture of ['wheel', 'line', 'page', 'trackpad', 'swipe', 'pinch', 'ArrowUp', 'PageDown']) {
+    const p = pad();
+    if (!cold) p.mount();
+    if (gesture === 'wheel') p.wheel(100);
+    else if (gesture === 'line') p.wheel(3, 0, 1);
+    else if (gesture === 'page') p.wheel(1, 0, 2);
+    else if (gesture === 'trackpad') { p.wheel(40); p.wheel(30, 15); p.wheel(24, 30); }
+    else if (gesture === 'swipe') { p.touch('start', 200); p.touch('move', 110); }
+    else if (gesture === 'pinch') { p.touch('start', 100, 300); p.touch('move', 125, 275); }
+    else assert(p.send('keydown', { key: gesture }));
+    if (cold) p.mount();
+    assert.deepEqual(p.trips, ['earth'], gesture + (cold ? ' before mount' : ' before first frame'));
+    if (!cold) assert(!p.worldStore.auto, 'an explicit departure cancels the countdown');
+  }
+}
+
+const p = pad();
+p.wheel(55);
+p.mount();
+p.wheel(40, 16);
+assert.deepEqual(p.trips, ['earth'], 'one gesture across mount');
+p.home();
+p.wheel(65, 100);
+p.wheel(32, 1800);
+p.wheel(40, 1805);
+p.wheel(-20, 1810);
+p.wheel(60, 1820);
+p.send('blur');
+p.wheel(40, 1840);
+assert.deepEqual(p.trips, ['earth'], 'a long gap, reversal or blur discards partial scroll');
+p.touch('start', 400, 100);
+p.touch('end', 100);
+p.touch('move', 90);
+p.touch('start', 400);
+p.touch('cancel');
+p.touch('move', 100);
+p.send('wheel', { deltaY: 200, ctrlKey: true });
+p.send('wheel', { deltaX: 300, deltaY: 100 });
+for (const mod of ['altKey', 'metaKey', 'isComposing', 'repeat']) assert(!p.send('keydown', { key: 'PageDown', [mod]: true }));
+assert(!p.send('keydown', { key: 'ArrowUp', target: {} }), 'focused controls keep their own keys');
+p.credits.open = true;
+p.wheel(120);
+p.touch('start', 300);
+p.touch('move', 120);
+assert(!p.send('keydown', { key: 'ArrowUp' }));
+assert.deepEqual(p.trips, ['earth'], 'stale, cancelled or unrelated gestures never leave the pad');
+p.credits.open = false;
+p.worldStore.going = true;
+p.wheel(120);
+p.worldStore.going = false;
+p.dataset.door = 'go';
+p.wheel(120);
+assert.deepEqual(p.trips, ['earth'], 'a landing or launch in progress keeps its destination');
+p.dataset.door = 'back';
+p.wheel(120);
+assert.deepEqual(p.trips, ['earth', 'earth'], 'the live pad still responds on return');
+console.log('ok   wheel, trackpad, swipe, pinch and keyboard across a cold launch pad');
+
+// A launch can be skipped before the planets are ready. Until the view
+// changes, its remaining control must still provide a way back.
+for (const still of [false, true]) {
+  const p = pad(still), controls = p.mount();
+  const escape = (repeat = false) => controls.onKey({ key: 'Escape', repeat, stopImmediatePropagation() {} });
+  p.door.on!('launch');
+  if (!still) escape();
+  escape(true);
+  assert.deepEqual(p.trips, [still ? 'orbit' : 'tour'], 'holding Escape cannot cancel the handoff');
+  if (still) controls.leave();
+  else escape();
+  assert.equal(p.trips[1], 'pad', 'return while the renderer is still loading');
+}
+for (const mounted of [false, true]) {
+  const p = pad();
+  p.door.pick = 'launch';
+  p.dataset.door = 'go';
+  if (mounted) p.mount().onKey({ key: 'Escape', stopImmediatePropagation() {} });
+  else {
+    assert(p.send('keydown', { key: 'Escape' }));
+    assert.equal(p.dataset.door, 'open');
+    p.mount();
+  }
+  p.flush();
+  assert(!p.worldStore.auto && p.trips[0] === 'pad', 'an early cancellation cannot relaunch');
+}
+console.log('ok   Escape and return before mount, during launch and before the handoff');

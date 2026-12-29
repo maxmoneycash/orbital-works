@@ -50,7 +50,8 @@
   /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
   let failed = $state(false);
   const retryable = $derived(failed && (mode === 'free' || (mode === 'pad' && catching)));
-  let handedOff = false;
+  let handedOff = $state(false);
+  let queuedLaunch = 0;
   let phase = $state('');
   // A blocked frame cannot send 'fail'. Bound visible waiting per phase,
   // including a countdown or staging interrupted by graphics loss.
@@ -148,6 +149,8 @@
       resting = true; site()?.pause(true); clearTimeout(gone); gone = window.setTimeout(end, KEEP);
     },
     async open(at) {
+      clearTimeout(queuedLaunch);
+      queuedLaunch = 0;
       if (at === 'free') {
         if (uiStore.starship !== 'free') { door('still'); fresh(); uiStore.starship = 'free'; }
         return;
@@ -155,7 +158,11 @@
       if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
       if (at === 'catch') { clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
       if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
-      if (pressed) { if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close(); cancelLaunch(); fresh(); take++; door('open'); return; }
+      if (pressed) {
+        if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close();
+        worldStore.toFly = false;
+        fresh(); take++; door('open'); return;
+      }
       door(live ? 'back' : 'open'); name(); settle();
     },
   };
@@ -192,6 +199,8 @@
 
   // ── Launch ──
   function choose(way: DoorWay, at = Date.now()) {
+    clearTimeout(queuedLaunch);
+    queuedLaunch = 0;
     cancelCountdown();
     worldStore.auto = false;
     name();
@@ -247,12 +256,12 @@
   onMount(() => {
     const d = window.__door!;
     d.on = choose;
+    if (d.pick) worldStore.auto = false;
     if (worldStore.start.stop === 'pad' && worldStore.start.at !== 'free') uiStore.starship = 'pad';
     if (d.pick && d.pick !== 'launch' && d.pick !== 'catch') worldStore.begin({ stop: d.pick }); else if (d.pick === 'catch') worldStore.begin({ stop: 'pad', at: 'catch' }); else worldStore.begin();
-    if (d.pick === 'launch') { const at = d.at; setTimeout(() => choose('launch', at), 0); }
+    if (d.pick === 'launch') { const at = d.at; queuedLaunch = window.setTimeout(() => choose('launch', at), 0); }
     d.pick = null;
-    // The pad is at the bottom of the world: pulling back from it, or a push upward, leaves the ground.
-    const el = document.getElementById('front-door')!; let far = 0, y0 = 0, x0 = 0, d0 = 0;
+    const el = document.getElementById('front-door')!;
     // Return from the credits or controls with a fresh countdown. A hidden tab simply pauses it.
     const restart = () => { if (worldStore.auto) byHerself(); };
     const credits = el.querySelector('details');
@@ -263,18 +272,12 @@
     other?.addEventListener('pointerleave', restart);
     el.addEventListener('focusout', blurred);
     strip?.addEventListener('focusout', blurred);
-    const free = () => worldStore.scene === 'pad' && !worldStore.going && !worldStore.busy, off = () => { far = 0; worldStore.go({ stop: 'earth' }); };
-    const wheel = (e: WheelEvent) => { if (!free()) return; far = Math.max(0, far + (e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY)); if (far > 90) off(); };
-    const span = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-    const start = (e: TouchEvent) => { y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; d0 = e.touches.length > 1 ? span(e) : 0; };
-    const move = (e: TouchEvent) => { if (!free()) return; if (e.touches.length > 1) { if (d0 && span(e) < d0 * 0.8) off(); return; } if (y0 - e.touches[0].clientY > 70 && Math.abs(e.touches[0].clientX - x0) < 60) off(); };
-    el.addEventListener('wheel', wheel, { passive: true }); el.addEventListener('touchstart', start, { passive: true }); el.addEventListener('touchmove', move, { passive: true });
     return () => {
       credits?.removeEventListener('toggle', restart);
       other?.removeEventListener('pointerleave', restart);
       el.removeEventListener('focusout', blurred);
       strip?.removeEventListener('focusout', blurred);
-      d.on = null; cancelLift?.(); cancelLaunch(); clearTimeout(quiet); cancelCountdown(); el.removeEventListener('wheel', wheel); el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
+      d.on = null; clearTimeout(queuedLaunch); cancelLift?.(); cancelLaunch(); clearTimeout(quiet); cancelCountdown();
     };
   });
 
@@ -300,7 +303,7 @@
   /** Skip, Escape, or the end of the flight. */
   function leave(flown = false) {
     const m = uiStore.starship;
-    if (m === 'pad' && catching) { worldStore.go({ stop: 'pad' }); return; }
+    if (m === 'pad' && (catching || handedOff || queuedLaunch)) { choose('pad'); return; }
     if (m === 'pad') { arrive(false); return; }
     if (m === 'free') { worldStore.go({ stop: 'pad' }); return; }
     if (m !== 'launch') return;
@@ -324,7 +327,7 @@
     if (!mode || (catching && !failed) || (mode === 'pad' && worldStore.scene !== 'pad')) return;
     // On the pad the tracker's shortcuts are not there to press.
     if (mode === 'pad') e.stopImmediatePropagation();
-    if (e.key === 'Escape' && (mode !== 'pad' || pressed || retryable)) leave();
+    if (e.key === 'Escape' && !e.repeat && (mode !== 'pad' || queuedLaunch || pressed || retryable)) leave();
   }
 
   /** Nothing under a full screen can be reached by the keyboard or a screen reader, but the strip of places can. */
@@ -368,7 +371,9 @@
     {#if shown === 'free' || retryable}
       <button class="leave" class:away={inside} aria-label="Back to the launch pad" title="Back to the launch pad" onclick={() => leave()}>{@html CLOSE}</button>
     {:else if shown !== 'pad' || (pressed && worldStore.scene === 'pad')}
-      <button class="leave" bind:this={skip} aria-label="Skip to orbit" title="Skip to orbit" onclick={() => leave()}>{@html SKIP}</button>
+      {@const back = shown === 'pad' && handedOff}
+      {@const label = back ? 'Back to the launch pad' : 'Skip to orbit'}
+      <button class="leave" bind:this={skip} aria-label={label} title={label} onclick={() => leave()}>{@html back ? CLOSE : SKIP}</button>
     {/if}
   </div>
 {/if}

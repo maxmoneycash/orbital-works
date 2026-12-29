@@ -739,10 +739,12 @@ export class App {
       }
       if (!this.deepSpace.roman) return;
     }
-    // A mission, a challenge or a design has a view of its own.
-    if (to === 'earth' && !this.landedOnce && (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d'))) { this.landedOnce = true; worldStore.k = 1; return; }
-    // The first look at the globe, when nothing has been seen of it yet, is at its sunlit side.
-    if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') this.camera.snapAngles(this.lit(this.camera.angleX), this.camera.angleY);
+    // Direct mission and design links start in their own view. Returning
+    // from a flight still needs the approach, even on the first visit.
+    if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') {
+      if (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d')) { this.landedOnce = true; worldStore.k = 1; return; }
+      this.camera.snapAngles(this.lit(this.camera.angleX), this.camera.angleY);
+    }
     this.landedOnce = true; this.plain(); this.trip?.done(); this.trip = null;
     const wide = this.travelWidth, low = this.camera.distance - this.floor < 0.2, zero = new THREE.Vector3(), from = this.activeLock, f0 = this.floor;
     if (to === 'coast') { const [x, y] = this.over(STARBASE.lat, STARBASE.lon); void this.prepare('pad'); this.hold(TargetLock.EARTH); return this.travel(() => zero, EARTH_R + 1.7 / wide, x, y, 0.6, { f0, f1: EARTH_R, soon: 0.82, then: () => void this.travel(() => zero, EARTH_R + 0.95 / wide, x, y, 0.5, { f0: EARTH_R, f1: EARTH_R, ease: DRIFT, dur: 16 }) }); }

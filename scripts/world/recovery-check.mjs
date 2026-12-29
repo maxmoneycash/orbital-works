@@ -42,7 +42,7 @@ function page({ state = { world: true }, online = true, noHistory = false, full 
   const context = {
     __door: door,
     document: {
-      documentElement: { dataset: { at: 'earth' } }, getElementById: () => notice,
+      documentElement: { dataset: { at: 'earth' } }, getElementById: id => id === 'front-door' ? new EventTarget() : notice,
       querySelector: () => ({ setAttribute() {} }),
       addEventListener(type, fn) { if (type === 'click') click = fn; },
     },

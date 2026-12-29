@@ -6,8 +6,12 @@
  */
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { transformSync } from 'esbuild';
+import * as THREE from 'three';
+import { DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM } from '../../src/constants';
+import { CameraController } from '../../src/interaction/camera-controller';
 import { PLACES } from '../../src/voyage/places';
-import { Arc } from '../../src/world/arc';
+import { Arc, glide, settle, turnTo } from '../../src/world/arc';
 import { addressOf, closest, firstInLine, FOUND_IN, LINE, line, spotOf, STOPS, type Spot, type StopId } from '../../src/world/stops';
 import { ROMAN_AT, Ways, type Host, type SceneId } from '../../src/world/ways';
 
@@ -185,6 +189,68 @@ class Fake extends Ways {
   firstCard.resolve();
   is((await arrival).stop === 'earth' && !early.L.on && !early.said.length, 'no late preview after Back to Command');
   part('defer the tracker during Sky, Found and Back out until a trip to Earth', was);
+}
+// A direct picture may still be folding or waiting for the matching gallery
+// preview when Back asks for Command. Load Earth in parallel with that exit.
+{
+  const was = bad;
+  for (const stage of ['fold', 'preview', 'fade']) {
+    const w = new Fake(spotOf('/sky/orion'), () => 0, false);
+    const fold = Promise.withResolvers<void>(), card = Promise.withResolvers<void>();
+    const landed = new Promise<Spot>(done => w.onArrive = done);
+    w.place!.fold = () => fold.promise;
+    w.wantLine!();
+    w.line!.ready = card.promise;
+    let requested = false;
+    w['host'].release = () => { requested = true; };
+    w.go({ stop: 'deep', near: 'orion' });
+    if (stage !== 'fold') fold.resolve();
+    if (stage === 'fade') card.resolve();
+    await new Promise<void>(done => setImmediate(done));
+    is(!requested && w.shown.place && w.L.on === (stage === 'fade'), 'stay in the picture during ' + stage);
+    w.addr.now = '/command';
+    w.go(spotOf(w.addr.now), false);
+    is(requested && w.shown.place && !w.steps.includes('put far'), 'start Earth during ' + stage + ' without cutting away');
+    fold.resolve();
+    card.resolve();
+    is((await landed).stop === 'earth' && w.where === 'earth' && w.addr.now === '/command', 'finish the return during ' + stage);
+    is(!w.said.length && !w.L.on && !w.shown.place && w.steps.includes('line enter orion'), 'handoff through the same photograph after ' + stage);
+  }
+  part('start the tracker during a redirected picture exit', was);
+}
+// Run the actual camera from the far handoff. Command and shared designs
+// keep their own starting view only when the page opened on Earth.
+{
+  const was = bad, app = fs.readFileSync('src/app.ts', 'utf8');
+  const constants = app.slice(app.indexOf('const EARTH_R ='), app.indexOf('const NONE:'));
+  const methods = app.slice(app.indexOf('private get travelWidth'), app.indexOf('private zoomed('));
+  const code = transformSync(constants + '\nclass Flight {\n' + methods + '\n}\nFlight', { loader: 'ts', target: 'es2022' }).code;
+  for (const [innerWidth, innerHeight] of [[1366, 768], [390, 844]]) for (const still of [false, true]) {
+    for (const path of ['/command', '/?d=fixture']) for (const direct of [false, true]) {
+      const location = new URL(path, 'https://x.test');
+      const worldStore = { start: direct ? spotOf(location.pathname, location.search) : spotOf('/sky/orion'), still, k: 4 };
+      const Flight = vm.runInNewContext(code, {
+        THREE, Arc, glide, settle, turnTo, DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM,
+        innerWidth, innerHeight, worldStore, gameStore: { phase: path === '/command' ? 'build' : 'off' },
+        timeStore: { epoch: 0 }, TargetLock: { EARTH: 'earth' }, URLSearchParams, location,
+      });
+      const camera = new CameraController(new THREE.PerspectiveCamera(45, innerWidth / innerHeight), new THREE.OrthographicCamera());
+      const flight = Object.assign(new Flight(), {
+        camera, farPose: { x: 0, y: 0.42 }, tmpVec3: new THREE.Vector3(), timeSystem: {},
+        plain() {}, catchUp() {}, hold(lock: string) { this.activeLock = lock; }, lit() { return 0; },
+      });
+      const expected = direct ? camera.distance : 11 / Math.min(1, innerWidth / innerHeight * 1.25);
+      if (!direct) flight.put('far');
+      const done = flight.fly('earth');
+      let frames = 0;
+      while (flight.trip && frames < 600) { flight.advance(1 / 60); frames++; }
+      if (flight.trip) throw Error('Earth flight did not finish');
+      await done;
+      is(Math.abs(camera.distance - expected) < 1e-5 && worldStore.k === 1, `${path} at ${innerWidth}, ${direct ? 'direct' : 'return'} Earth framing`);
+      is(direct ? frames === 0 : still ? frames === 1 : frames > 1, 'honour motion on arrival at ' + path);
+    }
+  }
+  part('Command and shared designs reach the globe on a first flight home', was);
 }
 {
   const was = bad, w = new Fake({ stop: 'earth' }, () => 0.1, false);

@@ -68,19 +68,46 @@
 
   // ── Hands, among the pictures: a wheel, a finger or the arrow keys go along them; pointing at one leans round it ──
   let hands: HTMLDivElement | undefined = $state(), hot = $state(false);
-  const free = () => w.scene === 'line' && !w.going && !w.riding && !w.graphicsLost;
+  // We can change course on the way to a gallery stop, even before the
+  // camera attaches. Leave a dive into a photo or a departure alone.
+  const browse = () => deep && w.scene === 'line' && !w.riding && !away && !w.graphicsLost
+    && (!w.going || (!!w.galleryGoal?.near && !w.galleryGoal.at));
+  const first = () => (w.galleryGoal?.near ?? w.near) === pictures[0]?.id;
   // Swiping along a gallery changes this visit, never the Back stack.
   $effect(() => {
-    if (!free() || !deep || !w.front || history.state?.gallery === w.front) return;
+    if (!browse() || w.going || !w.front || history.state?.gallery === w.front) return;
     history.replaceState({ ...history.state, gallery: w.front }, '');
   });
-  let from = { x: 0, y: 0, t: 0, far: 0, id: -1 }, lastY = 0, lastT = 0, speed = 0, spun = 0, spin = 0;
+  let from = { x: 0, y: 0, t: 0, far: 0, id: -1, loading: false }, lastY = 0, lastT = 0, speed = 0;
+  let spun = -Infinity, direction = 0, spin = 0, lastWheel = 0;
   const the = () => w.line as unknown as import('../world/line').Line | null;
   function wheel(e: WheelEvent) {
-    e.preventDefault(); if (!free()) return; const d = (e.deltaMode === 1 ? 32 : 1) * e.deltaY; if (e.ctrlKey) { if (d < -4) on(); return; }
-    // A notch of a wheel is one picture; a long push on a trackpad goes along them as far as it is pushed.
-    if (Math.abs(d) >= 80) { const now = performance.now(); if (now - spun < 260) return; spun = now; step(d > 0 ? 1 : -1); return; }
-    spin = performance.now(); the()?.nudge(d * 0.0024); if ((the()?.lag ?? 0) < -0.55) home();
+    e.preventDefault();
+    if (!browse()) return;
+    const d = (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? innerHeight : 1) * e.deltaY;
+    if (!d) return;
+    if (e.ctrlKey) { if (d < -4 && !w.going) on(); return; }
+    const now = e.timeStamp, by = d > 0 ? 1 : -1;
+    // Debounce the tail of one wheel notch, never a reversal.
+    if (direction === by && now - spun < 260) return;
+    if (Math.abs(d) < 80) {
+      if (now - lastWheel > 220 || spin * d < 0) spin = 0;
+      const l = the();
+      if (l && !w.going && !w.still && !spin) {
+        l.nudge(d * 0.0024);
+        if (l.lag < -0.55) home();
+        return;
+      }
+      // While loading or in reduced motion, turn the same trackpad push
+      // into one step. Keep the larger overscroll needed to go home.
+      lastWheel = now;
+      spin += d * 0.0024;
+      if (Math.abs(spin) <= (by < 0 && first() ? 0.55 : 0.15)) return;
+    }
+    spin = 0;
+    direction = by;
+    spun = now;
+    step(by);
   }
   function home() { w.go({ stop: 'earth' }); }
   function step(by: 1 | -1, target?: EventTarget | null) {
@@ -96,13 +123,14 @@
     }
     // A loading camera can still be at Earth or passing a different photo.
     // Follow the last request until the gallery is in the visitor's hands.
-    const requested = w.galleryGoal?.near;
+    const requested = w.galleryGoal?.near ?? (!w.line ? w.near : undefined);
     const id = requested ? pictures[pictures.findIndex(p => p.id === requested) + by]?.id : the()?.next(by);
     if (id) w.go({ stop: 'deep', near: id, people: w.people });
     else if (by < 0) home();
   }
   function cancelDrag() {
     hot = false;
+    spin = 0;
     if (from.id < 0) return;
     const id = from.id;
     from.id = -1;
@@ -110,36 +138,52 @@
     const l = the();
     l?.look(0, 0);
     // Settle at a picture. An interrupted drag is never a flick home.
-    if (from.far >= 8) l?.release(0);
+    if (!from.loading && !w.still && from.far >= 8) l?.release(0);
   }
-  $effect(() => { if (!free()) cancelDrag(); });
+  $effect(() => {
+    if (!browse()) { direction = 0; cancelDrag(); }
+    else if (w.going && !from.loading) cancelDrag();
+  });
 
   function down(e: PointerEvent) {
-    if (!free() || e.button !== 0) return;
+    if (!browse() || e.button !== 0) return;
     // A second finger cancels the single-finger gesture, even when the
     // first never moves. Neither release should fly into the picture.
     if (from.id >= 0 || e.isPrimary === false) { cancelDrag(); return; }
     hands!.setPointerCapture(e.pointerId);
-    from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId };
+    from = { x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0, id: e.pointerId, loading: w.going || !w.line };
     lastY = e.clientY;
     lastT = e.timeStamp;
     speed = 0;
   }
   function move(e: PointerEvent) {
-    const l = the(); if (!l || !free()) return;
-    if (e.pointerType === 'mouse' && from.id < 0 && !e.buttons) { l.look((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); const h = !!l.pick(e.clientX, e.clientY); if (h !== hot) hot = h; return; }
+    if (!browse()) return;
+    const l = the();
+    if (l && !w.going && e.pointerType === 'mouse' && from.id < 0 && !e.buttons) { l.look((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1); const h = !!l.pick(e.clientX, e.clientY); if (h !== hot) hot = h; return; }
     if (e.pointerId !== from.id) return; const dy = e.clientY - lastY; from.far = Math.max(from.far, Math.hypot(e.clientX - from.x, e.clientY - from.y));
-    if (from.far < 8) return; if (e.pointerType === 'mouse') { l.look(((e.clientX - from.x) / innerWidth) * 3, ((e.clientY - from.y) / innerHeight) * 3); return; }
-    l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0); l.nudge(-dy / (innerHeight * 0.62), true); speed = speed * 0.5 + (-dy / Math.max(1, e.timeStamp - lastT)) * 0.5; lastY = e.clientY; lastT = e.timeStamp;
+    if (from.far < 8) return;
+    if (e.pointerType === 'mouse') { if (!w.going) l?.look(((e.clientX - from.x) / innerWidth) * 3, ((e.clientY - from.y) / innerHeight) * 3); return; }
+    if (l && !from.loading && !w.still) { l.look(((e.clientX - from.x) / innerWidth) * 2.4, 0); l.nudge(-dy / (innerHeight * 0.62), true); }
+    speed = speed * 0.5 + (-dy / Math.max(1, e.timeStamp - lastT)) * 0.5; lastY = e.clientY; lastT = e.timeStamp;
   }
   function up(e: PointerEvent) {
     if (e.pointerId !== from.id) return;
-    if (e.type !== 'pointerup' || !free()) { cancelDrag(); return; }
+    if (e.type !== 'pointerup' || !browse()) { cancelDrag(); return; }
     from.id = -1;
+    const flick = e.timeStamp - lastT > 90 ? 0 : speed * 2.2;
+    // A swipe that started before the camera arrived stays a single
+    // gesture even if the first frame appeared under the finger.
+    if ((from.loading || w.still) && from.far >= 8) {
+      if (e.pointerType === 'mouse' || Math.abs(e.clientX - from.x) > Math.abs(from.y - lastY)) return;
+      const d = (from.y - lastY) / (innerHeight * 0.62);
+      if (Math.abs(flick) > 0.5) step(flick > 0 ? 1 : -1);
+      else if (Math.abs(d) > (d < 0 && first() ? 0.25 : 0.15)) step(d > 0 ? 1 : -1);
+      return;
+    }
     const l = the();
-    if (!l) return;
+    if (!l || w.going || from.loading) return;
     if (e.pointerType !== 'mouse') l.look(0, 0);
-    if (from.far >= 8) { if (l.release(e.timeStamp - lastT > 90 ? 0 : speed * 2.2)) home(); return; }
+    if (from.far >= 8) { if (l.release(flick)) home(); return; }
     if (e.timeStamp - from.t > 600 || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 8) return;
     const id = l.pick(e.clientX, e.clientY); if (id) { if (id === w.near) on(); else w.go({ stop: 'deep', near: id, people: w.people }); }
   }
@@ -254,9 +298,9 @@
   .words.aboveNav { bottom: var(--mobile-nav-footprint); }
   .words > div { pointer-events: none; }
   .words :global(button) { pointer-events: auto; }
-  h1 { margin: 0; text-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
-  p { margin: 14px 0 0; color: rgba(255, 255, 255, 0.72); text-shadow: 0 0 14px rgba(0, 0, 0, 0.7); }
-  p b { margin-left: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m); }
+  h1 { margin: 0; text-wrap: balance; text-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
+  p { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: clamp(14px, 1.6vw, 24px) 0 0; color: rgba(255, 255, 255, 0.72); text-shadow: 0 0 14px rgba(0, 0, 0, 0.7); }
+  p b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m); }
   .gold { --m: #ffd977; } .silver { --m: #dfe6f2; } .bronze { --m: #e6a679; }
 
   .further { position: fixed; z-index: 3005; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(50% + 115px); display: flex; flex-direction: column-reverse; width: 44px; font: 500 14px/1 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; -webkit-tap-highlight-color: transparent; }
@@ -279,4 +323,22 @@
   @media (max-height: 765px) { .further:not(.riding) button { height: clamp(20px, calc((50vh - 126px) / 9), 28px); } }
   @media (max-height: 724px) { .further.riding { display: none; } }
   @media (max-height: 640px) { .further { display: none; } }
+  /* The strip reaches the title on short phones, and the actions in landscape. */
+  @media (max-height: 700px) {
+    h1 { max-width: calc(100% - 44px); }
+  }
+  @media (max-width: 380px) and (max-height: 700px) {
+    .words h1 { font-size: 13vw; line-height: 0.98; }
+  }
+  @media (max-height: 520px) {
+    p { max-width: calc(100% - 44px); }
+  }
+  @media (max-height: 420px) {
+    .words h1 { font-size: clamp(34px, min(10vw, 15vh), 60px); }
+    .pl-acts { max-width: calc(100% - 44px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .further i, .further span { transition: none; }
+    .wait::after { animation: none; }
+  }
 </style>
