@@ -15,7 +15,7 @@ import { PLACES } from '../voyage/places';
 import { bitmap, file, get, letGo, uploadTexture } from '../voyage/load';
 import type { Lead } from './lead';
 import { glide, turnTo } from './arc';
-import { LINE, line as along } from './stops';
+import { closest, FOUND_IN, LINE } from './stops';
 import type { LineScene } from './ways';
 
 const { clamp, lerp, smoothstep, DEG2RAD, RAD2DEG } = THREE.MathUtils;
@@ -28,6 +28,10 @@ const STEP = 12;
 const FILL = 1.02, FILL_TALL = 1.22;
 /** Where the line begins: Earth a dot behind, the pictures ahead. */
 const HOME = -1;
+const ALL = LINE.map((_, i) => i), FOUND = ALL.filter(i => FOUND_IN.includes(LINE[i].id));
+// Found still flies through these camera positions. Use the photographs'
+// native proportions without downloading their images or depth metadata.
+const SKY_ASPECT: Record<string, number> = { betacar: 1, tree: 3 / 4, pillars: 8423 / 10529 };
 
 const CARD_V = /* glsl */ `uniform sampler2D tShape; uniform vec2 uDeep; uniform float uAspect, uOpen, uRows; varying vec2 vAt; varying float vEdge;
   void main() {
@@ -85,6 +89,7 @@ interface Card {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   lit: number;
   tint: { w: number; h: number; rgb: Float32Array } | null;
+  preview?: Promise<void>;
   fine: 'no' | 'asked' | 'in' | 'missed';
   request?: AbortController;
   missing?: { network: number; part: 'card' | 'depth'; ground?: DepthRange };
@@ -110,10 +115,13 @@ export class Line implements LineScene {
   on = false;
   ready: Promise<void>;
   /** Only the pictures in which people have found something. */
-  people = false;
+  private found = false;
+  get people() { return this.found; }
+  set people(value: boolean) { if (value !== this.found) this.restorePictures(undefined, value); }
   private scene = new THREE.Scene();
   private cards: Card[] = [];
   private pictures = new AbortController();
+  private deadline?: Promise<void>;
   private network = 0;
   private reconnected = false;
   private releaseAfter: ReturnType<typeof setTimeout> | undefined;
@@ -153,7 +161,8 @@ export class Line implements LineScene {
   private dock = new THREE.Vector3();
   /** How she was seen before this: how large, and how wide the view. */
   private big = 1;
-  constructor(private renderer: THREE.WebGLRenderer, stars: Promise<THREE.Texture>, private lite: boolean, private calm: boolean, events: LineEvents, private lead: Lead, /** How the way out was looking when it ended, and how the sky hangs there. */ private came: () => { view: THREE.Quaternion; sky: THREE.Quaternion } | null = () => null, initial = LINE[0].id) {
+  constructor(private renderer: THREE.WebGLRenderer, stars: Promise<THREE.Texture>, private lite: boolean, private calm: boolean, events: LineEvents, private lead: Lead, /** How the way out was looking when it ended, and how the sky hangs there. */ private came: () => { view: THREE.Quaternion; sky: THREE.Quaternion } | null = () => null, initial = LINE[0].id, people = false) {
+    this.found = people;
     this.events = events;
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthTest: false, depthWrite: false, uniforms: { tSky: { value: TINY }, uGain: { value: 1 } } }));
     this.sky.frustumCulled = false; this.sky.renderOrder = -10;
@@ -169,32 +178,37 @@ export class Line implements LineScene {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, lite ? 64 : 110, lite ? 48 : 80), new THREE.ShaderMaterial({ vertexShader: CARD_V, fragmentShader: CARD_F, side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
         uniforms: { tMap: { value: TINY }, tFine: { value: TINY }, tShape: { value: TINY }, uDeep: { value: new THREE.Vector2() }, uRows: { value: 2 }, uAspect: { value: 1.4 }, uOpen: { value: 1 }, uFine: { value: 0 }, uLit: { value: 0 }, uSoft: { value: 1 }, uSeed: { value: i * 7.3 } } }));
       mesh.frustumCulled = false; mesh.visible = false; this.scene.add(mesh);
-      this.cards.push({ id: l.id, i, aspect: 1.4, at: new THREE.Vector3(), mesh, lit: 0, tint: null, fine: 'no' });
+      this.cards.push({ id: l.id, i, aspect: SKY_ASPECT[l.id] ?? 1.4, at: new THREE.Vector3(), mesh, lit: 0, tint: null, fine: 'no' });
     });
     // Only the first visible photograph matters at handover. Distant
     // pictures, the galaxy and terrain can all arrive while we fly.
     void stars.then(t => { this.sky.material.uniforms.tSky.value = t; });
     if (renderer.getContext().isContextLost()) this.pictures.abort();
-    this.ready = this.pictures.signal.aborted ? Promise.resolve() : this.loadPictures(this.card(initial));
+    this.ready = this.pictures.signal.aborted ? Promise.resolve() : this.loadPictures(this.card(closest(initial, people)));
   }
 
   // ── Pictures ──
   private loadPictures(first: Card) {
     const { signal } = this.pictures;
-    // A reconnect can happen under a picture or in a hidden tab. Wait
-    // for the gallery's own next visible frame before starting any work.
-    this.reconnected = false;
-    globalThis.addEventListener?.('online', () => { this.network++; this.reconnected = true; }, { signal });
-    const loaded = this.load(first, signal);
-    for (const c of this.cards) if (c !== first) void this.load(c, signal);
-    return Promise.race([loaded, new Promise<void>(done => setTimeout(done, 2500))]);
+    if (!this.deadline) {
+      // One handover budget across changes of course. A stalled card
+      // must not hold up another that has already arrived.
+      this.deadline = new Promise<void>(done => setTimeout(done, 2500));
+      globalThis.addEventListener?.('online', () => { this.network++; this.reconnected = true; }, { signal });
+    }
+    const preview = (c: Card) => c.preview ??= this.load(c, signal);
+    const loaded = preview(first);
+    for (const i of this.stops) void preview(this.cards[i]);
+    return Promise.race([loaded, this.deadline]);
   }
   /** Discard idle or lost uploads without disturbing a trip or a dive. */
   releasePictures() {
     clearTimeout(this.releaseAfter);
     this.pictures.abort();
+    this.deadline = undefined;
     for (const c of this.cards) {
       this.dropFine(c);
+      c.preview = undefined;
       c.missing = undefined;
       const u = c.mesh.material.uniforms;
       for (const key of ['tMap', 'tShape']) {
@@ -208,13 +222,19 @@ export class Line implements LineScene {
       c.lit = 0;
     }
   }
-  restorePictures() {
+  restorePictures(initial?: string, people = this.people) {
     clearTimeout(this.releaseAfter);
-    if (!this.pictures.signal.aborted || this.renderer.getContext().isContextLost()) return;
-    this.pictures = new AbortController();
-    const first = this.cards[this.nearest(this.go_?.to ?? this.s)];
-    this.ready = this.loadPictures(first);
-    if (this.on && (this.riding || this.in > 0 || Math.abs(first.i - this.s) < 0.6)) this.sharpen(first);
+    const fresh = this.pictures.signal.aborted;
+    if (!fresh && this.found === people && (!initial || this.on)) return;
+    // A card returning to the line may have missed the reconnect frame.
+    if (this.found !== people) this.reconnected = true;
+    this.found = people;
+    if (this.renderer.getContext().isContextLost()) return;
+    if (fresh) this.pictures = new AbortController();
+    const first = initial ? this.card(closest(initial, people)) : this.cards[this.nearest(this.go_?.to ?? this.s)];
+    const loaded = this.loadPictures(first);
+    if (fresh || !this.on) this.ready = loaded;
+    if (fresh && this.on && (this.riding || this.in > 0 || Math.abs(first.i - this.s) < 0.6)) this.sharpen(first);
   }
   // A request from the previous network can fail after the reconnect
   // frame. Only that request gets a second chance on the new network.
@@ -398,7 +418,7 @@ export class Line implements LineScene {
     this.events.onNear(null);
     if (this.in < 1) this.lead.group.visible = false;
     for (const c of this.cards) this.dropFine(c);
-    // Keep all nine previews between photographs and on a quick return
+    // Keep the previews between photographs and on a quick return
     // from Earth. A new approach cancels this during preloading.
     if (this.s === HOME && !this.in) {
       clearTimeout(this.releaseAfter);
@@ -430,7 +450,7 @@ export class Line implements LineScene {
 
   // ── Hands ──
   /** The stops there are to stop at now. */
-  private get stops() { return along(this.people).map((p) => this.card(p.id).i); }
+  private get stops() { return this.people ? FOUND : ALL; }
   private nearest(s: number) { return this.stops.reduce((a, b) => (Math.abs(b - s) < Math.abs(a - s) ? b : a)); }
   get nearestId() { return this.cards[this.nearest(this.s)].id; }
   /** Moved along by hand, in stops: a wheel, or a finger, which holds on to it until release(). Below the first picture is the way back to Earth. */
@@ -463,7 +483,7 @@ export class Line implements LineScene {
   pick(x: number, y: number): string | null {
     const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((x / this.w) * 2 - 1, 1 - (y / this.h) * 2), this.cam); let best: string | null = null, far = Infinity;
     for (const c of this.cards) {
-      if (c.lit < 0.12) continue; const t = (c.at.z - ray.ray.origin.z) / ray.ray.direction.z; if (t <= 0.4 || t > far) continue;
+      if (c.lit < 0.12 || !this.stops.includes(c.i)) continue; const t = (c.at.z - ray.ray.origin.z) / ray.ray.direction.z; if (t <= 0.4 || t > far) continue;
       const px = ray.ray.origin.x + ray.ray.direction.x * t - c.at.x, py = ray.ray.origin.y + ray.ray.direction.y * t - c.at.y; if (Math.abs(px) < c.aspect * 0.94 && Math.abs(py) < 0.94) { best = c.id; far = t; }
     }
     return best;
@@ -474,7 +494,8 @@ export class Line implements LineScene {
     if (this.w !== innerWidth || this.h !== innerHeight) this.size(innerWidth, innerHeight);
     if (this.reconnected && this.on && !globalThis.document?.hidden && !this.pictures.signal.aborted) {
       this.reconnected = false;
-      for (const c of this.cards) {
+      for (const i of this.stops) {
+        const c = this.cards[i];
         if (c.missing && c.missing.network !== this.network) {
           if (c.missing.part === 'card') void this.load(c, this.pictures.signal);
           else void this.depth(c, this.pictures.signal, c.missing.ground);
@@ -511,19 +532,22 @@ export class Line implements LineScene {
     const u = this.dust.material.uniforms; u.uEye.value.copy(at.p); u.uMove.value.copy(v).multiplyScalar(speed ? 0.035 : 0); u.uK.value = (0.10 + 0.5 * this.push) * (1 - this.in);
   }
   private light(dt: number) {
-    const only = new Set(this.stops), u = this.sky.material.uniforms, out = smoothstep(this.s, HOME, HOME + 0.8);
+    const only = this.stops, u = this.sky.material.uniforms, out = smoothstep(this.s, HOME, HOME + 0.8);
     this.sky.quaternion.copy(this.turned);
     const cover = this.cards[Math.round(this.s)]?.mesh.visible ? this.in : 0;
     u.uGain.value = (this.ahead ? 3.2 : lerp(1, 3.4, out)) * (1 - cover) ** 2;
     for (const c of this.cards) {
       const m = c.mesh.material.uniforms, off = c.i - this.s, ahead = this.eye.z - c.at.z;
-      // A failed sharp image already had three attempts. Wait for a
-      // return visit instead of requesting it again on every frame.
-      if (c.fine === 'missed' && Math.abs(off) > 0.6 && this.go_?.to !== c.i) c.fine = 'no';
+      // Once out of range, sharpen would discard a late decode. Cancel
+      // it here, and let a failed picture try again on a return visit.
+      if ((c.fine === 'asked' || c.fine === 'missed') && Math.abs(off) > 0.6 && this.go_?.to !== c.i) this.dropFine(c);
       // The one in front at its full light; the ones beyond it dimmer; one that is gone past thins out before it is walked into.
-      let to = only.has(c.i) && c.mesh.visible ? (Math.abs(off) < 0.5 ? 1 : lerp(1, 0.5, clamp((Math.abs(off) - 0.5) * 1.6, 0, 1))) * smoothstep(3.6, 1.4, off) * (this.ahead ? smoothstep(this.s, HOME + 0.1, HOME + 0.3) : smoothstep(this.s, HOME + 0.1, HOME + 0.65)) : 0;
+      let to = only.includes(c.i) && c.mesh.visible ? (Math.abs(off) < 0.5 ? 1 : lerp(1, 0.5, clamp((Math.abs(off) - 0.5) * 1.6, 0, 1))) * smoothstep(3.6, 1.4, off) * (this.ahead ? smoothstep(this.s, HOME + 0.1, HOME + 0.3) : smoothstep(this.s, HOME + 0.1, HOME + 0.65)) : 0;
       to *= smoothstep(ahead, 0.25, 1.5); if (this.in > 0 && Math.round(this.s) !== c.i) to *= 1 - this.in;
       c.lit += (to - c.lit) * (1 - Math.exp(-dt * 9)); if (this.in === 1 && Math.round(this.s) === c.i) c.lit = 1; m.uLit.value = c.lit; c.mesh.renderOrder = -Math.round(ahead * 10) / 1000;
+      // At zero light both colour and alpha are zero. Keep mesh.visible
+      // for upload readiness and preserve every frame of a fade.
+      c.mesh.material.visible = c.lit > 0;
       const k = Math.round(this.s) === c.i ? this.in : 0; m.uSoft.value = 1 - smoothstep(k, 0.25, 0.9); m.uOpen.value = 1 - smoothstep(k, 0.3, 1); if (c.fine === 'in' && m.uFine.value < 1) m.uFine.value = Math.min(1, m.uFine.value + dt * 2.5);
     }
     const home = this.stopAt(HOME), e = this.earth; e.position.copy(home.p).add(DIR.clone().applyQuaternion(home.q).multiplyScalar(120)); (e.material as THREE.SpriteMaterial).opacity = this.ahead ? 0 : 0.9 * (1 - out);

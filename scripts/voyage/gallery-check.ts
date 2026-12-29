@@ -1,7 +1,7 @@
 /** npx tsx scripts/voyage/gallery-check.ts
  * Real gallery and texture ownership, synthetic image delivery and time. */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { mock } from 'node:test';
 import { setImmediate as turn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { HeldControls, IdleTimer, Keys, drag, gamepadReader, thumb } from '../../src/voyage/hands';
 import { Line } from '../../src/world/line';
 import type { Lead } from '../../src/world/lead';
-import { LINE } from '../../src/world/stops';
+import { FOUND_IN, LINE } from '../../src/world/stops';
 
 // Run the picture's own input and address handlers, without a DOM or GPU.
 const viewer = readFileSync('src/ui/VoyageView.svelte', 'utf8');
@@ -107,6 +107,10 @@ console.log('ok   interrupted mouse takeover releases aim without dropping indep
 console.log('ok   save the last settled camera on departure without overwriting the new address');
 
 const textures = new Set<THREE.Texture>();
+const files: string[] = [];
+const stalled = new Map<string, Promise<void>>();
+const cancelled: string[] = [];
+const meta = (path: string) => JSON.parse(readFileSync('public' + path, 'utf8'));
 let uploads = 0, bitmaps = 0, treeRequests = 0;
 let missing = false, readback = true;
 let partial = false, metadata = 0, oldRequests = 0;
@@ -125,7 +129,14 @@ const renderer = {
     t.onUpdate();
     if (fault === 'after') throw Error('renderer failed after upload');
   },
-  setRenderTarget() {}, clear() {}, render() {},
+  setRenderTarget() {}, clear() {},
+  render(scene: THREE.Scene) {
+    for (const mesh of scene.children) {
+      if (!(mesh instanceof THREE.Mesh) || !mesh.visible) continue;
+      const light = mesh.material.uniforms.uLit;
+      if (light) assert.equal(mesh.material.visible, light.value > 0, 'draw every lit preview and no unlit ones');
+    }
+  },
 } as unknown as THREE.WebGLRenderer;
 const lead = {
   group: new THREE.Group(), ship: { dot: new THREE.Texture() }, draw() {},
@@ -135,8 +146,11 @@ Object.assign(globalThis, {
   addEventListener: events.addEventListener.bind(events),
   Image: class {
     src = '';
-    removeAttribute() {}
+    removeAttribute() { cancelled.push(this.src.split('?')[0]); }
     async decode() {
+      const path = this.src.split('?')[0];
+      files.push(path);
+      if (stalled.has(path)) await stalled.get(path);
       if (!this.src.includes('/tree/')) return;
       treeRequests++;
       if (missing || (partial && this.src.includes('/relief.webp'))) throw Error('offline');
@@ -148,12 +162,14 @@ Object.assign(globalThis, {
     return { width: 48, height: 32, close() { bitmaps--; } };
   },
   fetch: async (url: string) => {
+    const path = url.split('?')[0];
+    files.push(path);
     metadata++;
     if (partial && url.includes('/orion/')) {
       if (++oldRequests === 3) return pendingMeta.promise;
       throw Error('offline');
     }
-    return { ok: true, json: async () => ({ aspect: 1.5, ground: { lo: 0, hi: 1 } }) };
+    return { ok: true, json: async () => meta(path) };
   },
   document: { hidden: false, createElement: () => ({ getContext: () => !readback ? null : ({
     drawImage() {},
@@ -163,9 +179,100 @@ Object.assign(globalThis, {
 
 let front: string | null = null, near = 'tree';
 const selected = () => front ?? near;
-const previews = LINE.length * 2; // one thumbnail and depth map per picture
+const previewFiles = (ids: string[]) => ids.flatMap(id => {
+  const root = '/voyage/' + id + '/';
+  return [root + 'card.webp', root + 'place.json', ...(meta(root + 'place.json').ground ? [root + 'relief.webp'] : [])];
+});
+const all = previewFiles(LINE.map(p => p.id)), found = previewFiles(FOUND_IN).sort();
+const previews = all.length - LINE.length;
 mock.timers.enable({ apis: ['setTimeout'] });
 try {
+  const line = new Line(renderer, Promise.resolve(new THREE.Texture()), true, true, {
+    onMove() {}, onNear() {},
+  }, lead, undefined, 'orion', true);
+  await line.ready;
+  await turn();
+  const bytes = files.reduce((n, path) => n + statSync('public' + path).size, 0);
+  console.log('Found initial previews:', files.length, 'files,', textures.size, 'textures,', bytes, 'bytes');
+  assert.deepEqual(files.slice().sort(), found, 'Found requests only its own stops');
+  assert.equal(textures.size, found.length - FOUND_IN.length);
+  assert(line.people);
+  const framing = () => [[390, 844], [1440, 900]].flatMap(([w, h]) => {
+    line.size(w, h);
+    return LINE.map((_, i) => line['poseAt'](i).p);
+  });
+  const cold = framing();
+  line.enter('orion');
+  assert.equal(line.next(1), 'carina');
+  line.leave();
+  await turn();
+  files.length = 0;
+  line.people = false; // autopilot switches back to the full set directly
+  await turn();
+  assert.equal(textures.size, previews);
+  line.people = true;
+  line.people = false;
+  await turn();
+  assert.deepEqual(files.slice().sort(), all.filter(f => !found.includes(f)).sort(), 'expand once');
+  assert.deepEqual(cold, framing(), 'same camera path past omitted stops');
+  line.releasePictures();
+  files.length = 0;
+  line.restorePictures('abell', true);
+  await line.ready;
+  await turn();
+  assert.equal(files[0], '/voyage/abell/card.webp');
+  assert.deepEqual(files.slice().sort(), found);
+  line.releasePictures();
+  assert.equal(textures.size, 0);
+  console.log('ok   Found requests only its six pictures, shares them with Sky and restores the requested one first');
+
+  const delay = Promise.withResolvers<void>();
+  stalled.set('/voyage/tree/card.webp', delay.promise);
+  line.restorePictures('tree', false);
+  let firstReady = false, nextReady = false;
+  void line.ready.then(() => { firstReady = true; });
+  await turn();
+  assert(!firstReady);
+  line.restorePictures('orion', true);
+  void line.ready.then(() => { nextReady = true; });
+  await turn();
+  assert(nextReady, 'change gallery without waiting for an excluded thumbnail or a timeout');
+  stalled.clear();
+  delay.resolve();
+  await turn();
+  line.releasePictures();
+  assert.equal(textures.size, 0);
+  console.log('ok   a stalled preview cannot hold up a later choice');
+
+  const decode = Promise.withResolvers<void>();
+  const old = '/voyage/orion/picture.webp';
+  cancelled.length = 0;
+  stalled.set(old, decode.promise);
+  line.restorePictures('orion', true);
+  await line.ready;
+  await turn();
+  line.enter('orion');
+  const out = line.outOf('orion');
+  line.frame(0.1);
+  await out;
+  const move = line.go('carina');
+  line.frame(0.1);
+  await move;
+  assert(cancelled.includes(old), 'stop decoding the previous full image as soon as it leaves range');
+  line.frame(0.1);
+  await turn();
+  const beforeLate = uploads;
+  stalled.clear();
+  decode.resolve();
+  await turn();
+  assert.equal(uploads, beforeLate);
+  assert.equal(line.nearestId, 'carina');
+  assert.equal(textures.size, found.length - FOUND_IN.length + 1);
+  line.leave();
+  line.releasePictures();
+  assert.equal(textures.size, 0);
+  console.log('ok   a late full picture cannot replace the new selection');
+
   const gallery = new Line(renderer, Promise.resolve(new THREE.Texture()), true, true, {
     onMove() {},
     onNear(id) { if (id) near = id; front = id; },
@@ -286,7 +393,12 @@ try {
   gallery.frame(0.1);
   await turn();
   assert.equal(uploads, flat, 'no depth retries per frame');
+  gallery.people = true;
   events.dispatchEvent(new Event('online'));
+  gallery.frame(0.1);
+  await turn();
+  assert.deepEqual(rows(), [2, 2], 'a reconnect in Found leaves hidden Sky cards alone');
+  gallery.people = false;
   gallery.frame(0.1);
   await turn();
   assert.deepEqual(rows(), [32, 2], 'wait for an existing request without duplicating it');

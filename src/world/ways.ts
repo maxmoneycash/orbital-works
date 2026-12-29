@@ -423,7 +423,15 @@ export abstract class Ways {
     if (s === 'place' && (g.stop !== 'deep' || g.at !== a.at || !!g.people !== !!a.people)) {
       const id = a.at!;
       // From one picture straight into the next, and between NASA's and people's of the same one.
-      if (g.stop === 'deep' && g.at) { await this.place!.open(g.at, !!g.people); this.near = g.at; this.at = { stop: 'deep', at: g.at, people: g.people }; return there(); }
+      if (g.stop === 'deep' && g.at) {
+        // The viewer changes immediately. Keep the ring and a quick trip
+        // back to the gallery on this picture while its 3D scene loads.
+        const came = this.place!.open(g.at, !!g.people);
+        this.near = g.at;
+        this.at = g;
+        await came;
+        return there();
+      }
       if (g.stop === 'deep') this.host.wake();
       await this.place!.fold();
       await this.patient(this.lineUp());

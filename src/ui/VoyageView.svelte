@@ -21,7 +21,7 @@
   import type { Voyage, Thing, Stage, Steer, View, Readout } from '../voyage/engine';
   import { HeldControls, IdleTimer, Keys, drag, gamepadReader, lever, thumb, type Drag } from '../voyage/hands';
   import { loadDeadline } from '../voyage/deadline';
-  import { file } from '../voyage/load';
+  import VoyagePhoto from './VoyagePhoto.svelte';
   import { VisibleFrames } from '../world/visible-frames';
   import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
@@ -46,12 +46,13 @@
   const still = media('(prefers-reduced-motion: reduce)'), touch = media('(pointer: coarse)');
 
   const mode = $derived(uiStore.voyage);
+  let departing = $state(false);
   /** What people have found, and not what NASA pointed out. Its list comes only when it is wanted. */
   const people = $derived(uiStore.voyageFound);
   let book = $state.raw<typeof import('../voyage/found') | null>(null);
   $effect(() => {
     const id = mode;
-    if (!id || !people || book) return;
+    if (!id || !people || book || departing) return;
     failed = null;
     // The renderer's own load timer cannot start until this catalog arrives.
     const catalog = loadDeadline(document, () => { failed = 'catalog'; tell(false); });
@@ -68,6 +69,9 @@
   let canvas: HTMLCanvasElement | undefined = $state();
   let engine: Voyage | null = null;
   let stage = $state<Stage>('loading');
+  // An active camera must finish its fold. If it's still loading, leave
+  // the photograph in place and release the 3D work immediately.
+  const cancelled = $derived(departing && stage === 'loading');
   let progress = $state(0);
   let failed = $state<'load' | 'graphics' | 'catalog' | null>(null);
   let again = $state(0), lostAt = -Infinity, lostTimes = 0;
@@ -147,6 +151,7 @@
   }
   /** Another picture: nothing of the last one may still be on screen when it changes. */
   function to(id: string | null) {
+    departing = false;
     hurryOnArrival = false;
     restoreControl = null;
     restoreView = null; finishPassage(false); quiet = false; savedMessage = ''; auto = resume = false;
@@ -192,11 +197,18 @@
       // Do not wait for a stalled picture before accepting a new destination.
       tell(false);
       finishPassage(false);
-      // A direct request for this picture can interrupt its fade-in.
-      if (!held && !onto && !sent) engine?.goOn();
+      // A new request can interrupt the fade-in. During the return it
+      // must not launch the ship back into an already folded picture.
+      if (!departing && !held && !onto && !sent) engine?.goOn();
       if (auto) { engine?.take(); auto = resume = false; }
     },
-    async fold() { sheet = false; auto = false; engine?.take(); if (engine && !failed) await engine.fold(); },
+    async fold() {
+      departing = true;
+      sheet = false; auto = false;
+      if (stage === 'loading') return;
+      engine?.take();
+      if (engine && !failed) await engine.fold();
+    },
     close() { tell(false); to(null); },
   };
   // ── By herself ──
@@ -370,7 +382,7 @@
 
   // ── The place ──
   $effect(() => {
-    const p = place, c = canvas; void again; if (!p || !c) return;
+    const p = place, c = canvas; void again; if (!p || !c || cancelled) return;
     let dead = false, raf = 0, v: Voyage | null = null;
     let frames: VisibleFrames | null = null;
     // A new visit clears the finds in to(). A replacement canvas stays on this visit.
@@ -865,28 +877,35 @@
   <div class="deep" use:isolate class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root}
     onpointerdowncapture={beginTap} onclickcapture={guardClick} onfocusin={stir}
     role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
-    {#if !place}
+    {#key `${home}${mode}${again}`}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="behind hands" onpointerdown={down} style="background-image: url('{file(mode + '/picture.webp')}')"></div>
+      <div class="behind" class:hands={!place} class:gone={!!place && stage !== 'loading' && !failed} onpointerdown={down}>
+        <VoyagePhoto id={mode} />
+      </div>
+      {#if place}<canvas bind:this={canvas} class:on={stage !== 'loading' && !failed}></canvas>{/if}
+    {/key}
+    {#if !place}
       <div class="title">
         <h2>{placeById(mode)?.name ?? 'Deep space'}</h2>
         {#if failed === 'catalog'}
           <p role="alert">The discoveries for this picture didn’t load.</p>
+          <small>{placeById(mode)?.credit}</small>
           <button class="go" onclick={() => location.reload()}>Reload</button>
         {:else}
           <p role="status">Loading discoveries…</p>
         {/if}
       </div>
     {:else}
-      {#key `${home}${place.id}${again}`}
-        <div class="behind" class:gone={stage !== 'loading' && !failed} style="background-image: url('{file(place.id + '/picture.webp')}')"></div>
-        <canvas bind:this={canvas} class:on={stage !== 'loading' && !failed}></canvas>
-      {/key}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="hands" class:hot class:fly={stage === 'fly' && !won && !auto} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} onpointerleave={() => { engine?.point(null); moved = false; aimed_for = 0; }} onwheel={wheel} oncontextmenu={(e) => e.preventDefault()}></div>
 
       {#if failed}
-        <div class="title"><h2>{place.name}</h2><p>{failed === 'graphics' ? 'This browser could not start the 3D graphics.' : 'The 3D view didn’t finish loading.'}</p><button class="go" onclick={() => (again += 1)}>Try again</button></div>
+        <div class="title">
+          <h2>{place.name}</h2>
+          <p>{failed === 'graphics' ? 'This browser could not start the 3D graphics.' : 'The 3D view didn’t finish loading.'}</p>
+          <small>{place.credit}</small>
+          <button class="go" onclick={() => (again += 1)}>Try again</button>
+        </div>
       {:else if sent && (stage === 'loading' || stage === 'picture')}
         <div class="title" out:fade={{ duration: still ? 0 : 500 }}>
           <h2>{place.name}</h2><p class="big">{clock(timeOf(sent) ?? 0)}</p>
@@ -1000,7 +1019,7 @@
 
   /* ── A place ── */
   .behind, canvas, .hands, .over { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .behind { background: center / cover no-repeat; opacity: 0.6; transition: opacity 1.1s; }
+  .behind { opacity: 0.6; transition: opacity 1.1s; }
   .behind.gone { opacity: 0; }
   canvas { opacity: 0; transition: opacity 0.6s; display: block; }
   canvas.on { opacity: 1; }
@@ -1013,6 +1032,7 @@
   .title { position: absolute; left: 0; right: 0; bottom: 0; padding: 200px var(--edge) calc(var(--low) + 10px); background: linear-gradient(0deg, rgba(0, 0, 0, 0.7), transparent); pointer-events: none; }
   .title h2 { font-size: clamp(60px, 10.5vw, 168px); line-height: 0.9; }
   .title p { margin-top: 16px; color: var(--dim); }
+  .title small { display: block; margin-top: 6px; font-size: 12px; color: var(--dim); }
   .title .big { font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums; color: #fff; }
   .title .go { pointer-events: auto; margin-top: 24px; }
   .load { display: block; margin-top: 28px; width: min(220px, 50vw); height: 2px; border-radius: 2px; background: linear-gradient(90deg, #fff calc(var(--k) * 100%), rgba(255, 255, 255, 0.22) 0); transition: opacity 0.6s; }
@@ -1153,7 +1173,7 @@
     .say { right: 22px; max-width: none; bottom: calc(var(--low) + 76px); }
     .say h2 { font-size: 44px; } .say p { margin-top: 8px; font-size: 16px; }
     .ui > .act { left: 14px; right: 22px; } .dots { margin-right: auto; }
-    .title h2 { font-size: 66px; }
+    .title h2 { font-size: min(66px, 16vw); }
     .tell.past { top: calc(76px + env(safe-area-inset-top)); padding-inline: 16px; overflow-wrap: anywhere; }
     .tell.past b { font-size: 28px; }
     .clock b { font-size: min(42px, 10vw); }
@@ -1170,6 +1190,7 @@
     .say::before { content: ''; position: absolute; z-index: -1; left: calc(-1 * (var(--edge) + env(safe-area-inset-left))); }
   }
   @media (max-width: 760px) and (max-height: 810px) and (orientation: portrait) {
+    .title { padding-right: calc(58px + env(safe-area-inset-right)); }
     .say { right: calc(58px + env(safe-area-inset-right)); }
     .say::before {
       top: -56px; bottom: -38px; width: 100vw;

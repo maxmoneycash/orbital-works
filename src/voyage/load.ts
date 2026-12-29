@@ -124,6 +124,14 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
   // Promise.all rejects as soon as one file fails. Close both the images it
   // already has and any still being decoded when the picture is abandoned.
   let pending: Set<ImageBitmap> | null = new Set();
+  const release = () => {
+    if (!pending) return;
+    for (const image of pending) image.close();
+    pending = null;
+  };
+  // createImageBitmap cannot be aborted. Don't hold the rest of this
+  // picture in memory until the last conversion or retry finishes.
+  signal?.addEventListener('abort', release, { once: true });
   const image = async (name: string) => {
     const b = await bitmap(file(`${id}/${name}`), signal);
     if (pending) pending.add(b); else b.close();
@@ -153,12 +161,13 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
     const glare = meta.glare && cells ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(cells) } : undefined;
     const data: PlaceData = { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more && meta.free ? freeMap(more, meta.free) : meta.glare ? bare(meta.aspect) : null };
     onProgress(1);
+    signal?.throwIfAborted();
     // Only these two images have been handed to the renderer. letGo owns them now.
     pending.delete(all);
     if (cuts) pending.delete(cuts);
     return data;
   } finally {
-    for (const image of pending) image.close();
-    pending = null;
+    signal?.removeEventListener('abort', release);
+    release();
   }
 }

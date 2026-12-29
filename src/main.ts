@@ -45,7 +45,11 @@ function start() {
     for (const node of document.querySelectorAll<HTMLElement>(
       '#loading-screen, #front-door, #strip, #door-wait, #pad-still, body > canvas'
     )) node.style.setProperty('display', 'none', 'important');
-    mount(StillSky, { target, props: { initial: worldStore.near, graphics: !worldStore.space } });
+    mount(StillSky, { target, props: {
+      initial: worldStore.galleryGoal?.near ?? worldStore.near,
+      people: worldStore.stop === 'deep' && worldStore.people,
+      graphics: !worldStore.space,
+    } });
   });
   // Dev only: the running app, for poking at from the console.
   if (import.meta.env.DEV) (window as unknown as { __app: App }).__app = app;

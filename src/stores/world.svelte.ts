@@ -64,7 +64,11 @@ class WorldStore extends Ways {
   toFly = false;
   /** Left alone, she goes on by herself. */
   auto = $state(!still && here.stop === 'pad' && !here.at);
-  passing(id: string | null) { if (id) this.near = id; this.front = id; }
+  passing(id: string | null) {
+    // Pictures passing on the way home are not new gallery selections.
+    if (id && this.stop === 'deep') this.near = id;
+    this.front = id;
+  }
   /** Something is being flown, landed, read or explored: nothing else is on screen. */
   private holds = $state<Record<string, boolean>>({});
   readonly busy = $derived(Object.values(this.holds).some(Boolean));

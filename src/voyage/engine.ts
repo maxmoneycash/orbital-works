@@ -319,6 +319,7 @@ export class Voyage {
   private folding: { t: number; T: number; a: THREE.Vector3; d: number; az: number; el: number; fov: number; open: number; done: () => void } | null = null;
   /** Everything flat again, and back to where the picture was taken from: it fills the screen as it was released, and the line outside takes over. */
   fold(): Promise<void> {
+    this.ground?.stopRequests();
     if (!this.data || this.stage === 'loading' || this.stage === 'picture') { this.held = true; return Promise.resolve(); }
     if (this.stage === 'fly') { this.land(); const c = this.cam.position, at = this.pos.clone().addScaledVector(this.dir(), 0.30), v = new THREE.Vector3().subVectors(c, at), d = clamp(v.length(), 0.12, 1.2); this.rest = 0; this.lap?.reset(); this.rings?.forget(); this.anchor.copy(at); this.now = { az: Math.atan2(v.x, v.z), el: Math.asin(clamp(v.y / v.length(), -1, 1)), d }; }
     this.trip = null; this.chosen = null; this.spin = { az: 0, el: 0 }; this.onArrive(null); this.set('leaving');

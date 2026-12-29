@@ -146,4 +146,44 @@ for (const path of ['/sky/orion?lap=AQ', '/found/orion?at=0.2,0.1,0&r=0.02&on=a'
   }
   f.destroy();
 }
+
+for (const path of ['/sky', '/found']) {
+  const people = path === '/found';
+  const f = visit(path + '/orion?at=0.2,0.1,0', true);
+  const { world } = f;
+  const picture = Promise.withResolvers();
+  world.place.open = id => id === 'carina' ? picture.promise : Promise.resolve(true);
+  world.place.halt = () => picture.resolve(false);
+  world.go({ stop: 'deep', at: 'carina', people });
+  assert.equal(f.url(), path + '/carina');
+  assert.equal(world.at.at, 'carina', 'a renderer waking during the switch sees the selected preview');
+  assert.equal(world.front ?? world.near, 'carina', 'the ring follows the picture before the first 3D frame');
+  world.go({ stop: 'deep' });
+  assert.equal(world.galleryGoal.near, 'carina', 'the strip backs out at the loading picture');
+  await f.back();
+  assert.equal(world.at.at, 'carina');
+  await f.back();
+  assert.equal(world.near, 'orion');
+  assert.equal(f.url(), path + '/orion?at=0.2,0.1,0');
+  f.destroy();
+}
+
+for (const people of [false, true]) for (const reverse of [false, true]) {
+  const f = visit(people ? '/found' : '/sky', reverse);
+  const { world } = f;
+  await f.go('deep', { near: 'fornax', people });
+  world.passing('abell'); // A swipe after arrival.
+  world.space.put = () => {};
+  Object.assign(world.line, {
+    enter() {}, halt() {}, leave() {},
+    async back() {
+      for (const id of ['fornax', 'carina', 'orion', null]) world.passing(id);
+    },
+  });
+  const earth = f.go('earth');
+  if (!reverse) await earth;
+  await f.go('deep');
+  assert.equal(world.near, 'abell', 'the flight home must not replace the last gallery selection');
+  f.destroy();
+}
 console.log('Reselect, Back and reload retained deep links and paused flights.');

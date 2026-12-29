@@ -168,7 +168,8 @@ export class Ground {
         u.uHalf.value = 0;
       }
     }
-    if (--this.look > 0) return; this.look = 6; this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); const ball = new THREE.Sphere(), most = this.sharpLimit, have = (this.d.grid[1] * 504) / 2, list = this.squares.map((q) => { if (copy) { const { d, seen } = copy(q), off = Math.max(0.05, d - q.r * 0.8); return { q, seen, need: px / off / have, d: off }; } ball.set(q.mid, q.r); const d = Math.max(0.05, Math.min(cam.position.distanceTo(q.mid), soon ? soon.distanceTo(q.mid) : Infinity) - q.r * 0.8), seen = this.box.intersectsSphere(ball) || (!!soon && soon.distanceTo(q.mid) < 0.6); return { q, seen, need: px / d / have, d }; }).sort((a, b) => (a.seen === b.seen ? a.d - b.d : a.seen ? -1 : 1));
+    if (this.requests.signal.aborted || --this.look > 0) return;
+    this.look = 6; this.box.setFromProjectionMatrix(this.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); const ball = new THREE.Sphere(), most = this.sharpLimit, have = (this.d.grid[1] * 504) / 2, list = this.squares.map((q) => { if (copy) { const { d, seen } = copy(q), off = Math.max(0.05, d - q.r * 0.8); return { q, seen, need: px / off / have, d: off }; } ball.set(q.mid, q.r); const d = Math.max(0.05, Math.min(cam.position.distanceTo(q.mid), soon ? soon.distanceTo(q.mid) : Infinity) - q.r * 0.8), seen = this.box.intersectsSphere(ball) || (!!soon && soon.distanceTo(q.mid) < 0.6); return { q, seen, need: px / d / have, d }; }).sort((a, b) => (a.seen === b.seen ? a.d - b.d : a.seen ? -1 : 1));
     // Close-ups share the limit, including those requested while offline
     // or while the six slots were already in use.
     for (const q of this.near.values()) if (!q.full) this.fetch(q, true);
@@ -192,16 +193,20 @@ export class Ground {
   draw(r: THREE.WebGLRenderer, c: THREE.PerspectiveCamera) {
     const ball = new THREE.Sphere(); this.box.setFromProjectionMatrix(this.m.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); for (const q of this.squares) q.mesh.visible = this.box.intersectsSphere(ball.set(q.mid, q.r * 1.1)); r.render(this.scene, c); if (this.near.size) r.render(this.finds, c);
   }
-  dispose() {
+  /** The camera can still draw and finish crossfades on its way out. */
+  stopRequests() {
     this.requests.abort();
+    for (const x of this.ready) x.t.dispose();
+    this.ready.length = 0;
+  }
+  dispose() {
+    this.stopRequests();
     for (const q of this.pieces) {
       q.mesh.geometry.dispose();
       q.mesh.material.dispose();
       q.half?.dispose();
       q.full?.dispose();
     }
-    for (const x of this.ready) x.t.dispose();
-    this.ready.length = 0;
     this.none.dispose();
   }
 }

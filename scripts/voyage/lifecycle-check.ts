@@ -4,16 +4,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate as turn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
-import { transformSync } from 'esbuild';
+import { build, transformSync } from 'esbuild';
+import { compileModule } from 'svelte/compiler';
 import { mock } from 'node:test';
 import * as THREE from 'three';
 import { loadDeadline } from '../../src/voyage/deadline';
 import { Voyage, type View } from '../../src/voyage/engine';
 import { Ground } from '../../src/voyage/ground';
-import { IdleTimer } from '../../src/voyage/hands';
+import { HeldControls, IdleTimer, Keys, gamepadReader } from '../../src/voyage/hands';
 import { loadPlace, type PlaceData } from '../../src/voyage/load';
 import type { PlaceDef } from '../../src/voyage/places';
 import { Ship, Ghost } from '../../src/voyage/ship';
+import type { PlaceScene } from '../../src/world/ways';
 
 // Cancelling an incoming picture should never delete buffers from the
 // gallery, even if its WebGL context has just been restored.
@@ -146,9 +148,81 @@ console.log('ok   graphics recovery clears a borrowed flight timer and preserves
 }
 console.log('ok   keyboard focus after a replacement canvas');
 
+// Exercise the viewer's reactive cleanup while the gallery is still being
+// prepared. The same component can be asked for the same picture again.
+{
+  const script = viewer.split('<script lang="ts">')[1].split('</script>')[0]
+    .replace(/^  import .*$/gm, '').replace('$props()', 'props()');
+  const js = transformSync(`
+    import { untrack } from 'svelte';
+    export const mount = found => $effect.root(() => {
+      const uiStore = $state({ voyage: 'fornax', voyageFound: found });
+      ${script}
+      canvas = new EventTarget();
+    });
+  `, { loader: 'ts', target: 'es2022' }).code.replaceAll('import(', 'chunk(');
+  const bundle = await build({
+    stdin: { resolveDir: process.cwd(), contents: compileModule(js, { filename: 'visit.svelte.js' }).js.code },
+    define: { 'import.meta.env.DEV': 'false' },
+    write: false, bundle: true, platform: 'browser', format: 'cjs', target: 'es2022',
+  });
+  for (const delay of ['catalog', 'engine', 'maps']) {
+    const catalog = Promise.withResolvers<object>(), engine = Promise.withResolvers<object>();
+    const maps = Promise.withResolvers<void>(), requests: AbortSignal[] = [];
+    let launches = 0;
+    class Camera {
+      async enter(_p: unknown, _view: unknown, _k: unknown, _hold: boolean, _seen: boolean, signal: AbortSignal) {
+        requests.push(signal);
+        await maps.promise;
+        if (!signal.aborted) this.onStage('picture');
+      }
+      onStage!: (s: string) => void;
+      goOn() { launches++; }
+      dispose() {} size() {} take() {} fold() {} release() {} point() {} slide() {}
+    }
+    const worldStore = { scene: 'place', shown: { place: true }, hold() {}, place: null as PlaceScene | null };
+    const module = { exports: {} as { mount(found: boolean): () => void } };
+    const env = {
+      module, EventTarget, queueMicrotask, document: Object.assign(new EventTarget(), { hidden: true }),
+      innerWidth: 390, innerHeight: 844, devicePixelRatio: 2, performance, AbortController, URLSearchParams,
+      requestAnimationFrame: queueMicrotask, cancelAnimationFrame() {}, clearTimeout, addEventListener() {}, removeEventListener() {},
+      worldStore, SHOWN: [{ id: 'fornax' }], voyageStore: { enter() {} }, navigator: {}, location: { pathname: '/sky/fornax', search: '' },
+      isLite: true, ShareFeedback: class { clear() {} }, VisibleFrames: class { dispose() {} },
+      loadDeadline, HeldControls, IdleTimer, Keys, gamepadReader, props: () => ({ firstVisit: () => ({}) }),
+      chunk: (name: string) => name.includes('found') ? catalog.promise : engine.promise,
+    };
+    runInNewContext(bundle.outputFiles[0].text, env);
+    const unmount = module.exports.mount(delay === 'catalog');
+    if (delay === 'maps') engine.resolve({ Voyage: Camera });
+    await turn();
+    const visit = worldStore.place!;
+    await visit.fold();
+    assert.equal(requests.length, Number(delay === 'maps'));
+    assert(requests.every(s => s.aborted), 'abandon maps before the gallery is ready');
+    engine.resolve({ Voyage: Camera });
+    catalog.resolve({ FOUND: [{ id: 'fornax', people: {} }] });
+    maps.resolve();
+    await turn();
+    assert.equal(requests.length, Number(delay === 'maps'), 'late imports do not start a new engine');
+    assert.equal(launches, 0);
+    visit.close();
+    await turn();
+    assert(await visit.open('fornax', delay === 'catalog'));
+    const active = requests.at(-1)!;
+    await visit.fold();
+    visit.halt();
+    assert.equal(launches, 1, 'only a fresh visit can launch, never a change of course after folding');
+    assert(!active.aborted, 'keep the rendered picture until the gallery takes over');
+    unmount();
+    assert(requests.every(s => s.aborted));
+  }
+}
+console.log('ok   Back out during catalog, engine and map loads, then re-enter the same picture');
+
 const decoded = new Map<string, number>();
 const waiting = new Map<Picture, { done: () => void; fail: (e: Error) => void }>();
 let hold = '', cancelled = 0;
+let conversion: Promise<void> | undefined;
 class Picture {
   src = '';
   decode() {
@@ -171,6 +245,7 @@ Object.assign(globalThis, {
   Image: Picture,
   createImageBitmap: async (image: Picture) => {
     const name = image.src.split('?')[0].split('/').pop()!;
+    if (name === 'free.webp' && conversion) await conversion;
     decoded.set(name, 0);
     return { width: 2, height: 8, close: () => decoded.set(name, decoded.get(name)! + 1) };
   },
@@ -205,6 +280,22 @@ allClosed(1);
 console.log('ok   companion request failure and late decode');
 
 hold = '';
+{
+  const late = Promise.withResolvers<void>(), request = new AbortController();
+  conversion = late.promise;
+  const maps = loadPlace('tree', renderer, undefined, false, request.signal);
+  await turn();
+  finishRows!(new ArrayBuffer(40));
+  await turn();
+  request.abort();
+  allClosed(3);
+  late.resolve();
+  await assert.rejects(maps, { name: 'AbortError' });
+  allClosed(1);
+  conversion = undefined;
+}
+console.log('ok   cancellation frees decoded maps before a stalled bitmap conversion returns');
+
 const entered = loadPlace('tree', renderer);
 await turn();
 finishRows!(new ArrayBuffer(40));
@@ -352,11 +443,15 @@ hold = '-true.webp';
 const outgoing = tiles(place);
 await turn();
 assert.equal(waiting.size, 6);
-outgoing.dispose();
+const leaving: Voyage = Object.assign(Object.create(Voyage.prototype), {
+  stage: 'picture', data: place, ground: outgoing,
+});
+await leaving.fold();
 await turn();
-assert.equal(waiting.size, 0);
+assert.equal(waiting.size, 0, 'Back out cancels close-ups before waiting for the gallery');
 assert.equal(cancelled, 6);
 assert.equal(outgoing.settled, true);
+outgoing.dispose();
 allClosed(0);
 console.log('ok   queued tiles released and pending requests cancelled on departure');
 

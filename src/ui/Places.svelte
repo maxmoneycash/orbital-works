@@ -13,6 +13,7 @@
   import { voyageStore } from '../stores/voyage.svelte';
   import { line, STOPS } from '../world/stops';
   import { PLACES } from '../voyage/places';
+  import { file } from '../voyage/load';
   import { clock } from '../voyage/lap';
   import { ICON_STARSHIP } from './shared/icons';
 
@@ -20,7 +21,7 @@
   const IN = svg('<path d="M3 8h10M9 4l4 4-4 4"/>'), LAND = svg('<path d="M8 1.500v7.300M5 6l3 3 3-3M2.500 13.500h11"/>');
   /** She flies by herself (Flight.svelte says what there is to say), and somebody has just moved. */
   let { stirred = false }: { stirred?: boolean } = $props();
-  const w = worldStore, still = w.still, base = `${import.meta.env.BASE_URL}voyage/`;
+  const w = worldStore, still = w.still;
 
   /** Somewhere else has the screen to itself: a flight, a story, the tracker's own sheets on a phone. */
   const away = $derived(w.busy || (w.riding && !stirred) || uiStore.romanStoryActive || (uiStore.isMobile && !!uiStore.activeMobileSheet && w.stop === 'earth'));
@@ -231,7 +232,11 @@
   <!-- The pictures, each a little further: up from the strip. -->
   <nav class="further" class:riding={w.riding} data-world aria-label="Deep space" transition:fade={{ duration: still ? 0 : 400 }}>
     {#each pictures as p, i (p.id)}
-      <button class:now={at === i} data-picture={p.id} aria-label={PLACES.find((x) => x.id === p.id)?.name} aria-current={at === i ? 'location' : undefined} onclick={() => w.go({ stop: 'deep', at: w.scene === 'place' ? p.id : undefined, near: p.id, people: w.people })}><i style="background-image: url('{base}{p.id}/card.webp')"></i><span>{PLACES.find((x) => x.id === p.id)?.name}</span></button>
+      {@const name = PLACES.find((x) => x.id === p.id)?.name}
+      <button class:now={at === i} data-picture={p.id} aria-label={name} aria-current={at === i ? 'location' : undefined}
+        onclick={() => w.go({ stop: 'deep', at: w.scene === 'place' ? p.id : undefined, near: p.id, people: w.people })}>
+        <i style="background-image: url('{file(p.id + '/card.webp')}')"></i><span>{name}</span>
+      </button>
     {/each}
   </nav>
 {/if}
@@ -240,7 +245,15 @@
   <div class="pl words" class:aboveNav={w.stop === 'earth' && uiStore.isMobile} data-world out:fade={{ duration: still ? 0 : 260 }}>
     <div>
       {#key title}<h1 in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 120 }}>{title}</h1>{/key}
-      {#if deep && w.scene === 'line' && near}{#key near.id}<p in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 200 }}>{near.far}{#if !w.people && voyageStore.best[near.id]}<b class={voyageStore.medal(near.id)}>{clock(voyageStore.best[near.id].t)}</b>{/if}</p>{/key}{/if}
+      {#if deep && w.scene === 'line' && near}
+        {#key near.id}
+          <p class="caption" in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 200 }}>
+            {near.far}
+            {#if !w.people && voyageStore.best[near.id]}<b class={voyageStore.medal(near.id)}>{clock(voyageStore.best[near.id].t)}</b>{/if}
+            <small>{near.credit}</small>
+          </p>
+        {/key}
+      {/if}
       {#if here}
         {#if missingBase}<p role="status">Couldn’t load the base.</p>{/if}
         {#if missingRoman}<p role="status">Couldn’t load the telescope.</p>{/if}
@@ -301,6 +314,12 @@
   h1 { margin: 0; text-wrap: balance; text-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
   p { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: clamp(14px, 1.6vw, 24px) 0 0; color: rgba(255, 255, 255, 0.72); text-shadow: 0 0 14px rgba(0, 0, 0, 0.7); }
   p b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--m); }
+  .caption { align-items: baseline; }
+  .caption small { font-size: 12px; text-wrap: balance; }
+  @media (max-width: 760px) {
+    .caption { margin-top: 10px; }
+    .caption small { flex-basis: 100%; }
+  }
   .gold { --m: #ffd977; } .silver { --m: #dfe6f2; } .bronze { --m: #e6a679; }
 
   .further { position: fixed; z-index: 3005; right: calc(16px + env(safe-area-inset-right, 0px)); bottom: calc(50% + 115px); display: flex; flex-direction: column-reverse; width: 44px; font: 500 14px/1 'Geist', ui-sans-serif, system-ui, sans-serif; color: #fff; -webkit-tap-highlight-color: transparent; }

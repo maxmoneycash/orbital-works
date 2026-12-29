@@ -5,7 +5,8 @@
   import { uiStore } from '../stores/ui.svelte';
   import { worldStore as world, BLEND } from '../stores/world.svelte';
   import { loadDeadline } from '../voyage/deadline';
-  import { file } from '../voyage/load';
+  import { placeById } from '../voyage/places';
+  import VoyagePhoto from './VoyagePhoto.svelte';
 
   let View = $state.raw<typeof import('./VoyageView.svelte').default>();
   let failed = $state(false), styleFailed = $state(false);
@@ -118,13 +119,14 @@
   <View {firstVisit} {isolate} />
 {:else if uiStore.voyage}
   <div class="deep pl" use:isolate class:up={world.shown.place} inert={!world.shown.place} role="dialog" tabindex="-1" aria-label="Deep space"
-    style="--blend: {BLEND}ms; background-image: linear-gradient(#0006, #0006), url('{file(uiStore.voyage + '/picture.webp')}')"
-    onpointerdown={tap}>
+    style="--blend: {BLEND}ms" onpointerdown={tap}>
+    <div class="behind"><VoyagePhoto id={uiStore.voyage} /></div>
     <button class="back" aria-label="Back out" onclick={leave}>
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>
     </button>
     {#if failed}
       <p role="alert">The 3D view didn’t load.</p>
+      <small>{placeById(uiStore.voyage)?.credit}</small>
       <div class="actions">
         {#if !styleFailed}<button class="pl-go" onclick={load}>Try again</button>{/if}
         <button class:pl-go={styleFailed} class:pl-glass={!styleFailed} onclick={() => location.reload()}>Reload</button>
@@ -137,7 +139,7 @@
 
 <style>
   .deep {
-    position: fixed; inset: 0; z-index: 3000; background: #000 center / cover no-repeat;
+    position: fixed; inset: 0; z-index: 3000; background: #000;
     opacity: 0; transition: opacity var(--blend) ease-in-out;
     display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 16px;
     --edge: 40px; --low: 40px;
@@ -146,6 +148,8 @@
   }
   .deep.up { opacity: 1; }
   .deep:not(.up) { pointer-events: none !important; }
+  .behind { position: absolute; inset: 0; z-index: -1; opacity: 0.6; pointer-events: none; }
+  small { font-size: 12px; }
   p { margin: 0; text-shadow: 0 1px 6px #000; }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; }
   button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 27px; }

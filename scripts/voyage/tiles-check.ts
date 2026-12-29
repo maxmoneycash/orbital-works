@@ -77,8 +77,28 @@ function terrain(lite: boolean, cols = 8, rows = 5) {
     assert.equal(live.size, 0);
     assert.equal(decoded, closed);
   }
-  return { draw, leave, tiles, stats };
+  return { ground, draw, leave, tiles, stats };
 }
+
+// Back out while one tile is fading in, five await upload and the rest
+// could still be requested as the camera pulls away.
+for (const lite of [true, false]) {
+  const view = terrain(lite);
+  const sky: Voyage = Object.assign(Object.create(Voyage.prototype), {
+    stage: 'picture', data: {}, ground: view.ground,
+  });
+  await view.draw(2, 0, 12);
+  const first = view.tiles.find(q => q.full);
+  assert(first && first.mesh.material.uniforms.uFull.value < 1);
+  const before = decoded;
+  await sky.fold();
+  await view.draw(75, 12, 12);
+  assert.equal(decoded, before, 'no new tiles during departure');
+  assert.equal(view.stats.uploads, 1, 'drop queued uploads before the next frame');
+  assert.equal(first.mesh.material.uniforms.uFull.value, 1, 'finish the visible crossfade');
+  view.leave();
+}
+console.log('ok   Back out keeps the picture on screen without streaming new detail');
 
 // A rapid turn can queue six uploads before the next visibility update.
 const phone = terrain(true);

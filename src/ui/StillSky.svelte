@@ -1,20 +1,25 @@
 <script lang="ts">
-  import { LINE } from '../world/stops';
+  import { line } from '../world/stops';
   import { placeById } from '../voyage/places';
-  import { file } from '../voyage/load';
+  import VoyagePhoto from './VoyagePhoto.svelte';
 
-  let { initial, graphics }: { initial: string; graphics: boolean } = $props();
-  const photos = LINE.map(({ id }) => placeById(id)!);
-  let at = $state(0);
-  let source = $state<'picture' | 'card' | null>('picture');
+  let { initial, people, graphics }: { initial: string; people: boolean; graphics: boolean } = $props();
+  const photos = $derived(line(people).map(({ id }) => placeById(id)!));
+  let at = $derived(Math.max(0, photos.findIndex(p => p.id === initial)));
+  let missing = $state(false);
   const photo = $derived(photos[at]);
 
   function select(index: number) {
     at = (index + photos.length) % photos.length;
-    source = 'picture';
+    missing = false;
   }
 
-  $effect(() => select(Math.max(0, photos.findIndex(p => p.id === initial))));
+  // Retry 3D at this selection without disturbing a shared deep link.
+  $effect(() => {
+    if (/^\/(sky|found)\/?$/i.test(location.pathname) && history.state?.gallery !== photo.id) {
+      history.replaceState({ ...history.state, gallery: photo.id }, '');
+    }
+  });
 
   function step(event: KeyboardEvent) {
     if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
@@ -27,12 +32,9 @@
 
 <svelte:window onkeydown={step} />
 <main class="still-sky" aria-label="NASA photographs">
-  {#key photo.id}
-    {#if source}
-      <img src={file(photo.id + '/' + source + '.webp')} style:object-position={photo.middle}
-        alt={photo.kind} onerror={() => source = source === 'picture' ? 'card' : null} />
-    {/if}
-  {/key}
+  <div class="picture">
+    <VoyagePhoto id={photo.id} alt={photo.kind} position={photo.middle} onmissing={() => missing = true} />
+  </div>
   <header>
     <span role="alert">{graphics ? '3D flight needs WebGL 2.' : 'The 3D view couldn’t load.'}</span>
     <button class="retry" onclick={() => location.reload()}>Retry 3D</button>
@@ -41,7 +43,7 @@
     <p>{photo.far}</p>
     <h1>{photo.name}</h1>
     <p class="description">{photo.line}</p>
-    <p class="credit">{source ? photo.credit : 'This photo is unavailable. Try another or reconnect.'}</p>
+    <p class="credit">{missing ? 'This photo is unavailable. Try another or reconnect.' : photo.credit}</p>
   </div>
   <nav aria-label="Browse NASA photographs">
     <button aria-label="Previous photo" onclick={() => select(at - 1)}>
@@ -71,12 +73,11 @@
     padding: max(16px, env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-right))
       max(var(--edge), env(safe-area-inset-bottom)) max(var(--edge), env(safe-area-inset-left));
   }
-  img, .still-sky::before {
+  .picture, .still-sky::before {
     position: fixed;
     inset: 0;
     width: 100%;
     height: 100%;
-    object-fit: cover;
     z-index: -2;
   }
   .still-sky::before {

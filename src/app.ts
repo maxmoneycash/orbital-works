@@ -389,8 +389,13 @@ export class App {
     this.mcChannel.port1.onmessage = () => this.animate();
     this.clock.start();
     worldStore.wantLine = () => {
-      if (!this.line) worldStore.line = this.line = this.makeLine();
-      else this.line.restorePictures();
+      // Back out through the picture being folded, even if the next
+      // destination is another collection or Earth.
+      const visit = worldStore.scene === 'place' ? worldStore.at : worldStore.galleryGoal;
+      const first = worldStore.scene === 'out' ? undefined : visit?.at ?? visit?.near ?? worldStore.near;
+      const found = visit ? !!visit.people : !worldStore.riding && worldStore.people;
+      if (!this.line) worldStore.line = this.line = this.makeLine(first, found);
+      else this.line.restorePictures(first, found);
     };
     worldStore.wantOut = () => { if (!this.out) worldStore.out = this.out = this.makeOut(); };
     worldStore.attach({
@@ -635,12 +640,12 @@ export class App {
   }
 
   // ── From place to place (src/stores/world.svelte.ts says where, and in what order) ──
-  private makeLine() {
+  private makeLine(first: string | undefined, found: boolean) {
     return new Line(this.renderer, this.loadStars(), this.liteMode, worldStore.still, {
       onMove: (s) => { const l = pictures(uiStore.voyageFound || worldStore.people).length - 1; worldStore.k = 4 + (s < 0 ? s * 0.6 : Math.min(l, s)); },      // (from 3.4, where the flight out to them ends)
       onNear: (id) => worldStore.passing(id),
     }, this.lead, () => (this.out ? { view: this.out.cam.quaternion, sky: this.skyTurn } : null),
-      worldStore.scene === 'out' ? undefined : worldStore.near);
+      first, found);
   }
   /** Starship, for as long as she is in front of the camera: the same one all the way out. */
   private get lead() { return (this._lead ??= new Lead(this.renderer)); }

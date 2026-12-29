@@ -161,14 +161,14 @@ for (const hz of [2, 5, 15, 30, 60]) {
   assert.equal(line['s'], before, 'turn back to the gallery before reaching Earth');
 
   const sky: Voyage = Object.create(Voyage.prototype);
-  let turns = 0, terrain = 0;
+  let turns = 0, terrain = 0, stops = 0;
   Object.assign(sky, surface, {
     data: {}, place: {}, stage: 'fly', control: 'auto', alone: 0, until: 26,
     free: 0, t: 0, clock: 0, fade: 0, open: 1, dim: 1, chase: 0,
     finds: [], yaw: 0, pos: vector(), anchor: vector(), dir: vector, ground_: () => 0,
     toward: () => [0, 0], move: vector(), last: vector(), cam: new THREE.PerspectiveCamera(),
     u: { uOpen: {}, uFade: {} }, ship: { group: {} }, now: { az: 0, el: 0, d: 1 },
-    renderer: { getPixelRatio: () => 1 }, ground: { update() { terrain++; } },
+    renderer: { getPixelRatio: () => 1 }, ground: { update() { terrain++; }, stopRequests() { stops++; } },
     pace() {}, survey() {}, marshal() {}, halo() {}, look() {}, onStage() {}, onArrive() {},
     pilot(dt: number) {
       turns++;
@@ -187,7 +187,9 @@ for (const hz of [2, 5, 15, 30, 60]) {
   assert(Math.abs(sky['clock'] - t - 0.1) < 1e-8, 'manual racing retains its cap');
   count++;
   sky.stage = 'explore';
+  assert.equal(stops, 0, 'keep terrain active during flight');
   const fold = sky.fold();
+  assert.equal(stops, 1, 'stop streaming before the first frame of the fold');
   duration(sky, () => sky.stage !== 'picture', 1.25);
   await fold;
   frames.dispose();
