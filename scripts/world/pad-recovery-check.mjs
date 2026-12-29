@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { transformSync } from 'esbuild';
+import { build, transformSync } from 'esbuild';
+import { compileModule } from 'svelte/compiler';
 
 const component = readFileSync('src/ui/StarshipFilm.svelte', 'utf8');
 const script = component.split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
@@ -62,3 +63,175 @@ for (const mode of ['free', 'pad', 'launch']) {
   assert(g3.etx && g3.spPre, 'a readable Catch frame can warm its models after recovery');
 }
 console.log('Passed Starship and Catch frame recovery and optional launch fallback.');
+
+// Keep one real Svelte host mounted across mode changes. Only the iframe,
+// the outer journey and the clock are synthetic.
+const key = component.match(/{#key ([^}]+)}/)[1];
+const fixture = `
+  import { flushSync, untrack } from 'svelte';
+  import { VisibleFrames } from './src/world/visible-frames';
+  import { afterVisible } from './src/world/visible-time';
+  import { loadDeadline } from './src/voyage/deadline';
+  export { flushSync };
+  export const uiStore = $state({ starship: 'pad', releaseTracker() {}, wakeRenderer() {} });
+  export const mount = expose => $effect.root(() => {
+    ${script.replace("??= import('./CatchGame.svelte')", "??= new Promise(() => {})")}
+    expose({
+      get key() { return ${key}; },
+      get hidden() { return resting; },
+      get covered() { return inside; },
+      get active() { return catching && live && !pressed && !handedOff && !failed; },
+      bind(target) { frame = target; }, onMessage, onKey, choose, retryFrame,
+    });
+  });
+`;
+const js = transformSync(fixture, { loader: 'ts', target: 'es2022' }).code;
+const bundle = await build({
+  stdin: { resolveDir: process.cwd(), contents: compileModule(js, { filename: 'host.svelte.js' }).js.code },
+  write: false, bundle: true, platform: 'browser', format: 'cjs', target: 'es2022',
+});
+function visit({ still = false, preloading = false } = {}) {
+  let now = 0, host;
+  const actions = [], timers = new Map(), location = new URL('https://fixture.local/');
+  const worldStore = {
+    stop: 'pad', scene: preloading ? 'space' : 'pad', shown: { pad: !preloading }, still, auto: false,
+    hold() {}, go(to) { actions.push(to.stop); }, ride() { actions.push('ride'); },
+  };
+  const env = {
+    module: {}, queueMicrotask, location, worldStore, isLite: false, onMount() {}, history: { pushState() {} },
+    gameStore: { launch() { actions.push('mission'); } }, careerStore: { load() {}, mark() { actions.push('mark'); } },
+    document: Object.assign(new EventTarget(), { documentElement: { dataset: {} }, getElementById() {} }),
+    performance: { now: () => now }, Date: { now: () => now },
+    setTimeout(fn, ms) { timers.set(fn, now + ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    requestAnimationFrame(fn) { return env.setTimeout(fn, 16); }, cancelAnimationFrame(fn) { timers.delete(fn); },
+  };
+  env.window = env;
+  runInNewContext(bundle.outputFiles[0].text, env);
+  const { uiStore, mount, flushSync } = env.module.exports;
+  const stop = mount(api => { host = api; });
+  const pad = worldStore.pad;
+  let frame, previous;
+  function draw() {
+    flushSync();
+    if (host.key !== previous) {
+      previous = host.key;
+      const site = { pause(value) { this.paused = value; }, lift() { this.lifted = true; } };
+      frame = { style: {}, contentWindow: { postMessage() {}, __starship: site } };
+      host.bind(frame);
+      flushSync();
+    }
+    return frame.contentWindow;
+  }
+  draw();
+  return {
+    host, pad, actions, stop, timers, draw,
+    async open(at) { await pad.open(at); return draw(); },
+    command() {
+      worldStore.scene = 'space';
+      worldStore.shown.pad = false;
+      pad.off();
+      draw();
+      assert(host.hidden, 'pad parked behind Earth');
+      uiStore.starship = 'launch';
+      const launch = draw();
+      // A newly loaded document starts running even in a reused iframe.
+      launch.__starship.paused = false;
+      return launch;
+    },
+    send(data, source = frame.contentWindow, origin = location.origin) {
+      host.onMessage({ source, origin, data: { src: 'starship', ...data } });
+      draw();
+    },
+    advance(ms) {
+      now += ms;
+      for (const [fn, at] of timers) if (at <= now) { timers.delete(fn); fn(); draw(); }
+    },
+  };
+}
+
+const missed = [];
+for (const via of [undefined, 'catch']) {
+  const p = visit();
+  for (let i = 0; i < 4; i++) {
+    const old = await p.open('free');
+    p.send({ inside: true });
+    assert(p.host.covered);
+    await p.open(via);
+    const current = await p.open('free');
+    if (p.host.covered) missed.push('missing Back on return via ' + (via || 'pad'));
+    if (old === current) missed.push('reused browsing context');
+    p.send({ escape: true }, old);
+    p.send({ escape: true }, current, 'https://other.local');
+    assert.deepEqual(p.actions, []);
+  }
+  p.send({ escape: true });
+  if (p.actions.join() !== 'pad') missed.push('Escape from Starship');
+  p.stop();
+}
+for (const action of ['Escape', 'frame Escape', 'done', 'timeout']) {
+  const p = visit({ preloading: action === 'done' });
+  p.send({ phase: 'pad' });
+  const launch = p.command();
+  p.advance(16);
+  p.advance(16);
+  if (launch.__starship.paused) missed.push('old frame paused a new launch');
+  if (p.host.hidden || [...p.timers.values()].includes(120_000)) missed.push('parked launch ' + action);
+  let stopped = false;
+  if (action === 'Escape') {
+    p.host.onKey({ key: action, stopImmediatePropagation() { stopped = true; } });
+    if (!stopped) missed.push('Escape reached Command below');
+  } else if (action === 'frame Escape') p.send({ escape: true });
+  else if (action === 'done') p.send({ phase: 'done' });
+  else p.advance(45_000);
+  p.send({ phase: 'done' });
+  if (p.actions.join() !== (action === 'done' ? 'mark,mission' : 'mission')) missed.push('mission via ' + action);
+  p.stop();
+}
+for (const phase of ['warming', 'count', 'staging']) {
+  const p = visit();
+  const old = await p.open();
+  p.host.choose('launch');
+  p.send({ phase });
+  const current = await p.open('catch');
+  p.send({ phase: 'pad' });
+  p.send({ phase: 'done' }, old);
+  p.advance(12_000);
+  if (!p.host.active || p.actions.length || current === old) missed.push('Catch during ' + phase);
+  p.stop();
+}
+{
+  const p = visit();
+  p.send({ escape: true });
+  assert.deepEqual(p.actions, [], 'the idle pad cannot skip to orbit');
+  p.host.choose('launch');
+  p.send({ phase: 'count' });
+  p.send({ escape: true });
+  p.send({ phase: 'done' });
+  if (p.actions.join() !== 'ride') missed.push('Escape from the countdown');
+  p.stop();
+}
+for (const still of [false, true]) {
+  const p = visit({ still });
+  const site = (await p.open('catch')).__starship;
+  p.send({ phase: 'pad' });
+  site.pause(true); // catchBegin hands the renderer to Catch.
+  for (const move of [p.pad.up, p.pad.down]) {
+    const done = move();
+    for (let i = 0; i < 6; i++) p.advance(500);
+    await done;
+  }
+  if (!site.paused || site.lifted) missed.push('two cameras after reversing, reduced motion ' + still);
+  for (let i = 0; i < 3; i++) {
+    const old = p.draw();
+    p.send({ phase: 'fail' });
+    assert(!p.host.active);
+    p.host.retryFrame();
+    p.draw();
+    p.send({ phase: 'fail' }, old);
+    p.send({ phase: 'pad' });
+    assert(p.host.active && !p.actions.length, 'only the latest pad may resume Catch');
+  }
+  p.stop();
+}
+assert.deepEqual(missed, [], 'the new destination owns the frame and its exits');
+console.log('Passed Starship return, parked pad, Command launch and interrupted Catch entries.');

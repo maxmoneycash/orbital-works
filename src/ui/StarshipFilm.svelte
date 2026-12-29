@@ -105,7 +105,7 @@
   function lift(to: number, secs: number): Promise<void> {
     cancelLift?.();
     const from = climb;
-    if (still) { climb = to; site()?.lift(to); return Promise.resolve(); }
+    if (still) { climb = to; if (!catching) site()?.lift(to); return Promise.resolve(); }
     return new Promise((done) => {
       const frames = new VisibleFrames(document);
       let elapsed = 0, ride = 0;
@@ -151,8 +151,17 @@
       clearTimeout(quiet); cancelCountdown(); worldStore.auto = false; if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
       door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
     },
-    // It has stood still until now: the way here was being flown over it, and two scenes at a time would be felt in both.
-    async down() { site()?.pause(false); if (!live) { door('open'); return; } if (climb > 0) { site()?.lift(climb); await lift(0, 2.7); } door('back'); },
+    async down() {
+      // A reversal can return to an active Catch. It is already driving
+      // the camera, and keeps the pad's own render loop paused.
+      if (!catching) site()?.pause(false);
+      if (!live) { door('open'); return; }
+      if (climb > 0) {
+        if (!catching) site()?.lift(climb);
+        await lift(0, 2.7);
+      }
+      door(catching ? 'catch' : 'back');
+    },
     // Kept a while for coming back to, unless it has flown. Not on a phone, which needs the room.
     off() {
       // (A mission's own flight up, from the Command window, is not the pad's.)
@@ -165,6 +174,14 @@
     async open(at) {
       clearTimeout(queuedLaunch);
       queuedLaunch = 0;
+      // Back can jump straight from a countdown into Catch or Evolution.
+      // Retire the launched stack before the new visit can accept messages.
+      if (pressed) {
+        if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close();
+        worldStore.toFly = false;
+        fresh();
+        take++;
+      }
       if (at === 'free') {
         if (uiStore.starship !== 'free') { door('still'); fresh(); uiStore.starship = 'free'; }
         return;
@@ -172,11 +189,6 @@
       if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
       if (at === 'catch') { clearTimeout(quiet); if (climb) void lift(0, 0.8); catching = true; door('catch'); return; }
       if (catching) { catching = false; try { site()?.catchEnd(); } catch { /* never got that far */ } }
-      if (pressed) {
-        if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close();
-        worldStore.toFly = false;
-        fresh(); take++; door('open'); return;
-      }
       door(live ? 'back' : 'open'); name(); settle();
     },
   };
@@ -260,7 +272,16 @@
         if (!worldStore.auto || still || launchOff()) uiStore.releaseTracker();
       }
     } else if (phase === 'pad') {
-      failed = false; live = true; if (climb > 0) site()?.lift(climb); if (!worldStore.shown.pad) requestAnimationFrame(() => requestAnimationFrame(() => { if (!worldStore.shown.pad) site()?.pause(true); })); tell(true);
+      failed = false;
+      live = true;
+      if (climb > 0) site()?.lift(climb);
+      if (!worldStore.shown.pad) {
+        const target = frame;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (frame === target && !worldStore.shown.pad) site()?.pause(true);
+        }));
+      }
+      tell(true);
       if (pressed) say('launch'); else if (!catching && worldStore.scene === 'pad') settle();
     } else if (phase === 'count') {
       cancelLaunch(); live = flying = true; door('flying'); if (!outward) { uiStore.releaseTracker(); uiStore.flight = 'up'; uiStore.onLaunch?.(); }
@@ -328,8 +349,13 @@
   }
   function onMessage(e: MessageEvent) {
     if (e.origin !== location.origin || !frame || e.source !== frame.contentWindow || e.data?.src !== 'starship') return;
+    // A focused iframe owns its keyboard. It handles local sheets first.
+    if (e.data.escape === true) {
+      if (mode === 'free' || mode === 'launch' || (mode === 'pad' && pressed && worldStore.scene === 'pad')) leave();
+      return;
+    }
     // Looking inside the vehicle: that view has its own way out, so ours steps aside.
-    if (typeof e.data.inside === 'boolean') { inside = e.data.inside; return; }
+    if (mode === 'free' && typeof e.data.inside === 'boolean') { inside = e.data.inside; return; }
     if (!mode || typeof e.data.phase !== 'string') return;
     phase = e.data.phase;
     if (mode === 'pad') onPad(phase);
@@ -339,8 +365,8 @@
   }
   function onKey(e: KeyboardEvent) {
     if (!mode || (catching && CatchGame && !failed) || (mode === 'pad' && worldStore.scene !== 'pad')) return;
-    // On the pad the tracker's shortcuts are not there to press.
-    if (mode === 'pad') e.stopImmediatePropagation();
+    // Skipping a launch must not also dismiss Command underneath.
+    if (mode === 'pad' || e.key === 'Escape') e.stopImmediatePropagation();
     if (e.key === 'Escape' && !e.repeat && (mode !== 'pad' || queuedLaunch || pressed || catching)) leave();
   }
 
@@ -359,7 +385,12 @@
 
   // The words give way to the launch: the keyboard goes to the one control left.
   let inside = $state(false);
-  $effect(() => { if (!mode) inside = false; if (mode !== 'pad') phase = ''; });
+  $effect(() => {
+    if (mode !== 'free' || failed) inside = false;
+    if (mode !== 'pad') phase = '';
+    // Command opens its launch directly, even while Earth has a cached pad.
+    if (mode === 'launch') { clearTimeout(gone); resting = false; fresh(); }
+  });
   let skip: HTMLButtonElement | undefined = $state();
   $effect(() => { if (pressed && skip && !outward) untrack(() => skip?.focus({ preventScroll: true })); });
 </script>
@@ -383,7 +414,8 @@
         <button class="pl-go" onclick={retryFrame}>Try again</button>
       </div>
     {:else}
-      {#key take}
+      <!-- Separate documents need separate message sources and Back history. -->
+      {#key shown + take}
         <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
           src={address(shown)} onload={frameLoaded}></iframe>
       {/key}

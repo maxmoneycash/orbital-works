@@ -459,7 +459,7 @@ html.framed .db:not(.in){border:0;border-radius:18px;background:rgba(6,9,14,.62)
       <button id="bSnd" title="Sound" type="button" aria-label="Sound off" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.4L12 5.6v12.8l-4.6-3.9H4z"/><path class="w" d="M15.4 9.2a4 4 0 0 1 0 5.6M17.9 6.7a7.6 7.6 0 0 1 0 10.6"/><path class="x" d="M15.8 9.6l4.8 4.8M20.6 9.6l-4.8 4.8"/></svg></button>
     </nav>
   </footer>
-  <section id="lab" class="sheet" aria-label="Evolution lab">
+  <section id="lab" class="sheet" aria-label="Evolution lab" inert>
     <div class="grab" aria-hidden="true"></div>
     <div class="dh"><h2>Lab</h2><button id="bLabX" class="xb" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="card"><div class="ct">Fitness</div><canvas id="cFit" class="cv" style="height:150px"></canvas></div>
@@ -472,7 +472,7 @@ html.framed .db:not(.in){border:0;border-radius:18px;background:rgba(6,9,14,.62)
     <div class="card"><div class="ct">Diversity</div><canvas id="cDiv" class="cv" style="height:100px"></canvas><div class="lg"><span><i style="background:#5ef0a0"></i>Diversity</span><span><i style="background:#c9a2ff"></i>Mutation</span></div></div>
     <details class="cred"><summary>Credits</summary><p class="note">3D Starship: “SpaceX Starship Block 3” by clarence365 on Sketchfab (sketchfab.com/3d-models/spacex-starship-block-3-6f6c6f88a3eb4b4d822fdca66733fbb2), licensed CC BY 4.0 (creativecommons.org/licenses/by/4.0), as split and rigged in github.com/wjacobs20301/Starship-Simulator, simplified for phones. The 2D sprites come from his “SpaceX Starship Ship S25 &amp; Booster 9” (sketchfab.com/3d-models/spacex-starship-ship-s25-booster-9-f76be07d358f454b8396d4e8f1cc5329, CC BY 4.0). Logo and serial decals removed. Sky reflections use the “Quarry 01” and “Blouberg Sunrise 2” HDR skies from Poly Haven (polyhaven.com, CC0). Inside opens an unofficial systems blueprint that follows the Anatomy skill’s rules (github.com/wheresryan22/anatomy, MIT); its sources are listed in its notes. Earth: NASA Earth Observatory’s Blue Marble and Black Marble at 500 m a pixel (tiles by FreeTiler.com) and NASA’s global cloud map, all public domain; the small clouds are modelled and lit for this game. Moon and Mars maps from planetpixelemporium (via threex.planets). Starbase terrain is a procedural approximation of the real layout. Type: Archivo by Omnibus-Type and Newsreader by Production Type, both under the SIL Open Font License 1.1.</p></details>
   </section>
-  <section id="time" class="sheet" aria-label="Time controls">
+  <section id="time" class="sheet" aria-label="Time controls" inert>
     <div class="grab" aria-hidden="true"></div>
     <div class="dh"><h2>Time</h2><button id="bTimeX" class="xb" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="trow"><div class="tl2">Speed <span class="cs" id="tSpd"></span></div><div class="seg" id="tSpeed"><button data-s="4">½×</button><button data-s="0">1×</button><button data-s="1">2×</button><button data-s="2">4×</button><button data-s="3">10×</button></div></div>
@@ -519,7 +519,7 @@ html.framed .db:not(.in){border:0;border-radius:18px;background:rgba(6,9,14,.62)
       <button id="sysInfo" title="Sources" type="button" aria-label="Notes and sources"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.2h7.2L18.6 7.6v13.2H7z"/><path d="M14 3.4v4.4h4.4M10 12h5.6M10 15.6h5.6"/></svg></button>
     </nav>
   </footer>
-  <section class="sheet" id="sysNotes" aria-label="Notes and sources">
+  <section class="sheet" id="sysNotes" aria-label="Notes and sources" inert>
     <div class="grab" aria-hidden="true"></div>
     <div class="dh"><h2>Sources</h2><button id="sysNotesX" class="xb" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="sys-nb">
@@ -12837,7 +12837,7 @@ const SYS = (() => {
     if (document.documentElement.classList.contains('framed')) window.parent.postMessage({ src: 'starship', inside: true }, location.origin);
     st.open = true; st.hold = !!o.hold; st.auto = !!o.autoClose; st.onClose = o.onClose || null; st.touched = false; st.ended = false; st.man = 0; st.dir = -1; st.jump = true;
     st.t = o.t !== undefined ? o.t : T0; st.p = tToP(st.t); st.play = true; st.view = o.view || 'x';
-    el.hidden = false; document.body.classList.add('sys-on'); requestAnimationFrame(() => el.classList.add('on'));
+    el.hidden = el.inert = false; document.body.classList.add('sys-on'); requestAnimationFrame(() => { if (st.open) el.classList.add('on'); });
     el.classList.toggle('pid', st.view === 'pid');
     $('sysLoad').hidden = false; setT($('sysLoad'), 'Loading…');
     say(''); cap(''); tell(false); syncViews(); syncPlay(); buildDots(); showNotes(false);
@@ -12846,7 +12846,7 @@ const SYS = (() => {
   function close() {
     if (!st.open) return; st.open = false; cancelAnimationFrame(st.raf);
     if (document.documentElement.classList.contains('framed')) window.parent.postMessage({ src: 'starship', inside: false }, location.origin);
-    const el = $('sys'); el.classList.remove('on'); document.body.classList.remove('sys-on');
+    const el = $('sys'); el.inert = true; cancelDrag(); el.classList.remove('on'); document.body.classList.remove('sys-on');
     setTimeout(() => { if (!st.open) el.hidden = true; }, 260);
     const S = st.s3; if (S && S.setRaptor) S.setRaptor(false); if (S && S.release) S.release();
     const cb = st.onClose; st.onClose = null; if (cb) cb();
@@ -12955,13 +12955,14 @@ const SYS = (() => {
     for (const e of EV) { if (!e[2]) continue; const i = document.createElement('div'); i.className = 'dot'; i.dataset.t = e[0]; i.style.left = (tToP(e[0]) / MAP.total * 100).toFixed(2) + '%'; i.title = clock(e[0]) + ' ' + e[1]; box.appendChild(i); }
   }
   function showNotes(on) {
-    $('sysNotes').classList.toggle('open', on);
+    cancelDrag(); $('sysNotes').inert = !on; $('sysNotes').classList.toggle('open', on);
     if (on) { const ol = $('sysSrcList'); if (!ol.childElementCount) for (const k of Object.keys(SRC)) { const li = document.createElement('li'), a = document.createElement('a'); a.href = SRC[k][1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = SRC[k][0]; li.value = +k.slice(1); li.appendChild(a); ol.appendChild(li); } }
   }
 
   // ---------------------------------------------------------------- input: playback, three views, and a pannable P&ID. The x-ray itself takes no gestures.
   function seek(t) { st.t = clamp(t, T0, T1); st.p = tToP(st.t); st.ended = false; st.jump = true; syncPlay(); }
   function setView(v) {
+    cancelDrag();
     const S = st.s3; st.view = v; st.touched = true; st.jump = true; st.man = 0; st.rph = ''; syncViews();
     $('sys').classList.toggle('pid', v === 'pid');
     if (!S || !S.built) return;
@@ -12969,6 +12970,7 @@ const SYS = (() => {
     else if (v === 'pid') { S.setRaptor(false); if (PID.built) PID.home(); }
     else { S.setRaptor(false); }
   }
+  let cancelDrag = () => {};
   function wire() {
     const el = $('sys'); if (!el || wire.done) return; wire.done = true;
     $('sysX').addEventListener('click', (e) => { e.stopPropagation(); close(); });
@@ -12980,16 +12982,26 @@ const SYS = (() => {
     $('sysPlay').addEventListener('click', (e) => { e.stopPropagation(); st.touched = true; if (st.ended || st.p >= MAP.total) { seek(T0); st.play = true; } else st.play = !st.play; syncPlay(); });
     $('sysNext').addEventListener('click', (e) => { e.stopPropagation(); st.touched = true; let k = 0; for (let i = 0; i < DIR.length; i++) if (st.t >= DIR[i].t) k = i; if (k + 1 < DIR.length) seek(DIR[k + 1].t + 0.01); else seek(T1); st.play = true; syncPlay(); });
     // the timeline: tap or drag to move through the count
-    const tr = $('sysTl'); let drag = false;
+    const tr = $('sysTl'); let drag = null;
     const at = (x) => { const r = tr.getBoundingClientRect(), f = clamp((x - r.left) / r.width, 0, 1); seek(pToT(f * MAP.total)); };
-    tr.addEventListener('pointerdown', (e) => { drag = true; st.touched = true; tr.setPointerCapture(e.pointerId); at(e.clientX); });
-    tr.addEventListener('pointermove', (e) => { if (drag) at(e.clientX); });
-    tr.addEventListener('pointerup', () => { drag = false; }); tr.addEventListener('pointercancel', () => { drag = false; });
+    tr.addEventListener('pointerdown', (e) => {
+      if (drag !== null) return;
+      try { tr.setPointerCapture(e.pointerId); } catch { /* pointerleave cancels an uncaptured touch */ }
+      drag = e.pointerId; st.touched = true; at(e.clientX);
+    });
+    tr.addEventListener('pointermove', (e) => { if (drag === e.pointerId) at(e.clientX); });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) tr.addEventListener(type, (e) => {
+      if (drag === e.pointerId) drag = null;
+    });
     // the P&ID: drag to pan, pinch to zoom, tap a symbol to name and explain it; the director takes over again after a few seconds
     const pv = $('sysPid'), pp = new Map(); let p0 = null, pT = 0, pLast = 0, pMoved = 0;
+    cancelDrag = () => { drag = p0 = null; pLast = 0; pp.clear(); };
     const rel = (e) => { const r = pv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
     const ptwo = () => { const a = [...pp.values()]; return { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 }; };
-    pv.addEventListener('pointerdown', (e) => { pv.setPointerCapture(e.pointerId); pp.set(e.pointerId, rel(e)); pMoved = 0; pT = performance.now(); p0 = pp.size === 2 ? ptwo() : null; st.man = 9; st.touched = true; });
+    pv.addEventListener('pointerdown', (e) => {
+      try { pv.setPointerCapture(e.pointerId); } catch { /* pointerleave cancels an uncaptured touch */ }
+      pp.set(e.pointerId, rel(e)); pMoved = pp.size === 1 ? 0 : Infinity; pT = performance.now(); p0 = pp.size === 2 ? ptwo() : null; st.man = 9; st.touched = true;
+    });
     pv.addEventListener('pointermove', (e) => {
       const q = pp.get(e.pointerId); if (!q) return; const n = rel(e), dx = n.x - q.x, dy = n.y - q.y; q.x = n.x; q.y = n.y; pMoved += Math.abs(dx) + Math.abs(dy); st.man = 9;
       if (pp.size === 1) PID.panBy(dx, dy); else if (pp.size === 2 && p0) { const g = ptwo(); if (p0.d > 0) PID.zoomAt(g.d / p0.d, g.x, g.y); PID.panBy(g.x - p0.x, g.y - p0.y); p0 = g; }
@@ -12998,12 +13010,15 @@ const SYS = (() => {
       const had = pp.has(e.pointerId), q = pp.get(e.pointerId); pp.delete(e.pointerId); if (pp.size < 2) p0 = null; if (!had) return;
       if (pMoved < 10 && performance.now() - pT < 350 && pp.size === 0) {
         const now = performance.now();
-        if (now - pLast < 320) { pLast = 0; PID.zoomAt(2, q.x, q.y); return; }
+        if (pLast && now - pLast < 320) { pLast = 0; PID.zoomAt(2, q.x, q.y); return; }
         pLast = now; const hit = document.elementFromPoint(e.clientX, e.clientY), g = hit && hit.closest ? hit.closest('[data-p]') : null, id = g ? g.getAttribute('data-p') : '';
         if (id && P[id]) { PID.select(id); say(P[id][2]); cap(P[id][1]); tell(true); st.man = 12; }
       }
     };
-    pv.addEventListener('pointerup', pup); pv.addEventListener('pointercancel', pup);
+    pv.addEventListener('pointerup', pup);
+    for (const type of ['pointercancel', 'lostpointercapture', 'pointerleave']) pv.addEventListener(type, (e) => {
+      if (pp.has(e.pointerId)) cancelDrag();
+    });
     pv.addEventListener('wheel', (e) => { e.preventDefault(); const q = rel(e); PID.zoomAt(Math.exp(-e.deltaY * 0.0015), q.x, q.y); st.man = 9; }, { passive: false });
     // the x-ray takes no gestures (the director holds the camera); this layer only keeps touches off the game underneath
     $('sysTouch').addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
@@ -13012,6 +13027,8 @@ const SYS = (() => {
 
   return {
     attach, open, close, wire,
+    cancelInput() { cancelDrag(); },
+    back() { if ($('sysNotes').classList.contains('open')) showNotes(false); else close(); },
     get isOpen() { return st.open; }, get holding() { return st.open && st.hold; },
     get t() { return st.t; }, seek, pause(on) { st.play = !on; syncPlay(); },
     view: setView, get viewName() { return st.view; }, get total() { return MAP.total; }, get beat() { const d = st.dir >= 0 ? DIR[st.dir] : null; return d ? d.shot || (d.keep ? 'keep' : 'raptor') : ''; },
@@ -13356,7 +13373,13 @@ const SYS = (() => {
     stg: false, stgGen: 0, stgPh: '', lp: 0, lpT: 0, lpS: 0 };
   (function load3d() {
     if (!glc || typeof makeV3D !== 'function') { G3.fail = true; return; }
-    glc.addEventListener('webglcontextlost', (e) => { e.preventDefault(); G3.lost = true; if (G3.on) stop3D(); stopStaging(); stopEntry(); G3.dep = false; G3.land = null; G3.base = null; }, false);
+    glc.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault(); G3.lost = true;
+      // Catch and a resting pad pause this frame's clock. Neither can wait for embTick to report a lost canvas.
+      if (EMB && EMB.phase !== 'done') embPhase('fail');
+      if (G3.on) stop3D();
+      stopStaging(); stopEntry(); G3.dep = false; G3.land = null; G3.base = null;
+    }, false);
     // the phone may reclaim the GPU under memory pressure; three.js re-uploads everything when it hands it back
     glc.addEventListener('webglcontextrestored', () => { G3.lost = false; }, false);
     const sc = document.createElement('script'); sc.src = 'three3d.js'; sc.async = true;
@@ -15659,6 +15682,7 @@ const SYS = (() => {
     labLiveT -= dt; if (labLiveT <= 0) { labLiveT = 0.3; drawLabPop(); drawBoard(); drawLabDna(); }
   }
   function toggleLab(on) {
+    $('lab').inert = !on;
     labOpen = on; $('lab').classList.toggle('open', on); $('bLab').classList.toggle('hot', on);
     if (on && TS.open) toggleTime(false);
     if (on) dnaKey = ''; else ctrlShow(4);
@@ -15734,6 +15758,9 @@ const SYS = (() => {
   }
   function hardReset() {
     try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+    // A skip in progress belongs to the old population.
+    TS.job = null; progress(); eraIntro = false; interruptInput();
+    bq.length = 0; bOn = false; bT = 0; $('banner').classList.remove('show');
     world = new S.World({ sats: true }); world.onEvent = handleEvent;
     nextPop = null; first = {}; rec = { pay: 0 }; prevBest = null; lastRec = null; nP = 0; hideDebrief(); DB.gen = 0; SHOW.n = 0; MIND.log.length = 0; MIND.said = {};
     storyReset();
@@ -15752,7 +15779,7 @@ const SYS = (() => {
     if (CT.calm) return;
     let kb = false; const ae = document.activeElement;
     try { kb = !!(ae && ae.closest && ae.closest('#ctrls') && ae.matches(':focus-visible')); } catch (e) { /* older browsers */ }
-    if (TS.open || labOpen || IN.on || kb) { CT.t = Math.max(CT.t, 2); return; }
+    if (TS.open || labOpen || IN.on || SB.drag || kb) { CT.t = Math.max(CT.t, 2); return; }
     CT.t -= dt; if (CT.t <= 0) ctrlHide();
   }
   $('ctrls').addEventListener('pointerdown', () => ctrlShow(5));
@@ -15777,12 +15804,13 @@ const SYS = (() => {
     return { n: 2, x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, d: Math.hypot(a.x - c.x, a.y - c.y), a: Math.atan2(c.y - a.y, c.x - a.x) };
   }
   cv.addEventListener('pointerdown', (e) => {
+    if (ST.open) return;
+    try { cv.setPointerCapture(e.pointerId); } catch { /* pointerleave cancels an uncaptured touch */ }
     GX.pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, sh: e.shiftKey });
     if (GX.pts.size === 1) { GX.moved = 0; GX.downT = performance.now(); GX.vx = GX.vy = 0; GX.act = false; }
     if (GX.pts.size === 2) { GX.tw = 0; GX.twOn = false; GX.two = false; }
     GX.base = gxSnap();
     if (G3.v && G3.v.hold) G3.v.hold(true);
-    try { cv.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
   });
   cv.addEventListener('pointermove', (e) => {
     const p = GX.pts.get(e.pointerId); if (!p) return;
@@ -15837,7 +15865,15 @@ const SYS = (() => {
     }
     GX.act = false;
   };
-  cv.addEventListener('pointerup', gxEnd); cv.addEventListener('pointercancel', gxEnd);
+  function cancelCamera() {
+    if (GX.pts.size && G3.v && G3.v.hold) G3.v.hold(false);
+    GX.pts.clear(); GX.base = GX.tap = null; GX.act = false; GX.moved = Infinity;
+  }
+  cv.addEventListener('pointerup', gxEnd);
+  // Normal releases also lose capture, after gxEnd has retired that finger.
+  for (const type of ['pointercancel', 'lostpointercapture', 'pointerleave']) cv.addEventListener(type, (e) => {
+    if (GX.pts.has(e.pointerId)) cancelCamera();
+  });
   cv.addEventListener('contextmenu', (e) => { if (freeAvail()) e.preventDefault(); });
   cv.addEventListener('wheel', (e) => {
     if (!freeAvail()) return; e.preventDefault(); if (!G3.v.free()) freeSet(true);
@@ -15939,8 +15975,9 @@ const SYS = (() => {
       s.connect(f); f.connect(g); g.connect(SND.master); s.start(t0); s.stop(t0 + d + 0.05);
     }
   }
-  function auSet(on) {
-    SND.on = !!on; try { localStorage.setItem('starship-sound', SND.on ? '1' : '0'); } catch (e) { /* ignore */ }
+  function auSet(on, remember = true) {
+    SND.on = !!on;
+    if (remember) try { localStorage.setItem('starship-sound', SND.on ? '1' : '0'); } catch (e) { /* ignore */ }
     if (SND.on && auInit() && SND.ctx.state === 'suspended') SND.ctx.resume();
     if (!SND.on && SND.ctx) SND.master.gain.setTargetAtTime(0, SND.ctx.currentTime, 0.05); else if (SND.ctx) SND.master.gain.setTargetAtTime(0.9, SND.ctx.currentTime, 0.05);
     sndUi();
@@ -16030,27 +16067,52 @@ const SYS = (() => {
   // one sheet at a time; a tap on the picture puts it away
   // the x-ray opens by itself once per device, not once per visit
   let anaSeen = false; try { anaSeen = localStorage.getItem('starship-ana') === '1'; } catch (e) { /* ignore */ }
-  const anaMark = () => { anaSeen = true; try { localStorage.setItem('starship-ana', '1'); } catch (e) { /* ignore */ } };
+  function openSystems(options) {
+    interruptInput(); closeSheets(); if (IN.on) closeIntro(false);
+    anaSeen = true; try { localStorage.setItem('starship-ana', '1'); } catch (e) { /* ignore */ }
+    SYS.open(options);
+  }
   // the systems blueprint draws with the game's renderer; it needs the 3D model loaded
   SYS.attach(() => (v3ok() && G3.v.systems ? G3.v.systems() : null), () => v3pending());
-  $('bAna').addEventListener('click', (e) => { e.stopPropagation(); closeSheets(); if (IN.on) closeIntro(false); anaMark(); SYS.open({ onClose: () => ctrlShow(4) }); });
+  $('bAna').addEventListener('click', (e) => { e.stopPropagation(); openSystems({ onClose: () => ctrlShow(4) }); });
   function syncSheet() { $('hud').classList.toggle('sheeted', TS.open || labOpen); }
   function closeSheets() { if (TS.open) toggleTime(false); if (labOpen) toggleLab(false); }
+  // Key events inside the frame never bubble to the page. Dismiss one layer per press.
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.repeat || e.defaultPrevented) return;
+    if (SYS.isOpen) SYS.back();
+    else if (ST.open) closeStory();
+    else if (TS.open || labOpen) closeSheets();
+    else if (DB.on) closeDebrief();
+    else if (IN.on) closeIntro(false);
+    else if (window.parent !== window) window.parent.postMessage({ src: 'starship', escape: true }, location.origin);
+    else return;
+    e.preventDefault();
+  });
   $('bLab').addEventListener('click', (e) => { e.stopPropagation(); toggleLab(!labOpen); });
   $('bLabX').addEventListener('click', (e) => { e.stopPropagation(); toggleLab(false); });
   let resetArm = 0;
+  function disarmReset() {
+    if (resetArm) { resetArm = 0; $('bReset').textContent = 'Restart'; }
+  }
+  $('bReset').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); });
   $('bReset').addEventListener('click', (e) => {
+    if (!TS.open) return;
     e.stopPropagation(); const b = $('bReset');
-    if (Date.now() - resetArm < 3000) { resetArm = 0; b.textContent = 'Restart'; hardReset(); toggleTime(false); return; }
-    resetArm = Date.now(); b.textContent = 'Tap again to erase';
-    setTimeout(() => { if (resetArm && Date.now() - resetArm >= 2900) { resetArm = 0; b.textContent = 'Restart'; } }, 3100);
+    if (Date.now() < resetArm) { hardReset(); toggleTime(false); return; }
+    const until = Date.now() + 3000;
+    resetArm = until; b.textContent = 'Tap again to erase';
+    setTimeout(() => { if (resetArm === until) disarmReset(); }, 3000);
   });
   let rzT = 0;
   window.addEventListener('resize', () => {
     clearTimeout(rzT);
     rzT = setTimeout(() => { if (Math.abs(window.innerWidth - W) > 1 || Math.abs(window.innerHeight - H) > 1) resize(); }, 150);
   });
-  window.addEventListener('pagehide', () => { saveState(); storySave(); });
+  function interruptInput() { disarmReset(); cancelCamera(); cancelStoryDrag(); SYS.cancelInput(); }
+  window.addEventListener('blur', interruptInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interruptInput(); });
+  window.addEventListener('pagehide', () => { interruptInput(); saveState(); storySave(); });
 
   // ------------------------------------------------------------ time: generations on a calendar, the time sheet, fast-forward jobs
   // a generation is a quarter-year launch campaign through ARGO's own decade; from 2035 the campaigns spread out at a steady step
@@ -16062,7 +16124,7 @@ const SYS = (() => {
   // the generation flying nearest a year (on the line, so no later than the last one inside the story)
   function genNear(y) { y = Math.min(y, 3026); let g = Math.min(genAt(y), GMAX); if (g < GMAX && genYear(g + 1) - y < y - genYear(g)) g++; return g; }
   const TS = { open: false, cine: 'auto', job: null };
-  try {
+  if (!EMB) try {
     let c = localStorage.getItem('starship-cine');
     // 'full' was the default before Highlights existed, so a stored 'full' moves over once; any later choice sticks
     if (c === 'full' && localStorage.getItem('starship-cine-v') !== '2') c = 'auto';
@@ -16071,8 +16133,9 @@ const SYS = (() => {
   } catch (e) { /* ignore */ }
   const spdTxt = () => (SPEEDS[speedIdx] === 0.5 ? '½' : SPEEDS[speedIdx]) + '×';
   function toggleTime(on) {
+    $('time').inert = !on;
     TS.open = on; $('time').classList.toggle('open', on); el.bSpeed.classList.toggle('hot', on || speedIdx > 0);
-    if (on) { if (labOpen) toggleLab(false); syncTime(); } else ctrlShow(4);
+    if (on) { if (labOpen) toggleLab(false); syncTime(); } else { disarmReset(); ctrlShow(4); }
     syncSheet();
   }
   function syncTime() {
@@ -16085,7 +16148,8 @@ const SYS = (() => {
     $('tJumpRow').hidden = world.era >= S.ERAS.length - 1;
   }
   function setSpeedIdx(i) { speedIdx = i; setT($('bSpeedL'), speedIdx ? spdTxt() : ''); $('bSpeedL').classList.toggle('st', speedIdx > 0); el.bSpeed.classList.toggle('hot', TS.open || speedIdx > 0); syncTime(); try { localStorage.setItem('starship-speed', String(i)); } catch (e) { /* ignore */ } }
-  try { const i = +localStorage.getItem('starship-speed'); if (i >= 1 && i < SPEEDS.length) setSpeedIdx(i); } catch (e) { /* ignore */ }
+  // A half-speed generation in Evolution should not double the launch countdown on the pad.
+  if (!EMB) try { const i = +localStorage.getItem('starship-speed'); if (Number.isInteger(i) && i >= 1 && i < SPEEDS.length) setSpeedIdx(i); } catch (e) { /* ignore */ }
   // a job runs the simulation flat out in slices of a few milliseconds per frame, so the screen keeps moving
   function startJob(kind, n) {
     if (TS.job) return;
@@ -16201,7 +16265,7 @@ const SYS = (() => {
   // Past its last chapter lies the long future its rockets make possible, paced by how well they fly. The watcher is in it: when they
   // switched it on, how long they have watched, which of its firsts they saw with their own eyes.
   const STY = (() => {
-    let o = null; try { o = JSON.parse(localStorage.getItem('starship-story') || 'null'); } catch (e) { /* storage unavailable */ }
+    let o = null; if (!EMB) try { o = JSON.parse(localStorage.getItem('starship-story') || 'null'); } catch (e) { /* storage unavailable */ }
     o = o && typeof o === 'object' ? o : {};
     return { first: o.first || Date.now(), watch: o.watch || 0, gensLive: o.gensLive || 0, log: Array.isArray(o.log) ? o.log : [], saveT: 10 };
   })();
@@ -16219,7 +16283,7 @@ const SYS = (() => {
     for (const m of STY.log) if (m.g > 0) m.y = genYear(m.g);
     STY.log.sort((p, q) => p.y - q.y);
   }
-  function storySave() { try { localStorage.setItem('starship-story', JSON.stringify({ first: STY.first, watch: Math.round(STY.watch), gensLive: STY.gensLive, log: STY.log.slice(-40) })); } catch (e) { /* ignore */ } }
+  function storySave() { if (EMB) return; try { localStorage.setItem('starship-story', JSON.stringify({ first: STY.first, watch: Math.round(STY.watch), gensLive: STY.gensLive, log: STY.log.slice(-40) })); } catch (e) { /* ignore */ } }
   function storyReset() { STY.first = Date.now(); STY.watch = 0; STY.gensLive = 0; STY.log = []; storySave(); SB.dirty = true; }
   // firsts read off each generation's record as well as from the live events, so leaps (which skip the events) still write them
   function storyGen(r) {
@@ -16360,23 +16424,29 @@ const SYS = (() => {
     const bw = bub.offsetWidth || 140; bub.style.left = clamp(x, bw / 2 + 2, r.width - bw / 2 - 2) + 'px';
   }
   // dragging either bar: the bubble shows where; letting go travels there (the story view opens from the controls)
+  function cancelStoryDrag() {
+    if (!SB.drag) return;
+    SB.drag.bub.classList.remove('on'); SB.drag = null; SB.dirty = true;
+  }
   function storyDrag(bar, cv, bub, by, bt, inView) {
     const yOf = (e) => { const r = bar.getBoundingClientRect(); return xy((e.clientX - r.left - 12) / Math.max(1, r.width - 24)); };
+    const owns = (e) => SB.drag && SB.drag.bar === bar && SB.drag.id === e.pointerId;
     bar.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); e.stopPropagation(); try { bar.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
-      SB.drag = { bar, y: yOf(e), x: e.clientX, moved: 0 }; ctrlShow(8); bubbleFor(bub, by, bt, bar, SB.drag.y);
+      if (SB.drag) return;
+      e.preventDefault(); e.stopPropagation(); try { bar.setPointerCapture(e.pointerId); } catch { /* pointerleave cancels an uncaptured touch */ }
+      SB.drag = { bar, bub, id: e.pointerId, y: yOf(e) }; ctrlShow(8); bubbleFor(bub, by, bt, bar, SB.drag.y);
     });
     bar.addEventListener('pointermove', (e) => {
-      if (!SB.drag || SB.drag.bar !== bar) return;
-      SB.drag.moved += Math.abs(e.clientX - SB.drag.x); SB.drag.x = e.clientX; SB.drag.y = yOf(e); bubbleFor(bub, by, bt, bar, SB.drag.y);
+      if (!owns(e)) return;
+      SB.drag.y = yOf(e); bubbleFor(bub, by, bt, bar, SB.drag.y);
     });
     const up = (e) => {
-      if (!SB.drag || SB.drag.bar !== bar) return;
-      const y = SB.drag.y; SB.drag = null; bub.classList.remove('on');
-      if (e.type === 'pointercancel') return;
+      if (!owns(e)) return;
+      const y = SB.drag.y; cancelStoryDrag();
+      if (e.type !== 'pointerup') return;
       if (inView) storyGo(y); else if (!skipAhead(y)) openStory(Math.abs(y - yFront()) < 0.3 ? yFront() : y);
     };
-    bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) bar.addEventListener(type, up);
     bar.addEventListener('keydown', (e) => {
       const k = e.key; if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'Enter' && k !== ' ') return;
       e.preventDefault(); const base = inView ? ST.to : yFront(), x = yx(base) + (k === 'ArrowRight' ? 0.04 : k === 'ArrowLeft' ? -0.04 : 0);
@@ -16409,6 +16479,9 @@ const SYS = (() => {
   }
   function openStory(y, play, goEra, skipG) {
     if (TS.job && !ST.creating) return;
+    cancelStoryDrag(); cancelCamera();
+    // The story's own way back to the launch sits under the parent frame's Back button.
+    if (!ST.open && document.documentElement.classList.contains('framed')) window.parent.postMessage({ src: 'starship', inside: true }, location.origin);
     if (G3.on) stop3D(); freeSet(false); closeSheets(); hideDebrief();
     MS.hl = null; RP.reset(); SC.reset(); G3.dep = false; G3.land = null; G3.fullRep = false; stopStaging(); stopEntry(); stopBase();
     const f = yFront();
@@ -16425,6 +16498,8 @@ const SYS = (() => {
   }
   function closeStory() {
     if (!ST.open) return;
+    cancelStoryDrag();
+    if (document.documentElement.classList.contains('framed')) window.parent.postMessage({ src: 'starship', inside: false }, location.origin);
     ST.open = false; ST.play = false;
     // a generation half-written finishes at the usual pace on the live screen, then the story carries on from there
     if (TS.job && ST.creating) { TS.job.n = Math.min(TS.job.n, TS.job.done + 1); TS.job.stopEra = null; TS.job.stopGen = null; }
@@ -16434,8 +16509,9 @@ const SYS = (() => {
     storySave();
   }
   // travel along the line from inside the story view
-  function storyGo(y) { ST.to = clamp(y, SY0, SY1); ST.play = false; ST.end = false; $('fEnd').hidden = true; $('future').classList.remove('end'); setT($('fPlay'), 'Unfold'); ST.hold = 0; }
+  function storyGo(y) { ST.goEra = ST.skipG = null; ST.to = clamp(y, SY0, SY1); ST.play = false; ST.end = false; $('fEnd').hidden = true; $('future').classList.remove('end'); setT($('fPlay'), 'Unfold'); ST.hold = 0; }
   function setUnfold(on) {
+    ST.goEra = ST.skipG = null;
     ST.play = on; setT($('fPlay'), on ? 'Pause' : 'Unfold');
     ST.seg = null; ST.beat = null; ST.fresh = true;
     if (on) { if (ST.y >= SY1 - 0.5) ST.y = SY0; ST.end = false; $('fEnd').hidden = true; $('future').classList.remove('end'); }
@@ -16695,7 +16771,7 @@ const SYS = (() => {
     if (stage === 'build') {
       if (padHold()) stageT = 0; else { stageT += dtLaunch * spd; simDt = dtLaunch * 40 * spd; }
       // once a session, as the stacked ship starts loading propellant, the countdown holds for a look inside
-      if (G3.on && G3.full && !anaSeen && stageT / buildT() >= 0.62 && !TS.job && SPEEDS[speedIdx] <= 2 && !hudOff && !labOpen && !IN.shown) { anaMark(); closeSheets(); freeSet(false); SYS.open({ hold: true, autoClose: 9, onClose: () => freeSet(false) }); }
+      if (G3.on && G3.full && !anaSeen && stageT / buildT() >= 0.62 && !TS.job && SPEEDS[speedIdx] <= 2 && !hudOff && !labOpen && !IN.shown) { freeSet(false); openSystems({ hold: true, autoClose: 9, onClose: () => freeSet(false) }); }
       // the first launch waits for the 3D (see loadHold)
       if (!G3.on && G3.wait >= 0) {
         if (v3ok() && SHOW.film) { start3D(); stageT = 0; fadeIn = FADE_T; G3.wait = -1; }
@@ -16941,8 +17017,14 @@ const SYS = (() => {
       if (SND.on && SND.ctx && SND.ctx.state === 'running') auMix(SND, SND.ctx.currentTime, { on: true, e: r.e, d: Math.min(r.d, 700), hm: r.h, wp: 8, sp: 0, vent: 0 });
       return r;
     },
-    catchCue(k) { if (k === 'clank') auClank(0.05); else if (k === 'pop') auBoom(0.01, 0.3); else { auBoom(0.05, 1); auBoom(0.25, 0.8); } }, catchSound: auSet,
-    catchEnd() { G3.v.catchEnd(); G3.v.begin({ size: G3.v.k0, yaw: -0.6, preset: G3.preset }); G3.v.k0 = 0; if (EMB) { EMB.still = false; EMB.warm = 0; } PAUSE = false; last = 0; },
+    catchCue(k) { if (k === 'clank') auClank(0.05); else if (k === 'pop') auBoom(0.01, 0.3); else { auBoom(0.05, 1); auBoom(0.25, 0.8); } },
+    catchSound(on) { auSet(on, false); },
+    catchEnd() {
+      if (!v3ok() || !G3.v.k0) return;
+      G3.v.catchEnd(); G3.v.begin({ size: G3.v.k0, yaw: -0.6, preset: G3.preset }); G3.v.k0 = 0;
+      if (EMB) { EMB.still = false; EMB.warm = 0; }
+      PAUSE = false; last = 0;
+    },
   });
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) { try { hot.snapshot(() => snapshot()); } catch (e) { /* not available */ } }

@@ -38,33 +38,47 @@
   const LIVES = 3;
 
   // ── A run: flight after flight, until three are lost ──
-  let stage = $state<'wait' | 'fly' | 'end'>('wait'), n = $state(1), left = $state(LIVES), got = $state(0), day = $state(false), dark = $state(true), title = $state(''), cue = $state(''), progress = $state(0);
-  let end = $state<{ how: End; off: number; fast: number; pay: number } | null>(null), burning = $state(false), kept = $state(false), boosts = $state(false);
+  let stage = $state<'wait' | 'fly' | 'end'>('wait'), n = $state(1), left = $state(LIVES), got = $state(0), day = $state(''), dark = $state(true), title = $state(''), cue = $state(''), progress = $state(0);
+  let end = $state<{ how: End; off: number; fast: number; pay: number } | null>(null), burning = $state(false), kept = $state(false), revealed = $state(false);
   const over = $derived(stage === 'end' && !day && left <= 0);
   let g: Craft | null = null, wrecks: Wreck[] = [], acc = 0, since = 0, bang: [number, number, number] | null = null, gone = false, sway = 0, passed: { at: number; got: boolean }[] = [], rung = 0, cut = true, lit = false, out = false, pop = 0, picture: HTMLCanvasElement | null = null;
 
   function begin(f: Flight) {
-    stage = 'wait'; dark = true; end = null; title = ''; cue = ''; picture = null; clearTimeout(timer);
+    // Let go of the last flight before the fade, never of a fresh press during it.
+    release();
+    stage = 'wait'; dark = true; end = null; revealed = false; title = ''; cue = paused ? 'Hold to resume' : ''; picture = null; clearTimeout(timer);
     timer = window.setTimeout(() => {
-      const s = site(); if (!s) return; g = craft(f, day ? [] : wrecks); acc = since = sway = 0; bang = null; gone = lit = out = false; pop = 0; passed = []; rung = 0; cut = true; held = 0; release();
-      const base = f.ship ? SHIP.held : HELD, over = base + f.high - (f.ship ? 300 : 420), [x, z] = g.line(over - base); s.catchBegin({ vehicle: f.ship ? 'ship' : 'booster', preset: f.light, clouds: f.low ? 1.7 : f.light === 1 ? 0.7 : 1, thick: f.low, over: f.low ? [0, base + 215, 0] : [x, over, z], wrecks: day ? [] : wrecks }); s.catchSound(soundStore.on);
-      stage = 'fly'; draw(0.016, 0.016); draw(0.016, 0.016); dark = false; title = day ? 'Today' : f.twist || (f.n === 1 ? '' : `Flight ${f.n}`); timer = window.setTimeout(() => (title = ''), 1900);
+      const s = site(); if (!s) return; g = craft(f, day ? [] : wrecks); acc = since = sway = 0; bang = null; gone = lit = out = false; pop = 0; passed = []; rung = 0; cut = true;
+      const base = f.ship ? SHIP.held : HELD, over = base + f.high - (f.ship ? 300 : 420), [x, z] = g.line(over - base); s.catchBegin({ vehicle: f.ship ? 'ship' : 'booster', preset: f.light, clouds: f.low ? 1.7 : f.light === 1 ? 0.7 : 1, thick: f.low, over: f.low ? [0, base + 215, 0] : [x, over, z], wrecks: day ? [] : wrecks }); s.catchSound(!paused && soundStore.on);
+      stage = 'fly'; draw(0.016, 0.016); draw(0.016, 0.016); dark = false; if (!paused) title = day ? 'Today' : f.twist || (f.n === 1 ? '' : `Flight ${f.n}`); timer = window.setTimeout(() => (title = ''), 1900);
     }, dark && !g ? 60 : 300);
   }
   let timer = 0;
-  function start() { day = false; n = 1; left = LIVES; got = 0; wrecks = []; begin(sortie(1)); }
+  function start() { day = ''; n = 1; left = LIVES; got = 0; wrecks = []; begin(sortie(1)); }
   function onward() {
-    if (stage !== 'end' || since < 0.7) return; if (day || over) { start(); return; }
+    if (stage !== 'end' || lift || (!revealed && since < 0.7)) return; if (day || over) { start(); return; }
     if (end?.how === 'caught') n += 1; begin(sortie(n));
   }
-  function todays() { if (catchStore.flownToday) return; day = true; begin(daily(today())); }
+  function todays() {
+    if (stage !== 'end' || lift || (!over && !day)) return;
+    catchStore.load();
+    if (catchStore.flownToday) return;
+    // The seed, result and message must agree even if midnight passes in flight.
+    day = today();
+    begin(daily(day));
+  }
 
   function finish(r: Craft) {
     release();
     const how = r.end!; stage = 'end'; since = 0; cue = title = ''; let pay = 0; buzz(how === 'caught' ? 40 : 160);
-    if (how === 'caught') { site()?.catchCue('clank'); soundStore.lap(true); if (day) pay = catchStore.flew({ date: today(), end: how, off: r.off, fast: r.fast }); else { got += 1; pay = catchStore.caught(n, got, r.ship); } }
-    else { site()?.catchCue('boom'); bang = r.ship ? [r.x, Math.max(10, r.y + SHIP.mid), r.z] : [r.x + r.lx * 30, Math.max(12, r.y + 26), r.z + r.lz * 30]; gone = true; if (day) catchStore.flew({ date: today(), end: how, off: r.off, fast: r.fast }); else { left -= 1; wrecks = [...wrecks, r.wreck()]; } }
+    if (how === 'caught') { site()?.catchCue('clank'); soundStore.lap(true); if (!day) { got += 1; pay = catchStore.caught(n, got, r.ship); } }
+    else { site()?.catchCue('boom'); bang = r.ship ? [r.x, Math.max(10, r.y + SHIP.mid), r.z] : [r.x + r.lx * 30, Math.max(12, r.y + 26), r.z + r.lz * 30]; gone = true; if (!day) { left -= 1; wrecks = [...wrecks, r.wreck()]; } }
+    if (day) pay = catchStore.flew({ date: day, end: how, off: r.off, fast: r.fast }, r.ship);
     end = { how, off: r.off, fast: r.fast, pay };
+    // Keep the invisible actions out of reach while the camera pulls back.
+    clearTimeout(timer);
+    if (calm) revealed = true;
+    else timer = window.setTimeout(() => (revealed = true), how === 'caught' ? 500 : 900);
   }
 
   // ── Every frame ──
@@ -75,14 +89,23 @@
     if (!ready || !g) { const s = site(), p = s?.g3?.v?.progress ?? 0; if (s) s.g3.etx = s.g3.spPre = true; progress = Math.max(progress, p); if (ready && !g && stage === 'wait' && !begun) { begun = true; start(); } return; }
     if (stage === 'wait') return; const r = g; let dt = Math.min(real, 0.05);
     if (stage === 'fly') {
-      const h = hands(real); acc += dt; while (acc >= STEP && !r.end) { r.step(h); acc -= STEP; } since += dt; lit ||= r.lit > 0; if (r.dead && !out) { out = true; pop = 1; site()?.catchCue('pop'); buzz(90); }
+      // A climb can reverse before the pad is retired. Fly the camera
+      // both ways without using up a life or today's one try.
+      if (lift && !paused) pause();
+      const h = lift ? null : hands(real);
+      if (!h || paused) {
+        if (!high?.textContent) show(r);
+        if (lift !== drawnLift) draw(dt, real);
+        return;
+      }
+      acc += dt; while (acc >= STEP && !r.end) { r.step(h); acc -= STEP; } since += dt; lit ||= r.lit > 0; if (r.dead && !out) { out = true; pop = 1; site()?.catchCue('pop'); buzz(90); }
       for (let i = passed.length; i < r.rings.length && r.rings[i].got !== null; i++) { const ok = r.rings[i].got!; passed.push({ at: since, got: ok }); if (r.f.rings) { soundStore.ring(rung, !ok); if (ok) rung++; buzz(ok ? 10 : 40); } }
-      const teach = !day && r.f.n < 3 && catchStore.best < 4, soon = r.h < r.brake(r.down) + (r.ship ? 90 : 210); const c = !teach ? '' : !lit && soon ? (r.ship ? 'Hold to flip' : 'Hold to burn') : !lit && since > 0.5 && since < 4.5 ? (touch ? 'Drag to steer' : 'Mouse to steer') : ''; if (c !== cue) cue = c;
+      const teach = !day && r.f.n < 3 && catchStore.best < 4, soon = r.h < r.brake(r.down) + (r.ship ? 90 : 210); const c = !teach ? '' : !lit && soon ? (r.ship ? 'Hold to flip' : 'Hold to burn') : !lit && since > 0.5 && since < 4.5 ? (discVisible ? 'Drag to steer' : 'Mouse to steer') : ''; if (c !== cue) cue = c;
       if (r.end) finish(r); else show(r);
     } else { since += real; dt *= end?.how === 'caught' ? 1 : lerp(0.32, 1, smooth(0.25, 1.3, since)); sway += dt; }
     draw(dt, real); if (stage === 'end' && !picture && since > (end?.how === 'caught' ? 1.1 : 1.35)) picture = still();
   }
-  let raf = 0, last = 0, begun = $state(false);
+  let raf = 0, last = 0, drawnLift = 0, begun = $state(false);
   function show(r: Craft) {
     const put = (e: HTMLElement | undefined, t: string) => { if (e && e.textContent !== t) e.textContent = t; }; put(high, Math.max(0, Math.round(r.h)).toLocaleString('en-US')); put(speed, String(Math.max(0, Math.round(r.down))));
     if (tank) tank.style.transform = `scaleX(${(r.fuel / r.f.fuel).toFixed(3)})`; const late = r.push < 4 && r.h < r.brake(r.down) * 0.94 && r.down > 24; speed?.parentElement?.classList.toggle('late', late);
@@ -90,6 +113,7 @@
   /** What the site is to draw: the booster, its fire, the rings still to come, and where it is all seen from. */
   function draw(dt: number, real: number) {
     const s = site(), r = g; if (!s || !r) return; const caught = r.end === 'caught';
+    drawnLift = lift;
     if (r.ship) { drawShip(s, r as ShipReturn, caught, dt, real); return; }
     // Held, she settles and swings on the arms.
     const k = caught ? Math.exp(-sway * 1.1) : 1, sag = caught ? HELD - 0.5 - Math.sin(sway * 3.1) * 1.3 * k * Math.min(1, r.fast / 8) : r.y, lx = caught ? r.lx * k * Math.cos(sway * 2.1) : r.lx, lz = caught ? r.lz * k * Math.cos(sway * 2.1) : r.lz, x = caught ? lerp(r.x, r.x * 0.4, Math.min(1, sway)) : r.x, z = caught ? lerp(r.z, r.z * 0.3, Math.min(1, sway)) : r.z;
@@ -127,66 +151,118 @@
   // ── Hands ──
   const input = new HeldControls(), { keys } = input;
   const readGamepad = gamepadReader(navigator);
+  const canFly = () => !document.hidden && !lift && (stage === 'fly' || (begun && stage === 'wait'));
+  let paused = false, waitForNeutral = false;
+  let discVisible = $state(touch);
+  let disc: { id: number; x: number; y: number } | null = null;
   let stick = $state<{ x: number; y: number; dx: number; dy: number } | null>(null), lead: number | null = null, aim = { x: 0, y: 0 }, held = 0;
   const WAYS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1], KeyA: [-1, 0], KeyD: [1, 0], KeyW: [0, 1], KeyS: [0, -1] };
   function hands(dt: number): Hand {
     let x = 0, y = 0, burn = input.boosting; for (const k of keys) { const w = WAYS[k]; if (w) { x += w[0]; y += w[1]; } }
     const p = document.hasFocus() ? readGamepad() : null;
-    if (p) { const d = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86); x += d(p.axes[0]); y -= d(p.axes[1]); burn ||= !!p.buttons[0]?.pressed || (p.buttons[7]?.value ?? 0) > 0.3; }
-    if (stick) { const r = Math.min(innerWidth, innerHeight) * 0.15; x += stick.dx / r; y -= stick.dy / r; } else if (!x && !y && !p) { const k = Math.min(1, (held += dt) / 2); x = aim.x * k; y = aim.y * k; }
+    if (p) {
+      const d = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86);
+      const dx = d(p.axes[0]), dy = d(p.axes[1]), pressed = !!p.buttons[0]?.pressed || (p.buttons[7]?.value ?? 0) > 0.3;
+      if (!dx && !dy && !pressed) waitForNeutral = false;
+      else if (!waitForNeutral) {
+        resume();
+        if ((dx || dy) && (aim.x || aim.y)) clearAim();
+        x += dx; y -= dy; burn ||= pressed;
+      }
+    }
+    if (stick) { const r = Math.min(innerWidth, innerHeight) * 0.15; x += stick.dx / r; y -= stick.dy / r; } else if (!x && !y && !paused) { const k = Math.min(1, (held += dt) / 2); x = aim.x * k; y = aim.y * k; }
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } if (burn !== burning) burning = burn; return { x, y, burn };
   }
   function burn(e: PointerEvent) {
-    if (stage === 'fly' && e.button === 0 && input.capture(e)) input.boost(e.pointerId);
+    if (!canFly() || e.button !== 0 || !input.capture(e)) return;
+    resume();
+    input.boost(e.pointerId);
+    // With one thumb, drag from the disc to steer under power.
+    if (e.pointerType !== 'mouse' && lead === null && !disc) {
+      clearAim();
+      disc = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    }
   }
   function down(e: PointerEvent) {
-    // A touchscreen on a mouse-first device has no Burn disc. A second
-    // contact can burn while the steering thumb stays on the stick.
+    // A touchscreen on a mouse-first device starts without a Burn disc.
     if (e.pointerType === 'mouse' || (!touch && lead !== null)) { burn(e); return; }
-    if (stage !== 'fly' || e.button !== 0 || lead !== null || !input.capture(e)) return;
+    if (!canFly() || e.button !== 0 || lead !== null || !input.capture(e)) return;
+    resume();
+    clearAim();
+    discVisible = true;
+    disc = null; // A separate steering thumb takes over. The burn continues.
     lead = e.pointerId;
     stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
   }
   function move(e: PointerEvent) {
     if (e.pointerId === lead && stick) { stick = { ...stick, dx: e.clientX - stick.x, dy: e.clientY - stick.y }; return; }
-    if (stage !== 'fly' || e.pointerType !== 'mouse' || (e.buttons && !input.hasBoost(e.pointerId))) return;
-    if (cross) cross.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+    if (disc && e.pointerId === disc.id) {
+      const dx = e.clientX - disc.x, dy = e.clientY - disc.y;
+      stick = Math.hypot(dx, dy) < 8 ? null : { x: disc.x, y: disc.y, dx, dy };
+      return;
+    }
+    if (stage !== 'fly' || paused || stick || disc || e.pointerType !== 'mouse' || (e.buttons && !input.hasBoost(e.pointerId))) return;
+    if (cross) { cross.hidden = false; cross.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`; }
     const f = (d: number, r: number) => { const k = d / r; return Math.abs(k) < 0.1 ? 0 : clamp(k - Math.sign(k) * 0.1, -1, 1); }; aim = { x: f(e.clientX - innerWidth / 2, innerWidth * 0.36), y: f(innerHeight / 2 - e.clientY, innerHeight * 0.4) };
   }
   function clearAim() {
     aim = { x: 0, y: 0 };
-    if (cross) cross.style.transform = '';
+    if (cross) cross.hidden = true;
   }
   function up(e: PointerEvent) {
     if (e.type !== 'pointerup' && e.pointerType === 'mouse' && input.hasBoost(e.pointerId)) clearAim();
     input.lift(e.pointerId);
     if (e.pointerId === lead) { lead = null; stick = null; }
+    if (e.pointerId === disc?.id) { disc = null; stick = null; }
   }
   function releasePointers() {
     input.clearPointers();
+    disc = null;
     lead = null;
     stick = null;
     clearAim();
   }
-  function release() { keys.clear(); releasePointers(); burning = false; }
+  function release() { keys.clear(); releasePointers(); burning = false; held = 0; waitForNeutral = true; }
+  function pause() {
+    if (stage === 'end') return;
+    release();
+    paused = true;
+    title = '';
+    cue = 'Hold to resume';
+    site()?.catchSound(false);
+  }
+  function resume() {
+    if (!paused) return;
+    paused = false;
+    cue = '';
+    site()?.catchSound(soundStore.on);
+  }
   function visibility() {
     last = 0;
-    if (document.hidden) release();
+    if (document.hidden) pause();
   }
   function onKey(e: KeyboardEvent) {
-    e.stopImmediatePropagation(); if (e.type === 'keyup') { keys.delete(e.code); return; } if (links.manual || e.metaKey || e.ctrlKey || e.altKey) return; if (e.key === 'Escape') { e.preventDefault(); leave(); return; }
+    e.stopImmediatePropagation();
+    if (e.type === 'keyup') { keys.delete(e.code); return; }
+    if (links.manual || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) leave(); return; }
     const button = e.target instanceof HTMLButtonElement;
+    if (button && e.repeat && (e.key === 'Enter' || e.code === 'Space')) { e.preventDefault(); return; }
     if (e.code in WAYS || (e.code === 'Space' && (!button || (e.target as HTMLButtonElement).classList.contains('burn')))) {
       e.preventDefault();
       if (stage === 'end' && e.code === 'Space' && !e.repeat) onward();
-      else if (stage === 'fly') input.press(e);
+      else if (canFly() && !e.repeat) {
+        resume();
+        if (e.code !== 'Space') clearAim();
+        input.press(e);
+      }
       return;
     }
     if (e.repeat) return;
     const k = e.key.toLowerCase(); if ((k === 'enter' && !button) || (k === 'r' && stage === 'end')) onward(); else if (k === 'm') sound();
   }
   const buzz = (ms: number) => { try { if (touch) navigator.vibrate?.(ms); } catch { /* not on this one */ } };
-  function sound() { soundStore.toggle(); site()?.catchSound(soundStore.on); }
+  function sound() { soundStore.toggle(); site()?.catchSound(!paused && soundStore.on); }
 
   // ── To keep, and to send ──
   const line = $derived(!end ? '' : end.how === 'caught' ? `${end.off < 0.15 ? 'Dead centre' : `${end.off.toFixed(1)} m off`}, ${end.fast.toFixed(0)} m/s` : `${end.fast.toFixed(0)} m/s`);
@@ -207,17 +283,21 @@
   });
   async function send() {
     if (stage !== 'end' || !end || lift) return;
-    const url = `${location.origin}/catch`, what = g?.ship ? 'the Starship' : 'the booster', date = new Date(`${today()}T12:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }), text = day ? (end?.how === 'caught' ? `I caught ${what} of ${date}, ${end.off < 0.15 ? 'dead centre' : `${end.off.toFixed(1)} m off the middle`}. One try each.` : `I lost ${what} of ${date}: ${SAY[end!.how].toLowerCase()} at ${end!.fast.toFixed(0)} m/s. One try each.`) : `I caught ${got} in one run. Your turn.`;
+    const url = `${location.origin}/catch`, what = g?.ship ? 'the Starship' : 'the booster', date = day && new Date(`${day}T12:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }), text = day ? (end?.how === 'caught' ? `I caught ${what} of ${date}, ${end.off < 0.15 ? 'dead centre' : `${end.off.toFixed(1)} m off the middle`}. One try each.` : `I lost ${what} of ${date}: ${SAY[end!.how].toLowerCase()} at ${end!.fast.toFixed(0)} m/s. One try each.`) : `I caught ${got} in one run. Your turn.`;
     await links.send({ title: 'Catch', text, url }, touch);
   }
 
-  onMount(() => { raf = requestAnimationFrame(loop); if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__catch = { get g() { return g; }, fly: (k: number) => { day = false; n = k; left = LIVES; begin(sortie(k)); }, get stage() { return stage; } }; return () => { cancelAnimationFrame(raf); clearTimeout(timer); site()?.catchSound(false); }; });
-  $effect(() => { if (stage === 'end' && next) untrack(() => setTimeout(() => next?.focus({ preventScroll: true }), 750)); });
+  onMount(() => {
+    raf = requestAnimationFrame(loop);
+    if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__catch = { get g() { return g; }, fly: (k: number) => { day = ''; n = k; left = LIVES; begin(sortie(k)); }, get stage() { return stage; } };
+    return () => { cancelAnimationFrame(raf); clearTimeout(timer); release(); site()?.catchSound(false); };
+  });
+  $effect(() => { if (stage === 'end' && next) untrack(() => next?.focus({ preventScroll: true })); });
   let next: HTMLButtonElement | undefined = $state();
 </script>
 
 <svelte:document onvisibilitychange={visibility} />
-<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={release} onpagehide={release} onresize={releasePointers} />
+<svelte:window onkeydowncapture={onKey} onkeyupcapture={onKey} onblur={pause} onpagehide={pause} onresize={releasePointers} />
 
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} onclick={press}>{@html html}</button>{/snippet}
 
@@ -230,17 +310,21 @@
   {#if stage === 'fly'}
     <div class="read"><b bind:this={high}></b><span><i bind:this={speed}></i> m/s</span><div class="tank"><i bind:this={tank}></i></div></div>
     {#if title}<p class="name" transition:fade={{ duration: calm ? 0 : 500 }}>{title}</p>{/if}
-    {#if cue}{#key cue}<p class="tell" class:now={cue.startsWith('Hold')} in:fade={{ duration: 200 }}>{cue}</p>{/key}{/if}
-    {#if !touch}<div class="cross" bind:this={cross}><i></i></div>{/if}
+    {#if cue && !lift}{#key cue}<p class="tell" class:now={cue.startsWith('Hold')} in:fade={{ duration: calm ? 0 : 200 }}>{cue}</p>{/key}{/if}
+    {#if !touch}<div class="cross" hidden bind:this={cross}><i></i></div>{/if}
+  {/if}
+  {#if begun && stage !== 'end'}
+    {#if discVisible}<button class="burn" class:on={burning} aria-label="Burn" onpointerdown={burn} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
     {#if stick}<div class="stick" style="left: {stick.x}px; top: {stick.y}px"><i style="transform: translate({clamp(stick.dx * 0.5, -30, 30)}px, {clamp(stick.dy * 0.5, -30, 30)}px)"></i></div>{/if}
-    {#if touch}<button class="burn" class:on={burning} aria-label="Burn" onpointerdown={burn} onpointerup={up} onpointercancel={up} onlostpointercapture={up} oncontextmenu={(e) => e.preventDefault()}></button>{/if}
   {/if}
 
   {#if stage === 'end' && end}
-    <div class="shade" in:fade={{ duration: 600, delay: calm ? 0 : 500 }}></div>
-    <div class="end" role="status" in:fade={{ duration: calm ? 0 : 500, delay: calm ? 0 : end.how === 'caught' ? 500 : 900 }}>
+    <div class="shade" in:fade={{ duration: calm ? 0 : 600, delay: calm ? 0 : 500 }}></div>
+  {/if}
+  {#if stage === 'end' && end && revealed}
+    <div class="end" role="status" in:fade={{ duration: calm ? 0 : 500 }}>
       <div><h2>{words()}</h2><p>{line}{#if end.pay}<em>+${end.pay}M</em>{/if}{#if over && catchStore.best > got}<span>Best {catchStore.best}</span>{/if}</p></div>
-      <div class="act">
+      <div class="act" inert={!!lift}>
         {#if over || day || end.how === 'caught'}{@render bit('Send it to someone', I.send, send)}{/if}{@render bit('Save a picture', I.camera, snap)}
         {#if (over || day) && !catchStore.flownToday}<button class="glass" onclick={todays}>Today</button>{/if}
         <button class="go" bind:this={next} onclick={onward}>{#if end.how === 'caught' && !day}Next{@html I.next}{:else}{@html I.again}{day ? 'Play' : 'Again'}{/if}</button>
@@ -283,8 +367,38 @@
   .lives { display: flex; gap: 6px; padding: 0 10px; } .lives i { width: 5px; height: 22px; border-radius: 3px 3px 1px 1px; background: #fff; box-shadow: 0 0 8px rgba(0, 0, 0, 0.4); transition: opacity 0.4s; } .lives .gone { opacity: 0.25; }
   .kept { position: absolute; left: 0; right: 0; top: 46%; text-align: center; font-size: 22px; pointer-events: none; text-shadow: 0 0 20px #000; }
   @media (max-width: 760px) {
-    .catch { --edge: 22px; --low: calc(24px + env(safe-area-inset-bottom)); } .read { left: 0; right: 0; top: calc(20px + env(safe-area-inset-top)); bottom: auto; display: grid; justify-items: center; } .read b { font-size: 48px; line-height: 1; } .read span { margin-top: 2px; font-size: 18px; } .tank { margin-top: 9px; width: 110px; } .end { display: block; } .end h2 { font-size: clamp(64px, 21vw, 108px); } .act { margin-top: 28px; } .go { margin-left: auto; } .act .bit:first-child { margin-left: -12px; } .name { top: calc(17% + env(safe-area-inset-top)); } .tell { bottom: calc(var(--low) + 150px); }
+    .catch { --edge: 22px; --low: calc(24px + env(safe-area-inset-bottom)); }
+    .read b { font-size: 48px; line-height: 1; }
+    .read span { margin-top: 2px; font-size: 18px; }
+    .tank { margin-top: 9px; width: 110px; }
+    .end { display: block; }
+    .end h2 { font-size: clamp(64px, 21vw, 108px); }
+    .act { margin-top: 28px; }
+    .go { margin-left: auto; }
+    .act .bit:first-child { margin-left: -12px; }
   }
-  @media (max-height: 480px) { .catch { --low: calc(16px + env(safe-area-inset-bottom)); } .read b { font-size: 60px; } .read span { margin-top: 8px; font-size: 17px; } .end h2 { font-size: 72px; } }
+  @media (max-width: 760px) and (min-height: 481px), (max-width: 479px) {
+    .read { left: 0; right: 0; top: calc(20px + env(safe-area-inset-top)); bottom: auto; display: grid; justify-items: center; }
+    .name { top: calc(max(17%, 116px) + env(safe-area-inset-top)); }
+    .tell { bottom: calc(var(--low) + 150px); }
+  }
+  /* Make room for Today without shrinking the two icon targets. */
+  @media (max-width: 389px) {
+    .end { --edge: 16px; }
+    .act { gap: 8px; }
+    .act .bit { flex: none; width: 44px; }
+    .act .bit:first-child { margin-left: -10px; }
+    .go, .glass { height: 48px; padding: 0 14px; font-size: 16px; gap: 8px; }
+  }
+  @media (min-width: 480px) and (max-height: 480px) {
+    .catch { --low: calc(16px + env(safe-area-inset-bottom)); }
+    .read b { font-size: 60px; }
+    .read span { margin-top: 8px; font-size: 17px; }
+    .tell { left: calc(154px + env(safe-area-inset-left)); right: calc(154px + env(safe-area-inset-right)); }
+    .tell.now { font-size: 22px; }
+    .end h2 { font-size: min(12vw, 72px); }
+    .act { margin-top: 16px; }
+    .end p { margin-top: 12px; }
+  }
   @media (prefers-reduced-motion: reduce) { .tell.now { animation: none; } }
 </style>

@@ -19,6 +19,8 @@ const bundle = await build({
       export { TimeSystem } from './src/simulation/time-system';
       export { gameStore as game, readChallenge } from './src/stores/game.svelte';
       export { careerStore as career, dailyFor, STEPS } from './src/stores/career.svelte';
+      export { catchStore, today } from './src/stores/catch.svelte';
+      export { daily } from './src/catch/run';
       export { voyageStore as voyage } from './src/stores/voyage.svelte';
       export { observerStore as observer } from './src/stores/observer.svelte';
       export { programStore as program } from './src/stores/program.svelte';
