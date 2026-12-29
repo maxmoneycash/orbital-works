@@ -1,5 +1,5 @@
 /** tsx scripts/world/earth-input-check.ts. Drive the canvas event listeners
- * with a manual clock. No WebGL context, keyboard stores or network. */
+ * with a manual clock. No WebGL context, browser or network. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -9,13 +9,22 @@ import { epochToGmst } from '../../src/astro/epoch';
 import { calculateMoonPosition } from '../../src/astro/moon';
 import { DRAW_SCALE } from '../../src/constants';
 import { TargetLock, ViewMode } from '../../src/types';
+import { getMinZoom } from '../../src/bodies';
+import { ui } from './ui-fixture';
+
+const world = { stop: 'earth', riding: false };
+const game = { windowOpen: false };
+const actions: string[] = [];
+const record = (name: string) => () => actions.push(name);
+const time = { togglePause: record('pause'), stepForward: record('faster'), stepBackward: record('slower'), resetSpeed: record('reset') };
+Object.assign(globalThis, { keyboard: { uiStore: ui, gameStore: game, worldStore: world, timeStore: time } });
 
 const { outputFiles } = await build({
   entryPoints: ['src/interaction/input-handler.ts'],
   bundle: true, platform: 'node', format: 'esm', write: false,
   plugins: [{ name: 'keyboard-stores', setup(b) {
     b.onLoad({ filter: /\/stores\/.*\.svelte\.ts$/ }, () => ({
-      contents: 'export const timeStore = {}, uiStore = {}, gameStore = {};',
+      contents: 'export const {timeStore, uiStore, gameStore, worldStore} = globalThis.keyboard;',
     }));
   } }],
 });
@@ -31,14 +40,14 @@ const canvas = Object.assign(new EventTarget(), {
   hasPointerCapture(id: number) { return captures.has(id); },
   releasePointerCapture(id: number) { captures.delete(id); },
 });
-const actions: string[] = [];
 const picks: number[][] = [];
-const record = (name: string) => () => actions.push(name);
 let marker = false, orbit = false;
 let mode = ViewMode.VIEW_3D;
 let activeLock = TargetLock.SAT;
 let focus: number[] = [];
 const camera = {
+  resetView: record('reset camera'),
+  applyZoom2d: record('wheel zoom'),
   orbitWithVelocity: record('rotate'), pan3dWithVelocity: record('pan'),
   pan2d: record('mouse pan'), pan2dWithVelocity: record('map pan'), pinchSkyZoom: record('sky zoom'),
   pinchZoom2d(_scale: number, ...anchor: number[]) { focus = anchor; actions.push('map zoom'); },
@@ -54,7 +63,7 @@ const app = readFileSync('src/app.ts', 'utf8');
     app.slice(app.indexOf('private exitSatLock()'), app.indexOf('// Orbit scrub state'));
   const code = transformSync('class Selection {' + methods + '} Selection', { loader: 'ts' }).code;
   const Selection = runInNewContext(code, {
-    TargetLock, epochToGmst, DEG2RAD: Math.PI / 180, timeStore: { epoch: 26355 },
+    TargetLock, getMinZoom, worldStore: { still: false }, epochToGmst, DEG2RAD: Math.PI / 180, timeStore: { epoch: 26355 },
     uiStore: { hiddenSelectedSats: new Set() }, feedbackStore: { fire() {} }, FeedbackEvent: {},
   });
   const iss = { name: 'ISS', noradId: 25544 };
@@ -63,12 +72,14 @@ const app = readFileSync('src/app.ts', 'utf8');
       selectedSats: new Set([iss]), selectedSatsVersion: 0, activeLock: TargetLock.SAT, lockedSat: iss,
       forecasts: { selectionChanged() {} },
       cfg: { earthRotationOffset: 12 }, orreryCtrl: { isOrreryMode: false },
-      camera: { angleX: 1, setAngleX(x: number) { this.angleX = x; } },
+      camera: { angleX: 1, setAngleX(x: number) { this.angleX = x; },
+        targetDistance: 0.5, setTargetDistance(d: number) { this.targetDistance = d; } },
     });
     selection[action](iss);
     assert.equal(selection.selectedSats.size, 0);
     assert.equal(selection.lockedSat, null, action);
     assert.equal(selection.activeLock, TargetLock.EARTH, action);
+    assert.equal(selection.camera.targetDistance, getMinZoom(TargetLock.EARTH), 'exit a close-up outside Earth');
     assert(Math.abs(selection.camera.angleX + (epochToGmst(26355) + 12) * Math.PI / 180 - 1) < 1e-8,
       'keep the same camera angle when Earth rotation resumes');
   }
@@ -125,6 +136,7 @@ for (const [w, h] of [[568, 320], [390, 844]]) {
   assert.deepEqual(sizes.splice(0), [[w, h], [w, h]], 'resize the canvas and post-processing before tracker startup');
 }
 const input = new InputHandler(canvas, camera, {
+  onToggleViewMode: record('change view'), onToggleSkyView: record('toggle sky'),
   getViewMode: () => mode, getOrreryMode: () => false, getMinZoom: () => 1,
   getActiveLock: () => activeLock,
   onZoom: (delta: number) => assert(Number.isFinite(delta)),
@@ -134,6 +146,70 @@ const input = new InputHandler(canvas, camera, {
   tryStartObserverDrag: () => marker, tryStartOrbitScrub: () => orbit,
   onObserverDrag: record('move marker'), onOrbitScrub: record('scrub'),
 });
+
+// Drive the installed listener. Use actual sheet navigation and window
+// flags, with simple DOM stand-ins for key targets and native defaults.
+{
+  class Control {
+    constructor(readonly tag = 'body', readonly isContentEditable = false) {}
+    closest(selector: string) { return selector.split(', ').includes(this.tag) ? this : null; }
+  }
+  class Field extends Control { constructor() { super('input'); } }
+  Object.assign(globalThis, { Element: Control, HTMLElement: Control, HTMLInputElement: Field,
+    HTMLButtonElement: class {}, HTMLTextAreaElement: class {}, HTMLSelectElement: class {} });
+  const send = (key: string, flags: Partial<KeyboardEvent> = {}, element = new Control()) => {
+    const e = Object.assign(new Event('keydown', { cancelable: true }), { key }, flags);
+    Object.defineProperty(e, 'target', { value: element });
+    view.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const blocked = [
+    ['s', { metaKey: true }], ['m', { ctrlKey: true }], ['p', { ctrlKey: true }], ['o', { metaKey: true }],
+    ['r', { metaKey: true }], ['d', { altKey: true }], ['f', { ctrlKey: true, shiftKey: true }],
+    ['g', { repeat: true }], ['m', { isComposing: true }], ['s', { keyCode: 229 }],
+    ['k', { metaKey: true, altKey: true }], [' ', { repeat: true }], ['Home', { metaKey: true }],
+  ] as const;
+  for (const [key, flags] of blocked) assert.equal(send(key, flags), false, key);
+  for (const el of [new Field(), new Control('div', true), new Control('dialog[open]'), new Control('textarea')]) {
+    assert(!send('f', { ctrlKey: true }, el));
+    assert(!send('m', {}, el));
+  }
+  for (const tag of ['button', 'summary', 'a']) assert(!send(' ', {}, new Control(tag)));
+  for (const stop of ['moon', 'roman', 'deep', 'pad']) {
+    world.stop = stop;
+    assert(!send('k', { metaKey: true }));
+    send('?');
+    send('g');
+  }
+  world.stop = 'earth';
+  assert(![game.windowOpen, ui.commandPaletteOpen, ui.infoModalOpen, ui.observerWindowOpen,
+    ui.passesWindowOpen, ui.rotatorOpen, ui.dataSourcesOpen, ui.feedbackWindowOpen].some(Boolean));
+  assert.deepEqual(actions, []);
+  for (const key of ['k', 'f']) {
+    assert(send(key, key === 'k' ? { metaKey: true } : { ctrlKey: true }));
+    assert.equal(ui.commandPaletteSatMode, key === 'f');
+    send('m');
+    ui.commandPaletteOpen = false;
+  }
+  send('m'); send(' '); send('.', { repeat: true }); send('Home');
+  assert.deepEqual(actions.splice(0), ['change view', 'pause', 'faster', 'unlock', 'reset camera']);
+  ui.isMobile = true;
+  for (const [key, sheet] of Object.entries({ d: 'sources', o: 'observer', f: 'feedback', p: 'passes', r: 'rotator', g: 'command' })) {
+    send(key);
+    assert.equal(ui.activeMobileSheet, sheet);
+    send('Escape', { repeat: true });
+    assert.equal(ui.activeMobileSheet, sheet);
+    assert(send('Escape'));
+    assert.equal(ui.activeMobileSheet, null);
+  }
+  ui.openMobileSheet('selection');
+  send('p');
+  assert(send('Escape'));
+  assert.equal(ui.activeMobileSheet, 'selection');
+  ui.closeMobileSheet();
+  ui.isMobile = false;
+  console.log('Tracker shortcuts respect native control defaults, editing, modifiers, composition, overlays and Back.');
+}
 function pointer(type: string, pointerId: number, clientX: number) {
   canvas.dispatchEvent(Object.assign(new Event(type), { pointerId, pointerType: 'touch', clientX, clientY: 100 }));
   if (type === 'pointerup' || type === 'pointercancel') captures.delete(pointerId);
@@ -298,6 +374,10 @@ for (activeLock of [TargetLock.MOON, TargetLock.SAT, TargetLock.NONE, TargetLock
   touch('touchend', [], [60, 180]);
   assert.deepEqual(focus, activeLock === TargetLock.EARTH || activeLock === TargetLock.NONE ? [120, 100] : []);
   assert.equal(actions.includes('unlock'), activeLock === TargetLock.EARTH, 'keep tracked objects locked');
+  actions.length = 0;
+  canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -1 }));
+  assert.deepEqual(actions, activeLock === TargetLock.EARTH ? ['wheel zoom', 'unlock'] : ['wheel zoom'],
+    'wheel zoom keeps the same lock as a pinch');
 }
 
 // Crossing the canvas edge while dragging a sheet must not move the map.

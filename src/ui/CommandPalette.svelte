@@ -15,6 +15,7 @@
   import { unixToEpoch } from '../astro/epoch';
   import { formatDatetimeTz } from '../format';
   import { tick } from 'svelte';
+  import { ICON_BACK, ICON_CLOSE } from './shared/icons';
   import { resetWindowLayout } from './shared/DraggableWindow.svelte';
 
   interface PaletteAction {
@@ -27,27 +28,54 @@
   }
 
   let query = $state('');
-  let selectedIndex = $state(0);
-  let satMode = $state(false);
-  let epochMode = $state(false);
+  let highlightedId = $state<string | number | null>(null);
+  let mode = $state<'commands' | 'satellites' | 'epoch'>('commands');
+  const satMode = $derived(mode === 'satellites');
+  const epochMode = $derived(mode === 'epoch');
+  let nested = false;
+  let dialogEl: HTMLDialogElement | undefined;
   const epochInput = $derived(parseUnixInput(query));
   let inputEl: HTMLInputElement | undefined = $state();
   let listEl: HTMLDivElement | undefined = $state();
 
   function close() {
+    // Close before unmount so the browser restores the opener. The next
+    // window can then take focus without fighting a late focus callback.
+    dialogEl?.close();
     uiStore.commandPaletteOpen = false;
+    uiStore.commandPaletteSatMode = false;
     query = '';
-    selectedIndex = 0;
-    satMode = false;
-    epochMode = false;
+    highlightedId = null;
+    mode = 'commands';
+    nested = false;
+  }
+
+  function closeForWindow(id: string, alreadyOpen: boolean) {
+    close();
+    if (!alreadyOpen) uiStore.requestWindowFocus(id);
   }
 
   // Build static action list
   function buildActions(): PaletteAction[] {
     const actions: PaletteAction[] = [];
+    const toggle = (key: Parameters<typeof uiStore.toggleTrackerWindow>[0]) => () => {
+      close();
+      uiStore.toggleTrackerWindow(key);
+    };
+
+    const toggleFloating = (id: string, tool: 'constellation' | 'phasedArray' | 'waveform' | 'linkBudget') => () => {
+      const key = `${tool}Open` as const;
+      closeForWindow(id, uiStore[key]);
+      uiStore[key] = !uiStore[key];
+      uiStore[`${tool}Focus`]++;
+    };
+    const toggleCraft = (tool: 'designer' | 'anatomy') => () => {
+      closeForWindow(tool, uiStore.isMobile ? uiStore.activeMobileSheet === tool : uiStore[`${tool}Open`]);
+      uiStore.toggleSpacecraftTool(tool);
+    };
 
     // Satellite
-    actions.push({ id: 'sat-search', category: 'Satellite', label: 'Search Satellite...', shortcut: 'Ctrl+F', execute: () => { satMode = true; query = ''; selectedIndex = 0; } });
+    actions.push({ id: 'sat-search', category: 'Satellite', label: 'Search Satellite...', shortcut: 'Ctrl+F', execute: () => showMode('satellites', true) });
     actions.push({ id: 'sat-deselect-all', category: 'Satellite', label: 'Deselect All', keywords: 'clear unselect', execute: () => { uiStore.onDeselectAll?.(); close(); } });
 
     // Time
@@ -56,7 +84,7 @@
     actions.push({ id: 'time-slower', category: 'Time', label: 'Slow Down', shortcut: ',', execute: () => { timeStore.stepBackward(); close(); } });
     actions.push({ id: 'time-reset', category: 'Time', label: 'Reset Speed', shortcut: '/', execute: () => { timeStore.resetSpeed(); close(); } });
     actions.push({ id: 'time-now', category: 'Time', label: 'Jump to Now', execute: () => { timeStore.jumpToNow(); close(); } });
-    actions.push({ id: 'time-epoch', category: 'Time', label: 'Set Epoch...', keywords: 'unix timestamp jump goto', execute: () => { epochMode = true; query = ''; selectedIndex = 0; } });
+    actions.push({ id: 'time-epoch', category: 'Time', label: 'Set Epoch...', keywords: 'unix timestamp jump goto', execute: () => showMode('epoch', true) });
 
     // View toggles
     actions.push({ id: 'view-spotlight', category: 'View', label: 'Toggle Spotlight', keywords: 'hide unselected focus', execute: () => { uiStore.setToggle('hideUnselected', !uiStore.hideUnselected); close(); } });
@@ -115,7 +143,7 @@
       label: 'Toggle Data Sources',
       shortcut: 'D',
       keywords: 'tle satellite source celestrak custom',
-      execute: () => { uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen; close(); },
+      execute: toggle('dataSourcesOpen'),
     });
     actions.push({
       id: 'data-refresh',
@@ -144,26 +172,26 @@
     actions.push({ id: 'sim-accurate', category: 'Simulation', label: 'Apply Accurate', keywords: 'preset sgp4 precise', execute: () => { settingsStore.applySimulation(getSimPresetSettings('accurate')); close(); } });
 
     // Windows
-    actions.push({ id: 'win-time', category: 'Window', label: 'Toggle Time Control', execute: () => { uiStore.timeWindowOpen = !uiStore.timeWindowOpen; close(); } });
-    actions.push({ id: 'win-view', category: 'Window', label: 'Toggle View', execute: () => { uiStore.viewWindowOpen = !uiStore.viewWindowOpen; close(); } });
-    actions.push({ id: 'win-settings', category: 'Window', label: 'Toggle Settings', execute: () => { uiStore.settingsOpen = !uiStore.settingsOpen; close(); } });
-    actions.push({ id: 'win-selection', category: 'Window', label: 'Toggle Selection', keywords: 'selected satellites panel', execute: () => { uiStore.selectionWindowOpen = !uiStore.selectionWindowOpen; close(); } });
-    actions.push({ id: 'win-passes', category: 'Window', label: 'Toggle Passes', shortcut: 'P', keywords: 'pass predictor observer satellite', execute: () => { uiStore.passesWindowOpen = !uiStore.passesWindowOpen; close(); } });
-    actions.push({ id: 'win-observer', category: 'Window', label: 'Toggle Observer', shortcut: 'O', keywords: 'location gps coordinates sun moon twilight', execute: () => { uiStore.observerWindowOpen = !uiStore.observerWindowOpen; close(); } });
-    actions.push({ id: 'win-polar', category: 'Window', label: 'Toggle Polar Plot', keywords: 'azimuth elevation tracking', execute: () => { uiStore.polarPlotOpen = !uiStore.polarPlotOpen; close(); } });
-    actions.push({ id: 'win-constellation', category: 'Window', label: 'Toggle Constellation', keywords: 'starlink shells orbits licensed fcc gen1 gen2 population altitude inclination planes', execute: () => { uiStore.constellationOpen = !uiStore.constellationOpen; uiStore.constellationFocus++; close(); } });
-    actions.push({ id: 'win-phased-array', category: 'Window', label: 'Toggle Phased Array', keywords: 'rf radio beam pattern array factor steering grating lobe sidelobe antenna element spacing', execute: () => { uiStore.phasedArrayOpen = !uiStore.phasedArrayOpen; uiStore.phasedArrayFocus++; close(); } });
-    actions.push({ id: 'win-waveform', category: 'Window', label: 'Toggle Waveform', keywords: 'rf radio ofdm modulation constellation qam subcarrier spectrum signal modcod symbol', execute: () => { uiStore.waveformOpen = !uiStore.waveformOpen; uiStore.waveformFocus++; close(); } });
-    actions.push({ id: 'win-designer', category: 'Window', label: 'Toggle Designer', keywords: 'ai generate design create satellite spacecraft mission concept build custom', execute: () => { uiStore.toggleSpacecraftTool('designer'); close(); } });
-    actions.push({ id: 'win-anatomy', category: 'Window', label: 'Toggle Anatomy', keywords: 'spacecraft hardware parts subsystem exploded bus payload mass power budget', execute: () => { uiStore.toggleSpacecraftTool('anatomy'); close(); } });
-    actions.push({ id: 'telemetry', category: 'View', label: 'Live telemetry: frames from ground stations', keywords: 'telemetry satnogs downlink frames ax25 beacon ground station radio live decoded hex packets', execute: () => { close(); uiStore.openTelemetry(); } });
-    actions.push({ id: 'census', category: 'View', label: 'Orbital census: everything in orbit', keywords: 'census debris rocket body payload space junk catalogue satcat leo meo geo objects count population', execute: () => { close(); uiStore.openCensus(); } });
+    actions.push({ id: 'win-time', category: 'Window', label: 'Toggle Time Control', execute: toggle('timeWindowOpen') });
+    actions.push({ id: 'win-view', category: 'Window', label: 'Toggle View', execute: toggle('viewWindowOpen') });
+    actions.push({ id: 'win-settings', category: 'Window', label: 'Toggle Settings', execute: toggle('settingsOpen') });
+    actions.push({ id: 'win-selection', category: 'Window', label: 'Toggle Selection', keywords: 'selected satellites panel', execute: toggle('selectionWindowOpen') });
+    actions.push({ id: 'win-passes', category: 'Window', label: 'Toggle Passes', shortcut: 'P', keywords: 'pass predictor observer satellite', execute: toggle('passesWindowOpen') });
+    actions.push({ id: 'win-observer', category: 'Window', label: 'Toggle Observer', shortcut: 'O', keywords: 'location gps coordinates sun moon twilight', execute: toggle('observerWindowOpen') });
+    actions.push({ id: 'win-polar', category: 'Window', label: 'Toggle Polar Plot', keywords: 'azimuth elevation tracking', execute: toggle('polarPlotOpen') });
+    actions.push({ id: 'win-constellation', category: 'Window', label: 'Toggle Constellation', keywords: 'starlink shells orbits licensed fcc gen1 gen2 population altitude inclination planes', execute: toggleFloating('constellation', 'constellation') });
+    actions.push({ id: 'win-phased-array', category: 'Window', label: 'Toggle Phased Array', keywords: 'rf radio beam pattern array factor steering grating lobe sidelobe antenna element spacing', execute: toggleFloating('phased-array', 'phasedArray') });
+    actions.push({ id: 'win-waveform', category: 'Window', label: 'Toggle Waveform', keywords: 'rf radio ofdm modulation constellation qam subcarrier spectrum signal modcod symbol', execute: toggleFloating('waveform', 'waveform') });
+    actions.push({ id: 'win-designer', category: 'Window', label: 'Toggle Designer', keywords: 'ai generate design create satellite spacecraft mission concept build custom', execute: toggleCraft('designer') });
+    actions.push({ id: 'win-anatomy', category: 'Window', label: 'Toggle Anatomy', keywords: 'spacecraft hardware parts subsystem exploded bus payload mass power budget', execute: toggleCraft('anatomy') });
+    actions.push({ id: 'telemetry', category: 'View', label: 'Live telemetry: frames from ground stations', keywords: 'telemetry satnogs downlink frames ax25 beacon ground station radio live decoded hex packets', execute: () => { closeForWindow('telemetry', uiStore.telemetryActive); uiStore.openTelemetry(); } });
+    actions.push({ id: 'census', category: 'View', label: 'Orbital census: everything in orbit', keywords: 'census debris rocket body payload space junk catalogue satcat leo meo geo objects count population', execute: () => { closeForWindow('census', uiStore.censusActive); uiStore.openCensus(); } });
     actions.push({ id: 'roman-story', category: 'View', label: 'Roman Space Telescope: the story', keywords: 'roman nasa telescope observatory wfirst l2 mirror optics coronagraph wide field instrument 3d model downlink', execute: () => { close(); worldStore.go({ stop: 'roman', at: 'story' }); } });
     actions.push({ id: 'roman-path', category: 'View', label: 'Roman’s path to L2', keywords: 'roman l2 deep space trajectory jwst euclid orbit lagrange halo launch', execute: () => { close(); worldStore.go({ stop: 'roman', at: 'path' }); } });
-    actions.push({ id: 'win-linkbudget', category: 'Window', label: 'Toggle Link Budget', keywords: 'rf eirp fspl phased array beam gain modulation ku ka e-band signal', execute: () => { uiStore.linkBudgetOpen = !uiStore.linkBudgetOpen; uiStore.linkBudgetFocus++; close(); } });
-    actions.push({ id: 'win-rotator', category: 'Window', label: 'Toggle Rotator', shortcut: 'R', keywords: 'radar scope antenna dish sky overhead rotator', execute: () => { uiStore.rotatorOpen = !uiStore.rotatorOpen; close(); } });
-    actions.push({ id: 'win-theme', category: 'Window', label: 'Toggle Theme Editor', keywords: 'color appearance dark light', execute: () => { uiStore.themeEditorOpen = !uiStore.themeEditorOpen; close(); } });
-    actions.push({ id: 'win-feedback', category: 'Window', label: 'Toggle Feedback', shortcut: 'F', keywords: 'haptic audio vibration sound buttplug', execute: () => { uiStore.feedbackWindowOpen = !uiStore.feedbackWindowOpen; close(); } });
+    actions.push({ id: 'win-linkbudget', category: 'Window', label: 'Toggle Link Budget', keywords: 'rf eirp fspl phased array beam gain modulation ku ka e-band signal', execute: toggleFloating('linkbudget', 'linkBudget') });
+    actions.push({ id: 'win-rotator', category: 'Window', label: 'Toggle Rotator', shortcut: 'R', keywords: 'radar scope antenna dish sky overhead rotator', execute: toggle('rotatorOpen') });
+    actions.push({ id: 'win-theme', category: 'Window', label: 'Toggle Theme Editor', keywords: 'color appearance dark light', execute: toggle('themeEditorOpen') });
+    actions.push({ id: 'win-feedback', category: 'Window', label: 'Toggle Feedback', shortcut: 'F', keywords: 'haptic audio vibration sound buttplug', execute: toggle('feedbackWindowOpen') });
     actions.push({ id: 'rotator-connect', category: 'Rotator', label: 'Connect Rotator', keywords: 'antenna serial websocket hamlib rotctld easycomm gs232', execute: () => { rotatorStore.connect(); close(); } });
     actions.push({ id: 'rotator-disconnect', category: 'Rotator', label: 'Disconnect Rotator', execute: () => { rotatorStore.disconnect(); close(); } });
     actions.push({ id: 'rotator-autoslew', category: 'Rotator', label: 'Toggle Auto Slew', keywords: 'tracking antenna satellite rotator auto', execute: () => { rotatorStore.setAutoTrack(!rotatorStore.autoTrack); close(); } });
@@ -178,9 +206,10 @@
 
   // Build full action list (static + dynamic per-selected-sat deselect, grouped with Satellite category)
   let allActions = $derived.by(() => {
-    const selectedSats = uiStore.selectedSatData;
-    if (selectedSats.length === 0) return staticActions;
-    const dynamicActions: PaletteAction[] = selectedSats.map(s => ({
+    // Only the selection snapshot can change which commands to offer.
+    const selectedSats = uiStore.selectedSatellites;
+    if (!selectedSats.size) return staticActions;
+    const dynamicActions: PaletteAction[] = Array.from(selectedSats, s => ({
       id: `sat-deselect-${s.noradId}`,
       category: 'Satellite',
       label: `Deselect ${s.name} #${s.noradId}`,
@@ -209,60 +238,90 @@
 
   let totalResults = $derived(satMode ? satResults.length : filteredActions.length);
 
-  // Clamp selected index when results change
-  $effect(() => {
-    if (selectedIndex >= totalResults) {
-      selectedIndex = Math.max(0, totalResults - 1);
-    }
-  });
+  // Catalogue refreshes and changes to the selection can move an option.
+  // Keep both the highlight and the announced option on the same object.
+  function resultId(index: number) {
+    return satMode ? satResults[index]?.noradId : filteredActions[index]?.id;
+  }
+  const selectedIndex = $derived(highlightedId === null ? 0 : Math.max(0, satMode
+    ? satResults.findIndex(s => s.noradId === highlightedId)
+    : filteredActions.findIndex(a => a.id === highlightedId)));
+  const activeId = $derived(resultId(selectedIndex));
 
-  function backToCommands() {
-    satMode = epochMode = false;
+  function showMode(next: typeof mode, fromCommands = false) {
+    mode = next;
+    nested = fromCommands;
     query = '';
-    selectedIndex = 0;
-    inputEl?.focus();
+    onInput();
+    inputEl?.focus({ preventScroll: true });
+  }
+
+  function cancel(event: Event) {
+    event.preventDefault();
+    event.stopPropagation();
+    // A direct search is already the top level. Only go back a step if
+    // the visitor picked Search or Set Epoch from the command list.
+    if (nested) showMode('commands');
+    else close();
+  }
+
+  function selectSatellite(noradId: number) {
+    close();
+    if (uiStore.isMobile) {
+      if (uiStore.activeMobileSheet !== 'selection') uiStore.toggleTrackerWindow('selectionWindowOpen');
+    } else {
+      uiStore.requestWindowFocus('selection');
+      uiStore.selectionWindowOpen = true;
+      uiStore.selectionWindowFocus++;
+    }
+    uiStore.onSelectSatellite?.(noradId);
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (!uiStore.commandPaletteOpen) return;
-
+    if (!uiStore.commandPaletteOpen || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (satMode || epochMode) backToCommands();
-      else close();
+      if (e.repeat) e.preventDefault();
+      else cancel(e);
       return;
     }
+    if (e.ctrlKey || e.metaKey) {
+      const key = e.key.toLowerCase();
+      if (!e.altKey && !e.shiftKey && !(e.ctrlKey && e.metaKey) && (key === 'f' || key === 'k')) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const next = key === 'f' ? 'satellites' : 'commands';
+        if (mode !== next) showMode(next);
+        else {
+          inputEl?.focus({ preventScroll: true });
+          inputEl?.select();
+        }
+      }
+      return;
+    }
+    if (e.altKey || e.shiftKey) return;
 
     // Keep focus in the search field while the active result changes.
     // Enter on the Back button must activate only that button.
     if (e.target !== inputEl) return;
-    if (e.key === 'ArrowDown') {
+    if (!epochMode && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      selectedIndex = Math.min(selectedIndex + 1, Math.max(0, totalResults - 1));
-      scrollToSelected();
-      return;
-    }
-
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      selectedIndex = Math.max(selectedIndex - 1, 0);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const index = Math.max(0, Math.min(selectedIndex + step, totalResults - 1));
+      highlightedId = resultId(index) ?? null;
       scrollToSelected();
       return;
     }
 
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (e.repeat) return;
       if (epochMode) {
         if (epochInput.ok) {
           timeStore.warpToEpoch(unixToEpoch(epochInput.unix));
           close();
         }
       } else if (satMode) {
-        if (satResults[selectedIndex]) {
-          uiStore.onSelectSatellite?.(satResults[selectedIndex].noradId);
-          close();
-        }
+        if (satResults[selectedIndex]) selectSatellite(satResults[selectedIndex].noradId);
       } else {
         if (filteredActions[selectedIndex]) {
           filteredActions[selectedIndex].execute();
@@ -283,30 +342,58 @@
     if (e.target === e.currentTarget) close();
   }
 
-  // Auto-focus input when palette opens; enter sat mode if requested
-  $effect(() => {
-    if (uiStore.commandPaletteOpen) {
-      if (uiStore.commandPaletteSatMode) {
-        satMode = true;
-        uiStore.commandPaletteSatMode = false;
-      }
-      tick().then(() => inputEl?.focus());
+  function showPalette(dialog: HTMLDialogElement) {
+    dialogEl = dialog;
+    // On phones only the visual viewport shrinks above the keyboard.
+    const viewport = window.visualViewport;
+    const fit = () => {
+      const visible = viewport?.scale === 1 ? viewport : null;
+      dialog.style.top = (visible?.offsetTop ?? 0) + 'px';
+      dialog.style.setProperty('--available', (visible?.height ?? window.innerHeight) + 'px');
+    };
+    fit();
+    viewport?.addEventListener('scroll', fit);
+    viewport?.addEventListener('resize', fit);
+    window.addEventListener('resize', fit);
+    // Set the dialog's initial focus before showModal, including when
+    // the Back button precedes the input in keyboard order.
+    dialog.querySelector('input')!.autofocus = true;
+    dialog.showModal();
+    return {
+      destroy() {
+        viewport?.removeEventListener('scroll', fit);
+        viewport?.removeEventListener('resize', fit);
+        window.removeEventListener('resize', fit);
+        dialog.close();
+        dialogEl = undefined;
+      },
+    };
+  }
+
+  $effect.pre(() => {
+    if (!uiStore.commandPaletteOpen) return;
+    // A top-layer dialog must never keep the next scene inert.
+    if (worldStore.stop !== 'earth' || worldStore.scene === 'out' || worldStore.riding) {
+      close();
+    } else if (uiStore.commandPaletteSatMode) {
+      uiStore.commandPaletteSatMode = false;
+      showMode('satellites');
     }
   });
 
   function onInput() {
-    selectedIndex = 0;
+    highlightedId = null;
+    if (listEl) listEl.scrollTop = 0;
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
 {#if uiStore.commandPaletteOpen}
-  <div class="palette-overlay" role="presentation" onclick={onOverlayClick}>
+  <dialog class="palette-overlay" aria-label="Command palette" use:showPalette
+    onkeydown={handleKeydown} oncancel={cancel} onclick={onOverlayClick}>
     <div class="palette">
       <div class="palette-input-row">
         {#if satMode || epochMode}
-          <button class="back-btn" aria-label="Back to commands" onclick={backToCommands}>&larr;</button>
+          <button type="button" class="back-btn" aria-label="Back to commands" onclick={() => showMode('commands')}>{@html ICON_BACK}</button>
         {/if}
         <input
           bind:this={inputEl}
@@ -317,56 +404,41 @@
           role={epochMode ? 'textbox' : 'combobox'}
           aria-invalid={epochMode && query && !epochInput.ok ? true : undefined}
           aria-autocomplete={epochMode ? undefined : 'list'}
-          aria-expanded={epochMode ? undefined : true}
+          aria-expanded={epochMode ? undefined : totalResults > 0}
           aria-controls={epochMode ? undefined : 'command-results'}
-          aria-activedescendant={!epochMode && totalResults ? `command-result-${selectedIndex}` : undefined}
+          aria-activedescendant={activeId === undefined ? undefined : `command-result-${activeId}`}
+          aria-describedby={epochMode ? 'command-status' : undefined}
           placeholder={satMode ? 'Search satellites' : epochMode ? 'Unix timestamp' : 'Search'}
           aria-label={satMode ? 'Search satellites' : epochMode ? 'Unix timestamp' : 'Search commands'}
           spellcheck="false"
           autocomplete="off"
         />
+        <button type="button" class="close-btn" aria-label="Close command palette" onclick={close}>{@html ICON_CLOSE}</button>
       </div>
-      <div class="palette-list" id="command-results" bind:this={listEl}
-        role={epochMode ? 'status' : 'listbox'} aria-label={epochMode ? undefined : satMode ? 'Satellites' : 'Commands'}>
-        {#if epochMode}
-          <div class="palette-empty">
-            {#if !query}
-              Enter Unix time in seconds and press Enter
-            {:else if epochInput.ok}
-              Jump to {formatDatetimeTz(epochInput.unix, settingsStore.timezone)} {settingsStore.timezoneAbbrAt(epochInput.unix)}
-            {:else}
-              {epochInput.error}
-            {/if}
-          </div>
-        {:else if satMode}
-          {#if satResults.length === 0}
-            <div class="palette-empty" role="status">{sourcesStore.loading ? 'Loading satellites…' : query ? 'No matching satellites' : 'No satellites loaded'}</div>
-          {:else}
+      <div class="palette-list" bind:this={listEl}>
+        {#if !epochMode}
+          <div id="command-results" role="listbox" aria-label={satMode ? 'Satellites' : 'Commands'} hidden={totalResults === 0}>
             {#each satResults as sr, i}
               <button type="button" tabindex="-1"
-                class="palette-item"
-                role="option" id="command-result-{i}" aria-selected={i === selectedIndex}
+                class="palette-item" title={sr.name}
+                role="option" id="command-result-{sr.noradId}" aria-selected={i === selectedIndex}
                 onmousedown={(e) => e.preventDefault()}
                 class:selected={i === selectedIndex}
-                onclick={() => { uiStore.onSelectSatellite?.(sr.noradId); close(); }}
-                onmouseenter={() => selectedIndex = i}
+                onclick={() => selectSatellite(sr.noradId)}
+                onmousemove={() => highlightedId = sr.noradId}
               >
-                <span class="item-label">{sr.name} <span style="color:var(--text-ghost);font-size:11px">{sr.noradId}</span></span>
+                <span class="item-label satellite">{sr.name}</span>
+                <span class="item-shortcut">#{sr.noradId}</span>
               </button>
             {/each}
-          {/if}
-        {:else}
-          {#if filteredActions.length === 0}
-            <div class="palette-empty">No matching actions</div>
-          {:else}
             {#each filteredActions as action, i}
               <button type="button" tabindex="-1"
                 class="palette-item"
-                role="option" id="command-result-{i}" aria-selected={i === selectedIndex}
+                role="option" id="command-result-{action.id}" aria-selected={i === selectedIndex}
                 onmousedown={(e) => e.preventDefault()}
                 class:selected={i === selectedIndex}
                 onclick={() => action.execute()}
-                onmouseenter={() => selectedIndex = i}
+                onmousemove={() => highlightedId = action.id}
               >
                 <span class="item-category">{action.category}</span>
                 <span class="item-label">{action.label}</span>
@@ -375,22 +447,47 @@
                 {/if}
               </button>
             {/each}
-          {/if}
+          </div>
         {/if}
+        <div role="status" id="command-status">
+          {#if epochMode}
+            <div class="palette-empty">
+              {#if !query}
+                Enter Unix time in seconds and press Enter
+              {:else if epochInput.ok}
+                Jump to {formatDatetimeTz(epochInput.unix, settingsStore.timezone)} {settingsStore.timezoneAbbrAt(epochInput.unix)}
+              {:else}
+                {epochInput.error}
+              {/if}
+            </div>
+          {:else if !totalResults}
+            <div class="palette-empty">{!satMode ? 'No matching actions' : sourcesStore.loading ? 'Loading satellites…' : query ? 'No matching satellites' : 'No satellites loaded'}</div>
+          {/if}
+        </div>
       </div>
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
-  .palette-overlay {
+  .palette-overlay::backdrop {
+    background: color-mix(in srgb, var(--modal-overlay) 45%, transparent);
+  }
+  .palette-overlay[open] {
     position: fixed;
-    top: 0; left: 0; width: 100%; height: 100%;
-    z-index: 1000;
+    left: 0;
+    margin: 0;
+    border: none;
+    color: inherit;
+    background: transparent;
+    width: 100%;
+    height: var(--available);
+    max-height: none;
+    max-width: none;
     display: flex;
     justify-content: center;
-    padding-top: 15vh;
-    background: color-mix(in srgb, var(--modal-overlay) 45%, transparent);
+    padding-top: max(8px, env(safe-area-inset-top), min(15vh, calc(var(--available) - 452px)));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
 
   .palette {
@@ -402,7 +499,7 @@
     overflow: hidden;
     width: 90%;
     max-width: 520px;
-    max-height: 440px;
+    max-height: min(440px, 100%);
     display: flex;
     flex-direction: column;
     align-self: flex-start;
@@ -413,18 +510,25 @@
     align-items: center;
   }
 
-  .back-btn {
+  .back-btn, .close-btn {
+    display: grid;
+    place-items: center;
     background: transparent;
     border: none;
     color: var(--text-muted);
-    font-size: 16px;
-    padding: 8px 4px 8px 12px;
     cursor: pointer;
-    font-family: inherit;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border-radius: 14px;
+    margin: 0 4px;
   }
-  .back-btn:hover { color: var(--text); }
-
+  .palette-input-row :global(svg) { width: 14px; height: 14px; }
+  .palette-input-row button:hover { color: var(--text); background: var(--row-highlight); }
+  .palette-input-row button:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
+  .back-btn + .palette-input { padding-left: 0; }
   .palette-input {
+    min-width: 0;
     flex: 1;
     background: transparent;
     border: none;
@@ -432,12 +536,13 @@
     color: var(--text);
     font-size: 19px;
     font-family: inherit;
-    padding: 18px 20px 14px;
+    padding: 18px 0 14px 20px;
   }
-  .palette-input::placeholder { color: var(--text-ghost); }
+  .palette-input::placeholder { color: var(--text-faint); }
 
   .palette-list {
     overflow-y: auto;
+    overscroll-behavior: contain;
     flex: 1;
     padding: 0 8px 10px;
   }
@@ -457,14 +562,13 @@
     font-size: 14px;
     color: var(--text-dim);
   }
-  .palette-item:hover,
   .palette-item.selected {
-    background: var(--row-highlight);
+    background: color-mix(in srgb, var(--text) 14%, transparent);
     color: var(--text);
   }
 
   .item-category {
-    color: var(--text-ghost);
+    color: var(--text-muted);
     font-size: 11px;
     min-width: 70px;
     flex-shrink: 0;
@@ -472,16 +576,27 @@
 
   .item-label {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .satellite {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (pointer: coarse), (max-width: 600px) {
+    .palette-item { min-height: 44px; }
   }
 
   .item-shortcut {
-    color: var(--text-ghost);
+    color: var(--text-muted);
     font-size: 12px;
   }
 
   .palette-empty {
     padding: 16px 12px;
-    color: var(--text-ghost);
+    color: var(--text-muted);
     font-size: 13px;
     text-align: center;
   }

@@ -12,7 +12,7 @@
   import { hasSatnogsData } from '../data/satnogs';
   import { beamStore } from '../stores/beam.svelte';
   import { satColorCss } from '../constants';
-  import type { SelectedSatInfo } from '../types';
+  import { ViewMode, type SelectedSatInfo } from '../types';
   import { nextPassIndex, passEpoch } from '../passes/pass-time';
   import { fmtCountdownCompact } from '../format';
 
@@ -33,6 +33,7 @@
   let searchOpen = $state(false);
   const listId = $props.id();
   let revealId = $state<number | null>(null);
+  let focusAdded: number | null = null;
 
   // When a new sat is added, collapse all and expand the new one
   $effect(() => {
@@ -51,42 +52,76 @@
     if (id === null) return;
     if (uiStore.activeMobileSheet === 'selection' && !searchOpen && expandedSats.has(id)) {
       if (!uiStore.selectedSatData.some(s => s.noradId === id)) return;
-      document.getElementById(listId + '-sat-' + id)?.scrollIntoView({ block: 'nearest' });
+      const row = document.getElementById(listId + '-sat-' + id);
+      // Only a choice from this phone's input dismissed its keyboard. Don't
+      // take focus from another control while waiting for the tracker.
+      if (focusAdded === id && document.activeElement === document.body) {
+        row?.querySelector<HTMLButtonElement>('.expand-btn')?.focus({ preventScroll: true });
+      }
+      row?.scrollIntoView({ block: 'nearest' });
     }
+    focusAdded = null;
     revealId = null;
   });
   let searchResults = $derived(searchOpen ? uiStore.satelliteMatches(searchQuery, 10, true) : []);
-  let searchSelectedIdx = $state(0);
+  // A refresh can reorder the catalogue or remove already selected matches.
+  // Keep the highlighted satellite, not the row number it used to occupy.
+  let highlightedId = $state<number | null>(null);
+  let searchSelectedIdx = $derived(Math.max(0, searchResults.findIndex(s => s.noradId === highlightedId)));
+  const optionId = (id: number) => listId + '-option-' + id;
+  const activeOption = $derived(searchResults.length ? optionId(searchResults[searchSelectedIdx].noradId) : undefined);
+
+  function closeSearch() {
+    searchOpen = false;
+    searchQuery = '';
+    highlightedId = null;
+  }
 
   function selectFromSearch(noradId: number) {
     uiStore.onSelectSatellite?.(noradId);
-    searchOpen = false;
-    searchQuery = '';
-    searchSelectedIdx = 0;
-    if (uiStore.isMobile) searchBox?.querySelector('input')?.blur();
+    closeSearch();
+    if (uiStore.isMobile) {
+      const input = searchBox?.querySelector('input');
+      if (input && input === document.activeElement) {
+        focusAdded = noradId;
+        input.blur();
+      }
+    }
   }
 
   function onSearchKeydown(e: KeyboardEvent) {
-    if (e.isComposing) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const step = searchOpen ? (e.key === 'ArrowDown' ? 1 : -1) : 0;
       searchOpen = true;
-      searchSelectedIdx = Math.max(0, Math.min(searchSelectedIdx + step, searchResults.length - 1));
-      tick().then(() => document.getElementById(listId + '-' + searchSelectedIdx)?.scrollIntoView({ block: 'nearest' }));
+      const index = Math.max(0, Math.min(searchSelectedIdx + step, searchResults.length - 1));
+      highlightedId = searchResults[index]?.noradId ?? null;
+      tick().then(() => { if (activeOption) document.getElementById(activeOption)?.scrollIntoView({ block: 'nearest' }); });
     } else if (e.key === 'Enter' && searchResults[searchSelectedIdx]) {
       e.preventDefault();
-      selectFromSearch(searchResults[searchSelectedIdx].noradId);
-    } else if (e.key === 'Escape') {
-      searchOpen = false;
-      searchQuery = '';
-      searchSelectedIdx = 0;
+      if (!e.repeat) selectFromSearch(searchResults[searchSelectedIdx].noradId);
+    } else if (e.key === 'Escape' && (searchResults.length || searchQuery)) {
+      e.preventDefault();
+      closeSearch();
     }
   }
 
   function onSearchInput() {
     searchOpen = true;
-    searchSelectedIdx = 0;
+    highlightedId = null;
+    searchBox?.querySelector('.search-results')?.scrollTo(0, 0);
+  }
+
+  // Sky view uses the same callback to aim an antenna. Only offer camera
+  // following on the globe and map, independently of the Track beam action.
+  const canFollow = $derived(uiStore.viewMode !== ViewMode.VIEW_SKY &&
+    uiStore.earthTogglesVisible && !uiStore.orreryMode && !uiStore.censusActive);
+
+  function toggleFollow(noradId: number) {
+    if (!canFollow) return;
+    if (uiStore.lockedSatNoradId === noradId) uiStore.onReleaseSatLock?.();
+    else uiStore.onLockCameraToSat?.(noradId);
   }
 
   function toggle(noradId: number) {
@@ -99,12 +134,19 @@
     expandedSats = next;
   }
 
-  function deselect(noradId: number) {
+  function deselect(noradId: number, event: MouseEvent) {
+    if (!event.detail) {
+      const row = document.getElementById(listId + '-sat-' + noradId);
+      const nearby = row?.nextElementSibling ?? row?.previousElementSibling;
+      if (nearby) nearby.querySelector<HTMLButtonElement>('.expand-btn')?.focus();
+      else if (uiStore.isMobile) searchBox?.querySelector('input')?.focus();
+    }
     expandedSats.delete(noradId);
     uiStore.onDeselectSatellite?.(noradId);
   }
 
-  function clearAll() {
+  function clearAll(event: MouseEvent) {
+    if (!event.detail && uiStore.isMobile) searchBox?.querySelector('input')?.focus();
     expandedSats = new Set();
     uiStore.onDeselectAll?.();
   }
@@ -133,18 +175,17 @@
 
 {#snippet selIcon()}<span class="title-icon">{@html ICON_SELECTION}</span>{/snippet}
 {#snippet headerExtra()}
-  <div class="sel-mode-bar">
-    <Button size="xs" variant="ghost" active={!uiStore.singleSelectMode}
+  <div class="sel-mode-bar" role="group" aria-label="Selection mode">
+    <Button size="xs" variant="ghost" active={!uiStore.singleSelectMode} aria-pressed={!uiStore.singleSelectMode}
       onclick={() => uiStore.setSingleSelectMode(false)}>Multi</Button>
-    <Button size="xs" variant="ghost" active={uiStore.singleSelectMode}
+    <Button size="xs" variant="ghost" active={uiStore.singleSelectMode} aria-pressed={uiStore.singleSelectMode}
       onclick={() => uiStore.setSingleSelectMode(true)}>Single</Button>
   </div>
 {/snippet}
 {#snippet selFooter()}
-  <div class="lock-row">
-    <span class="lock-label">Lock</span>
+  <div class="lock-row" role="status">
+    <span class="lock-label">Camera</span>
     <span class="lock-value" title={uiStore.lockTarget}>{uiStore.lockTarget}</span>
-    <span class="lock-hint">{uiStore.isMobile ? 'Double-tap to change' : 'dblclick to change'}</span>
   </div>
 {/snippet}
 {#snippet windowContent()}
@@ -159,7 +200,7 @@
         aria-autocomplete="list"
         aria-expanded={searchOpen && searchResults.length > 0}
         aria-controls={searchResults.length ? listId : undefined}
-        aria-activedescendant={searchResults[searchSelectedIdx] ? listId + '-' + searchSelectedIdx : undefined}
+        aria-activedescendant={activeOption}
         placeholder="Add satellite..."
         bind:value={searchQuery}
         oninput={onSearchInput}
@@ -172,11 +213,11 @@
       />
       {#if searchResults.length > 0}
         <div class="search-results" id={listId} role="listbox" aria-label="Matching satellites">
-          {#each searchResults as sr, i}
+          {#each searchResults as sr, i (sr.noradId)}
             <button
               type="button"
               role="option"
-              id={listId + '-' + i}
+              id={optionId(sr.noradId)}
               tabindex="-1"
               aria-selected={i === searchSelectedIdx}
               onmousedown={(event) => event.preventDefault()}
@@ -184,7 +225,7 @@
               title={sr.name}
               class:selected={i === searchSelectedIdx}
               onclick={() => selectFromSearch(sr.noradId)}
-              onmouseenter={() => searchSelectedIdx = i}
+              onmousemove={() => highlightedId = sr.noradId}
             ><span class="search-name">{sr.name}</span> <span class="search-norad">#{sr.noradId}</span></button>
           {/each}
         </div>
@@ -207,11 +248,12 @@
         <div class="empty">{uiStore.isMobile ? 'Tap a satellite to select' : 'Click a satellite to select'}</div>
       {/if}
     {:else}
+      {@const mixed = someHidden && uiStore.hiddenSelectedSats.size < uiStore.selectedSatData.length}
       <div class="header-row">
         <label class="visibility" for={listId + '-all'}>
           <Checkbox id={listId + '-all'} size="sm" class="master-cb" aria-label="Show selected satellites"
             checked={!someHidden}
-            mixed={someHidden && uiStore.hiddenSelectedSats.size < uiStore.selectedSatData.length}
+            {mixed} indeterminate={mixed}
             onchange={toggleAll} />
         </label>
         <span class="count">{uiStore.selectedSatData.length} selected</span>
@@ -219,32 +261,57 @@
         <Button size="xs" onclick={clearAll}>Clear</Button>
       </div>
       <div class="sat-list">
-        {#each uiStore.selectedSatData as sat}
+        {#each uiStore.selectedSatData as sat (sat.noradId)}
           {@const hidden = uiStore.hiddenSelectedSats.has(sat.noradId)}
           {@const label = aosLabel(sat.noradId)}
-          <div class="sat-row" id={listId + '-sat-' + sat.noradId} class:sat-hidden={hidden}>
+          {@const rowId = listId + '-sat-' + sat.noradId}
+          {@const name = sat.name + ' #' + sat.noradId}
+          <div class="sat-row" id={rowId} class:sat-hidden={hidden}>
             <div class="sat-compact">
               <label class="visibility" for={listId + '-show-' + sat.noradId}>
-                <Checkbox id={listId + '-show-' + sat.noradId} size="sm" color={colorRgb(sat)} aria-label="Show {sat.name}"
+                <Checkbox id={listId + '-show-' + sat.noradId} size="sm" color={colorRgb(sat)} aria-label="Show {name}"
                   checked={!hidden}
                   onchange={() => uiStore.toggleSatVisibility(sat.noradId)} />
               </label>
-              <button type="button" class="expand-btn" aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)} title={sat.name}>
+              <button type="button" class="expand-btn" aria-label={name}
+                aria-describedby={rowId + '-alt' + (label !== null ? ' ' + rowId + '-aos' : '')}
+                aria-expanded={expandedSats.has(sat.noradId)} onclick={() => toggle(sat.noradId)} title={name}>
                 <span class="sat-summary">
                   <span class="sat-name">{sat.name}</span>
-                  <span class="pill">Alt {fmt(sat.altKm, 0)} km</span>
+                  <span id={rowId + '-alt'} class="pill">Alt {fmt(sat.altKm, 0)} km</span>
                   {#if label !== null}
-                    <span class="pill aos-pill" class:aos-live={label === 'LIVE'}>{label === 'LIVE' ? 'LIVE' : `AOS ${label}`}</span>
+                    <span id={rowId + '-aos'} class="pill aos-pill" class:aos-live={label === 'LIVE'}>{label === 'LIVE' ? 'LIVE' : `AOS ${label}`}</span>
                   {/if}
                 </span>
                 <svg viewBox="0 0 10 6" width="8" height="5" fill="currentColor" class:rotated={expandedSats.has(sat.noradId)}>
                   <polygon points="0,0 10,0 5,6"/>
                 </svg>
               </button>
-              <button class="deselect-btn" aria-label="Deselect {sat.name}" onclick={() => deselect(sat.noradId)} title="Deselect">&times;</button>
+              <button class="deselect-btn" aria-label="Deselect {name}" onclick={(e) => deselect(sat.noradId, e)} title="Deselect">&times;</button>
             </div>
             {#if expandedSats.has(sat.noradId)}
+              {@const tracking = beamStore.locked && beamStore.lockedNoradId === sat.noradId}
               <div class="sat-detail">
+                <div class="detail-actions">
+                  {#if canFollow}
+                    {@const following = uiStore.lockedSatNoradId === sat.noradId}
+                    <Button size="xs" active={following} aria-pressed={following} aria-label="Follow {name} with the camera"
+                      title={following ? 'Stop following with the camera' : 'Follow with the camera'}
+                      onclick={() => toggleFollow(sat.noradId)}>Follow</Button>
+                  {/if}
+                  <Button size="xs" active={tracking} aria-label="{tracking ? 'Untrack' : 'Track'} {name} with the antenna beam"
+                    title={tracking ? 'Stop tracking with the antenna beam' : 'Track with the antenna beam'}
+                    onclick={() => tracking ? beamStore.unlock() : beamStore.lockToSatellite(sat.noradId, sat.name)}>
+                    {@html ICON_RADAR} {tracking ? 'Untrack' : 'Track'}
+                  </Button>
+                  {#if hasSatnogsData(sat.noradId)}
+                    <Button size="xs" aria-label="SatNOGS entry for {name}" onclick={() => {
+                      uiStore.satDatabaseNoradId = sat.noradId;
+                      if (uiStore.isMobile) uiStore.openMobileSheet('sat-database');
+                      else if (!uiStore.satDatabaseOpen) uiStore.toggleTrackerWindow('satDatabaseOpen');
+                    }} title="View SatNOGS database entry">{@html ICON_DATABASE} SatNOGS</Button>
+                  {/if}
+                </div>
                 <div class="detail-grid">
                   <span class="dl">NORAD ID</span><span class="dv">{sat.noradId}</span>
                   <span class="dl">Latitude</span><span class="dv">{fmt(sat.latDeg, 2)}&deg;</span>
@@ -258,22 +325,6 @@
                   <!-- <span class="dl">Inclination</span><span class="dv">{fmt(sat.incDeg, 2)}&deg;</span>
                   <span class="dl">Eccentricity</span><span class="dv">{sat.eccen.toFixed(5)}</span>
                   <span class="dl">RAAN</span><span class="dv">{fmt(sat.raanDeg, 2)}&deg;</span> -->
-                </div>
-                <div class="detail-actions">
-                  <Button size="xs" active={beamStore.locked && beamStore.lockedNoradId === sat.noradId} onclick={() => {
-                      if (beamStore.locked && beamStore.lockedNoradId === sat.noradId) {
-                        beamStore.unlock();
-                      } else {
-                        beamStore.lockToSatellite(sat.noradId, sat.name);
-                      }
-                    }} title="Track this satellite with the antenna beam">{@html ICON_RADAR} {beamStore.locked && beamStore.lockedNoradId === sat.noradId ? 'Untrack' : 'Track'}</Button>
-                  {#if hasSatnogsData(sat.noradId)}
-                    <Button size="xs" onclick={() => {
-                      uiStore.satDatabaseNoradId = sat.noradId;
-                      uiStore.satDatabaseOpen = true;
-                      if (uiStore.isMobile) uiStore.openMobileSheet('sat-database');
-                    }} title="View SatNOGS database entry">{@html ICON_DATABASE} SatNOGS</Button>
-                  {/if}
                 </div>
               </div>
             {/if}
@@ -289,7 +340,7 @@
     {@render windowContent()}
   </MobileSheet>
 {:else}
-  <DraggableWindow clearTools id="selection" title="Selection" icon={selIcon} {headerExtra} footer={selFooter} bind:open={uiStore.selectionWindowOpen} focus={uiStore.selectionWindowFocus} initialX={9999} initialY={200}>
+  <DraggableWindow clearTools expandOnFocus id="selection" title="Selection" icon={selIcon} {headerExtra} footer={selFooter} bind:open={uiStore.selectionWindowOpen} focus={uiStore.selectionWindowFocus} initialX={9999} initialY={200}>
     {@render windowContent()}
   </DraggableWindow>
 {/if}
@@ -390,7 +441,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .search-item:hover, .search-item.selected {
+  .search-item.selected {
     background: var(--row-highlight);
     color: var(--text);
   }
@@ -512,8 +563,9 @@
   }
   .detail-actions {
     display: flex;
-    gap: 4px;
-    margin-top: 5px;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 2px 0 6px;
   }
   .detail-grid {
     display: grid;
@@ -544,11 +596,5 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .lock-hint {
-    color: var(--text-ghost);
-    font-size: 10px;
-    margin-left: auto;
-    flex: none;
   }
 </style>

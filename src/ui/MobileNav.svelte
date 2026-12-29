@@ -57,6 +57,7 @@
     <button
       class="nav-tab"
       class:active={isTabActive(tab.id)}
+      aria-label={tab.id === 'selection' ? 'Sats · Search satellites' : undefined}
       aria-pressed={isTabActive(tab.id)}
       onclick={() => uiStore.switchMobileSheet(tab.id)}
     >
@@ -94,7 +95,7 @@
       <span class="more-icon">{@html ICON_SETTINGS}</span>
       <span class="more-label">Settings</span>
     </button>
-    <button class="more-item" onclick={() => { uiStore.closeMobileSheet(); uiStore.infoModalOpen = true; }}>
+    <button class="more-item" onclick={() => uiStore.infoModalOpen = true}>
       <span class="more-icon">{@html ICON_HELP}</span>
       <span class="more-label">Help</span>
     </button>
@@ -128,7 +129,8 @@
       0 1px 2px rgba(0, 0, 0, 0.3),
       0 16px 44px rgba(0, 0, 0, 0.5);
   }
-  :global(#ui-overlay:has(.sheet.keyboard, .sheet.short)) .mobile-nav { visibility: hidden; }
+  /* An outgoing sheet is inert. Its tab must accept focus during the exit. */
+  :global(#ui-overlay:has(.sheet:is(.keyboard, .short):not([inert]))) .mobile-nav { visibility: hidden; }
   /* Leave the column of destinations tappable down to the launch pad. */
   @media (max-height: 500px) and (min-width: 400px) {
     .mobile-nav { max-width: min(400px, calc(100% - 124px - 2 * env(safe-area-inset-right, 0px))); }
@@ -164,8 +166,10 @@
     -webkit-tap-highlight-color: transparent;
     transition: color .18s ease, background-color .18s ease;
   }
-  .nav-tab :global(svg) { transition: transform .28s cubic-bezier(0.16, 1, 0.3, 1); }
-  .nav-tab:active :global(svg) { transform: scale(0.9); }
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-tab :global(svg) { transition: transform .28s cubic-bezier(0.16, 1, 0.3, 1); }
+    .nav-tab:active :global(svg) { transform: scale(0.9); }
+  }
   @media (prefers-reduced-motion: reduce) { .nav-tab { transition: none; } }
   /* The active tab reads as a seated pill, which survives a busy globe behind
      the blur far better than a colour change on a 20px icon does. */

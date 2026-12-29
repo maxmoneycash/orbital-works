@@ -198,6 +198,7 @@
   // ─── Keyboard navigation in list ───────────────────────────
 
   function onSearchKeydown(e: KeyboardEvent) {
+    if (e.isComposing || e.defaultPrevented) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       const idx = searchResults.findIndex(r => r.noradId === selectedId);
@@ -208,7 +209,8 @@
       const idx = searchResults.findIndex(r => r.noradId === selectedId);
       const prev = Math.max(idx - 1, 0);
       if (searchResults[prev]) selectItem(searchResults[prev].noradId);
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && searchQuery) {
+      e.preventDefault();
       searchQuery = '';
     }
   }

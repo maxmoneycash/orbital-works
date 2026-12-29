@@ -4,6 +4,7 @@ import type { CameraController } from './camera-controller';
 import { timeStore } from '../stores/time.svelte';
 import { uiStore } from '../stores/ui.svelte';
 import { gameStore } from '../stores/game.svelte';
+import { worldStore } from '../stores/world.svelte';
 
 export interface InputCallbacks {
   getViewMode(): ViewMode;
@@ -231,7 +232,7 @@ export class InputHandler {
         this.camera.applySkyZoom(delta);
       } else if (vm === ViewMode.VIEW_2D) {
         this.camera.applyZoom2d(delta);
-        this.cb.clearTargetLock();
+        if (this.cb.getActiveLock() === TargetLock.EARTH) this.cb.clearTargetLock();
       } else {
         this.camera.applyZoom3d(delta, this.cb.getMinZoom());
         this.cb.onZoom(delta);
@@ -282,27 +283,40 @@ export class InputHandler {
 
     // Keyboard
     window.addEventListener('keydown', (e) => {
-      // The Roman story is a page: its keys (Space, Page Down, Home, the
-      // arrows) scroll it, and the tracker's shortcuts wait until it ends.
-      if (uiStore.romanStoryActive) return;
-      // Keep shortcuts inside the active Help or source editor dialog.
-      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
-      // Ctrl+K: open command palette, Ctrl+F: open satellite search
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'f')) {
+      // A hidden tracker must never open a dialog over a flight or story.
+      if (worldStore.stop !== 'earth' || worldStore.riding || uiStore.covered || uiStore.romanStoryActive) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey || uiStore.commandPaletteOpen) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('dialog[open]')) return;
+      // The field's own Escape handler (e.g. dismissing suggestions) runs
+      // first. One press should pop at most one level of the phone stack.
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat &&
+          uiStore.isMobile && uiStore.activeMobileSheet) {
         e.preventDefault();
-        uiStore.commandPaletteSatMode = e.key === 'f';
+        uiStore.closeMobileSheet();
+        return;
+      }
+      if (target?.closest('input, textarea, select, [role="textbox"]') ||
+          (target instanceof HTMLElement && target.isContentEditable)) return;
+
+      // Leave editing commands, browser shortcuts and screen reader chords
+      // alone. Only the two advertised chords have a tracker action.
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (e.shiftKey || (e.ctrlKey && e.metaKey) || (key !== 'k' && key !== 'f')) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        uiStore.commandPaletteSatMode = key === 'f';
         uiStore.commandPaletteOpen = true;
         return;
       }
-
-      // Ignore if typing in input/select elements
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
+      if (e.repeat && e.key !== '.' && e.key !== ',') return;
 
       switch (e.key) {
         case ' ':
           // Space activates a focused button on keyup. Let the browser do
           // that without also pausing the satellite clock underneath it.
-          if (e.target instanceof HTMLButtonElement || e.defaultPrevented) return;
+          if (target?.closest('button, a, summary, [role="button"]')) return;
           e.preventDefault();
           timeStore.togglePause();
           break;
@@ -316,8 +330,8 @@ export class InputHandler {
           timeStore.resetSpeed();
           break;
         case 'Home':
-          this.camera.resetView();
           this.cb.clearTargetLock();
+          this.camera.resetView(worldStore.still);
           break;
         case 'm':
         case 'M':
@@ -343,29 +357,32 @@ export class InputHandler {
           break;
         case 'p':
         case 'P':
-          uiStore.passesWindowOpen = !uiStore.passesWindowOpen;
+          uiStore.toggleTrackerWindow('passesWindowOpen');
           break;
         case 'g':
         case 'G':
           // Command: the career and the missions.
+          if (uiStore.isMobile ? uiStore.activeMobileSheet !== 'command' : !gameStore.windowOpen) {
+            uiStore.requestWindowFocus('command');
+          }
           if (uiStore.isMobile) uiStore.switchMobileSheet('command');
           else gameStore.windowOpen = !gameStore.windowOpen;
           break;
         case 'd':
         case 'D':
-          uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen;
+          uiStore.toggleTrackerWindow('dataSourcesOpen');
           break;
         case 'o':
         case 'O':
-          uiStore.observerWindowOpen = !uiStore.observerWindowOpen;
+          uiStore.toggleTrackerWindow('observerWindowOpen');
           break;
         case 'r':
         case 'R':
-          uiStore.rotatorOpen = !uiStore.rotatorOpen;
+          uiStore.toggleTrackerWindow('rotatorOpen');
           break;
         case 'f':
         case 'F':
-          uiStore.feedbackWindowOpen = !uiStore.feedbackWindowOpen;
+          uiStore.toggleTrackerWindow('feedbackWindowOpen');
           break;
         case 's':
         case 'S':

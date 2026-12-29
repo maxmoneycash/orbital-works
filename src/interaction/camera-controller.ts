@@ -97,15 +97,23 @@ export class CameraController {
 
   // ====================== Reset ======================
 
-  /** Reset camera to default 3D orbital view (animated lerp). */
-  resetView(): void {
+  /** Return by the shortest turn, even after following many revolutions. */
+  resetView(still = false): void {
     this._targetCamDistance = 35.0;
-    this._targetCamAngleX = 0.785;
+    const turn = 0.785 - this._camAngleX;
+    this._targetCamAngleX = this._camAngleX + Math.atan2(Math.sin(turn), Math.cos(turn));
     this._targetCamAngleY = 0.5;
     this._targetTarget3d.set(0, 0, 0);
     this._targetCam2dZoom = 1.0;
     this._targetCam2dTarget.set(0, 0);
     this.stopInertia();
+    if (still) {
+      this.snapDistance(this._targetCamDistance);
+      this.snapAngles(this._targetCamAngleX, this._targetCamAngleY);
+      this._target3d.copy(this._targetTarget3d);
+      this._cam2dTarget.copy(this._targetCam2dTarget);
+      this._cam2dZoom = this._targetCam2dZoom;
+    }
   }
 
   // ====================== Setters ======================
@@ -140,6 +148,34 @@ export class CameraController {
   /** Set desired 3D look-at target (lerps toward it). */
   setTarget3d(pos: THREE.Vector3): void { this._targetTarget3d.copy(pos); }
 
+  /** Acquire from the satellite's side of Earth, then carry the existing
+   * view with it. A drag still changes the angle, and zoom stays manual. */
+  followSatellite(pos: THREE.Vector3, acquire: boolean, still: boolean) {
+    const previous = this._targetTarget3d;
+    const yaw = Math.atan2(pos.x, pos.z);
+    const pitch = Math.atan2(pos.y, Math.hypot(pos.x, pos.z));
+    const from = acquire ? this._camAngleX : Math.atan2(previous.x, previous.z);
+    const turn = Math.atan2(Math.sin(yaw - from), Math.cos(yaw - from));
+    if (acquire) {
+      this.stopInertia();
+      const x = from + turn;
+      if (still) {
+        this.snapAngles(x, pitch);
+        this.snapTarget3d(pos);
+        return;
+      }
+      this.setTargetAngles(x, pitch);
+    } else {
+      // Ease the initial approach, never the satellite's own displacement.
+      // A high clock rate would otherwise leave the target trailing behind.
+      this._target3d.add(this._tmpVec.subVectors(pos, previous));
+      this._targetCamAngleX += turn;
+      const tilt = pitch - Math.atan2(previous.y, Math.hypot(previous.x, previous.z));
+      this._targetCamAngleY = THREE.MathUtils.clamp(this._targetCamAngleY + tilt, -1.5, 1.5);
+    }
+    this.setTarget3d(pos);
+  }
+
   /** Convenience: set targetTarget3d from x, y, z components. */
   setTarget3dXYZ(x: number, y: number, z: number): void { this._targetTarget3d.set(x, y, z); }
 
@@ -160,6 +196,20 @@ export class CameraController {
 
   /** Convenience: set targetCam2dTarget from x, y. */
   setTarget2dXY(x: number, y: number): void { this._targetCam2dTarget.set(x, y); }
+
+  /** Keep the moving point centered even at fast clock speeds. Crossing
+   * the date line shifts both centers to the adjacent copy of the map. */
+  followMapPoint(x: number, y: number, acquire: boolean, still: boolean) {
+    const center = this._cam2dTarget;
+    if (still) center.set(x, y);
+    else if (!acquire) {
+      center.x += x - this._targetCam2dTarget.x;
+      center.y += y - this._targetCam2dTarget.y;
+    } else if (Math.abs(center.x - x) > MAP_W / 2) {
+      center.x += Math.sign(x - center.x) * MAP_W;
+    }
+    this.setTarget2dXY(x, y);
+  }
 
   /** Set desired 2D zoom (lerps toward it). */
   setTargetZoom2d(z: number): void { this._targetCam2dZoom = z; }

@@ -71,7 +71,12 @@
       if (!box || box.x !== next.x || box.y !== next.y || box.w !== next.w || box.h !== next.h || box.below !== next.below || box.side !== next.side || box.cue !== next.cue || box.spot !== next.spot) box = next;
     };
     raf = requestAnimationFrame(loop);
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') careerStore.stopGuide(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.repeat ||
+          e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || uiStore.activeMobileSheet ||
+          (e.target instanceof Element && e.target.closest('dialog'))) return;
+      careerStore.stopGuide();
+    };
     addEventListener('keydown', key);
     return () => { cancelAnimationFrame(raf); removeEventListener('keydown', key); };
   });

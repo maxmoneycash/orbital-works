@@ -68,6 +68,7 @@
   import { slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { ICON_CLOSE } from './icons';
+  import { uiStore } from '../../stores/ui.svelte';
 
   const ICON_CHEVRON = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.5l3 3 3-3"/></svg>';
 
@@ -138,6 +139,38 @@
   function showModal(dialog: HTMLDialogElement) {
     dialog.showModal();
     return { destroy: () => dialog.close() };
+  }
+
+  // Keep the globe interactive behind tool windows. Restoring a layout
+  // or automatically showing a selection must not move keyboard focus.
+  let opener: HTMLElement | null = null;
+  $effect(() => {
+    const el = windowEl;
+    if (!el || modal || !open) return;
+    void focus;
+    const request = uiStore.windowOpener;
+    if (request?.id !== winKey) return;
+    uiStore.windowOpener = null;
+    const active = document.activeElement;
+    if (active !== request.element || el.contains(active)) return;
+    opener = active instanceof HTMLElement && active !== document.body ? active : null;
+    el.focus({ preventScroll: true });
+  });
+
+  $effect.pre(() => {
+    if (!open && opener) {
+      if (windowEl?.contains(document.activeElement) && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+      opener = null;
+    }
+  });
+
+  function dismiss(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    open = false;
   }
 
   // Snap guide state
@@ -276,9 +309,10 @@
 
   // ── Open/close transition ──
 
-  function windowTransition(_node: HTMLElement, { duration = 120 }: { duration?: number } = {}) {
+  const motion = typeof matchMedia !== 'undefined' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function windowTransition(_node: HTMLElement) {
     return {
-      duration,
+      duration: motion?.matches ? 0 : 120,
       easing: cubicOut,
       css: (t: number) => `opacity: ${t}; transform: scale(${0.95 + 0.05 * t})`,
     };
@@ -380,7 +414,7 @@
       class="draggable-window modal-window"
       bind:this={windowEl}
       style="z-index:1000"
-      transition:windowTransition={{ duration: 120 }}
+      transition:windowTransition
     >
       <div class="window-titlebar">
         <span class="window-title">
@@ -389,7 +423,7 @@
         </span>
         {#if headerExtra}{@render headerExtra()}{/if}
         <div class="window-controls">
-          <button class="window-close" aria-label="Close {title}" onclick={() => open = false}>{@html ICON_CLOSE}</button>
+          <button class="window-close" aria-label="Close {title}" onclick={(e) => e.currentTarget.closest('dialog')?.close()}>{@html ICON_CLOSE}</button>
         </div>
       </div>
       <div class="window-body" class:has-footer={!!footer} class:no-pad={noPad}>
@@ -401,15 +435,15 @@
         </div>
       {/if}
     </div>
-    <button class="modal-backdrop" tabindex="-1" aria-label="Dismiss {title}" onclick={() => open = false}></button>
+    <button class="modal-backdrop" tabindex="-1" aria-label="Dismiss {title}" onclick={(e) => e.currentTarget.closest('dialog')?.close()}></button>
   </dialog>
 {:else if open}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="draggable-window"
+    role="dialog" aria-label={title} tabindex="-1" onkeydown={dismiss}
     bind:this={windowEl}
     style="left:{x}px;top:{y}px;z-index:{zIndex}{stableWidth ? `;min-width:${stableWidth}px` : ''}"
-    transition:windowTransition={{ duration: 120 }}
+    transition:windowTransition
     onfocusin={bringToFront}
     onpointerdown={bringToFront}
   >
@@ -421,12 +455,14 @@
       </span>
       {#if headerExtra}{@render headerExtra()}{/if}
       <div class="window-controls">
-        <button class="window-collapse" class:collapsed aria-expanded={!collapsed} title={collapsed ? 'Expand' : 'Collapse'} onclick={onTitleDblClick}>{@html ICON_CHEVRON}</button>
+        <button class="window-collapse" class:collapsed aria-expanded={!collapsed}
+          aria-label={collapsed ? `Expand ${title}` : `Collapse ${title}`}
+          title={collapsed ? 'Expand' : 'Collapse'} onclick={onTitleDblClick}>{@html ICON_CHEVRON}</button>
         <button class="window-close" aria-label="Close {title}" onclick={() => open = false}>{@html ICON_CLOSE}</button>
       </div>
     </div>
     {#if !collapsed}
-      <div class="window-collapsible" transition:slide={{ duration: 150 }}>
+      <div class="window-collapsible" transition:slide={{ duration: motion?.matches ? 0 : 150 }}>
         <div class="window-body" class:has-footer={!!footer} class:no-pad={noPad}>
           {@render children()}
         </div>
@@ -448,6 +484,8 @@
 {/if}
 
 <style>
+  .draggable-window:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .window-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .modal-overlay::backdrop { background: transparent; }
   .modal-backdrop {
     position: absolute;
@@ -457,7 +495,8 @@
   }
   .modal-overlay[open] {
     margin: 0;
-    padding: 0;
+    box-sizing: border-box;
+    padding: max(10px, env(safe-area-inset-top)) 0 max(10px, env(safe-area-inset-bottom));
     border: 0;
     max-height: none;
     max-width: none;
@@ -483,9 +522,14 @@
   }
   .modal-window {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
     width: 90%;
     max-width: 420px;
   }
+  .modal-window .window-titlebar { flex-shrink: 0; }
+  .modal-window .window-body { overflow: auto; overscroll-behavior: contain; }
   .window-titlebar {
     display: flex;
     align-items: center;
@@ -510,9 +554,9 @@
   .window-controls {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
     flex-shrink: 0;
-    margin-left: 4px;
+    margin: -3px 0 -3px 4px;
   }
   .window-collapse, .window-close {
     background: none;
@@ -522,11 +566,20 @@
     padding: 0;
     display: flex;
     align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+  }
+  @media (pointer: coarse), (max-width: 767px) {
+    .modal-window .window-close { min-width: 44px; min-height: 44px; }
   }
   .window-collapse :global(svg), .window-close :global(svg) { width: 10px; height: 10px; }
   .window-collapse:hover, .window-close:hover { color: var(--text-dim); }
   .window-collapse :global(svg) { transition: transform 0.15s ease-out; }
   .window-collapse.collapsed :global(svg) { transform: rotate(-90deg); }
+  @media (prefers-reduced-motion: reduce) {
+    .window-collapse :global(svg) { transition: none; }
+  }
   .window-title :global(.title-icon) {
     display: inline-flex;
     align-items: center;

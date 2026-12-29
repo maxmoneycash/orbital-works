@@ -7,7 +7,9 @@
 {#snippet helpIcon()}<span class="title-icon">{@html ICON_HELP}</span>{/snippet}
 
 <DraggableWindow title="Help" icon={helpIcon} modal bind:open={uiStore.infoModalOpen}>
-  <div class="info-content">
+  <!-- Tab must reach the scrolling instructions before the links at the end. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="info-content" role="region" aria-label="Tracker controls and credits" tabindex="0">
     <div class="touch-controls">
       <div class="section">
         <h3>Touch</h3>
@@ -16,6 +18,7 @@
           <span class="ctrl-key">2 finger drag</span><span class="ctrl-desc">Pan camera</span>
           <span class="ctrl-key">Pinch</span><span class="ctrl-desc">Zoom in / out</span>
           <span class="ctrl-key">Tap satellite</span><span class="ctrl-desc">Select / deselect</span>
+          <span class="ctrl-key">Follow</span><span class="ctrl-desc">Keep the satellite centered</span>
         </div>
       </div>
     </div>
@@ -27,6 +30,7 @@
           <span class="ctrl-key"><kbd>Shift</kbd>+<kbd>MMB</kbd> drag</span><span class="ctrl-desc">Pan camera</span>
           <span class="ctrl-key"><kbd>Scroll</kbd></span><span class="ctrl-desc">Zoom in / out</span>
           <span class="ctrl-key">Click satellite</span><span class="ctrl-desc">Select / deselect</span>
+          <span class="ctrl-key">Follow</span><span class="ctrl-desc">Keep the satellite centered</span>
         </div>
       </div>
       <div class="section">
@@ -56,12 +60,14 @@
           <span class="kb-item"><kbd>P</kbd> passes</span>
           <span class="kb-item"><kbd>G</kbd> command</span>
           <span class="kb-item"><kbd>O</kbd> observer</span>
-          <span class="kb-item"><kbd>R</kbd> radar</span>
+          <span class="kb-item"><kbd>R</kbd> rotator</span>
+          <span class="kb-item"><kbd>F</kbd> feedback</span>
+          <span class="kb-item"><kbd>Esc</kbd> back or close</span>
         </div>
         <div class="kb-group">
           <span class="kb-label">Search</span>
-          <span class="kb-item"><kbd>Ctrl</kbd><kbd>K</kbd> palette</span>
-          <span class="kb-item"><kbd>Ctrl</kbd><kbd>F</kbd> satellite</span>
+          <span class="kb-item"><kbd>Ctrl/⌘</kbd><kbd>K</kbd> palette</span>
+          <span class="kb-item"><kbd>Ctrl/⌘</kbd><kbd>F</kbd> satellite</span>
           <span class="kb-item"><kbd>?</kbd> help</span>
         </div>
       </div>
@@ -95,6 +101,7 @@
   .info-content {
     line-height: 1.6;
   }
+  .info-content:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
   h3 {
     font-size: 14px;
     color: var(--text-dim);

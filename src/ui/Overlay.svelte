@@ -178,4 +178,9 @@
   }
   #ui-overlay > :global(*:not([data-world], .starship, .deep, .roman-story)) { transition: opacity 0.45s; }
   #ui-overlay.elsewhere > :global(*:not([data-world], .starship, .deep, .roman-story)) { opacity: 0 !important; pointer-events: none !important; visibility: hidden; transition: opacity 0.45s, visibility 0s 0.45s; }
+  @media (prefers-reduced-motion: reduce) {
+    #ui-overlay, #ui-overlay.elsewhere {
+      & > :global(*:not([data-world], .starship, .deep, .roman-story)) { transition: none; }
+    }
+  }
 </style>

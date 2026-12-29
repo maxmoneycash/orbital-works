@@ -481,11 +481,21 @@ export class App {
       getActiveLock: () => this.activeLock,
       // Close enough to Roman to look into the barrel, about 5 m out at its scale.
       getMinZoom: () => (this.activeLock === TargetLock.ROMAN ? 0.1 : getMinZoom(this.activeLock)),
-      clearTargetLock: () => { if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; },
+      clearTargetLock: () => {
+        // A pan takes over at the current point, without flying back to Earth.
+        if (this.lockedSat) this.hold(TargetLock.NONE);
+        this.lockedSat = null;
+        this.activeLock = TargetLock.NONE;
+      },
       // A press that ended a close shot was for that, not for what lay under it.
       onSelect: (e) => { if (!this.encounter.swallowing) this.handleClick(e); },
       onDoubleClick3D: () => { if (!this.encounter.swallowing) this.handleDoubleClickLock(); },
-      onDoubleClick2D: () => { if (this.hitTestObserver()) { this.enterSkyView(); return; } if (!this.hoveredSat && this.selectedSats.size > 0) this.clearSelection(); this.activeLock = TargetLock.EARTH; },
+      onDoubleClick2D: () => {
+        if (this.hitTestObserver()) { this.enterSkyView(); return; }
+        if (!this.hoveredSat && this.selectedSats.size > 0) this.clearSelection();
+        if (this.lockedSat) this.exitSatLock();
+        this.activeLock = TargetLock.EARTH;
+      },
       onDoubleClickSky: () => this.skyHud.handleDoubleClick(this.hoveredSat),
       onOrreryClick: () => this.orreryCtrl.handleClick(this.raycaster, this.input.mouseNDC),
       onToggleViewMode: () => {
@@ -1217,6 +1227,7 @@ export class App {
     if (this.orreryCtrl.isOrreryMode) return;
     const gmstDeg = this.timeSystem.getGmstDeg();
     const frame = observerFrame(observerStore.location.lat, observerStore.location.lon, gmstDeg, this.cfg.earthRotationOffset);
+    if (this.lockedSat) this.exitSatLock();
     this.camera.enterSkyView(frame.origin, frame.up, frame.north, frame.east);
     this.viewMode = ViewMode.VIEW_SKY;
     uiStore.viewMode = ViewMode.VIEW_SKY;
@@ -1224,7 +1235,6 @@ export class App {
     this.skyGridRenderer.setVisible(uiStore.showSkyGrid);
     this.skyGridRenderer.update(frame.origin, frame.up, frame.north, frame.east);
     this.activeLock = TargetLock.NONE;
-    if (this.lockedSat) this.lockedSat = null;
   }
 
   private exitSkyView() {
@@ -1370,6 +1380,7 @@ export class App {
 
     // Command palette: navigate to body by id
     uiStore.onNavigateTo = (id: string) => {
+      if (this.lockedSat) this.exitSatLock();
       if (id === 'earth') {
         if (this.orreryCtrl.isOrreryMode) this.orreryCtrl.navigateToEarth();
         else { this.activeLock = TargetLock.EARTH; this.camera.setTarget3dXYZ(0, 0, 0); }
@@ -1485,7 +1496,11 @@ export class App {
     worldStore.trackerReady(welcomePhone);
     // The launch began, or was over, while this loaded.
     if (uiStore.flight === 'up') uiStore.onLaunch(); else if (uiStore.flight) uiStore.onOrbit(uiStore.flight === 'watched');
-    uiStore.onResetCamera = () => { this.camera.resetView(); if (this.lockedSat) this.exitSatLock(); else this.activeLock = TargetLock.NONE; };
+    uiStore.onResetCamera = () => {
+      if (this.lockedSat) this.exitSatLock();
+      else this.activeLock = TargetLock.NONE;
+      this.camera.resetView(worldStore.still);
+    };
 
     uiStore.getSatelliteByIndex = (i: number) => {
       const s = this.satellites[i];
@@ -1522,12 +1537,11 @@ export class App {
         beamStore.lockToSatellite(noradId, sat.name);
         return;
       }
-      const earthRotRad = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
-      if (this.activeLock !== TargetLock.SAT) {
-        this.camera.setAngleX(this.camera.angleX + earthRotRad);
-      }
-      this.activeLock = TargetLock.SAT;
+      this.hold(TargetLock.SAT);
       this.lockedSat = sat;
+    };
+    uiStore.onReleaseSatLock = () => {
+      if (this.activeLock === TargetLock.SAT) this.exitSatLock();
     };
 
     // Doppler: get TLE lines by NORAD ID
@@ -1842,6 +1856,14 @@ export class App {
   private exitSatLock() {
     const earthRotRad = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
     this.camera.setAngleX(this.camera.angleX - earthRotRad);
+    const minimum = getMinZoom(TargetLock.EARTH);
+    if (this.camera.targetDistance < minimum) this.camera.setTargetDistance(minimum);
+    if (worldStore.still) {
+      this.camera.snapTarget3dXYZ(0, 0, 0);
+      this.camera.target2d.set(0, 0);
+      this.camera.setTarget2dXY(0, 0);
+      this.camera.snapDistance(this.camera.targetDistance);
+    }
     this.activeLock = TargetLock.EARTH;
     this.lockedSat = null;
   }
@@ -2120,6 +2142,13 @@ export class App {
       this.prevSelVersion = this.selectedSatsVersion;
     }
 
+    // The camera and the rendered point need the same sample, including
+    // after a time jump. Selected objects bypass the background batching.
+    this.satManager.propagatePositions(
+      this.satellites, epoch, this.hoveredSat, this.selectedSats,
+      this.timeSystem.timeMultiplier, dt, this.maxBatch
+    );
+
     // Earth rotation (needed for target lock + camera update)
     const earthRotRad = (gmstDeg + this.cfg.earthRotationOffset) * DEG2RAD;
     const isSkyView = this.viewMode === ViewMode.VIEW_SKY;
@@ -2148,7 +2177,17 @@ export class App {
       const pos = this.orreryCtrl.getPromotedBodyPosition();
       if (pos) this.camera.setTarget3d(pos);
     } else if (this.activeLock === TargetLock.SAT && this.lockedSat) {
-      this.camera.setTarget3dXYZ(0, 0, 0);
+      const sat = this.lockedSat;
+      if (sat.decayed || !sat.currentPos.lengthSq()) {
+        this.exitSatLock();
+      } else {
+        const acquire = uiStore.lockedSatNoradId !== sat.noradId;
+        this.camera.followSatellite(this.tmpVec3.copy(sat.currentPos).divideScalar(DRAW_SCALE), acquire, worldStore.still);
+        if (this.viewMode === ViewMode.VIEW_2D) {
+          const mc = getMapCoordinates(sat.currentPos, gmstDeg, this.cfg.earthRotationOffset, this.lockMapPoint);
+          this.camera.followMapPoint(mc.x, -mc.y, acquire, worldStore.still);
+        }
+      }
     } else if (this.activeLock === TargetLock.ROMAN && this.deepSpace.roman) {
       if (worldStore.stop === 'roman' && this.camera.targetDistance < 6) this.camera.setTarget3d(this.romanShot().target); else this.camera.setTarget3d(this.romanTarget(this.camera.targetDistance));
     }
@@ -2166,6 +2205,7 @@ export class App {
       [TargetLock.ROMAN]: 'Roman',
     };
     uiStore.lockTarget = lockLabels[this.activeLock] ?? 'Earth';
+    uiStore.lockedSatNoradId = this.activeLock === TargetLock.SAT ? this.lockedSat?.noradId ?? null : null;
 
     if (uiStore.isMobile) {
       // Frame the active target beside or above the tools. The story has
@@ -2342,12 +2382,6 @@ export class App {
     } else {
       uiStore.cursorLatLon = null;
     }
-
-    // Propagate satellite positions (batched SGP4) — shared across 3D and 2D
-    this.satManager.propagatePositions(
-      this.satellites, epoch, this.hoveredSat, this.selectedSats,
-      this.timeSystem.timeMultiplier, dt, this.maxBatch
-    );
 
     // Tracking: lock aim (every frame), radar blips + sky path (throttled)
     if (observerStore.isSet && (uiStore.rotatorOpen || beamStore.locked || isSkyView)) {
@@ -2774,17 +2808,11 @@ export class App {
     });
   }
 
+  private lockMapPoint = { x: 0, y: 0 };
   private handleDoubleClickLock() {
     // Double-click on a hovered satellite → lock camera to it
     if (this.hoveredSat) {
-      // Transition from Earth co-rotation to ECI frame without visual jump:
-      // camAX was = _camAngleX + earthRotRad; in SAT mode it becomes = _camAngleX + 0
-      // So add earthRotRad to _camAngleX to keep the same visual angle
-      const earthRotRad = (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD;
-      this.camera.setAngleX(this.camera.angleX + earthRotRad);
-      this.activeLock = TargetLock.SAT;
-      this.lockedSat = this.hoveredSat;
-      if (!this.selectedSats.has(this.hoveredSat)) this.toggleSat(this.hoveredSat);
+      uiStore.onLockCameraToSat?.(this.hoveredSat.noradId);
       feedbackStore.fire(FeedbackEvent.CameraLockSat);
       return;
     }
@@ -2804,6 +2832,7 @@ export class App {
     const earthHit = this.raycaster.ray.intersectsSphere(this.tmpSphere);
     this.tmpSphere.set(this.sunScene.disc.position, 6);
     const sunHit = this.raycaster.ray.intersectsSphere(this.tmpSphere);
+    if (this.lockedSat && (sunHit || earthHit || moonHit)) this.exitSatLock();
     if (sunHit && !earthHit && !moonHit) { this.activeLock = TargetLock.SUN; feedbackStore.fire(FeedbackEvent.CameraLockSat); }
     else if (moonHit && !earthHit) { this.activeLock = TargetLock.MOON; feedbackStore.fire(FeedbackEvent.CameraLockSat); }
     else if (earthHit) { this.activeLock = TargetLock.EARTH; this.lockedSat = null; }

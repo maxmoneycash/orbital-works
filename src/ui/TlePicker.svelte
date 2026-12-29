@@ -13,7 +13,11 @@
    * button's accessible name), says when it is on, and what it does.
    */
   interface Tool { tip: string; icon: string; on?: () => boolean; off?: () => boolean; run: () => void }
-  const toggle = (k: 'satDatabaseOpen' | 'designerOpen' | 'censusOpen' | 'telemetryOpen' | 'constellationOpen' | 'phasedArrayOpen' | 'waveformOpen' | 'selectionWindowOpen' | 'passesWindowOpen' | 'rotatorOpen' | 'viewWindowOpen' | 'timeWindowOpen' | 'observerWindowOpen' | 'feedbackWindowOpen' | 'settingsOpen'): Tool['run'] => () => { uiStore[k] = !uiStore[k]; };
+  const toggle = (key: Parameters<typeof uiStore.toggleTrackerWindow>[0]) => () => uiStore.toggleTrackerWindow(key);
+  function command() {
+    if (!gameStore.windowOpen) uiStore.requestWindowFocus('command');
+    gameStore.windowOpen = !gameStore.windowOpen;
+  }
   const GROUPS: { label: string; tools: Tool[] }[] = [
     { label: 'Find', tools: [
       { tip: 'Search satellites · Ctrl F', icon: ICON_SEARCH, run: () => { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } },
@@ -39,7 +43,10 @@
     { label: 'Engineering', tools: [
       { tip: 'SatNOGS database', icon: ICON_DATABASE, on: () => uiStore.satDatabaseOpen, run: toggle('satDatabaseOpen') },
       { tip: 'Designer', icon: ICON_DESIGNER, on: () => uiStore.designerOpen, run: toggle('designerOpen') },
-      { tip: 'Anatomy', icon: ICON_ANATOMY, on: () => uiStore.anatomyOpen, run: () => uiStore.toggleSpacecraftTool('anatomy') },
+      { tip: 'Anatomy', icon: ICON_ANATOMY, on: () => uiStore.anatomyOpen, run: () => {
+        if (!uiStore.anatomyOpen) uiStore.requestWindowFocus('anatomy');
+        uiStore.toggleSpacecraftTool('anatomy');
+      } },
       { tip: 'Phased array', icon: ICON_ARRAY, on: () => uiStore.phasedArrayOpen, run: toggle('phasedArrayOpen') },
       { tip: 'Waveform', icon: ICON_WAVEFORM, on: () => uiStore.waveformOpen, run: toggle('waveformOpen') },
     ] },
@@ -55,6 +62,18 @@
   let tools = $state((() => { try { return localStorage.getItem('orbital_dock_tools') === 'true'; } catch { return false; } })());
   function fold() { tools = !tools; try { localStorage.setItem('orbital_dock_tools', String(tools)); } catch { /* private window */ } }
 
+  function move(e: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
+    const index = buttons.indexOf(e.target as HTMLButtonElement);
+    if (index < 0) return;
+    e.preventDefault();
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
+      (index + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
+    buttons[next].focus({ preventScroll: true });
+  }
+
   let sourceLabel = $derived.by(() => {
     const n = sourcesStore.enabledSources.length;
     if (n === 0) return 'No sources';
@@ -64,18 +83,18 @@
 </script>
 
 <div class="toolbar">
-  <div class="dock" role="toolbar" aria-label="Tools">
-    <button class="feature" class:active={uiStore.orreryMode} data-tip={uiStore.orreryMode ? 'Back to Earth' : 'Solar system'} aria-label="Solar System" onclick={() => uiStore.onPlanetButtonClick?.()}>{@html ICON_PLANET}</button>
+  <div class="dock" role="toolbar" aria-label="Tools" tabindex="-1" onkeydown={move}>
+    <button class="feature" class:active={uiStore.orreryMode} data-tip={uiStore.orreryMode ? 'Back to Earth' : 'Solar system'} aria-label={uiStore.orreryMode ? 'Back to Earth' : 'Solar System'} onclick={() => uiStore.onPlanetButtonClick?.()}>{@html ICON_PLANET}</button>
     <button class="feature" data-tip="Fly Starship on autopilot" aria-label="Fly Starship" disabled={worldStore.riding} onclick={() => void worldStore.ride()}>{@html ICON_STARSHIP}</button>
     <!-- Command: the career and the mission, in one window over this tracker. -->
-    <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command · G" aria-label="Command: career and missions" onclick={() => (gameStore.windowOpen = !gameStore.windowOpen)}>
+    <button class="feature game" class:active={gameStore.windowOpen} data-tip="Command · G" aria-label="Command: career and missions" aria-expanded={gameStore.windowOpen} onclick={command}>
       {#if careerStore.unseen}<i class="live" aria-hidden="true"></i>{/if}{@html ICON_RADAR}<span>Command</span>
     </button>
-    <button class="icon-btn" data-tip={SEARCH.tip} aria-label={SEARCH.tip} onclick={SEARCH.run}>{@html SEARCH.icon}</button>
+    <button class="icon-btn" data-tip={SEARCH.tip} aria-label={SEARCH.tip} aria-haspopup="dialog" aria-keyshortcuts="Control+F Meta+F" onclick={SEARCH.run}>{@html SEARCH.icon}</button>
     <button class="icon-btn more" class:active={tools} data-tip={tools ? 'Put the tools away' : 'More tools'} aria-label="More tools" aria-expanded={tools} onclick={fold}><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.500" cy="8" r="1.300"/><circle cx="8" cy="8" r="1.300"/><circle cx="12.500" cy="8" r="1.300"/></svg></button>
     {#if tools}
     <span class="sep" aria-hidden="true"></span>
-    <button class="source-btn" class:active={uiStore.dataSourcesOpen} data-tip="Data sources · D" aria-label="Data sources" onclick={() => uiStore.dataSourcesOpen = !uiStore.dataSourcesOpen}>
+    <button class="source-btn" class:active={uiStore.dataSourcesOpen} data-tip="Data sources · D" aria-label="Data sources" aria-expanded={uiStore.dataSourcesOpen} onclick={toggle('dataSourcesOpen')}>
       <span class="source-icon">{@html ICON_DATA_SOURCES}</span>
       <span class="source-label" class:no-sources={sourcesStore.enabledSources.length === 0}>{sourceLabel}</span>
     </button>
@@ -231,7 +250,7 @@
   .group:last-child [data-tip]:hover::after, .group:last-child [data-tip]:focus-visible::after { transform: translate(0, 0); }
 
   @media (prefers-reduced-motion: reduce) {
-    .icon-btn, .icon-btn :global(svg), [data-tip]::after { transition: none; }
+    .icon-btn, .source-btn, .feature, .icon-btn :global(svg), [data-tip]::after { transition: none; }
     .icon-btn:hover :global(svg) { transform: none; }
   }
 

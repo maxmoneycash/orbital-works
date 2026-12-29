@@ -39,7 +39,63 @@
     dragging = false;
     dragY = 0;
   });
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  // Back recreates the parent buttons. Remember a name per visit, not a
+  // detached element or a row index that can drift when live data changes.
+  type Focus = { button?: string; opener?: HTMLElement };
+  const focusByVisit = new WeakMap<typeof uiStore.mobileSheetPosition, Focus>();
+  function buttonKey(button: HTMLButtonElement) {
+    return button.id || button.getAttribute('aria-label') || button.textContent?.trim();
+  }
+
+  $effect(() => {
+    const sheet = sheetEl;
+    if (!open || !sheet) return;
+    const visit = uiStore.mobileSheetPosition;
+    const tab = document.querySelector<HTMLButtonElement>('.mobile-nav .nav-tab.active');
+    const active = document.activeElement;
+    const previous = focusByVisit.get(visit);
+    const focus: Focus = previous ?? {};
+    focusByVisit.set(visit, focus);
+    const request = uiStore.windowOpener?.id === id ? uiStore.windowOpener : null;
+    if (request) uiStore.windowOpener = null;
+    const fromTab = !request && active === tab;
+    const invoked = request?.element === active;
+    if (invoked && !uiStore.canGoBack && active instanceof HTMLElement && active !== document.body) {
+      focus.opener = active;
+    }
+    // A slow panel may arrive after the user has already moved on. Leave
+    // the map and other controls alone, including on the first-visit tour.
+    if (fromTab || invoked || active?.closest('.sheet[inert]') ||
+        (active === document.body && (previous || uiStore.canGoBack))) {
+      const matches = focus.button ? [...sheet.querySelectorAll<HTMLButtonElement>('button:enabled')]
+        .filter(button => buttonKey(button) === focus.button) : [];
+      const search = id === 'selection' && fromTab && !previous && tab?.matches(':focus-visible');
+      const target = matches.length === 1 ? matches[0] :
+        sheet.querySelector<HTMLElement>(search ? 'input[role="combobox"]' : '.sheet-close');
+      target?.focus({ preventScroll: true });
+    }
+    const remember = (event: Event) => {
+      const button = (event.target as Element).closest('button');
+      focus.button = button ? buttonKey(button) : undefined;
+    };
+    sheet.addEventListener('focusin', remember);
+    sheet.addEventListener('click', remember, true);
+    return () => {
+      sheet.removeEventListener('focusin', remember);
+      sheet.removeEventListener('click', remember, true);
+      // Effect teardown still sees the previous sheet. Let the swap settle
+      // before distinguishing Back from a final close.
+      void tick().then(() => {
+        if (uiStore.isMobile && !uiStore.activeMobileSheet &&
+            (sheet.contains(document.activeElement) || document.activeElement === document.body)) {
+          const target = focus.opener?.isConnected ? focus.opener : tab;
+          target?.focus({ preventScroll: true });
+        }
+      });
+    };
+  });
 
   $effect(() => {
     const sheet = sheetEl, scroller = body;
@@ -152,7 +208,7 @@
     class:short
     role="region"
     aria-label={title}
-    transition:fly={{ y: 400, duration: still || uiStore.skipSheetTransition ? 0 : 250 }}
+    transition:fly={{ y: 400, duration: motion.matches || uiStore.skipSheetTransition ? 0 : 250 }}
   >
     <button
       class="sheet-handle"
@@ -175,7 +231,7 @@
         <span class="title-name">{title}</span>
       </span>
       {#if headerExtra}{@render headerExtra()}{/if}
-      <button class="sheet-close" aria-label={uiStore.canGoBack ? 'Back' : 'Close ' + title} onclick={() => uiStore.closeMobileSheet()}>{@html uiStore.canGoBack ? ICON_BACK : ICON_CLOSE}</button>
+      <button class="sheet-close" aria-label={(uiStore.canGoBack ? 'Back from ' : 'Close ') + title} onclick={() => uiStore.closeMobileSheet()}>{@html uiStore.canGoBack ? ICON_BACK : ICON_CLOSE}</button>
     </div>
     <div class="sheet-body" bind:this={body}>
       {@render children()}

@@ -209,6 +209,8 @@ ui.satelliteList = [station, other, last];
 ui.selectedSatellites = new Set([station]);
 assert.deepEqual(ui.satelliteMatches('iss', 10, true), [other]);
 assert.deepEqual(ui.satelliteMatches('ISS', 20), [station, other], 'palette includes selected objects');
+assert.deepEqual(ui.satelliteMatches(' #25544 ', 20), [station], 'paste the displayed NORAD ID');
+assert.deepEqual(ui.satelliteMatches(' iss ', 10, true), [other], 'trim pasted names in the sheet');
 assert.equal(ui.satelliteMatches('', 1, true)[0], other, 'keep catalogue order and reuse the match');
 assert.deepEqual(ui.satelliteMatches('2600', 1, true), [other]);
 ui.selectedSatellites = new Set([other]);

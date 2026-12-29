@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import DraggableWindow from './shared/DraggableWindow.svelte';
   import MobileSheet from './shared/MobileSheet.svelte';
   import Checkbox from './shared/Checkbox.svelte';
@@ -13,6 +14,7 @@
   import { textToRecords, ommToJson, type DataFormat } from '../data/omm-formats';
 
   let addingUrl = $state(false);
+  let customSection: HTMLDivElement | undefined;
   let newName = $state('');
   let newUrl = $state('');
   let fileInput: HTMLInputElement | undefined = $state();
@@ -108,6 +110,12 @@
   let allEnabled = $derived(enabledCount === allSources.length && allSources.length > 0);
   let someEnabled = $derived(enabledCount > 0 && !allEnabled);
 
+  async function showUrlForm(show: boolean) {
+    addingUrl = show;
+    await tick();
+    customSection?.querySelector<HTMLElement>(show ? '.add-form input' : '.add-row button')?.focus();
+  }
+
   function submitUrl() {
     const name = newName.trim();
     const url = newUrl.trim();
@@ -115,12 +123,16 @@
     sourcesStore.addCustomUrl(name, url);
     newName = '';
     newUrl = '';
-    addingUrl = false;
+    void showUrlForm(false);
   }
 
   function onUrlKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') submitUrl();
-    if (e.key === 'Escape') addingUrl = false;
+    if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || e.repeat) return;
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) submitUrl();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      void showUrlForm(false);
+    }
   }
 
   function onFileChange() {
@@ -229,7 +241,7 @@
 {#snippet windowContent()}
   <div class="ds-content">
     <div class="master-row">
-      <Checkbox size="sm"
+      <Checkbox size="sm" aria-label="Enable all sources" indeterminate={someEnabled}
         checked={allEnabled}
         mixed={someEnabled}
         onchange={() => allEnabled ? sourcesStore.disableAllSources() : sourcesStore.enableAllSources(allSources.map(s => s.id))} />
@@ -239,6 +251,7 @@
       class="filter-input"
       size="lg"
       type="text"
+      aria-label="Filter sources"
       placeholder="Filter sources..."
       bind:value={filterQuery}
       spellcheck="false"
@@ -251,48 +264,51 @@
         {#each filteredBuiltins as src}
           {@const epochInfo = getEpochAgeInfo(src)}
           {@const enabled = sourcesStore.enabledIds.has(src.id)}
+          {@const status = enabled ? getStatus(src.id) : ''}
           <label class="source-row">
-            <Checkbox size="sm"
+            <Checkbox size="sm" aria-label={src.name} aria-description={[status, epochInfo?.label].filter(Boolean).join(' ')}
               checked={enabled}
               onchange={() => sourcesStore.toggleSource(src.id)} />
             <span class="source-name">{src.name}</span>
             {#if enabled}
-              <span class="source-count">{getStatus(src.id)}</span>
+              <span class="source-count">{status}</span>
             {/if}
             {#if epochInfo}
               <span class="epoch-age" class:stale={epochInfo.stale} use:tooltip={{ html: epochInfo.tooltip }}>{epochInfo.label}</span>
             {/if}
             {#if hasCachedData(src)}
-              <button class="action-btn" title="Download" onclick={(e) => { e.preventDefault(); downloadSource(src); }}>{@html ICON_DOWNLOAD}</button>
-              <button class="action-btn" title="Edit as copy" onclick={(e) => { e.preventDefault(); openEditModal(src); }}>{@html ICON_EDIT}</button>
+              <button class="action-btn" title="Download" aria-label="Download {src.name}" onclick={(e) => { e.preventDefault(); downloadSource(src); }}>{@html ICON_DOWNLOAD}</button>
+              <button class="action-btn" title="Edit as copy" aria-label="Edit {src.name} as a copy" onclick={(e) => { e.preventDefault(); openEditModal(src); }}>{@html ICON_EDIT}</button>
             {/if}
           </label>
         {/each}
       </div>
     </div>
 
-    <div class="section">
+    <div class="section" bind:this={customSection}>
       <div class="section-header">Custom</div>
       {#if customSources.length > 0}
         <div class="source-list custom-list">
           {#each customSources as src}
             {@const epochInfo = getEpochAgeInfo(src)}
+            {@const enabled = sourcesStore.enabledIds.has(src.id)}
+            {@const status = enabled ? getStatus(src.id) : ''}
             <label class="source-row">
-              <Checkbox size="sm"
-                checked={sourcesStore.enabledIds.has(src.id)}
+              <Checkbox size="sm" aria-label={src.name} aria-description={[status, epochInfo?.label].filter(Boolean).join(' ')}
+                checked={enabled}
                 onchange={() => sourcesStore.toggleSource(src.id)} />
               <span class="source-name">{src.name}</span>
-              {#if sourcesStore.enabledIds.has(src.id)}
-                <span class="source-count">{getStatus(src.id)}</span>
+              {#if enabled}
+                <span class="source-count">{status}</span>
               {/if}
               {#if epochInfo}
                 <span class="epoch-age" class:stale={epochInfo.stale} use:tooltip={{ html: epochInfo.tooltip }}>{epochInfo.label}</span>
               {/if}
               {#if hasCachedData(src)}
-                <button class="action-btn" title="Download" onclick={(e) => { e.preventDefault(); downloadSource(src); }}>{@html ICON_DOWNLOAD}</button>
-                <button class="action-btn" title="Edit" onclick={(e) => { e.preventDefault(); openEditModal(src); }}>{@html ICON_EDIT}</button>
+                <button class="action-btn" title="Download" aria-label="Download {src.name}" onclick={(e) => { e.preventDefault(); downloadSource(src); }}>{@html ICON_DOWNLOAD}</button>
+                <button class="action-btn" title="Edit" aria-label="Edit {src.name}" onclick={(e) => { e.preventDefault(); openEditModal(src); }}>{@html ICON_EDIT}</button>
               {/if}
-              <button class="delete-btn" title="Remove source" onclick={(e) => { e.preventDefault(); sourcesStore.removeCustom(src.id); }}>{@html ICON_CLOSE}</button>
+              <button class="delete-btn" title="Remove source" aria-label="Remove source {src.name}" onclick={(e) => { e.preventDefault(); sourcesStore.removeCustom(src.id); }}>{@html ICON_CLOSE}</button>
             </label>
           {/each}
         </div>
@@ -302,16 +318,16 @@
 
       {#if addingUrl}
         <div class="add-form">
-          <Input class="add-input" type="text" placeholder="Name" bind:value={newName} onkeydown={onUrlKeydown} />
-          <Input class="add-input" type="text" placeholder="URL" bind:value={newUrl} onkeydown={onUrlKeydown} />
+          <Input class="add-input" type="text" aria-label="Source name" placeholder="Name" bind:value={newName} onkeydown={onUrlKeydown} />
+          <Input class="add-input" type="text" aria-label="Source URL" placeholder="URL" bind:value={newUrl} onkeydown={onUrlKeydown} />
           <div class="add-actions">
-            <Button variant="ghost" onclick={() => addingUrl = false}>Cancel</Button>
-            <Button onclick={submitUrl}>Add</Button>
+            <Button variant="ghost" onkeydown={onUrlKeydown} onclick={() => showUrlForm(false)}>Cancel</Button>
+            <Button onkeydown={onUrlKeydown} onclick={submitUrl}>Add</Button>
           </div>
         </div>
       {:else}
         <div class="add-row">
-          <Button onclick={() => addingUrl = true}>+ URL</Button>
+          <Button onclick={() => showUrlForm(true)}>+ URL</Button>
           <Button onclick={() => fileInput?.click()}>+ File</Button>
           <Button onclick={openPasteModal}>+ Paste</Button>
           <input type="file" bind:this={fileInput} accept=".tle,.txt,.3le,.json,.csv,.xml,.kvn" style="display:none" onchange={onFileChange}>

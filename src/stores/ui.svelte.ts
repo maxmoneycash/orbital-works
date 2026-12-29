@@ -11,6 +11,17 @@ import { spotOf } from '../world/stops';
 
 type SatelliteChoice = Readonly<Pick<Satellite, 'noradId' | 'name'>>;
 
+// The same command opens a floating window or its phone sheet. Only two
+// of the desktop layout keys differ from the corresponding sheet IDs.
+const trackerWindows = {
+  timeWindowOpen: 'time', viewWindowOpen: 'view', settingsOpen: 'settings',
+  selectionWindowOpen: 'selection', passesWindowOpen: 'passes', observerWindowOpen: 'observer',
+  polarPlotOpen: 'polar-plot', rotatorOpen: 'rotator', dataSourcesOpen: 'sources',
+  feedbackWindowOpen: 'feedback', themeEditorOpen: 'theme-editor', satDatabaseOpen: 'sat-database',
+  censusOpen: 'census', telemetryOpen: 'telemetry', designerOpen: 'designer',
+  constellationOpen: 'constellation', phasedArrayOpen: 'phased-array', waveformOpen: 'waveform',
+} as const;
+
 /** Roman's live numbers for the story's words (set by the app a few times a second). */
 export interface RomanView {
   distKm: number;
@@ -109,6 +120,7 @@ class UIStore {
 
   // Camera lock
   lockTarget = $state<string>('Earth');
+  lockedSatNoradId = $state<number | null>(null);
 
   // Window/modal visibility
   infoModalOpen = $state(false);
@@ -133,7 +145,7 @@ class UIStore {
   selectedSatellites = $state.raw<ReadonlySet<SatelliteChoice>>(new Set());
 
   satelliteMatches(query: string, limit: number, excludeSelected = false) {
-    const q = query.toLowerCase();
+    const q = query.trim().replace(/^#(?=\d+$)/, '').toLowerCase();
     const matches: SatelliteChoice[] = [];
     const selected = excludeSelected ? this.selectedSatellites : null;
     for (const sat of this.satelliteList) {
@@ -199,6 +211,7 @@ class UIStore {
     }
     this.passesWindowOpen = !close;
     if (this.passesWindowOpen) {
+      this.requestWindowFocus('passes');
       this.passesWindowFocus++;
       this.onRequestPasses?.();
     }
@@ -565,8 +578,30 @@ class UIStore {
     }
   }
 
+  // An explicit request can outlive a dynamic import. The destination
+  // takes focus only if the user is still on the invoking control.
+  windowOpener: { id: string; element: Element | null } | null = null;
+  requestWindowFocus(id: string) {
+    this.windowOpener = { id, element: globalThis.document?.activeElement ?? null };
+  }
+
+  toggleTrackerWindow(key: keyof typeof trackerWindows) {
+    const id = trackerWindows[key];
+    if (this.isMobile) {
+      if (this.activeMobileSheet === id) this.closeMobileSheet();
+      else {
+        this.requestWindowFocus(id);
+        this.openMobileSheet(id);
+      }
+    } else {
+      if (!this[key]) this.requestWindowFocus(id === 'time' ? 'time-control' : id === 'sources' ? 'data-sources' : id);
+      this[key] = !this[key];
+    }
+  }
+
   /** Nav tabs use this — clears stack, toggles sheet */
   switchMobileSheet(id: string) {
+    if (this.windowOpener?.id !== id || this.activeMobileSheet === id) this.windowOpener = null;
     const isSwap = this.activeMobileSheet !== null && this.activeMobileSheet !== id;
     this.skipSheetTransition = isSwap;
     this._mobileSheetStack = [];
@@ -576,6 +611,7 @@ class UIStore {
 
   /** Programmatic opens — preserves stack for back navigation */
   openMobileSheet(id: string) {
+    if (this.windowOpener?.id !== id) this.windowOpener = null;
     this.skipSheetTransition = this.activeMobileSheet !== null;
     if (this.activeMobileSheet && this.activeMobileSheet !== id) {
       this._mobileSheetStack.push({ id: this.activeMobileSheet, position: this.mobileSheetPosition });
@@ -589,6 +625,7 @@ class UIStore {
 
   /** Close/swipe-dismiss — pops stack (returns to previous sheet) */
   closeMobileSheet() {
+    this.windowOpener = null;
     this.skipSheetTransition = this._mobileSheetStack.length > 0;
     const previous = this._mobileSheetStack.pop();
     this.mobileSheetPosition = previous?.position ?? { expanded: false, scrollTop: 0 };
@@ -608,6 +645,7 @@ class UIStore {
   getSatelliteByIndex: ((index: number) => { name: string; noradId: number } | null) | null = null;
   onSelectSatellite: ((noradId: number) => void) | null = null;
   onLockCameraToSat: ((noradId: number) => void) | null = null;
+  onReleaseSatLock: (() => void) | null = null;
   /** Where a satellite is on screen in the 3D view, in CSS pixels, or null when it is hidden or behind the Earth (the career guide rings it). */
   satScreenPos: ((noradId: number) => { x: number; y: number } | null) | null = null;
   onRefreshTLE: (() => void) | null = null;
