@@ -113,11 +113,32 @@ function button(windowTitle: 'Command' | 'Selection', text: string): Element | n
 /** Steps about a selected satellite start at Search when nothing is selected. */
 const searchFirst = () => (uiStore.selectedSatData.length ? null : dock('Search satellites'));
 const passAction = (selector: string) => searchFirst() ?? (shown(uiStore.passesWindowOpen, 'passes') ? q(selector) : dock('Passes'));
+// Sky and Solar System disable the desktop map switch. The phone's corner
+// switch takes you back to the globe directly from either view.
+const awayFromEarth = () => uiStore.orreryMode || uiStore.viewMode === ViewMode.VIEW_SKY;
+const globe = () => uiStore.isMobile ? q('.mode-toggle') : dock(uiStore.orreryMode ? 'Back to Earth' : 'Sky view');
 /** The first selected satellite, on the globe, for the steps done by touching it there. */
 function selectedOnGlobe(): Spot | null {
   const s = uiStore.selectedSatData[0];
   const p = s ? uiStore.satScreenPos?.(s.noradId) : null;
-  return p ? { x: p.x - 14, y: p.y - 14, w: 28, h: 28 } : null;
+  // A projected position may be off screen or behind a window.
+  if (!p || document.elementFromPoint(p.x, p.y)?.tagName !== 'CANVAS') return null;
+  return { x: p.x - 14, y: p.y - 14, w: 28, h: 28 };
+}
+function selectionAction(action: 'Follow' | 'Track') {
+  if (action === 'Follow') {
+    if (awayFromEarth()) return globe();
+    if (uiStore.censusActive) return q('button[aria-label="Close Orbital census"], button[aria-label="Back from Orbital census"]');
+  }
+  if (!uiStore.selectedSatData.length) return dock('Search satellites');
+  if (shown(uiStore.selectionWindowOpen, 'selection')) {
+    return button('Selection', action) ?? q('.sw .expand-btn[aria-expanded="false"]') ?? q('button[aria-label="Expand Selection"]');
+  }
+  return (action === 'Follow' ? selectedOnGlobe() : null) ?? dock('Selection');
+}
+function showSelection() {
+  if (uiStore.selectedSatData.length) open('selectionWindowOpen', 'selection');
+  else { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; }
 }
 const launchButton = (id?: string) => gameStore.phase === 'build' && (!id || gameStore.scenario.id === id) ? button('Command', 'Launch') : null;
 /** A mission's step: win it. */
@@ -134,14 +155,14 @@ function landedOnMoon() {
 
 export const STEPS: Step[] = [
   // Spotter: see one satellite properly.
-  { id: 'find-iss', chapter: 0, xp: 50, title: 'Find the ISS', hint: 'Search for ISS and select it.',
+  { id: 'find-iss', chapter: 0, xp: 50, title: 'Find the ISS', hint: 'Search for 25544 and select the ISS.',
     show: () => { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; },
     check: () => selected(ISS),
     point: () => (uiStore.commandPaletteOpen ? null : dock('Search satellites')) },
   { id: 'follow', chapter: 0, xp: 50, title: 'Ride along', hint: 'Select a satellite and press Follow. Double-click it on the globe to follow it directly.',
-    show: () => { const s = uiStore.selectedSatData[0]; if (s) uiStore.onLockCameraToSat?.(s.noradId); else { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } },
+    show: showSelection,
     check: () => uiStore.lockedSatNoradId != null && selected(uiStore.lockedSatNoradId),
-    point: () => searchFirst() ?? button('Selection', 'Follow') ?? selectedOnGlobe(), cue: 'Double-click it to ride along' },
+    point: () => selectionAction('Follow'), cue: 'Double-click it to ride along' },
   { id: 'observer', chapter: 0, xp: 50, title: 'Set your location', hint: 'Tell Observer where you are on Earth.',
     show: () => open('observerWindowOpen', 'observer'),
     check: () => observerStore.chosen,
@@ -163,7 +184,7 @@ export const STEPS: Step[] = [
   { id: 'map', chapter: 1, xp: 50, title: 'Flatten the Earth', hint: 'Switch to the 2D map.',
     show: () => uiStore.onToggleViewMode?.(),
     check: () => uiStore.viewMode === ViewMode.VIEW_2D,
-    point: () => dock('2D / 3D') },
+    point: () => awayFromEarth() ? globe() : dock('2D / 3D') },
   { id: 'census', chapter: 1, xp: 75, title: 'Everything in orbit', hint: 'Open the orbital census: every catalogued object, rockets and debris too.',
     show: () => open('censusOpen', 'census'),
     check: () => uiStore.censusActive && uiStore.censusState === 'ready',
@@ -195,9 +216,9 @@ export const STEPS: Step[] = [
     check: () => shown(uiStore.dopplerWindowOpen, 'doppler'),
     point: () => shown(uiStore.dopplerWindowOpen, 'doppler') ? null : passAction('button.action-icon[title="Doppler analysis"]') },
   { id: 'beam', chapter: 2, xp: 50, title: 'Lock the beam', hint: 'In Selection, open a satellite and press Track: the antenna beam follows it.',
-    show: () => { if (!uiStore.selectedSatData.length) { uiStore.commandPaletteSatMode = true; uiStore.commandPaletteOpen = true; } else open('selectionWindowOpen', 'selection'); },
+    show: showSelection,
     check: () => beamStore.locked && beamStore.lockedNoradId != null,
-    point: () => searchFirst() ?? (shown(uiStore.selectionWindowOpen, 'selection') ? button('Selection', 'Track') : dock('Selection')) },
+    point: () => selectionAction('Track') },
   { id: 'filters', chapter: 2, xp: 50, title: 'Only the good passes', hint: 'Filter the pass list: high passes only, or ones you can see by eye.',
     show: () => { if (uiStore.isMobile) uiStore.openMobileSheet('pass-filters'); else { openPasses(); uiStore.passFilterWindowOpen = true; } },
     check: () => uiStore.hasActivePassFilters,

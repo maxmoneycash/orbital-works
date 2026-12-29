@@ -2,12 +2,21 @@
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
   import { ViewMode } from '../types';
-  import { ICON_2D, ICON_3D, ICON_SKY } from './shared/icons';
+  import { ICON_2D, ICON_3D } from './shared/icons';
   import { getElevation, isElevationLoaded } from '../astro/elevation';
 
   function formatCoord(val: number, pos: string, neg: string): string {
     const dir = val >= 0 ? pos : neg;
     return `${Math.abs(val).toFixed(1)}°${dir}`;
+  }
+
+  // Map switching is unavailable in Sky and the Solar System. Use the
+  // same button to return to the globe, then offer the map again.
+  const toMap = $derived(uiStore.viewMode === ViewMode.VIEW_3D && !uiStore.orreryMode);
+  function switchView() {
+    if (uiStore.orreryMode) uiStore.onNavigateTo?.('earth');
+    else if (uiStore.viewMode === ViewMode.VIEW_SKY) uiStore.onToggleSkyView?.();
+    else uiStore.onToggleViewMode?.();
   }
 
   const enabled = $derived(sourcesStore.enabledSources);
@@ -53,8 +62,8 @@
     {/if}
   </span>
   {#if uiStore.isMobile}
-    <button class="mode-toggle" aria-label={uiStore.viewMode === ViewMode.VIEW_3D ? 'Show the map' : 'Show the globe'} disabled={uiStore.viewMode === ViewMode.VIEW_SKY} onclick={() => uiStore.onToggleViewMode?.()}>
-      {@html uiStore.viewMode === ViewMode.VIEW_SKY ? ICON_SKY : uiStore.viewMode === ViewMode.VIEW_3D ? ICON_2D : ICON_3D}
+    <button class="mode-toggle" aria-label={toMap ? 'Show the map' : 'Show the globe'} onclick={switchView}>
+      {@html toMap ? ICON_2D : ICON_3D}
     </button>
   {/if}
   <div class="coords" class:visible={uiStore.cursorLatLon !== null && uiStore.observerWindowOpen}>

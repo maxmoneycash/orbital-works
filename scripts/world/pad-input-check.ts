@@ -19,25 +19,36 @@ function pad(still = false) {
     if (spot) { trips.push(spot.stop); dataset.at = spot.stop; worldStore.scene = 'space'; }
   };
   const worldStore = {
-    scene: 'pad', start: { stop: 'pad' }, auto: !still, still, going: false, go: leave, begin: leave,
+    stop: 'pad', shown: { pad: true }, scene: 'pad', start: { stop: 'pad' }, auto: !still, still, going: false, go: leave, begin: leave,
     ride() { trips.push('tour'); }, async orbit() { trips.push('orbit'); },
   };
   const dataset = { at: 'pad', door: 'open' };
-  const credits = Object.assign(new EventTarget(), { open: false });
-  const body = new EventTarget(), front = Object.assign(new EventTarget(), { style: {}, querySelector: () => null });
+  const strip = new EventTarget(), summary = Object.assign(new EventTarget(), { focus() {} });
+  const credits = Object.assign(new EventTarget(), { open: false, querySelector: () => summary });
+  const label = { textContent: 'Launch' };
+  let hovered = '';
+  const body = new EventTarget(), front = Object.assign(new EventTarget(), {
+    style: {}, querySelector: (q: string) => q === 'details' ? credits : q === 'summary' ? summary : null,
+  });
   const document = Object.assign(new EventTarget(), {
     body, documentElement: { dataset, hasAttribute: (attr: string) => attr === 'data-going' && worldStore.going },
-    querySelector: (q: string) => q === '#front-door details' ? credits : null,
-    getElementById: (id: string) => id === 'front-door' ? front : null,
+    querySelector: (q: string) => q === '#front-door details' || (credits.open && q.includes('details[open]')) ? credits
+      : hovered && q.includes(hovered + ':hover') ? strip : null,
+    getElementById: (id: string) => id === 'front-door' ? front : id === 'strip' ? strip : id === 'door-label' ? label : null,
   });
   const door = { pick: null as string | null, on: null as null | ((way: string) => void) };
   const timers = new Map<number, () => void>();
   const defer = (fn: () => void) => { timers.set(1, fn); return 1; };
+  let tick: (() => void) | undefined;
   const context = {
-    document, history: { pushState() {} }, innerHeight: 844, window: { __door: door, setTimeout: defer },
+    document, AbortController, history: { pushState() {} }, innerHeight: 844, window: { __door: door, setTimeout: defer },
     addEventListener: body.addEventListener.bind(body), setTimeout: defer, clearTimeout: (id: number) => timers.delete(id),
     uiStore: { starship: 'pad', wakeRenderer() {}, releaseTracker() {} }, worldStore, careerStore: { load() {} },
-    gameStore: { inFlight: false }, earthAddress: () => '/earth', afterVisible: () => () => {},
+    gameStore: { inFlight: false }, earthAddress: () => '/earth',
+    afterVisible(_: unknown, ms: number, fn: () => void) {
+      if (ms === 1000) tick = fn;
+      return () => { if (tick === fn) tick = undefined; };
+    },
     $state: (v: unknown) => v, $derived: (v: unknown) => v, $effect() {}, onMount(fn: () => void) { fn(); },
   };
   runInNewContext(inline, context);
@@ -48,10 +59,15 @@ function pad(still = false) {
     return event.defaultPrevented;
   };
   return {
-    trips, send, credits, worldStore, dataset, door,
+    trips, send, credits, worldStore, dataset, door, label,
+    hover(target: string, on: boolean) {
+      hovered = on ? target : '';
+      (target === '#strip' ? strip : summary).dispatchEvent(new Event(on ? 'pointerenter' : 'pointerleave'));
+    },
+    seconds(n: number) { while (n-- > 0 && tick) { const fn = tick; tick = undefined; fn(); } },
     mount: (fetchChunk?: (path: string) => Promise<unknown>) => runInNewContext(
       code.replaceAll('import(', 'fetchChunk(') + `
-      ({ onKey, leave, loadGame, open: worldStore.pad.open, get game() { return CatchGame; }, get failed() { return gameFailed; } })`,
+      ({ onKey, onPad, leave, loadGame, open: worldStore.pad.open, get game() { return CatchGame; }, get failed() { return gameFailed; } })`,
       Object.assign(context, { loadDeadline, fetchChunk, isLite: true }),
     ),
     flush: () => timers.forEach(fn => fn()),
@@ -119,6 +135,42 @@ p.dataset.door = 'back';
 p.wheel(120);
 assert.deepEqual(p.trips, ['earth', 'earth'], 'the live pad still responds on return');
 console.log('ok   wheel, trackpad, swipe, pinch and keyboard across a cold launch pad');
+
+// Reading another destination must not start a flight from under the pointer.
+const lost: string[] = [];
+for (const phase of ['pad', 'fail']) {
+  for (const target of ['#strip', '#front-door summary', 'Escape', 'untouched']) {
+    const p = pad(), controls = p.mount();
+    controls.onPad(phase);
+    p.seconds(2);
+    assert.equal(p.label.textContent, 'Launch in 1');
+    if (target === 'Escape') controls.onKey({ key: 'Escape', stopImmediatePropagation() {} });
+    else if (target !== 'untouched') p.hover(target, true);
+    p.seconds(5);
+    if (target !== 'untouched') {
+      if (p.dataset.door === 'go' || p.trips.length) {
+        lost.push(phase + ' ' + target);
+        continue;
+      }
+      assert.equal(p.label.textContent, 'Launch');
+      if (target === 'Escape') { assert(!p.worldStore.auto); continue; }
+      p.hover(target, false);
+      assert.equal(p.label.textContent, 'Launch in 3');
+      p.seconds(3);
+    }
+    assert.equal(p.worldStore.auto, false);
+    assert(phase === 'pad' ? p.dataset.door === 'go' : p.trips[0] === 'tour');
+  }
+}
+assert.deepEqual(lost, [], 'automatic launches during another choice');
+for (const mounted of [true, false]) {
+  const p = pad();
+  if (mounted) p.mount();
+  p.credits.open = true;
+  assert(p.send('keydown', { key: 'Escape' }));
+  assert(!p.credits.open && !p.trips.length);
+}
+console.log('ok   pad countdown, destination labels, Escape and credits');
 
 // A launch can be skipped before the planets are ready. Until the view
 // changes, its remaining control must still provide a way back.

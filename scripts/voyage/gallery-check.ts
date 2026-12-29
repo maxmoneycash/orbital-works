@@ -8,6 +8,8 @@ import { runInNewContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as THREE from 'three';
 import { Voyage } from '../../src/voyage/engine';
+import { PLACES } from '../../src/voyage/places';
+import { FOUND } from '../../src/voyage/found';
 import { HeldControls, IdleTimer, Keys, drag, gamepadReader, thumb } from '../../src/voyage/hands';
 import { Line } from '../../src/world/line';
 import type { Lead } from '../../src/world/lead';
@@ -145,6 +147,71 @@ console.log('ok   save the last settled camera on departure without overwriting 
   }
 }
 console.log('ok   changing finds twice before arrival saves the last destination immediately');
+
+// A double tap, or impatient presses of Next, must not keep a caption
+// from arriving. Advance the real camera on a clock without drawing.
+{
+  const pictures = [...PLACES, ...FOUND];
+  let stalled = 0;
+  for (const place of pictures) {
+    const finds = place.finds.map(({ id, x, y }, n) => ({
+      kind: 'find', id, n, p: new THREE.Vector3(x, y, -0.15), from: 0.1,
+    }));
+    const v: Voyage = Object.assign(Object.create(Voyage.prototype), {
+      place, finds, data: { close: [] }, stage: 'explore', cam: new THREE.PerspectiveCamera(),
+      anchor: finds[0].p.clone(), pos: new THREE.Vector3(), ringK: 1, push: 0, attend() {},
+      now: { d: 0.1, az: 0, el: 0 }, want: { d: 0.1, az: 0, el: 0 },
+      found: new Set([finds[0].id]), chosen: finds[0],
+    });
+    let frame = 0, lastInput = 0;
+    const page = exercise([
+      part('v.onLap =', 'v.onThrough ='),
+      part('function go(id:', 'function fly()'),
+      '({ go, onward, caption() { return chosen?.id } })',
+    ].join('\n'), {
+      v, engine: v, stage: 'explore', chosen: finds[0], nextFind: finds[1],
+      won: null, held: false, p: place, reached() {}, remember() {}, stir() { lastInput = frame; },
+    });
+    page.onward();
+    const frames = Math.ceil(v['trip']!.T * 60) + 1;
+    while (frame < frames && v['trip']) {
+      if (frame % 30 === 0) page.onward();
+      if (frame === 15) page.go(finds[1].id);
+      frame++;
+      v['circle'](1 / 60);
+    }
+    if (page.caption() !== finds[1].id) stalled++;
+    else assert.equal(lastInput, frame, 'the reading interval begins when the caption arrives');
+    page.go(finds[0].id);
+    page.go(finds[2].id);
+    assert.equal(v.chosen?.id, finds[2].id, 'a different selection can still interrupt');
+  }
+  assert.equal(stalled, 0, 'Next delayed the caption beyond one trip in ' + stalled + '/' + pictures.length + ' pictures');
+}
+console.log('ok   repeated Next and dot presses preserve the original camera arrival');
+
+{
+  for (const auto of [false, true]) for (const hinted of [false, true]) for (const touch of [false, true]) {
+    let over = true, checks = 0;
+    const controls = exercise([
+      part('let quiet =', 'const HINTED'),
+      'now => {', part('remember(v, now);', 'soundStore.voyage(v.thrust)'), 'return quiet; }',
+    ].join('\n'), {
+      $state: (x: boolean) => x, sheet: false, auto, hinted, touch, stage: auto ? 'fly' : 'explore',
+      v: {}, remember() {}, root: { querySelector(selector: string) {
+        checks++;
+        const state = over ? (touch ? ':active' : ':hover') : (touch ? ':hover' : '');
+        return state && selector.includes(state) ? {} : null;
+      } },
+    });
+    for (let i = 0; i < 180; i++) assert.equal(controls(i * 16), false);
+    assert.equal(checks, 0, 'no DOM work on ordinary frames');
+    assert.equal(controls(17_000), false, 'keep a targeted button visible');
+    over = false;
+    assert(controls(34_000), 'leaving the control restores the idle view, even with sticky touch hover');
+  }
+}
+console.log('ok   paused on a viewer control, then left the picture unobstructed');
 
 const textures = new Set<THREE.Texture>();
 const files: string[] = [];

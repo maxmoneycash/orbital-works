@@ -5,15 +5,18 @@
    * tooltip chip. The control is the tracker's, and so is the press: the ring
    * lets clicks through and draws nothing else.
    */
-  import { careerStore, STEPS, type Spot } from '../stores/career.svelte';
+  import { careerStore, STEPS, type Spot, type Step } from '../stores/career.svelte';
   import { gameStore } from '../stores/game.svelte';
   import { uiStore } from '../stores/ui.svelte';
+  import { ViewMode } from '../types';
 
   // XP earned with Command shut: a chip rises over the Command tab (phone) or pill (dock) and fades.
   let earned = $state<{ text: string; x: number; y: number; key: number } | null>(null);
   $effect(() => {
     const r = careerStore.recent;
-    if (!r || Date.now() - r.at > 3000) return;
+    if (!r || (careerStore.guiding && careerStore.guiding !== r.id)) return;
+    const remaining = 2800 - (Date.now() - r.at);
+    if (remaining <= 0) return;
     const open = uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
     // Inside one of Roman's pictures there are other things where the button would be; Command says it later.
     if (open || uiStore.covered) return;
@@ -24,22 +27,40 @@
     if (!a || a.width < 2) return;
     const title = r.id === 'daily' ? 'Daily challenge' : STEPS.find((x) => x.id === r.id)?.title ?? '';
     earned = { text: `+${r.xp} XP · ${r.level ? `Level ${r.level}` : title}`, x: Math.max(8, a.left), y: a.top, key: r.at };
-    const t = setTimeout(() => (earned = null), 2800);
-    return () => clearTimeout(t);
+    const t = setTimeout(() => (earned = null), remaining);
+    return () => { clearTimeout(t); earned = null; };
   });
 
-  type Box = { x: number; y: number; w: number; h: number; below: boolean; side: 'mid' | 'left' | 'right'; cue: string; spot: boolean };
+  // Name the press that is possible now. Some steps take several presses.
+  function cueFor(st: Step, el: Element) {
+    if (el.matches('.dock .more')) return 'Open More tools';
+    if (st.id === 'find-iss') return 'Find the ISS · 25544';
+    if ((st.id === 'follow' || st.id === 'map') && (uiStore.orreryMode || uiStore.viewMode === ViewMode.VIEW_SKY)) return 'Return to the globe';
+    if (st.id === 'follow' && uiStore.censusActive) return 'Close the census';
+    if (el.matches('.expand-btn')) return 'Open satellite details';
+    if (el.matches('.window-collapse')) return 'Expand Selection';
+    if (el.matches('.dock button[aria-label^="Search satellites"], .sw input, .nav-tab[aria-label^="Sats"]') && !uiStore.selectedSatData.length) return 'Find a satellite first';
+    if (st.id === 'follow') return 'Follow a satellite';
+    if (st.id === 'map') return 'Show the map';
+    return st.title;
+  }
+
+  type Box = { x: number; y: number; w: number; h: number; below: boolean; cue: string; spot: boolean };
   let box = $state<Box | null>(null);
   // A mission being planned or flown has the screen: the tour waits, except for the steps that are about missions.
   const step = $derived.by(() => {
+    if (uiStore.covered || uiStore.romanStoryActive || uiStore.commandPaletteOpen || uiStore.infoModalOpen) return null;
     const st = careerStore.guiding ? STEPS.find((s) => s.id === careerStore.guiding) ?? null : null;
+    // These buttons undo the action on a second press. Stop pointing as
+    // soon as they succeed, without waiting for the next XP check.
+    if (st && (st.id === 'map' || st.id === 'follow' || st.id === 'beam') && st.check?.()) return null;
     return st && gameStore.phase !== 'off' && st.chapter < 4 ? null : st;
   });
 
   $effect(() => {
     const st = step;
     if (!st) { box = null; return; }
-    let raf = 0, el: Element | Spot | null = null, found = -1e9, covered = false;
+    let raf = 0, el: Element | Spot | null = null, found = -1e9, covered = false, action = '';
     const rectOf = (x: Element | Spot) => x instanceof Element ? x.getBoundingClientRect() : { left: x.x, top: x.y, width: x.w, height: x.h, right: x.x + x.w, bottom: x.y + x.h };
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -47,10 +68,17 @@
       // A spot on the globe moves with it: find it every frame.
       if (now - found > 250 || (el instanceof Element && !el.isConnected) || (el && !(el instanceof Element))) {
         found = now;
+        const previous = el;
         try { el = st.point?.() ?? null; } catch { el = null; }
         // Under another window: say nothing rather than ring the window on top.
         covered = false;
         if (el instanceof Element) {
+          // A sheet can be shorter than its menu. Reveal the next item once
+          // on arrival, then leave the visitor free to scroll elsewhere.
+          if (el !== previous && el.matches('.more-item, .sw button') && el.closest('.sheet:not([inert])')) {
+            el.scrollIntoView({ block: 'nearest' });
+          }
+          action = cueFor(st, el);
           const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           covered = !!top && !el.contains(top) && !top.contains(el) && !top.closest('.guide');
         }
@@ -60,15 +88,13 @@
         if (box) box = null;
         return;
       }
-      const pad = 4, cx = r.left + r.width / 2;
-      // A spot on the globe says what to do there; a step that has to find a satellite first says so.
-      const cue = !(el instanceof Element) ? (uiStore.isMobile ? (st.cue ?? st.title).replace('Double-click', 'Double-tap') : st.cue ?? st.title)
-        : st.id !== 'find-iss' && el.matches('.dock button[aria-label^="Search satellites"]') ? 'Find a satellite first' : st.title;
+      const pad = 4, spot = !(el instanceof Element);
+      const cue = spot ? (uiStore.isMobile ? (st.cue ?? st.title).replace('Double-click', 'Double-tap') : st.cue ?? st.title) : action;
       const next: Box = {
         x: Math.round(r.left - pad), y: Math.round(r.top - pad), w: Math.round(r.width + pad * 2), h: Math.round(r.height + pad * 2),
-        below: r.top < 70, side: cx > innerWidth - 150 ? 'right' : cx < 150 ? 'left' : 'mid', cue, spot: !(el instanceof Element),
+        below: r.top < 70, cue, spot,
       };
-      if (!box || box.x !== next.x || box.y !== next.y || box.w !== next.w || box.h !== next.h || box.below !== next.below || box.side !== next.side || box.cue !== next.cue || box.spot !== next.spot) box = next;
+      if (!box || box.x !== next.x || box.y !== next.y || box.w !== next.w || box.h !== next.h || box.below !== next.below || box.cue !== next.cue || box.spot !== next.spot) box = next;
     };
     raf = requestAnimationFrame(loop);
     const key = (e: KeyboardEvent) => {
@@ -84,13 +110,13 @@
 
 {#if earned}
   {#key earned.key}
-    <div class="earned" style="left: {earned.x}px; top: {earned.y}px" aria-live="polite">{earned.text}</div>
+    <div class="earned" style="--x: {earned.x}px; top: {earned.y}px" aria-live="polite">{earned.text}</div>
   {/key}
 {/if}
 
 {#if step && box}
   <div class="guide" class:spot={box.spot} style="left: {box.x}px; top: {box.y}px; width: {box.w}px; height: {box.h}px" aria-hidden="true">
-    <span class="cue {box.side}" class:below={box.below}>{box.cue}<b>+{step.xp} XP</b></span>
+    <span class="cue" style:--center={`${box.x + box.w / 2}px`} class:below={box.below}>{box.cue}<b>+{step.xp} XP</b></span>
   </div>
 {/if}
 
@@ -125,7 +151,8 @@
     position: absolute;
     bottom: calc(100% + 10px);
     left: 50%;
-    transform: translateX(-50%);
+    /* Keep the whole cue readable beside either screen edge. */
+    transform: translateX(clamp(8px - var(--center), -50%, 100vw - var(--center) - 100% - 8px));
     display: flex;
     gap: 8px;
     padding: 6px 10px;
@@ -140,14 +167,13 @@
   }
   .cue b { font-weight: inherit; color: var(--live, #44ff44); }
   .cue.below { bottom: auto; top: calc(100% + 10px); }
-  .cue.right { left: auto; right: -4px; transform: none; }
-  .cue.left { left: -4px; transform: none; }
   /* XP that landed with Command shut, over its tab or pill: rises a little, holds, fades. */
   .earned {
     position: fixed;
     z-index: 10000;
     pointer-events: none !important;
-    transform: translateY(calc(-100% - 10px));
+    left: var(--x);
+    transform: translate(min(0px, 100vw - var(--x) - 100% - 8px), calc(-100% - 10px));
     padding: 6px 10px;
     border-radius: 9px;
     background: color-mix(in srgb, var(--ui-bg) 94%, transparent);

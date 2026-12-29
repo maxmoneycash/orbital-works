@@ -92,6 +92,19 @@
   let quiet = $state(false);
   let stirredAt = 0;
   const stir = () => { stirredAt = performance.now(); if (quiet) quiet = false; };
+  function settleControls(now: number) {
+    const delay = auto ? 3600 : !hinted ? 16000 : touch ? 9000 : 5500;
+    const hide = !sheet && (auto || stage === 'explore') && now - stirredAt > delay;
+    // Check only when a fade is due. Reading a tooltip or pausing on a
+    // button shouldn't turn the next click into a tap on the picture.
+    if (hide && !quiet && root?.querySelector(touch
+      ? ':is(button, a):is(:active, :focus-visible)'
+      : ':is(button, a):is(:active, :focus-visible, :hover)')) {
+      stirredAt = now;
+      return;
+    }
+    quiet = hide;
+  }
   /** Shown to someone who has never been inside one, until they have moved. */
   const HINTED = 'orbital_sky_hinted';
   let hinted = $state(savedFlag(HINTED));
@@ -507,7 +520,7 @@
       }
       paint(v.readout, v.stage);
       remember(v, now);
-      quiet = !sheet && (auto ? now - stirredAt > 3600 : stage === 'explore' && now - stirredAt > (hinted ? (touch ? 9000 : 5500) : 16000));
+      settleControls(now);
       soundStore.voyage(v.thrust);
     };
     // Preload once behind the gallery. Only the front picture needs a
@@ -548,9 +561,12 @@
       v.onLap = (n) => lapped(v!, n);
       v.onArrive = (t) => {
         chosen = t;
+        // Time spent flying to a discovery isn't reading time.
+        if (t) { stir(); return; }
         // The old caption clears when a trip starts. Save its destination
         // now, before Back or reload can interrupt the camera.
-        if (!t) { pay = 0; remember(v); }
+        pay = 0;
+        remember(v);
       };
       v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
@@ -586,7 +602,15 @@
     here = [...here, id]; soundStore.chime(); if (!people) { pay = voyageStore.find(pid, id); return; }
     if (stage === 'fly') { passing = place?.finds.find((f) => f.id === id) ?? null; clearTimeout(passed); passed = window.setTimeout(() => (passing = null), 4200); }
   }
-  function go(id: string) { const t = engine?.byId(id); if (t) { stir(); engine!.travel(t); } }
+  function go(id: string) {
+    const v = engine, t = v?.byId(id);
+    if (!v || !t) return;
+    stir();
+    // The engine selects immediately, the caption only on arrival. A
+    // second press mid-flight must not send the camera back to time zero.
+    if (!chosen && v.chosen?.id === id) return;
+    v.travel(t);
+  }
   /** The next picture; from the end of a lap or to begin one, straight to its first ring. */
   function forth(lap: boolean) { if (!following) return; const id = following.id; show(id); onto = lap; }
   function onward() { if (won?.medal === 'gold' && !sent) { forth(true); return; } if (won || held) { restart(); return; } if (stage === 'fly') fly(); if (nextFind) go(nextFind.id); else if (following) show(following.id); }

@@ -44,6 +44,28 @@
 
   const tabs = createCommandTabs();
   const view = $derived(tabs.view);
+  function flightFooter(footer: HTMLDivElement) {
+    $effect(() => {
+      if (!tabs.confirmingAbandon) return;
+      const events = new AbortController();
+      const options = { signal: events.signal, capture: true };
+      const outside = (event: Event) => {
+        if (!event.composedPath().includes(footer)) tabs.cancelAbandon();
+      };
+      footer.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
+            event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        footer.querySelector('button')?.focus({ preventScroll: true });
+        tabs.cancelAbandon();
+      }, options);
+      window.addEventListener('pointerdown', outside, options);
+      window.addEventListener('focusin', outside, options);
+      window.addEventListener('blur', tabs.cancelAbandon, { signal: events.signal });
+      document.addEventListener('visibilitychange', tabs.cancelAbandon, options);
+      return () => events.abort();
+    });
+  }
   // Career, the plan, the flight and the result reuse one scroller.
   function followPhase(panel: HTMLDivElement) {
     let phase = g.phase, tab = view;
@@ -316,9 +338,12 @@
       {:else}<Button size="sm" active disabled={!g.stations.length} onclick={() => (g.byStarship ? (uiStore.starship = 'launch') : g.launch())}>Launch</Button>{/if}
     </div>
   {:else if g.inFlight}
-    <div class="foot">
-      <Button size="xs" variant="ghost" onclick={() => g.abandon()}>Abandon</Button>
-      {#if romanStore.restoring}
+    <div class="foot" use:flightFooter>
+      <Button size={tabs.confirmingAbandon ? 'sm' : 'xs'} variant={tabs.confirmingAbandon ? 'default' : 'ghost'}
+        active={tabs.confirmingAbandon} aria-expanded={tabs.confirmingAbandon} onclick={tabs.toggleAbandon}>{tabs.confirmingAbandon ? 'Cancel' : 'Abandon'}</Button>
+      {#if tabs.confirmingAbandon}
+        <Button size="sm" variant="danger" onclick={tabs.confirmAbandon}>Discard flight</Button>
+      {:else if romanStore.restoring}
         {#if romanStore.failed}<Button size="sm" active onclick={() => romanStore.load()}>Try again</Button>{/if}
       {:else if g.isFlagship && paused && !romanStore.snap?.behind}
         <Button size="sm" active onclick={() => timeStore.togglePause()}>Resume</Button>
@@ -883,9 +908,16 @@
   .snd.off { color: var(--text-ghost); }
   .snd:hover { color: var(--text); }
   .snd:focus-visible { outline: 1px solid var(--accent); }
-  :global(.sheet) .snd { width: 40px; height: 40px; margin: -10px -6px -10px 0; }
+  :global(.sheet-titlebar):has(.views) { position: relative; padding-block: 0; }
+  :global(.sheet) .views :global(button) { min-width: 44px; min-height: 44px; }
+  :global(.sheet) .snd { margin: 0; }
   :global(.sheet) .snd :global(svg) { width: 17px; height: 17px; }
   .hdr { margin-right: 8px; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+  /* Give the clock its own line before it can squeeze the Command title. */
+  @media (max-width: 379px) {
+    :global(.sheet-titlebar):has(.views .hdr) :global(.sheet-title) { padding-bottom: 16px; }
+    :global(.sheet) .hdr { position: absolute; left: 14px; bottom: 4px; font-size: 11px; line-height: 1.35; white-space: nowrap; }
+  }
 
   .level { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
   .lv { font-size: 13px; color: var(--text); }

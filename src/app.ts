@@ -465,7 +465,12 @@ export class App {
     this.orreryCtrl = new OrreryController(this.scene3d, this.camera3d, this.camera, {
       setEarthVisible: (v) => this.setEarthVisible(v),
       clearSatSelection: () => { this.clearSelection(); this.hoveredSat = null; },
-      setViewMode3D: () => { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; },
+      setViewMode3D: () => {
+        // Restore the orbital lens and remove the horizon before framing the planets.
+        if (this.viewMode === ViewMode.VIEW_SKY) return this.exitSkyView();
+        this.viewMode = ViewMode.VIEW_3D;
+        uiStore.viewMode = ViewMode.VIEW_3D;
+      },
       setActiveLock: (lock) => { this.activeLock = lock; },
       onMoonClicked: () => {
         this.activeLock = TargetLock.MOON;

@@ -215,7 +215,10 @@
     cancelCountdown();
     if (still || !worldStore.auto || (!live && !failed) || pressed || catching || launchOff() ||
         uiStore.starship !== 'pad' || worldStore.scene !== 'pad') return;
-    if (worldStore.going || document.querySelector('#front-door details[open], #front-door a:hover, #front-door :focus-visible, #strip :focus-visible')) {
+    if (worldStore.going || document.querySelector(
+      '#front-door details[open], #front-door a:hover, #front-door summary:hover, #strip:hover, ' +
+      '#strip:active, #front-door a:active, #front-door summary:active, #front-door :focus-visible, #strip :focus-visible'
+    )) {
       name();
       return;
     }
@@ -307,19 +310,21 @@
     const el = document.getElementById('front-door')!;
     // Return from the credits or controls with a fresh countdown. A hidden tab simply pauses it.
     const restart = () => { if (worldStore.auto) byHerself(); };
-    const credits = el.querySelector('details');
-    const other = el.querySelector('a[data-go="catch"]');
+    const events = new AbortController();
+    const options = { signal: events.signal };
     const strip = document.getElementById('strip');
     const blurred = () => queueMicrotask(restart);
-    credits?.addEventListener('toggle', restart);
-    other?.addEventListener('pointerleave', restart);
-    el.addEventListener('focusout', blurred);
-    strip?.addEventListener('focusout', blurred);
+    el.querySelector('details')?.addEventListener('toggle', restart, options);
+    for (const target of [el.querySelector('a[data-go="catch"]'), el.querySelector('summary'), strip]) {
+      target?.addEventListener('pointerenter', restart, options);
+      target?.addEventListener('pointerleave', restart, options);
+    }
+    for (const target of [el, strip]) {
+      target?.addEventListener('focusin', restart, options);
+      target?.addEventListener('focusout', blurred, options);
+    }
     return () => {
-      credits?.removeEventListener('toggle', restart);
-      other?.removeEventListener('pointerleave', restart);
-      el.removeEventListener('focusout', blurred);
-      strip?.removeEventListener('focusout', blurred);
+      events.abort();
       d.on = null; clearTimeout(queuedLaunch); cancelLift?.(); cancelLaunch(); clearTimeout(quiet); cancelCountdown();
     };
   });
@@ -376,7 +381,15 @@
     if (!mode || (catching && CatchGame && !failed) || (mode === 'pad' && worldStore.scene !== 'pad')) return;
     // Skipping a launch must not also dismiss Command underneath.
     if (mode === 'pad' || e.key === 'Escape') e.stopImmediatePropagation();
-    if (e.key === 'Escape' && !e.repeat && (mode !== 'pad' || queuedLaunch || pressed || catching)) leave();
+    if (e.key !== 'Escape' || e.repeat || e.defaultPrevented || e.isComposing) return;
+    if (mode !== 'pad' || queuedLaunch || pressed || catching) leave();
+    else if (worldStore.auto && !worldStore.going) {
+      // Stop the countdown without changing the visit or losing the strip.
+      worldStore.auto = false;
+      cancelCountdown();
+      name();
+      settle();
+    }
   }
 
   /** Nothing under a full screen can be reached by the keyboard or a screen reader, but the strip of places can. */

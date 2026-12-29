@@ -3,9 +3,23 @@
   import { ViewMode } from '../types';
   import { uiStore } from '../stores/ui.svelte';
   import { ICON_HELP } from './shared/icons';
+
+  const sky = $derived(uiStore.viewMode === ViewMode.VIEW_SKY);
+  const map = $derived(uiStore.viewMode === ViewMode.VIEW_2D);
 </script>
 
 {#snippet helpIcon()}<span class="title-icon">{@html ICON_HELP}</span>{/snippet}
+
+{#snippet picks(touch: boolean)}
+  {#if uiStore.orreryMode}
+    <span class="ctrl-key">{touch ? 'Tap' : 'Click'} a planet</span><span class="ctrl-desc">Look closer</span>
+  {:else if sky}
+    <span class="ctrl-key">Double-{touch ? 'tap' : 'click'}</span><span class="ctrl-desc">Lock the beam on a satellite</span>
+  {:else if uiStore.satTogglesVisible && !uiStore.censusActive}
+    <span class="ctrl-key">{touch ? 'Tap' : 'Click'} satellite</span><span class="ctrl-desc">Select or deselect</span>
+    <span class="ctrl-key">Double-{touch ? 'tap' : 'click'}</span><span class="ctrl-desc">Follow a satellite</span>
+  {/if}
+{/snippet}
 
 <DraggableWindow title="Help" icon={helpIcon} modal bind:open={uiStore.infoModalOpen}>
   <!-- Tab must reach the scrolling instructions before the links at the end. -->
@@ -15,11 +29,14 @@
       <div class="section">
         <h3>Touch</h3>
         <div class="ctrl-table">
-          <span class="ctrl-key">1 finger drag</span><span class="ctrl-desc">Orbit camera</span>
-          <span class="ctrl-key">2 finger drag</span><span class="ctrl-desc">Pan camera</span>
-          <span class="ctrl-key">Pinch</span><span class="ctrl-desc">Zoom in / out</span>
-          <span class="ctrl-key">Tap satellite</span><span class="ctrl-desc">Select / deselect</span>
-          <span class="ctrl-key">Follow</span><span class="ctrl-desc">Keep the satellite centered</span>
+          <span class="ctrl-key">Drag</span><span class="ctrl-desc">{sky ? 'Look around' : map ? 'Pan the map' : 'Orbit the camera'}</span>
+          {#if sky}
+            <span class="ctrl-key">Tap the sky</span><span class="ctrl-desc">Aim the beam</span>
+          {:else if !map}
+            <span class="ctrl-key">Two-finger drag</span><span class="ctrl-desc">Pan the camera</span>
+          {/if}
+          <span class="ctrl-key">Pinch</span><span class="ctrl-desc">Zoom</span>
+          {@render picks(true)}
         </div>
       </div>
     </div>
@@ -27,11 +44,17 @@
       <div class="section">
         <h3>Mouse</h3>
         <div class="ctrl-table">
-          <span class="ctrl-key"><kbd>MMB</kbd> drag</span><span class="ctrl-desc">Orbit camera</span>
-          <span class="ctrl-key"><kbd>Shift</kbd>+<kbd>MMB</kbd> drag</span><span class="ctrl-desc">Pan camera</span>
-          <span class="ctrl-key"><kbd>Scroll</kbd></span><span class="ctrl-desc">Zoom in / out</span>
-          <span class="ctrl-key">Click satellite</span><span class="ctrl-desc">Select / deselect</span>
-          <span class="ctrl-key">Follow</span><span class="ctrl-desc">Keep the satellite centered</span>
+          {#if sky}
+            <span class="ctrl-key">Right-drag</span><span class="ctrl-desc">Look around</span>
+            <span class="ctrl-key">Click or drag</span><span class="ctrl-desc">Aim the beam</span>
+          {:else if map}
+            <span class="ctrl-key">Drag</span><span class="ctrl-desc">Pan the map</span>
+          {:else}
+            <span class="ctrl-key">Drag</span><span class="ctrl-desc">Orbit the camera</span>
+            <span class="ctrl-key"><kbd>Shift</kbd> + drag</span><span class="ctrl-desc">Pan the camera</span>
+          {/if}
+          <span class="ctrl-key">Scroll</span><span class="ctrl-desc">Zoom</span>
+          {@render picks(false)}
         </div>
       </div>
       <div class="section">
@@ -44,17 +67,21 @@
         </div>
         <div class="kb-group">
           <span class="kb-label">View</span>
-          <span class="kb-item"><kbd>M</kbd> 2D/3D</span>
-          <span class="kb-item"><kbd>S</kbd> sky</span>
+          {#if !uiStore.orreryMode}
+            {#if !sky}<span class="kb-item"><kbd>M</kbd> {map ? 'globe' : 'map'}</span>{/if}
+            <span class="kb-item"><kbd>S</kbd> {sky ? 'globe' : 'sky'}</span>
+          {/if}
           <span class="kb-item"><kbd>Home</kbd> reset</span>
           <span class="kb-item"><kbd>`</kbd> HUD</span>
         </div>
-        <div class="kb-group">
-          <span class="kb-label">Toggle</span>
-          {#if uiStore.viewMode !== ViewMode.VIEW_2D}<span class="kb-item"><kbd>C</kbd> clouds</span>{/if}
-          <span class="kb-item"><kbd>N</kbd> night</span>
-          {#if uiStore.viewMode !== ViewMode.VIEW_2D}<span class="kb-item"><kbd>L</kbd> orbits</span>{/if}
-        </div>
+        {#if !uiStore.orreryMode}
+          <div class="kb-group">
+            <span class="kb-label">Toggle</span>
+            {#if !map && !sky}<span class="kb-item"><kbd>C</kbd> clouds</span>{/if}
+            {#if !sky}<span class="kb-item"><kbd>N</kbd> night</span>{/if}
+            {#if !map}<span class="kb-item"><kbd>L</kbd> orbits</span>{/if}
+          </div>
+        {/if}
         <div class="kb-group">
           <span class="kb-label">Window</span>
           <span class="kb-item"><kbd>D</kbd> sources</span>
@@ -75,7 +102,7 @@
     </div>
     <div class="section">
       <h3>Play</h3>
-      <p class="play">Command, in the dock, is a career that walks you through every tool here for XP and levels, and missions that open as you level: run an imaging satellite past a hostile inspector, catch a fuel depot, assemble a station, intercept an enemy satellite. Orders reach your satellite only while one of your ground stations can see it.</p>
+      <p class="play">Open Command{uiStore.isMobile ? ' in the first tab' : ''} and choose Career. Pick a step to highlight the next control. Earn XP to unlock missions. During a mission, orders reach your satellite only when a ground station can see it.</p>
     </div>
     <div class="section">
       <h3>Credits</h3>

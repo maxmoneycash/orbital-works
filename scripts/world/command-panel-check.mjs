@@ -178,6 +178,64 @@ console.log('Command desktop open and close, shared links, phone sheets and auto
 }
 console.log('Designer to Command, delayed mobile load, Back, career tour, repeated Fly and rotation passed.');
 
+// A stray press on Abandon must leave the live clock, queued burn and
+// saved checkpoint intact. Only the separate confirmation may erase them.
+for (const mobile of [false, true]) for (const mission of ['first-watch', 'refuel']) {
+  const session = new Map();
+  const f = fixture(mobile, false, { session, path: '/command' });
+  const { game, ui, clock, flushSync } = f;
+  game.open(mission);
+  game.launch();
+  f.loadCommand();
+  game.order('lower');
+  game.suspend();
+  const key = 'orbital_command_flight', saved = session.get(key);
+  assert.ok(saved);
+  const { tabs } = f;
+  for (const paused of [true, false]) {
+    if (clock.paused !== paused) clock.togglePause();
+    tabs.toggleAbandon();
+    flushSync();
+    assert.ok(tabs.confirmingAbandon);
+    assert.equal(clock.paused, paused);
+    assert.equal(game.phase, 'ops');
+    assert.equal(game.snap.orders[0].kind, 'lower');
+    assert.equal(session.get(key), saved);
+    tabs.toggleAbandon(); // A double tap hits Cancel, not Discard.
+    flushSync();
+    assert.ok(!tabs.confirmingAbandon);
+    tabs.confirmAbandon();
+    assert.equal(game.phase, 'ops');
+  }
+  for (const leave of [
+    () => tabs.showCareer(),
+    () => { f.world.stop = 'moon'; },
+    () => { if (mobile) ui.closeMobileSheet(); else game.windowOpen = false; },
+    () => f.resize(mobile ? 1366 : 390),
+  ]) {
+    tabs.toggleAbandon();
+    flushSync();
+    assert.ok(tabs.confirmingAbandon);
+    leave();
+    flushSync();
+    assert.ok(!tabs.confirmingAbandon);
+    f.world.stop = 'earth';
+    game.open();
+    flushSync();
+    tabs.confirmAbandon();
+    assert.equal(session.get(key), saved);
+  }
+  tabs.toggleAbandon();
+  flushSync();
+  tabs.confirmAbandon();
+  flushSync();
+  assert.equal(game.phase, 'build');
+  assert.ok(!tabs.confirmingAbandon);
+  assert.ok(!session.has(key));
+  f.destroy();
+}
+console.log('Abandon preserved the queued burn and save on phone and desktop until explicit discard.');
+
 // Career can be the last tab used when a burn lands. Show the decision
 // on return, then the result if time runs out while reading Career.
 for (const mobile of [false, true]) {
@@ -510,11 +568,16 @@ console.log('Only a new saved launch replaced the previous Command flight.');
       let release;
       f.page.fetch = () => new Promise(resolve => { release = resolve; });
       const pending = f.game.chooseFlight('roman');
+      f.flushSync();
       assert.ok(f.roman.restoring);
       await f.game.chooseFlight('lookout'); // a second tap after choosing Roman
       assert.deepEqual(session, base);
       if (action === 'abandon') {
-        f.game.abandon();
+        f.tabs.toggleAbandon();
+        f.flushSync();
+        assert.ok(f.tabs.confirmingAbandon);
+        assert.deepEqual(session, base);
+        f.tabs.confirmAbandon();
         f.game.close();
         release(await trajectory());
         await pending;
@@ -527,7 +590,16 @@ console.log('Only a new saved launch replaced the previous Command flight.');
         assert.ok(f.roman.failed);
         assert.deepEqual(session, base);
         f.page.fetch = trajectory;
-        await f.roman.load();
+        // The download can finish while a decision is pending. A stale
+        // discard action must not erase the flight that just opened.
+        const retry = f.roman.load();
+        f.tabs.toggleAbandon();
+        f.flushSync();
+        assert.ok(f.tabs.confirmingAbandon);
+        await retry;
+        f.flushSync();
+        assert.ok(!f.tabs.confirmingAbandon);
+        f.tabs.confirmAbandon();
         assert.equal(f.roman.sim.pack(), saved);
         assert.equal(session.get(key), saved);
         assert.equal(session.has(lookout), false);

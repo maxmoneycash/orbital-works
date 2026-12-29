@@ -2,6 +2,7 @@ import { careerStore } from '../stores/career.svelte';
 import { gameStore } from '../stores/game.svelte';
 import { programStore } from '../stores/program.svelte';
 import { uiStore } from '../stores/ui.svelte';
+import { worldStore } from '../stores/world.svelte';
 import { preferences, savedFlag } from '../data/preferences';
 
 const shown = () => uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
@@ -49,6 +50,15 @@ export function flyDesign(entryId: string | undefined) {
 /** The panel owns its tabs and first-visit tour only while mounted. */
 export function createCommandTabs() {
   let view = $state<'career' | 'mission'>(gameStore.phase === 'off' ? 'career' : 'mission');
+  // Abandon also removes the checkpoint. A second press in the same spot
+  // cancels, and only this flight's visible footer can confirm.
+  let pending = $state.raw<{ phase: typeof gameStore.phase; mobile: boolean } | null>(null);
+  const canDiscard = () => pending && pending.phase === gameStore.phase && pending.mobile === uiStore.isMobile &&
+    gameStore.inFlight && gameStore.phase !== 'choose' && shown() && view === 'mission' &&
+    worldStore.stop === 'earth' && worldStore.scene !== 'out' && !uiStore.covered;
+  const cancelAbandon = () => { pending = null; };
+  $effect(() => { if (pending && !canDiscard()) cancelAbandon(); });
+
   let lastPhase = gameStore.phase;
   let lastFocus = gameStore.missionFocus;
   let wasOpen = shown();
@@ -80,5 +90,12 @@ export function createCommandTabs() {
     get focus() { return gameStore.missionFocus; },
     showCareer() { view = 'career'; },
     showMission() { view = 'mission'; },
+    get confirmingAbandon() { return !!pending; },
+    toggleAbandon() { pending = pending ? null : { phase: gameStore.phase, mobile: uiStore.isMobile }; },
+    cancelAbandon,
+    confirmAbandon() {
+      if (canDiscard()) gameStore.abandon();
+      cancelAbandon();
+    },
   };
 }
