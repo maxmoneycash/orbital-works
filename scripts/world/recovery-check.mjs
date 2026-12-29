@@ -49,10 +49,17 @@ function page({ state = { world: true }, online = true, noHistory = false, full 
       fn();
     }
   }
+  const current = new Set();
   const document = {
     hidden,
     documentElement: { dataset: { at: 'earth' } }, getElementById: id => id === 'front-door' ? new EventTarget() : notice,
-    querySelector: () => ({ setAttribute() {} }),
+    querySelector(selector) {
+      const go = selector.match(/data-go="([^"]+)"/)?.[1];
+      return {
+        setAttribute(key, value) { if (key === 'aria-current' && value === 'location') current.add(go); },
+        removeAttribute(key) { if (key === 'aria-current') current.delete(go); },
+      };
+    },
     addEventListener(type, fn) { context.addEventListener('document:' + type, fn); },
     removeEventListener(type, fn) { context.removeEventListener('document:' + type, fn); },
   };
@@ -79,7 +86,7 @@ function page({ state = { world: true }, online = true, noHistory = false, full 
   const fail = (src = entry) => send('error', { target: { tagName: 'SCRIPT', type: 'module', src, getAttribute: key => key === 'src' && src } });
   const visibility = hidden => { document.hidden = hidden; send('document:visibilitychange'); };
   const start = () => { send('orbital:entry'); send('DOMContentLoaded'); send('load'); };
-  return { button, notice, message, location, history, navigator, send, fail, door, choose, visibility, timers, advance, start };
+  return { button, notice, message, location, history, navigator, send, fail, door, choose, current, visibility, timers, advance, start };
 }
 
 // Only the affected history entry retries. Another open tab keeps its own state.
@@ -145,11 +152,13 @@ for (const issue of ['empty', 'stalled']) {
     assert(!tab.notice.hidden, issue + ' module left the page without a retry');
     assert.equal(tab.location.attempts, 0);
     tab.choose(pick);
+    assert.deepEqual([...tab.current], ['launch', 'catch'].includes(pick) ? ['pad'] : [pick], 'one current link during startup');
     tab.button.onclick();
     assert.equal(tab.location.attempts, 1);
     assert.equal(tab.location.href, route);
     const retry = page({ state: tab.history.state });
     assert.equal(retry.door.pick, pick);
+    assert.deepEqual([...retry.current], [...tab.current]);
     retry.fail();
     assert.equal(retry.location.attempts, 0, 'a manual retry cannot trigger an automatic second reload');
   }

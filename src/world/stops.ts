@@ -6,6 +6,8 @@
  * where in the world somebody is, so that it can be sent, reloaded and gone back to.
  */
 
+import { placeById } from '../voyage/places';
+
 export type StopId = 'pad' | 'earth' | 'moon' | 'roman' | 'deep';
 /** Somewhere to be: a stop, and what is open there. */
 export interface Spot {
@@ -56,7 +58,9 @@ export function spotOf(path: string, search = '', gallery?: unknown): Spot {
   if (is('starship')) return { stop: 'pad', at: 'free' };
   if (is('catch')) return { stop: 'pad', at: 'catch' };
   if (is('moon')) return q.has('land') ? { stop: 'moon', at: 'land' } : { stop: 'moon' };
-  const deep = path.match(/^\/(sky|found)(?:\/([a-z0-9]+))?\/?$/i);
+  // A retired slug (including hyphens or extra segments) belongs to its
+  // gallery. Only an exact picture ID may open the viewer.
+  const deep = path.match(/^\/(sky|found)(?:\/(.*?))?\/?$/i);
   if (deep) {
     const people = deep[1].toLowerCase() === 'found', id = deep[2]?.toLowerCase(), known = line(people).some((p) => p.id === id);
     const near = !id && typeof gallery === 'string' && line(people).some(p => p.id === gallery) ? gallery : undefined;
@@ -66,6 +70,27 @@ export function spotOf(path: string, search = '', gallery?: unknown): Spot {
   if (is('roman')) return { stop: 'roman' };
   if (q.has('story') || q.has('record')) return { stop: 'roman', at: q.get('story') === 'path' ? 'path' : 'story' };
   return { stop: 'pad' };
+}
+
+/** Give the tab and browser history the name of the visit. Camera
+ * coordinates and gallery swipes don't create new destinations. */
+export function visitTitle(path: string, search: string) {
+  const { stop, at, people } = spotOf(path, search);
+  const site = ' · Orbital Works';
+  if (stop === 'deep') {
+    const collection = people ? 'Found by people' : 'Deep space';
+    return (at ? placeById(at)!.name + ' · ' : '') + collection + site;
+  }
+  if (stop === 'earth') {
+    const q = new URLSearchParams(search);
+    if (/^\/command(?![a-z0-9-])/i.test(path) || q.has('m') || q.has('command')) return 'Command' + site;
+  }
+  if (at === 'land') return 'Moon landing' + site;
+  if (at === 'catch') return 'Catch' + site;
+  if (at === 'free') return 'Starship Evolution' + site;
+  if (at === 'story') return 'Roman’s story' + site;
+  if (at === 'path') return 'Roman’s path to L2' + site;
+  return STOPS[order(stop)].name + site;
 }
 
 /** And write one. */

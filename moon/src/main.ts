@@ -196,7 +196,10 @@ const actions: HudActions = {
     drive().catch(() => hud?.toast('Drive mode could not be loaded. Check the connection and try again.'));
   },
   land() {
-    land().catch(() => hud?.toast('The landing could not be loaded. Check the connection and try again.'));
+    land().catch(() => {
+      // On the bare base Orbital Works reports the error beside Land.
+      if (!bare) hud?.toast('The landing could not be loaded. Check the connection and try again.');
+    });
   },
 };
 
@@ -399,14 +402,14 @@ async function land() {
     w.assets.finish();
     if (!landing.enter()) {
       if (beforeLanding.lent) store.set({ buildMode: 'year' });
-      app.toast('Starship is not there to be flown.');
+      if (!bare) app.toast('Starship is not there to be flown.');
     }
   } catch (error) {
     if (approaching === request) throw error;
   } finally {
     if (approaching === request) {
       cancelLanding();
-      if (framed && !landing?.active) tell({ open: bare ? null : 'explore' });
+      if (framed && !landing?.active) tell({ open: bare ? null : 'explore', landingFailed: bare });
     }
   }
 }
@@ -521,6 +524,7 @@ async function fromSpace(w: World) {
       setBare(true);
       await way.up();
     },
+    current: () => approaching ? 'loading' : landing?.active ? 'land' : bare ? null : 'explore',
     open: (at?: string) => {
       if (at === 'land') {
         driving?.exit(true);

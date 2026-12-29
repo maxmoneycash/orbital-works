@@ -1443,6 +1443,9 @@ export class App {
     };
     uiStore.onExitStory = (why) => {
       if (!uiStore.romanStoryActive) return;
+      // Closing an in-app story restores the exact Earth or Roman visit.
+      // The popstate trip below closes the story as part of the flight.
+      if (why === 'skip' && !worldStore.going && (worldStore.backTo('/roman') || worldStore.backTo('/earth'))) return;
       // Read to the end: a step of the career.
       if (why === 'end') careerStore.mark('roman');
       uiStore.romanStoryActive = false;

@@ -128,7 +128,22 @@
   <!-- One world, opened wherever the address says (src/world/stops.ts reads it the same way). At the bare address that is Starship standing
        on the pad: it is drawn from this file, so it is there (and its button works) before any code or 3D has loaded; StarshipFilm.svelte
        takes it over. The strip of places down the side is here too, for the same reason. -->
-  <script>(function(){var q=new URLSearchParams(location.search),h=document.documentElement,p=location.pathname,at=function(x){return new RegExp('^/('+x+')(?![a-z0-9-])','i').test(p);},on=at('sky|found')?'deep':at('moon')?'moon':at('roman')||(q.has('story')&&q.get('story')!=='0')||q.has('record')?'roman':at('command|earth')||['command','m','d','story'].some(function(k){return q.has(k);})?'earth':'pad';window.__door={pick:null,at:0,on:null};h.dataset.at=on;if(on!=='pad'||at('starship'))return;h.dataset.door=at('catch')?'catch':'open';var l=document.createElement('link');l.rel='preload';l.as='image';l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';document.head.appendChild(l);})();</script>
+  <script>(function(){var q=new URLSearchParams(location.search), h=document.documentElement, p=location.pathname;
+    // Same precedence as spotOf, before fetching any scene's images.
+    function at(x) { return new RegExp('^/('+x+')(?![a-z0-9-])','i').test(p); }
+    var on = at('starship|catch') ? 'pad' : at('moon') ? 'moon' :
+      /^\/(sky|found)(\/|$)/i.test(p) ? 'deep' :
+      at('command|earth') || q.has('command') || q.has('m') || q.has('d') || q.get('story') === '0' ? 'earth' :
+      at('roman') || q.has('story') || q.has('record') ? 'roman' : 'pad';
+    window.__door={pick:null,at:0,on:null};
+    h.dataset.at=on;
+    if (on!=='pad'||at('starship')) return;
+    h.dataset.door=at('catch')?'catch':'open';
+    var l=document.createElement('link');
+    l.rel='preload'; l.as='image';
+    l.href=matchMedia('(max-aspect-ratio: 3/4)').matches?'/starship-pad-phone.webp':'/starship-pad.webp';
+    document.head.appendChild(l);
+  })();</script>
   <link rel="preload" href="/fonts/instrument-serif-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/geist-var-latin.woff2" as="font" type="font/woff2" crossorigin>
   <script id="texture-quality">
@@ -448,17 +463,24 @@
   </nav>
   <script>
     (function () {
-      var html = document.documentElement, cred = document.querySelector('#front-door details'), now = document.querySelector('#strip a[data-go="' + html.dataset.at + '"]');
-      if (now) now.setAttribute('aria-current', 'location');
+      var html = document.documentElement, cred = document.querySelector('#front-door details'), now;
+      function point(at) {
+        if (now) now.removeAttribute('aria-current');
+        html.dataset.at = at;
+        now = document.querySelector('#strip a[data-go="' + at + '"]');
+        if (now) now.setAttribute('aria-current', 'location');
+      }
+      point(html.dataset.at);
       // The app is still loading: remember the choice, and show it was heard.
       function queue(pick) {
         window.__door.pick = pick;
         window.__door.at = Date.now();
+        point(pick === 'launch' || pick === 'catch' ? 'pad' : pick);
         if (pick === 'launch') html.dataset.door = 'go';
         else if (pick === 'catch') html.dataset.door = 'catch';
         else {
-          html.dataset.at = pick;
           if (pick === 'pad' && html.dataset.door) html.dataset.door = 'open';
+          else if (html.dataset.door === 'go') html.dataset.door = 'still';
         }
       }
       // Consume an early choice before it can push a new history entry.

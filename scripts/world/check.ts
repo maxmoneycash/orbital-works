@@ -12,7 +12,7 @@ import { DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM } from '../../src/constants
 import { CameraController } from '../../src/interaction/camera-controller';
 import { PLACES } from '../../src/voyage/places';
 import { Arc, glide, settle, turnTo } from '../../src/world/arc';
-import { addressOf, closest, firstInLine, FOUND_IN, LINE, line, spotOf, STOPS, type Spot, type StopId } from '../../src/world/stops';
+import { addressOf, closest, firstInLine, FOUND_IN, LINE, line, spotOf, STOPS, visitTitle, type Spot, type StopId } from '../../src/world/stops';
 import { ROMAN_AT, Ways, type Host, type SceneId } from '../../src/world/ways';
 
 let bad = 0;
@@ -27,7 +27,16 @@ const part = (name: string, was: number) => console.log(bad === was ? 'ok  ' : '
   for (const s of spots) { const u = new URL(addressOf(s), 'https://x.test'), b = spotOf(u.pathname, u.search); is(b.stop === s.stop && b.at === s.at && !!b.people === !!s.people, `${addressOf(s)} and back (${JSON.stringify(b)})`); }
   // What has been sent around before.
   const old: [string, StopId, string?][] = [['/?story=0', 'earth'], ['/?story', 'roman', 'story'], ['/?record', 'roman', 'story'], ['/command', 'earth'], ['/command?roman=storm', 'earth'], ['/?command', 'earth'], ['/?m=refuel&alt=550', 'earth'], ['/?d=abc', 'earth'], ['/sky/orion?at=0,0,0&r=1', 'deep', 'orion'], ['/sky/pillars?lap=AQ', 'deep', 'pillars'], ['/found/lmc', 'deep', 'lmc'], ['/found/tree', 'deep'], ['/sky/nowhere', 'deep'], ['/moon/', 'moon'], ['/starship', 'pad', 'free'], ['/catch/', 'pad', 'catch'], ['/', 'pad'], ['/anything', 'pad'], ['/commander', 'pad'], ['/moonshine', 'pad']];
+  old.push(['/sky/old-name', 'deep'], ['/found/orion/obsolete', 'deep'], ['/sky/old%20place', 'deep'],
+    ['/catch?story', 'pad', 'catch'], ['/starship?m=assembly', 'pad', 'free'], ['/earth?story', 'earth'],
+    ['/roman?story=0', 'earth'], ['/command?record', 'earth'], ['/roman?d=test', 'earth']);
   for (const [u, stop, at] of old) { const x = new URL(u, 'https://x.test'), b = spotOf(x.pathname, x.search); is(b.stop === stop && b.at === at, `${u}: ${stop} ${at ?? ''} (${JSON.stringify(b)})`); }
+  const titles = spots.map(s => {
+    const url = new URL(addressOf(s), 'https://x.test');
+    return visitTitle(url.pathname, url.search);
+  });
+  is(new Set(titles).size === spots.length, 'distinct titles across the browser history, including Sky and Found');
+  is(visitTitle('/command', '') === visitTitle('/', '?m=refuel') && !titles.includes(visitTitle('/command', '')), 'Command has its own title');
   // The few lines in index.html that read the address before any code is there.
   const html = fs.readFileSync('index.html', 'utf8'), inline = html.match(/<script>(\(function\(\)\{var q=new URLSearchParams[\s\S]*?)<\/script>/)![1];
   for (const u of [...spots.map(addressOf), ...old.map((o) => o[0])]) {

@@ -7,6 +7,7 @@ import { setImmediate as turn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as THREE from 'three';
+import { Voyage } from '../../src/voyage/engine';
 import { HeldControls, IdleTimer, Keys, drag, gamepadReader, thumb } from '../../src/voyage/hands';
 import { Line } from '../../src/world/line';
 import type { Lead } from '../../src/world/lead';
@@ -52,8 +53,9 @@ console.log('ok   interrupted mouse takeover releases aim without dropping indep
   const location = new URL('https://example.test/sky/orion');
   const worldStore = { scene: 'place', shown: { place: true }, going: false, riding: false, ride() {} };
   const engine = {
-    stage: 'explore', waiting: 0, readout: { travelling: false }, fly() {},
+    stage: 'explore', waiting: 0, chosen: {}, readout: { travelling: false }, fly() {},
     view: { at: [0.2, 0.3, 0.1], az: 0.5, el: 0.2, d: 1, on: null },
+    get recoveryView() { return this.view; },
   };
   const page = exercise([
     part('worldStore.place = {', '// ── By herself'),
@@ -83,11 +85,16 @@ console.log('ok   interrupted mouse takeover releases aim without dropping indep
   page.visibilityChanged();
   const restored = page.viewFrom(page.pictureSearch('orion'));
   assert.equal(restored.el, -0.35, 'a phone can discard the tab before the next frame');
+  for (const at of [',0,1', '1,,0', '1,2,', ',,', '0,%20,0']) {
+    assert.equal(page.viewFrom('?at=' + at), null, 'incomplete coordinates use the regular entrance');
+  }
+  for (const r of ['', '%20']) assert.equal(page.viewFrom('?at=0,0,0&r=' + r).d, 1, 'blank zoom uses the default');
+  assert.equal(page.viewFrom('?at=0,0,0&r=0.002').d, 0.004, 'a real zoom remains bounded');
   assert.equal(page.pictureSearch('tree'), null, 'a preloaded picture cannot inherit a camera');
   const saved = location.href;
   engine.view.d = 1;
   engine.readout.travelling = true;
-  page.place.remember();
+  page.remember(engine, 3800);
   engine.readout.travelling = false;
   worldStore.riding = true;
   page.place.remember();
@@ -106,6 +113,38 @@ console.log('ok   interrupted mouse takeover releases aim without dropping indep
   assert.equal(page.pictureSearch('orion'), null, 'a lap from a different collection is ignored');
 }
 console.log('ok   save the last settled camera on departure without overwriting the new address');
+
+{
+  // Choose a close-up from far enough away to hide its caption. Browser
+  // Back can run before the first camera frame, bypassing place.remember.
+  const location = new URL('https://example.test/sky/orion?at=0,0,0&r=3.3&on=trapezium');
+  const v: Voyage = Object.assign(Object.create(Voyage.prototype), {
+    stage: 'explore', data: {}, ringK: 1, cam: new THREE.PerspectiveCamera(),
+    anchor: new THREE.Vector3(), pos: new THREE.Vector3(), readout: { travelling: false },
+    now: { d: 3.3, az: 0, el: 0 }, want: { d: 3.3, az: 0, el: 0 },
+  });
+  const page = exercise([
+    part('/** The address is the view', '$effect('),
+    part('v.onLap =', 'v.onThrough ='),
+    '({ remember, viewFrom })',
+  ].join('\n'), {
+    v, location, URLSearchParams, performance, chosen: null, pay: 0,
+    worldStore: { scene: 'place', shown: { place: true } }, place: { id: 'orion' }, home: '/sky',
+    history: { replaceState(_state: unknown, _title: string, url: string) { location.href = new URL(url, location).href; } },
+  });
+  for (const [n, id] of ['m43', 'filament'].entries()) {
+    v.travel({ kind: 'find', id, n, p: new THREE.Vector3(n / 2, 0.1, -0.15), from: 0.08,
+      u: 0.5, v: 0.4, deep: 0.15, color: [1, 1, 1] });
+    assert.equal(v.view.d, 3.3);
+    const expected = v.recoveryView;
+    assert.equal(expected.d, 0.08);
+    assert.deepEqual(structuredClone(page.viewFrom(location.search)), expected, 'Back, Forward and reload use the selected destination');
+    v.readout.travelling = true;
+    page.remember(v, performance.now() + 2000);
+    assert.deepEqual(structuredClone(page.viewFrom(location.search)), expected, 'never record an intermediate frame');
+  }
+}
+console.log('ok   changing finds twice before arrival saves the last destination immediately');
 
 const textures = new Set<THREE.Texture>();
 const files: string[] = [];

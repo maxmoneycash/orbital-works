@@ -14,7 +14,7 @@ const bundle = await build({
       export { worldStore as world, earthAddress } from './src/stores/world.svelte';
       export { romanStore as roman } from './src/stores/roman.svelte';
       export { FLAGSHIP } from './src/game/sim';
-      export { boardMission } from './src/front-door';
+      export { boardMission, flyMission } from './src/front-door';
       export { epochToUnix, unixToEpoch } from './src/astro/epoch';
       export { TimeSystem } from './src/simulation/time-system';
       export { gameStore as game, readChallenge } from './src/stores/game.svelte';
@@ -55,16 +55,17 @@ export const craft = {
   libraryParts: ['bus-smallsat', 'wing-rigid', 'pay-dove', 'ttc-sband'], customParts: [],
 };
 
-export function fixture(mobile, blocked = false, { data = new Map(), session = new Map(), path = '/earth', now } = {}) {
+export function fixture(mobile, blocked = false, { data = new Map(), session = new Map(), path = '/earth', now, state = {}, still = true } = {}) {
   const timers = new Map(), intervals = new Map();
   const events = new EventTarget();
   let serial = 0;
   const page = {
     module: { exports: {} }, innerWidth: mobile ? 390 : 1366,
     location: new URL(path, 'https://test.local'), URL, URLSearchParams, performance: now ? { now } : performance, queueMicrotask, console,
-    history: { state: {}, replaceState(_, __, path) { if (path) page.location = new URL(path, page.location); } },
+    history: { state, replaceState(next, _, path) { this.state = next; if (path) page.location = new URL(path, page.location); } },
     document: Object.assign(new EventTarget(), { hidden: false, querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {} } }),
-    navigator: { userAgent: '' }, Element: class {}, addEventListener: events.addEventListener.bind(events), matchMedia: () => ({ matches: true }),
+    navigator: { userAgent: '' }, Element: class {}, addEventListener: events.addEventListener.bind(events),
+    matchMedia: query => ({ matches: query.includes('prefers-reduced-motion') ? still : true }),
     setTimeout(fn, delay) { timers.set(++serial, { fn, delay }); return serial; },
     clearTimeout(id) { timers.delete(id); },
     setInterval(fn, delay) { intervals.set(++serial, { fn, delay }); return serial; },

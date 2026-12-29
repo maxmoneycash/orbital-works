@@ -28,6 +28,7 @@ export function earthAddress() {
 
 const visit = () => spotOf(location.pathname, location.search, history.state?.gallery);
 const here = typeof location !== 'undefined' ? visit() : ({ stop: 'earth' } as Spot);
+const missingPicture = here.stop === 'deep' && !here.at && !/^\/(sky|found)\/?$/i.test(location.pathname);
 const first = (s: Spot): SceneId => (s.stop === 'pad' ? 'pad' : s.stop === 'moon' ? 'base' : s.stop === 'deep' ? (s.at ? 'place' : 'line') : 'space');
 const still = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** How long one scene takes to come up over another, ms. */
@@ -47,10 +48,12 @@ class WorldStore extends Ways {
   startupFailed = false;
   near = $state(here.at && here.stop === 'deep' ? here.at : here.near ?? firstInLine(here.people));
   people = $state(!!here.people);
+  missingPicture = $state(missingPicture);
   // Even a direct Moon link waits for base.down() to reveal the frame.
   // Otherwise a browser error document covers the world during recovery.
   shown = $state({ pad: here.stop === 'pad', base: false, place: here.stop === 'deep' && !!here.at });
   baseless = $state(false);
+  landingLoad = $state<'idle' | 'loading' | 'failed'>('idle');
   riding = $state(false);
 
   /** How far along the line of places the view is: 0 on the pad, 1 at Earth, 4 at the pictures. Space and the pictures set it as they move. */
@@ -62,8 +65,9 @@ class WorldStore extends Ways {
   pass(id: string | null) { this.by = id; if (id === 'moon' && this.riding) this.stop = 'moon'; }
   /** The flight outward is what comes next: the page was opened on the pad, and nobody has chosen anything else. */
   toFly = false;
-  /** Left alone, she goes on by herself. */
-  auto = $state(!still && here.stop === 'pad' && !here.at);
+  /** A fresh visit can launch by itself. Reload or Back on a pad the
+   * pilot returned to must not restart the countdown and erase Forward. */
+  auto = $state(!still && here.stop === 'pad' && !here.at && !history.state?.world);
   passing(id: string | null) {
     // Pictures passing on the way home are not new gallery selections.
     if (id && this.stop === 'deep') this.near = id;
@@ -74,6 +78,25 @@ class WorldStore extends Ways {
   readonly busy = $derived(Object.values(this.holds).some(Boolean));
   hold(who: string, on: boolean) { if (!!this.holds[who] !== on) this.holds[who] = on; }
   readonly still = still;
+
+  // Only a visit opened from its own parent can close with browser Back.
+  // Don't infer the previous page from history.length or the referrer.
+  private returning = false;
+  backTo(parent: string) {
+    if (history.state?.parent !== parent || history.length < 2) return false;
+    if (!this.returning) {
+      this.returning = true;
+      if (this.scene === 'place' && !this.going) this.place?.remember?.();
+      history.back();
+    }
+    return true;
+  }
+
+  override go(to: Spot, push = true) {
+    this.missingPicture = false;
+    if (push && !to.at && (to.stop === 'pad' || to.stop === 'deep') && this.backTo(addressOf(to))) return;
+    super.go(to, push);
+  }
 
   /** The overlay may have mounted on another stop if the strip was
    * used before startup. Give a shared design the same view on Back. */
@@ -111,8 +134,13 @@ class WorldStore extends Ways {
       address: () => addressOf(visit()),
       setAddress: (next, push) => {
         if (next === '/earth') next = earthAddress();
-        if (push) history.pushState({ world: true }, '', next);
-        else history.replaceState({ world: true }, '', next);
+        if (!push) return history.replaceState({ world: true }, '', next);
+        const from = addressOf(visit());
+        const child = (from === '/' && (next === '/catch' || next === '/starship')) ||
+          (from === '/moon' && next === '/moon?land' && this.scene === 'base' && !this.going && !location.hash && !this.busy) ||
+          ((from === '/roman' || from === '/earth') && next.startsWith('/?story')) ||
+          ((from === '/sky' || from === '/found') && next === from + '/' + history.state?.gallery);
+        history.pushState(child ? { world: true, parent: from } : { world: true }, '', next);
       },
       release: () => uiStore.releaseTracker(),
       wake: () => uiStore.wakeRenderer(),
@@ -122,9 +150,12 @@ class WorldStore extends Ways {
     }, here, BLEND);
     this.scene = this.up;
     if (typeof window === 'undefined') return;
-    history.replaceState({ ...history.state, world: true }, '');
+    const state = { ...history.state, world: true };
+    if (missingPicture) history.replaceState(state, '', addressOf(here));
+    else history.replaceState(state, '');
     addEventListener('popstate', () => {
       if (this.startupFailed) return location.reload();
+      this.returning = this.auto = false;
       this.go(visit(), false);
       this.showSharedDesign();
     });

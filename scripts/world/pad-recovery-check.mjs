@@ -74,6 +74,7 @@ const fixture = `
   import { loadDeadline } from './src/voyage/deadline';
   export { flushSync };
   export const uiStore = $state({ starship: 'pad', releaseTracker() {}, wakeRenderer() {} });
+  export const worldStore = $state({ ...world });
   export const mount = expose => $effect.root(() => {
     ${script.replace("??= import('./CatchGame.svelte')", "??= new Promise(() => {})")}
     expose({
@@ -82,6 +83,7 @@ const fixture = `
       get covered() { return inside; },
       get active() { return catching && live && !pressed && !handedOff && !failed; },
       bind(target) { frame = target; }, onMessage, onKey, choose, retryFrame,
+      loaded() { frameLoaded({ currentTarget: frame }); },
     });
   });
 `;
@@ -93,12 +95,12 @@ const bundle = await build({
 function visit({ still = false, preloading = false } = {}) {
   let now = 0, host;
   const actions = [], timers = new Map(), location = new URL('https://fixture.local/');
-  const worldStore = {
+  const world = {
     stop: 'pad', scene: preloading ? 'space' : 'pad', shown: { pad: !preloading }, still, auto: false,
     hold() {}, go(to) { actions.push(to.stop); }, ride() { actions.push('ride'); },
   };
   const env = {
-    module: {}, queueMicrotask, location, worldStore, isLite: false, onMount() {}, history: { pushState() {} },
+    module: {}, queueMicrotask, location, world, isLite: false, onMount() {}, history: { pushState() {} },
     gameStore: { launch() { actions.push('mission'); } }, careerStore: { load() {}, mark() { actions.push('mark'); } },
     document: Object.assign(new EventTarget(), { documentElement: { dataset: {} }, getElementById() {} }),
     performance: { now: () => now }, Date: { now: () => now },
@@ -107,13 +109,13 @@ function visit({ still = false, preloading = false } = {}) {
   };
   env.window = env;
   runInNewContext(bundle.outputFiles[0].text, env);
-  const { uiStore, mount, flushSync } = env.module.exports;
+  const { uiStore, worldStore, mount, flushSync } = env.module.exports;
   const stop = mount(api => { host = api; });
   const pad = worldStore.pad;
   let frame, previous;
   function draw() {
     flushSync();
-    if (host.key !== previous) {
+    if (uiStore.starship && host.key !== previous) {
       previous = host.key;
       const site = { pause(value) { this.paused = value; }, lift() { this.lifted = true; } };
       frame = { style: {}, contentWindow: { postMessage() {}, __starship: site } };
@@ -124,9 +126,11 @@ function visit({ still = false, preloading = false } = {}) {
   }
   draw();
   return {
-    host, pad, actions, stop, timers, draw,
+    host, pad, actions, stop, timers, draw, uiStore, worldStore,
+    get door() { return env.document.documentElement.dataset.door; },
     async open(at) { await pad.open(at); return draw(); },
     command() {
+      worldStore.stop = 'earth';
       worldStore.scene = 'space';
       worldStore.shown.pad = false;
       pad.off();
@@ -150,6 +154,76 @@ function visit({ still = false, preloading = false } = {}) {
 }
 
 const missed = [];
+for (const state of ['loading', 'ready', 'failed']) {
+  const p = visit();
+  await p.open('free');
+  if (state === 'ready') { p.host.loaded(); p.draw(); }
+  if (state === 'failed') p.advance(45_000);
+  const door = p.door;
+  // Before Earth is ready, Back and Forward can reverse on the same frame.
+  p.worldStore.stop = 'earth';
+  await p.pad.up();
+  p.worldStore.stop = 'pad';
+  await p.pad.down();
+  await p.open('free');
+  if (p.door !== door) missed.push('launch controls over ' + state + ' Evolution');
+  p.stop();
+}
+{
+  const p = visit();
+  await p.open();
+  p.worldStore.stop = 'moon';
+  await p.pad.up();
+  if (p.door !== 'still') missed.push('Starship status while waiting for the Moon');
+  p.send({ phase: 'fail' });
+  if (p.door !== 'still') missed.push('late frame failure reopened the launch pad');
+  p.stop();
+}
+{
+  const p = visit();
+  await p.open('free');
+  if (p.door !== 'go') missed.push('silent Evolution load');
+  p.advance(45_000);
+  assert.equal(p.door, 'still', 'only the failure and retry belong over the pad');
+  p.host.retryFrame();
+  p.draw();
+  if (p.door !== 'go') missed.push('silent Evolution retry');
+  p.host.loaded();
+  p.draw();
+  assert.equal(p.door, undefined, 'the live Evolution view clears the loading status');
+  p.stop();
+}
+for (const stop of ['pad', 'roman', 'moon', 'deep']) {
+  for (const finish of ['done', 'timeout']) {
+    const p = visit();
+    p.send({ phase: 'pad' });
+    const launch = p.command();
+    // Back changes the destination before the flight to it starts.
+    p.worldStore.stop = stop;
+    p.draw();
+    if (p.uiStore.starship === 'launch') missed.push('launch over ' + stop);
+    if (finish === 'done') p.send({ phase: 'done' }, launch);
+    else p.advance(45_000);
+    if (p.actions.length) missed.push('mission after Back to ' + stop + ' via ' + finish);
+    p.stop();
+  }
+}
+{
+  const p = visit();
+  p.send({ phase: 'pad' });
+  const old = p.command();
+  p.worldStore.stop = 'roman';
+  p.draw();
+  // Forward and Launch again before the old frame's outro finishes.
+  p.worldStore.stop = 'earth';
+  p.uiStore.starship = 'launch';
+  const current = p.draw();
+  p.send({ phase: 'done' }, old);
+  assert.deepEqual(p.actions, [], 'the previous launch cannot finish the next one');
+  p.send({ phase: 'done' }, current);
+  assert.deepEqual(p.actions, ['mark', 'mission']);
+  p.stop();
+}
 for (const via of [undefined, 'catch']) {
   const p = visit();
   for (let i = 0; i < 4; i++) {

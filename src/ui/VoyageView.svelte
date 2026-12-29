@@ -263,17 +263,25 @@
     return location.pathname.toLowerCase().replace(/\/$/, '') === `${home}/${id}` ? location.search : null;
   }
   function viewFrom(search: string): View | null {
-    const q = new URLSearchParams(search), at = (q.get('at') ?? '').split(',').map(Number), n = (k: string, or: number, lo: number, hi: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or; };
-    if (!q.has('at') || at.length !== 3 || !at.every((x) => Number.isFinite(x) && Math.abs(x) < 6)) return null;
+    // An incomplete link can end after a comma or "r=". Empty fields
+    // must not turn into a zero coordinate or maximum zoom.
+    const q = new URLSearchParams(search);
+    const read = (s: string | null) => s?.trim() ? Number(s) : NaN;
+    const at = (q.get('at') ?? '').split(',').map(read);
+    if (at.length !== 3 || !at.every((x) => Number.isFinite(x) && Math.abs(x) < 6)) return null;
+    const n = (k: string, or: number, lo: number, hi: number) => {
+      const v = read(q.get(k));
+      return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or;
+    };
     return { at: [at[0], at[1], at[2]], d: n('r', 1, 0.004, 8), az: n('az', 0, -7, 7), el: n('el', 0, -1.45, 1.45), on: q.get('on') };
   }
   let savedAt = -Infinity;
-  const address = (v: Voyage) => { const a = v.view; return `${home}/${place!.id}?at=${a.at.join(',')}&r=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
+  const address = (v: Voyage) => { const a = v.recoveryView; return `${home}/${place!.id}?at=${a.at.join(',')}&r=${a.d}&az=${a.az}&el=${a.el}${a.on ? `&on=${a.on}` : ''}`; };
   // Sample sparingly while moving, then save once more before a flight or
   // a new history entry. A fading picture no longer owns the address.
   function remember(v: Voyage | null = engine, now?: number) {
-    if (v?.stage !== 'explore' || v.readout.travelling || !chosen) return;
-    if (now !== undefined && (now - savedAt < 1200 || v.waiting > 3)) return;
+    if (v?.stage !== 'explore' || !v.chosen) return;
+    if (now !== undefined && (v.readout.travelling || now - savedAt < 1200 || v.waiting > 3)) return;
     if (worldStore.going || worldStore.riding || worldStore.scene !== 'place' || !worldStore.shown.place) return;
     if (!place || pictureSearch(place.id) === null) return;
     savedAt = now ?? performance.now();
@@ -536,7 +544,14 @@
         quiet = false;
         if (s !== 'fly') { won = null; lapping = false; split = null; }
       };
-      v.onLap = (n) => lapped(v!, n); v.onArrive = (t) => { chosen = t; if (!t) pay = 0; }; v.onFind = (id) => reached(p.id, id);
+      v.onLap = (n) => lapped(v!, n);
+      v.onArrive = (t) => {
+        chosen = t;
+        // The old caption clears when a trip starts. Save its destination
+        // now, before Back or reload can interrupt the camera.
+        if (!t) { pay = 0; remember(v); }
+      };
+      v.onFind = (id) => reached(p.id, id);
       v.onThrough = () => { if (engine === v) finishPassage(true); };
       await v.enter(p, sent ? null : restoreView ?? viewFrom(search), advanced, !!sent || onto || worldStore.riding, seen || !!restoreView, load.signal, here);
       if (load.signal.aborted) return;
@@ -911,7 +926,7 @@
           <h2>{place.name}</h2><p class="big">{clock(timeOf(sent) ?? 0)}</p>
           {#if held}<button class="go" onclick={restart}>{@html ICON_STARSHIP}Race</button>{:else}<i class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i>{/if}
         </div>
-      {:else if (stage === 'loading' || stage === 'picture') && worldStore.scene === 'place' && !worldStore.going && !worldStore.riding}
+      {:else if (stage === 'loading' || stage === 'picture') && worldStore.scene === 'place' && !departing && enteringPicture() && !worldStore.riding}
         <!-- A restored camera goes straight to its caption. Only a normal
              arrival leaves time for the full title to fade away. -->
         <div class="title" out:fade={{ duration: still || open || failed ? 0 : 1100 }}><h2>{place.name}</h2>{#if people}<p class="lead">{place.line}</p>{/if}<i class="load" class:done={stage !== 'loading'} role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>

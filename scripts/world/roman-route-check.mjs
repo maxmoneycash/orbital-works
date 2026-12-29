@@ -21,8 +21,10 @@ function visit(path, mobile) {
   const { world, ui, page } = f;
   const history = [], flights = [];
   page.document.documentElement.toggleAttribute = () => {};
+  page.history.length = 1;
   page.history.pushState = (state, title, next) => {
-    history.push(page.location);
+    history.push(Object.assign(page.location, { state: page.history.state }));
+    page.history.length++;
     page.history.replaceState(state, title, next);
   };
   let wait = 0;
@@ -47,11 +49,35 @@ function visit(path, mobile) {
     ready: ready.promise, halt() {},
     fly: async to => { if (to === 'roman') await tracker.fly(to); else flights.push(to); },
   });
-  const restore = url => { page.location = url; f.events.dispatchEvent(new Event('popstate')); };
+  const restore = url => { page.location = url; page.history.state = url.state; f.events.dispatchEvent(new Event('popstate')); };
+  page.history.back = () => queueMicrotask(() => restore(history.pop()));
   return { ...f, history, tracker, ready, flights, restore, waited: () => wait };
 }
 
 for (const mobile of [false, true]) {
+  // Close consumes only the story visit. Rapid presses leave Forward
+  // available and can never skip over the page that opened it.
+  for (const path of ['/earth', '/roman', '/command?m=assembly&alt=500']) {
+    const f = visit(path, mobile);
+    f.tracker.deepSpace.roman = {};
+    f.world.begin();
+    f.ready.resolve();
+    await tick();
+    f.world.go({ stop: 'roman', at: 'story' });
+    await tick();
+    assert(f.ui.romanStoryActive);
+    const story = Object.assign(f.page.location, { state: f.page.history.state });
+    f.ui.onExitStory('skip');
+    f.ui.onExitStory('skip');
+    await tick();
+    assert(!f.ui.romanStoryActive && !f.history.length);
+    assert.equal(f.page.location.pathname + f.page.location.search, path);
+    f.restore(story);
+    await tick();
+    assert(f.ui.romanStoryActive);
+    f.destroy();
+  }
+
   // The story can be closed before the first camera pose, even offline.
   for (const path of ['/?story', '/?story=path']) {
     const f = visit(path, mobile);

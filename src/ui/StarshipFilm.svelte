@@ -67,6 +67,7 @@
   let handedOff = $state(false);
   let queuedLaunch = 0;
   let phase = $state('');
+  const waitingForEvolution = $derived(shown === 'free' && phase !== 'ready');
   // A blocked frame cannot send 'fail'. Bound visible waiting per phase,
   // including a countdown or staging interrupted by graphics loss.
   $effect(() => {
@@ -148,10 +149,15 @@
       });
     },
     async up() {
-      clearTimeout(quiet); cancelCountdown(); worldStore.auto = false; if (uiStore.starship !== 'pad' || !live) { door('go'); return; }
+      clearTimeout(quiet); cancelCountdown(); worldStore.auto = false;
+      // Back can reverse before space is ready. Evolution keeps its own
+      // camera and controls. A cold pad yields to the journey's progress bar.
+      if (uiStore.starship !== 'pad') return;
+      if (!live) { door('still'); return; }
       door(null); if (catching) html().dataset.door = 'catch'; await lift(1, 1.7);
     },
     async down() {
+      if (uiStore.starship !== 'pad') return;
       // A reversal can return to an active Catch. It is already driving
       // the camera, and keeps the pad's own render loop paused.
       if (!catching) site()?.pause(false);
@@ -177,13 +183,15 @@
       // Back can jump straight from a countdown into Catch or Evolution.
       // Retire the launched stack before the new visit can accept messages.
       if (pressed) {
-        if (flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close();
+        // An outward tour never opened Command. A pre-existing plan is
+        // still the pilot's, and closing it would rewrite the Back URL.
+        if (!outward && flying && gameStore.phase === 'build' && !gameStore.inFlight) gameStore.close();
         worldStore.toFly = false;
         fresh();
         take++;
       }
       if (at === 'free') {
-        if (uiStore.starship !== 'free') { door('still'); fresh(); uiStore.starship = 'free'; }
+        if (uiStore.starship !== 'free') { door('go'); fresh(); uiStore.starship = 'free'; }
         return;
       }
       if (uiStore.starship !== 'pad') { fresh(); uiStore.starship = 'pad'; door(at ? 'go' : 'open'); }
@@ -266,7 +274,7 @@
     if (phase === 'fail') {
       failed = true; live = false; tell(false); if (catching) return;
       if (pressed) arrive(false);
-      else if (worldStore.scene === 'pad') {
+      else if (worldStore.scene === 'pad' && worldStore.stop === 'pad') {
         door('open');
         settle();
         if (!worldStore.auto || still || launchOff()) uiStore.releaseTracker();
@@ -326,10 +334,11 @@
   }
   function frameFailed() {
     if (mode === 'pad') onPad('fail');
-    else if (mode === 'free') failed = true;
+    else if (mode === 'free') { failed = true; door('still'); }
     else if (mode === 'launch') leave();
   }
   function retryFrame() {
+    if (mode === 'free') door('go');
     failed = false;
     phase = '';
     take++;
@@ -389,7 +398,16 @@
     if (mode !== 'free' || failed) inside = false;
     if (mode !== 'pad') phase = '';
     // Command opens its launch directly, even while Earth has a cached pad.
-    if (mode === 'launch') { clearTimeout(gone); resting = false; fresh(); }
+    if (mode === 'launch') {
+      clearTimeout(gone); resting = false; fresh();
+      // Back leaves the build on Earth. A late launch would start the
+      // mission and replace the destination's address with /command.
+      if (worldStore.stop !== 'earth') {
+        uiStore.starship = null;
+        // Forward can bring Command back before the outgoing frame fades.
+        untrack(() => take++);
+      }
+    }
   });
   let skip: HTMLButtonElement | undefined = $state();
   $effect(() => { if (pressed && skip && !outward) untrack(() => skip?.focus({ preventScroll: true })); });
@@ -405,7 +423,7 @@
 {/snippet}
 
 {#if mode}
-  <div class="starship" class:door={shown === 'pad' || (shown === 'free' && phase !== 'ready')} class:live class:rest={resting} class:up={shown === 'launch' || worldStore.shown.pad} style="--blend: {BLEND}ms" bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
+  <div class="starship" class:door={shown === 'pad' || waitingForEvolution} class:live class:rest={resting} class:up={shown === 'launch' || worldStore.shown.pad} style="--blend: {BLEND}ms" bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
     aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still || shown === 'pad' ? 0 : 450 }}>
     {#if retryable}
       <div class="pl unavailable">
@@ -416,7 +434,7 @@
     {:else}
       <!-- Separate documents need separate message sources and Back history. -->
       {#key shown + take}
-        <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
+        <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={waitingForEvolution || (shown === 'pad' && !flying)}
           src={address(shown)} onload={frameLoaded}></iframe>
       {/key}
       {#if shown === 'pad' && catching}

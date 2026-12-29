@@ -9,9 +9,10 @@
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import { worldStore } from '../stores/world.svelte';
+  import { gameStore } from '../stores/game.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { voyageStore } from '../stores/voyage.svelte';
-  import { line, STOPS } from '../world/stops';
+  import { line, STOPS, visitTitle } from '../world/stops';
   import { PLACES } from '../voyage/places';
   import { file } from '../voyage/load';
   import { clock } from '../voyage/lap';
@@ -53,6 +54,8 @@
   const here = $derived(!w.going && (missingBase || (w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
   const missingPath = $derived(w.stop === 'roman' && uiStore.romanPath === 'failed');
   const waitingForRoman = $derived(words && here && w.stop === 'roman' && !missingPath && uiStore.romanModel === 'loading');
+  const waitingForLanding = $derived(words && here && w.scene === 'base' && w.landingLoad === 'loading');
+  const missingLanding = $derived(w.scene === 'base' && w.landingLoad === 'failed');
   const missingRoman = $derived(w.stop === 'roman' && uiStore.romanModel === 'failed');
 
   function on() { if (deep && near) w.go({ stop: 'deep', at: near.id, people: w.people }); else if (w.stop === 'moon') w.go({ stop: 'moon', at: 'land' }); else if (w.stop === 'roman') w.go({ stop: 'roman', at: 'story' }); }
@@ -60,6 +63,19 @@
   // ── The strip, out of index.html ──
   let strip: HTMLElement | null = $state(null);
   onMount(() => { strip = document.getElementById('strip'); });
+  // The address changes at takeoff, at handoffs on autopilot, and when
+  // Command opens or closes without moving the camera.
+  $effect(() => {
+    void w.stop; void w.going; void w.scene; void w.riding;
+    void w.busy; void uiStore.romanStoryActive; void gameStore.phase;
+    const next = visitTitle(location.pathname, location.search);
+    if (document.title !== next) document.title = next;
+  });
+  $effect(() => {
+    if (!w.missingPicture || !here) return;
+    const timer = setTimeout(() => w.missingPicture = false, 6000);
+    return () => clearTimeout(timer);
+  });
   $effect(() => {
     if (!strip) return; strip.classList.toggle('off', away); document.documentElement.dataset.at = w.stop;
     for (const a of strip.querySelectorAll<HTMLElement>('a[data-go]')) if (a.dataset.go === w.stop) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
@@ -256,7 +272,9 @@
         {/key}
       {/if}
       {#if here}
+        {#if deep && w.missingPicture}<p role="status">That picture isn’t in this collection.</p>{/if}
         {#if missingBase}<p role="status">Couldn’t load the base.</p>{/if}
+        {#if missingLanding}<p role="status">Couldn’t load the landing.</p>{/if}
         {#if missingPath}<p role="status">Couldn’t load Roman’s path.</p>
         {:else if missingRoman}<p role="status">Couldn’t load the telescope.</p>{/if}
         <div class="pl-acts" in:fade={{ duration: still ? 0 : 420, delay: still ? 0 : 160 }}>
@@ -265,7 +283,7 @@
           {:else if missingPath}
             <button class="pl-go" onclick={() => uiStore.onRetryRoman?.()}>Try again</button>
           {:else if w.stop === 'moon'}
-            <button class="pl-go" onclick={on}>{@html LAND}Land</button>
+            <button class="pl-go" onclick={on} disabled={waitingForLanding}>{@html LAND}{missingLanding ? 'Try again' : 'Land'}</button>
             <button class="pl-glass" onclick={() => w.base?.open('explore')}>Explore</button>
           {:else if w.stop === 'roman'}
             <button class="pl-go" onclick={on}>{@html IN}Look inside</button>
@@ -283,7 +301,7 @@
   {#if restoring}<span role="status">Restoring the view…</span>{/if}
   {#if canReload}<button class="pl-go" onclick={() => location.reload()}>Reload page</button>{/if}
 </dialog>
-{#if !interrupted && (w.slow || waitingForRoman)}<i class="wait" class:below={waitingForRoman} data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
+{#if !interrupted && (w.slow || waitingForRoman || waitingForLanding)}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: still ? 0 : 250 }}></i>{/if}
 
 <style>
   .restore[open] {
@@ -335,8 +353,7 @@
   .further button:focus-visible span { opacity: 1; transform: none; }
   @media (hover: hover) { .further button:hover i { transform: scale(1.7); opacity: 1; } .further button:hover span { opacity: 1; transform: none; } }
 
-  .wait { position: fixed; z-index: 3004; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); width: 140px; height: 2px; margin-left: -70px; border-radius: 1px; overflow: hidden; background: rgba(255, 255, 255, 0.18); pointer-events: none !important; }
-  .wait.below { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .wait { position: fixed; z-index: 3004; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); width: 140px; height: 2px; margin-left: -70px; border-radius: 1px; overflow: hidden; background: rgba(255, 255, 255, 0.18); pointer-events: none !important; }
   .wait::after { content: ''; position: absolute; inset: 0; border-radius: 1px; background: #fff; transform-origin: 0 0; animation: wait 1.5s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
   @keyframes wait { 0% { transform: translateX(-100%) scaleX(0.4); } 100% { transform: translateX(100%) scaleX(0.6); } }
 
