@@ -186,6 +186,79 @@ for (const bad of ['{', '{"version":1,"link":null}', '{"version":2}', JSON.strin
 }
 console.log('Unreadable checkpoints still allow planning, launch and exit.');
 
+// No room beyond the previous save. Losing old log lines is preferable to
+// losing the burn, the deployment or the entire mission on a phone discard.
+for (const mission of ['first-watch', 'assembly', 'roman']) {
+  const roman = mission === 'roman', slot = roman ? 'orbital_roman_flight' : key;
+  const tab = new Map();
+  const visit = mobile => {
+    const p = fixture(mobile, false, { session: tab, path: '/command' });
+    if (roman) p.page.fetch = async () => ({
+      ok: true, json: async () => JSON.parse(readFileSync('public/data/deep-space.json', 'utf8')),
+    });
+    return p;
+  };
+  const a = visit(false);
+  a.clock.epoch = a.unixToEpoch(launch);
+  a.game.open(roman ? a.FLAGSHIP.id : mission);
+  if (roman) {
+    await a.roman.load();
+    a.game.flyRoman(a.roman.newSim(47));
+  } else a.game.launch();
+  if (mission === 'assembly') {
+    a.game.sim.advanceTo(a.game.sim.t + 3600);
+    a.game.suspend();
+    assert.ok(a.game.sim.log.some(line => line.tone === 'quiet'));
+  }
+  const limit = tab.get(slot).length;
+  tab.set = (k, value) => {
+    if (value.length > limit) throw new DOMException('full', 'QuotaExceededError');
+    return Map.prototype.set.call(tab, k, value);
+  };
+  if (roman) {
+    a.roman.unfold('array');
+    a.roman.tick(a.roman.sim.t + 15);
+    a.roman.tick(a.roman.sim.t + 15);
+  } else a.game.order('raise');
+  a.game.suspend();
+  const capture = p => roman ? JSON.parse(p.roman.sim.pack()) : JSON.parse(JSON.stringify(p.game.sim.checkpoint()));
+  const expected = capture(a);
+  assert.ok(expected.log.length, 'saving under pressure changed the live log');
+  assert.ok(roman ? expected.parts.array > 0 : expected.orders.length === 1);
+  a.destroy();
+
+  const b = visit(true);
+  await b.game.reopen();
+  assert.equal(b.game.phase, 'ops', mission);
+  assert.ok(b.clock.paused);
+  const log = mission === 'assembly' ? expected.log.filter(line => line.tone !== 'quiet') : [];
+  assert.deepEqual(capture(b), { ...expected, log });
+  b.game.abandon();
+  b.game.close();
+  assert.ok(!tab.has(slot));
+  b.destroy();
+}
+console.log('First watch, Assembly and Roman resumed without growing the previous save.');
+
+// If no replacement fits, keep the last valid pass. A later save can
+// still capture the pending order without asking the pilot to repeat it.
+for (const reason of ['QuotaExceededError', 'SecurityError']) {
+  const tab = new Map();
+  const a = fixture(true, false, { session: tab });
+  a.game.open('first-watch');
+  a.game.launch();
+  const previous = tab.get(key);
+  let attempts = 0;
+  tab.set = () => { attempts++; throw new DOMException('unavailable', reason); };
+  a.game.order('raise');
+  assert.equal(attempts, reason === 'QuotaExceededError' ? 2 : 1);
+  assert.equal(tab.get(key), previous);
+  delete tab.set;
+  a.game.suspend();
+  assert.equal(JSON.parse(tab.get(key)).flight.orders[0].kind, 'raise');
+  a.destroy();
+}
+
 // Roman flies on the same tracker clock but saves its own trajectory.
 // Interrupt Next event before its first two-second periodic save.
 {

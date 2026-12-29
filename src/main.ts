@@ -29,6 +29,10 @@ const stepping = new URLSearchParams(location.search).has('record');
 if (document.hidden && !stepping) void whenVisible(document).then(start);
 else start();
 
+// A module can finish downloading without executing (for example, an empty
+// response). Let the static launch controls know the app took over.
+window.dispatchEvent(new Event('orbital:entry'));
+
 function start() {
   // Mount Svelte UI overlay
   const target = document.getElementById('svelte-ui')!;

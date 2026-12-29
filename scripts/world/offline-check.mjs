@@ -2,6 +2,7 @@
 // Execute the generated worker, including Workbox's actual routing, install,
 // activation and cache keys. The browser APIs and network are simulated in memory.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
@@ -46,13 +47,20 @@ class WorkerEvent {
   }
 }
 
-let network = request => new Response(file(request));
+const integrity = bytes => 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+let network = request => {
+  const bytes = file(request);
+  if (request.integrity) assert.equal(request.integrity, integrity(bytes), request.url);
+  return new Response(bytes);
+};
 const script = file('sw.js').toString();
 // Two workers on one origin have independent listeners but share CacheStorage.
 async function install(source) {
   const listeners = {};
   let skipped = false;
   const worker = createContext({
+    // Workbox checks instanceof Error for storage and fetch failures.
+    Error, TypeError, DOMException,
     URL, URLSearchParams, Request, Response, Headers, FetchEvent: WorkerEvent, ExtendableEvent: WorkerEvent,
     setTimeout, clearTimeout, location, caches,
     addEventListener(type, listener) { (listeners[type] ??= []).push(listener); },
@@ -130,11 +138,18 @@ assert.deepEqual(await (await get(ephemeris, false)).json(), JSON.parse(file(eph
 
 const lite = '/data/countries-110m.lite.json';
 const full = '/data/countries-110m.json';
+const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
 const keys = new Set([...installed.keys()].map(key => url(key).pathname));
 assert.notEqual(keys.has(lite), keys.has(full), 'Install just one copy of the grid');
 assert.deepEqual(await (await get(lite, false)).json(), JSON.parse(file(lite)), 'Offline grid matches mobile geometry');
 await assert.rejects(get('/data/missing.json', false), error => error.name === 'no-response');
 if (keys.has(full)) {
+  const data = await caches.open('data-cache');
+  await data.put(lite, html('old rewrite'));
+  for (const missing of [() => new Response('unavailable', { status: 503 }), () => html('rewrite')]) {
+    network = missing;
+    assert.deepEqual(await (await get(lite, false)).json(), JSON.parse(file(lite)));
+  }
   // Generating a fallback must not populate the runtime cache or shadow
   // the actual mobile response once the connection is back.
   network = () => new Response('mobile response');
@@ -142,28 +157,60 @@ if (keys.has(full)) {
   network = offline;
   assert.equal(await (await get(lite, false)).text(), 'mobile response');
 }
+const grid = '/data/elevation.bin';
+network = () => new Response('grid');
+await get(grid, false);
+network = () => html('rewritten page');
+await get(grid, false);
+network = offline;
+assert.equal(await (await get(grid, false)).text(), 'grid', 'An HTML rewrite cannot replace terrain');
 
 // A deployment should take precedence over installed copies. A later offline
 // launch must use HTML matching the active worker, even with old HTML cached.
 const pages = await caches.open('pages-cache');
-const html = body => new Response(body, { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+const document = body => '<!doctype html><html><body>' + body + '</body></html>';
 await pages.put('/', html('old build'));
 await pages.put('/command', html('old build'));
-network = request => html(url(request).pathname + url(request).search);
+network = request => html(document(url(request).pathname + url(request).search));
 const routes = ['/', '/s?d=encoded-design', '/command', '/earth', '/?story=0', '/sky/orion', '/found/lmc'];
 for (let i = 0; i < 12; i++) routes.push('/command?m=mission&t=' + i, '/?d=design-' + i);
-for (const path of routes) assert.equal(await (await get(path)).text(), path, path);
+for (const path of routes) assert.equal(await (await get(path)).text(), document(path), path);
 assert.equal((await pages.keys()).length, 2, 'Do not store an HTML copy for every share or mission');
 assert.equal(await (await pages.match('/')).text(), 'old build', 'Earlier entries are left intact');
-assert.equal(await (await get('/starship-evolution/index.html')).text(), '/starship-evolution/index.html');
-assert.equal(await (await get('/earth', true, new Response('preload'))).text(), 'preload');
+const embedded = '/starship-evolution/index.html';
+assert.equal(await (await get(embedded)).text(), document(embedded));
+assert.equal(await (await get('/earth', true, html(document('preload')))).text(), document('preload'));
 network = offline;
 assert.equal(await (await get('/')).text(), app);
 assert.equal(await (await get('/command')).text(), command);
 assert.equal(await (await get('/s?d=encoded-design')).text(), app);
 assert.equal(await (await get('/command?m=mission&t=1')).text(), command);
-assert.equal(await (await get('/starship-evolution/index.html')).text(), '/starship-evolution/index.html');
-assert.equal(await (await get('/earth')).text(), 'preload', 'Preserve cached non-HTML responses');
+assert.equal(await (await get(embedded)).text(), document(embedded));
+await pages.put('/earth', new Response('gateway'));
+assert.equal(await (await get('/earth')).text(), app, 'A cached error page must not replace the app');
+
+// A 2xx status alone doesn't mean the browser received a complete page.
+const pageCount = (await pages.keys()).length;
+for (const broken of [
+  () => new Response(null, { status: 204 }),
+  () => new Response('partial', { status: 206, headers: { 'Content-Type': 'text/html' } }),
+  () => new Response('bad gateway'), () => html(''), () => html(app.slice(0, -600)),
+]) {
+  network = broken;
+  for (const [path, expected] of [['/earth', app], ['/moon?land', app], ['/command?m=assembly', command], ['/sky/orion', app]]) {
+    assert.equal(await (await get(path)).text(), expected, path);
+    assert.equal(await (await get(path, true, broken())).text(), expected, path + ' preload');
+  }
+}
+assert.equal((await pages.keys()).length, pageCount, 'Never save broken documents');
+network = offline;
+for (const [missing, path, fallback] of [['index', '/moon?land', command], ['command', '/command?m=assembly', app]]) {
+  const key = [...installed.keys()].find(key => url(key).pathname === '/offline/' + missing + '.html');
+  const previous = installed.get(key);
+  installed.delete(key);
+  assert.equal(await (await get(path)).text(), fallback, path);
+  installed.set(key, previous);
+}
 
 // An HTTP failure is a fulfilled fetch. Chromium also bypasses fetchDidSucceed
 // when navigation preload supplies the response. Neither should strand a flight.
@@ -188,11 +235,62 @@ for (const status of [401, 403, 404]) {
 network = offline;
 assert.equal(await (await get('/command', true, Promise.reject(new TypeError('lost preload')))).text(), command);
 
-// Compress the five-second navigation timeout without changing timer order.
-worker.setTimeout = (callback, delay) => setTimeout(callback, delay === 5000 ? 1 : delay);
-network = () => new Promise(resolve => setTimeout(() => resolve(new Response('late')), 40));
+// A slow body must have the same deadline as a slow connection.
+let deadline;
+worker.setTimeout = (callback, delay) => { deadline = delay; return setTimeout(callback, 1); };
+network = () => new Promise(resolve => setTimeout(() => resolve(html(document('late'))), 40));
 assert.equal(await (await get('/command?slow')).text(), command);
+assert.equal(deadline, 1500);
+const delayed = new ReadableStream({ start(controller) { setTimeout(() => controller.close(), 40); } });
+assert.equal(await (await get('/earth', true, html(delayed))).text(), app);
+// If storage disappears while waiting, the connection can still win.
+const open = caches.open;
+caches.open = async () => { throw new DOMException('Storage unavailable', 'SecurityError'); };
+assert.equal(await (await get('/command?slow')).text(), document('late'));
+caches.open = open;
+worker.setTimeout = setTimeout;
 console.log('Passed offline startup, exclusions, assets, network, preload and timeout checks.');
+
+// Use native fetch's integrity check on a local data URL. A truncated
+// response with status 200 must fail install, including on a partial update.
+const entry = app.match(/<script type="module"[^>]* src="([^"]+)"/)[1];
+const style = app.match(/<link rel="stylesheet"[^>]* href="([^"]+)"/)[1];
+for (const path of [entry, style, '/offline/index.html', ephemeris]) {
+  const key = [...installed.keys()].find(key => url(key).pathname === url(path).pathname);
+  const previous = installed.get(key);
+  installed.delete(key);
+  network = request => {
+    assert.equal(url(request).pathname, url(path).pathname);
+    assert.equal(request.integrity, integrity(file(path)));
+    return fetch('data:application/octet-stream;base64,' + file(path).subarray(0, 256).toString('base64'),
+      { integrity: request.integrity });
+  };
+  await assert.rejects(install(script), TypeError);
+  assert(!installed.has(key));
+  installed.set(key, previous);
+}
+// A quota error while repairing an evicted file must not lose a good
+// download or fetch it twice.
+let downloads = 0;
+worker.fetch = async request => {
+  downloads++;
+  assert.equal(request.integrity, integrity(file(entry)));
+  return new Response(file(entry));
+};
+installed.delete(url(entry).href);
+const fullDisk = new DOMException('full', 'QuotaExceededError');
+caches.open = async name => ({ ...await open(name), put: async () => { throw fullDisk; } });
+assert.deepEqual(Buffer.from(await (await get(entry, false)).arrayBuffer()), file(entry));
+assert.equal(downloads, 1);
+assert(!installed.has(url(entry).href));
+network = request => new Response(file(request));
+await assert.rejects(install(script), fullDisk, 'An incomplete worker must not activate');
+caches.open = open;
+// The next successful online request should also restore offline operation.
+await get(entry, false);
+worker.fetch = offline;
+assert.deepEqual(Buffer.from(await (await get(entry, false)).arrayBuffer()), file(entry));
+console.log('Passed partial installation, quota pressure and evicted entry repair.');
 await checkTravel({ worker, get, stores, dir, file });
 
 // A release between opening a tab and opening its first lazy panel. Change
@@ -203,7 +301,8 @@ assert(panel && script.includes(panel));
 const revision = url([...installed.keys()].find(key => url(key).pathname === '/offline/index.html'))
   .searchParams.get('__WB_REVISION__');
 assert(revision && script.includes(revision));
-const update = script.replace(panel, replacement).replace(revision, 'new-shell');
+const update = script.replace(panel, replacement).replace(revision, 'new-shell')
+  .replace(integrity(app), integrity('new shell')).replace(integrity(file('/assets/' + panel)), integrity('new panel'));
 network = () => new Response('partial deployment', { status: 503 });
 await assert.rejects(install(update), error => error.name === 'bad-precaching-response');
 worker.fetch = offline;
@@ -218,6 +317,12 @@ assert(!next.skipped, 'Do not activate a new worker over an open tab and evict i
 worker.fetch = offline;
 network = offline;
 assert.equal(await (await get('/moon?land')).text(), app, 'Use the active shell during an update');
+const activeKey = [...installed.keys()].find(key => key.includes(revision));
+const activeShell = installed.get(activeKey);
+installed.delete(activeKey);
+assert.equal(await (await get('/moon?land')).text(), command, 'Prefer this release over a waiting or failed build');
+installed.set(activeKey, activeShell);
+assert.equal(await (await get('/moon?land')).text(), app, 'Cache insertion order must not select the waiting worker');
 assert.deepEqual(Buffer.from(await (await get('/assets/' + panel, false)).arrayBuffer()), file('assets/' + panel));
 // A second tab can already have received newer network HTML.
 assert.equal(await (await get('/assets/' + replacement, false)).text(), 'new panel');
@@ -225,13 +330,14 @@ for (const path of ['/assets/' + replacement + '?v=other', '/assets/moon/' + rep
   'https://elsewhere.test/assets/' + replacement]) {
   assert.equal(await get(path, false), undefined, 'No match for ' + path);
 }
-const list = caches.keys;
-caches.keys = async () => { throw new DOMException('Storage unavailable', 'SecurityError'); };
+const denied = new DOMException('Storage unavailable', 'SecurityError');
+caches.open = async () => { throw denied; };
 worker.fetch = async () => new Response('online chunk');
 assert.equal(await (await get('/assets/' + replacement, false)).text(), 'online chunk');
+assert.equal(await (await get(entry, false)).text(), 'online chunk');
 worker.fetch = async () => new Response('gateway', { status: 502 });
 assert.equal((await get('/command')).status, 502, 'Keep the actual error if there is no fallback');
-caches.keys = list;
+caches.open = open;
 await next.activate();
 assert.equal(await (await next.get('/moon?land')).text(), 'new shell');
 assert(!installed.has(url('/assets/' + panel).href), 'Retire old code once its clients have gone');

@@ -11,6 +11,7 @@ assert(script && strip && html.includes('id="load-retry"'), 'Missing entry recov
 const entry = html.match(/<script type="module"[^>]* src="([^"]+)"/)?.[1];
 const stylesheet = html.match(/<link rel="stylesheet"[^>]* href="([^"]+)"/)?.[1];
 assert(entry && stylesheet, 'Missing Vite entry script or stylesheet');
+assert(readFileSync(join(process.argv[2] || 'dist', entry), 'utf8').includes('orbital:entry'), 'Missing startup signal');
 const lostChunk = new TypeError('Failed to fetch dynamically imported module: /assets/Tool-retired.js');
 const route = 'https://offline.test/s?d=shared-design#part';
 const saved = JSON.stringify([{ id: 'A', design: { name: 'A', libraryParts: [], customParts: [] } }]);
@@ -19,10 +20,10 @@ const localStorage = { getItem: key => stored.get(key), setItem: (key, value) =>
 const deleted = [];
 const caches = { keys: async () => ['pages-cache', 'pages-another-feature'], delete: async key => deleted.push(key) };
 
-function page({ state = { world: true }, online = true, noHistory = false, full = false } = {}) {
+function page({ state = { world: true }, online = true, noHistory = false, full = false, hidden = false } = {}) {
   const listeners = {};
-  const button = {};
-  const notice = { hidden: true, querySelector: () => button };
+  const button = {}, message = {};
+  const notice = { hidden: true, querySelector: selector => selector === 'button' ? button : message };
   const navigator = { onLine: online };
   const location = { href: route, attempts: 0, reload() { this.attempts++; } };
   const history = {
@@ -38,25 +39,47 @@ function page({ state = { world: true }, online = true, noHistory = false, full 
     setItem() { throw new Error('Quota exceeded'); },
   };
   const door = { pick: null, at: 0, on: null };
-  let click;
+  let now = 0;
+  const timers = new Map();
+  function advance(ms) {
+    now += ms;
+    for (const [fn, end] of timers) {
+      if (end > now) continue;
+      timers.delete(fn);
+      fn();
+    }
+  }
+  const document = {
+    hidden,
+    documentElement: { dataset: { at: 'earth' } }, getElementById: id => id === 'front-door' ? new EventTarget() : notice,
+    querySelector: () => ({ setAttribute() {} }),
+    addEventListener(type, fn) { context.addEventListener('document:' + type, fn); },
+    removeEventListener(type, fn) { context.removeEventListener('document:' + type, fn); },
+  };
   const context = {
     __door: door,
-    document: {
-      documentElement: { dataset: { at: 'earth' } }, getElementById: id => id === 'front-door' ? new EventTarget() : notice,
-      querySelector: () => ({ setAttribute() {} }),
-      addEventListener(type, fn) { if (type === 'click') click = fn; },
-    },
+    document,
+    performance: { now: () => now },
+    setTimeout(fn, delay) { timers.set(fn, now + delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
     history, navigator, location, sessionStorage, localStorage, caches,
-    addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+    addEventListener(type, fn, options) {
+      (listeners[type] ??= []).push(options?.once ? function once(event) {
+        context.removeEventListener(type, once);
+        fn(event);
+      } : fn);
+    },
     removeEventListener(type, fn) { listeners[type] = listeners[type].filter(listener => listener !== fn); },
   };
   context.window = context;
   runInNewContext(script, context);
   runInNewContext(strip, context);
-  const choose = go => click({ target: { closest: () => ({ dataset: { go } }) }, preventDefault() {} });
+  const choose = go => send('document:click', { target: { closest: () => ({ dataset: { go } }) }, preventDefault() {} });
   function send(type, event = {}) { for (const listener of listeners[type] ?? []) listener(event); }
   const fail = (src = entry) => send('error', { target: { tagName: 'SCRIPT', type: 'module', src, getAttribute: key => key === 'src' && src } });
-  return { button, notice, location, history, navigator, send, fail, door, choose };
+  const visibility = hidden => { document.hidden = hidden; send('document:visibilitychange'); };
+  const start = () => { send('orbital:entry'); send('DOMContentLoaded'); send('load'); };
+  return { button, notice, message, location, history, navigator, send, fail, door, choose, visibility, timers, advance, start };
 }
 
 // Only the affected history entry retries. Another open tab keeps its own state.
@@ -73,7 +96,7 @@ for (const full of [false, true]) {
   again.button.onclick();
   assert.equal(again.location.attempts, 1);
   const fresh = page({ full, state: again.history.state });
-  fresh.send('load');
+  fresh.start();
   assert.deepEqual({ ...fresh.history.state }, { world: true });
   for (const tab of [first, again, fresh]) assert.equal(tab.location.href, route);
 }
@@ -101,13 +124,61 @@ retry.choose('roman');
 retry.button.onclick();
 const resumed = page({ state: retry.history.state });
 assert.equal(resumed.door.pick, 'roman');
-resumed.send('load');
+resumed.start();
 assert.deepEqual({ ...resumed.history.state }, { world: true });
 assert.equal(resumed.location.href, route);
 
-// A dropped stylesheet can be replaced in place, even if the entry module
-// already finished. Give up after one attempt and leave reloading to the user.
-for (const online of [true, false]) {
+// An empty script or syntax error can finish loading without running the
+// module. A stalled download does neither. Both leave the door interactive.
+for (const issue of ['empty', 'stalled']) {
+  for (const pick of ['launch', 'catch', 'pad', 'earth', 'moon', 'roman', 'deep']) {
+    const tab = page();
+    tab.choose('moon');
+    if (issue === 'empty') {
+      tab.send('DOMContentLoaded');
+      tab.send('load');
+    } else {
+      tab.advance(14_999);
+      assert(tab.notice.hidden);
+      tab.advance(1);
+    }
+    assert(!tab.notice.hidden, issue + ' module left the page without a retry');
+    assert.equal(tab.location.attempts, 0);
+    tab.choose(pick);
+    tab.button.onclick();
+    assert.equal(tab.location.attempts, 1);
+    assert.equal(tab.location.href, route);
+    const retry = page({ state: tab.history.state });
+    assert.equal(retry.door.pick, pick);
+    retry.fail();
+    assert.equal(retry.location.attempts, 0, 'a manual retry cannot trigger an automatic second reload');
+  }
+}
+
+const delayed = page({ hidden: true });
+delayed.advance(60_000);
+assert(delayed.notice.hidden && !delayed.timers.size);
+delayed.visibility(false);
+delayed.advance(12_000);
+delayed.visibility(true);
+delayed.advance(60_000);
+delayed.visibility(false);
+delayed.advance(2_999);
+assert(delayed.notice.hidden);
+delayed.advance(1);
+assert(!delayed.notice.hidden);
+assert.match(delayed.message.textContent, /still loading/i);
+delayed.send('orbital:entry');
+assert(delayed.notice.hidden, 'late startup clears the notice before the iframe or images finish');
+delayed.visibility(true);
+delayed.visibility(false);
+delayed.advance(60_000);
+assert(delayed.notice.hidden && !delayed.timers.size);
+assert.equal(delayed.location.attempts, 0);
+
+// A dropped stylesheet can be replaced in place, even after window load
+// during an outage. Give up after one attempt and never restart a flight.
+for (const online of [true, false]) for (const outcome of ['loaded', 'failed', 'other failure']) {
   const tab = page({ online });
   const retries = [];
   const sheet = {
@@ -121,15 +192,24 @@ for (const online of [true, false]) {
   assert.equal(retries.length, 0);
   assert(tab.notice.hidden);
   tab.send('error', { target: sheet });
-  if (online) {
-    assert.deepEqual(retries, [sheet]);
-    assert.notEqual(retries[0], sheet);
-    assert(tab.notice.hidden);
-    tab.send('error', { target: retries[0] });
+  if (!online) {
+    assert(!tab.notice.hidden);
+    assert.equal(retries.length, 0);
+    tab.start();
+    tab.navigator.onLine = true;
+    tab.send('online');
+    tab.send('online');
   }
-  assert.equal(retries.length, online ? 1 : 0);
-  assert(!tab.notice.hidden);
+  assert.equal(retries.length, 1, 'retry only the missing stylesheet');
+  assert.notEqual(retries[0], sheet);
+  assert.equal(retries[0].href, sheet.href);
+  assert.equal(retries[0].crossOrigin, sheet.crossOrigin);
+  if (outcome === 'other failure') tab.send('unhandledrejection', { reason: lostChunk });
+  if (outcome === 'failed') retries[0].onerror();
+  else retries[0].onload();
+  assert.equal(tab.notice.hidden, outcome === 'loaded');
   assert.equal(tab.location.attempts, 0);
+  if (tab.notice.hidden) continue;
   tab.button.onclick();
   assert.equal(tab.location.attempts, 1);
 }
@@ -139,7 +219,7 @@ for (const online of [true, false]) {
 const live = page();
 const other = page();
 live.fail('/assets/Tool-retired.js');
-live.send('load');
+live.start();
 live.fail();
 assert.equal(live.location.attempts, 0);
 for (const online of [true, false, true]) {

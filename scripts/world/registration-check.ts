@@ -4,6 +4,15 @@ import { mock } from 'node:test';
 import { getEventListeners } from 'node:events';
 import { registerOffline } from '../../src/offline';
 
+const window = new EventTarget();
+const page = Object.assign(new EventTarget(), { hidden: false });
+Object.assign(globalThis, { window, document: page });
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function hide(hidden: boolean) {
+  page.hidden = hidden;
+  page.dispatchEvent(new Event('visibilitychange'));
+}
+
 const denied = () => { throw new DOMException('storage unavailable', 'SecurityError'); };
 await registerOffline({ onLine: true, get serviceWorker(): never { return denied(); } });
 await registerOffline({ serviceWorker: { get controller() { return denied(); } } } as Navigator);
@@ -18,7 +27,8 @@ const device = (controller: unknown) => ({ serviceWorker: {
     calls++;
   },
 } } as unknown as Navigator);
-mock.timers.enable({ apis: ['setTimeout'] });
+mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+mock.method(performance, 'now', () => Date.now());
 try {
   await registerOffline(device({}));
   assert.equal(calls, 1);
@@ -29,60 +39,109 @@ try {
   mock.timers.tick(1);
   await pending;
   assert.equal(calls, 2);
-  const page = Object.assign(new EventTarget(), { hidden: true });
-  Object.assign(globalThis, { document: page });
+  hide(true);
   const first = registerOffline(device(null));
   const returning = registerOffline(device({}));
-  mock.timers.tick(30_000);
-  await Promise.resolve();
+  mock.timers.tick(60_000);
+  await flush();
   assert.equal(calls, 2, 'no installation or update in a hidden tab');
-  page.hidden = false;
-  page.dispatchEvent(new Event('visibilitychange'));
-  await Promise.all([first, returning]);
+  hide(false);
+  await returning;
+  assert.equal(calls, 3, 'only a returning visitor checks as soon as the tab opens');
+  mock.timers.tick(1_000);
+  hide(true);
+  mock.timers.tick(60_000);
+  hide(false);
+  mock.timers.tick(28_999);
+  await flush();
+  assert.equal(calls, 3, 'give the flight its full head start even across interruptions');
+  mock.timers.tick(1);
+  await first;
   assert.equal(calls, 4);
 
-  const window = new EventTarget();
-  Object.assign(globalThis, { window });
-  for (const lost of ['before', 'register', 'install']) {
-    let attempts = 0;
+  async function interrupt(lost: string, quick: boolean) {
+    const attempts: string[] = [];
     const pending = Object.assign(new EventTarget(), { state: 'installing' });
+    const active = lost === 'update' ? {} : null;
+    function connect(online: boolean) {
+      visitor.onLine = online;
+      window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+    }
+    function disconnect() {
+      connect(false);
+      if (quick) connect(true);
+    }
     const visitor = { onLine: lost !== 'before', serviceWorker: {
-      controller: null,
+      controller: active,
       async register() {
-        attempts++;
-        assert(visitor.onLine && !page.hidden);
-        if (lost === 'register' && attempts === 1) {
-          visitor.onLine = false;
+        attempts.push(visitor.onLine && !page.hidden ? 'register' : 'unexpected');
+        // Lose the slower connection twice to exercise the retry limit.
+        if (lost === 'register' && (attempts.length === 1 || !quick)) {
+          disconnect();
           throw new TypeError('Disconnected');
         }
-        return { installing: lost === 'install' && attempts === 1 ? pending : null };
+        return {
+          active, installing: lost !== 'before' && attempts.length === 1 ? pending : null,
+          async update() { attempts.push(visitor.onLine && !page.hidden ? 'update' : 'unexpected'); },
+        };
       },
     } };
     const result = registerOffline(visitor as unknown as Navigator);
     mock.timers.tick(30_000);
-    await new Promise(resolve => setImmediate(resolve));
-    if (lost === 'install') {
-      visitor.onLine = false;
+    await flush();
+    if (lost === 'install' || lost === 'update') {
+      disconnect();
       pending.state = 'redundant';
       pending.dispatchEvent(new Event('statechange'));
-      await new Promise(resolve => setImmediate(resolve));
+      await flush();
     }
-    const before = lost === 'before' ? 0 : 1;
-    assert.equal(attempts, before);
-    assert.equal(getEventListeners(pending, 'statechange').length, 0);
-    assert.equal(getEventListeners(window, 'online').length, 1);
-    page.hidden = true;
-    visitor.onLine = true;
-    window.dispatchEvent(new Event('online'));
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(attempts, before, 'wait for a visible tab after reconnecting');
-    page.hidden = false;
-    page.dispatchEvent(new Event('visibilitychange'));
+    const before = lost === 'before' ? [] : ['register'];
+    if (!quick) {
+      assert.deepEqual(attempts, before);
+      assert.equal(getEventListeners(window, 'online').length, 1);
+      hide(true);
+      connect(true);
+      await flush();
+      assert.deepEqual(attempts, before, 'wait for a visible tab after reconnecting');
+      connect(false);
+      hide(false);
+      await flush();
+      assert.deepEqual(attempts, before, 'still offline when the tab becomes visible');
+      connect(true);
+    }
     await result;
-    assert.equal(attempts, before + 1);
+    assert.deepEqual(attempts, [...before, active ? 'update' : 'register'], lost);
+    assert.equal(getEventListeners(pending, 'statechange').length, 0);
     assert.equal(getEventListeners(window, 'online').length, 0);
+    assert.equal(getEventListeners(window, 'offline').length, 0);
+    assert.equal(getEventListeners(page, 'visibilitychange').length, 0);
+  }
+  await interrupt('before', false);
+  for (const phase of ['register', 'install', 'update']) {
+    await interrupt(phase, false);
+    await interrupt(phase, true);
+  }
+
+  for (const state of ['installed', 'redundant']) {
+    let attempts = 0;
+    const pending = Object.assign(new EventTarget(), { state: 'installing' });
+    const done = registerOffline({ onLine: true, serviceWorker: {
+      controller: null,
+      async register() { attempts++; return { installing: pending }; },
+    } } as unknown as Navigator);
+    mock.timers.tick(30_000);
+    await flush();
+    if (state === 'installed') {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    }
+    pending.state = state;
+    pending.dispatchEvent(new Event('statechange'));
+    await done;
+    assert.equal(attempts, 1, 'no retry on success or failure unrelated to connection loss');
   }
 } finally {
+  mock.restoreAll();
   mock.timers.reset();
 }
-console.log('ok   blocked storage, failed registration, reconnect during installation and returning visitors');
+console.log('ok   blocked storage, visible first flight, interrupted registration, installation and update');

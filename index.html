@@ -10,36 +10,89 @@
        catch their own import errors and keep work in progress intact. -->
   <script id="asset-recovery">
     (function () {
-      var marker = 'orbitalEntryRetry', failed = false, retriedStyle = false;
+      var marker = 'orbitalEntryRetry', started = false, failed = false, slow = false, timer;
+      var retriedStyle = false, missingStyle = false, missingChunk = false;
       function markRetry() {
         var pending = window.__door && window.__door.pick;
         history.replaceState(Object.assign({}, history.state, { [marker]: pending || true }), '');
       }
-      function offerReload() {
+      function updateNotice() {
         var notice = document.getElementById('load-retry');
         if (!notice) {
-          addEventListener('DOMContentLoaded', offerReload, { once: true });
+          addEventListener('DOMContentLoaded', updateNotice, { once: true });
           return;
         }
+        var broken = failed || missingStyle || missingChunk;
+        if (!broken && !slow) { notice.hidden = true; return; }
+        notice.querySelector('span').textContent = failed ? 'Couldn’t start Orbital Works.'
+          : broken ? 'Some files didn’t load.' : 'Still loading Orbital Works.';
         notice.hidden = false;
         notice.querySelector('button').onclick = function () {
-          if (failed) { try { markRetry(); } catch (_) {} }
+          if (!started) { try { markRetry(); } catch (_) {} }
           location.reload();
         };
       }
+      // Only the entry module matters here. Slow images, iframes and
+      // returning to a background tab must never interrupt a live flight.
+      var remaining = 15000, visibleSince = null;
+      function watchEntry() {
+        clearTimeout(timer);
+        var now = performance.now();
+        if (visibleSince !== null) remaining -= now - visibleSince;
+        visibleSince = document.hidden ? null : now;
+        if (document.hidden) return;
+        if (remaining > 0) {
+          timer = setTimeout(watchEntry, Math.ceil(remaining));
+          return;
+        }
+        stopWatching();
+        slow = true;
+        updateNotice();
+      }
+      function stopWatching() {
+        clearTimeout(timer);
+        document.removeEventListener('visibilitychange', watchEntry);
+      }
+      document.addEventListener('visibilitychange', watchEntry);
+      watchEntry();
+      addEventListener('orbital:entry', function () {
+        started = true;
+        stopWatching();
+        if (slow) { slow = false; updateNotice(); }
+      }, { once: true });
+      // Even a malformed module can fire load. Offer a manual retry if the
+      // deferred scripts finished without ever reaching main.ts.
+      addEventListener('DOMContentLoaded', function () {
+        if (started || failed) return;
+        failed = true;
+        stopWatching();
+        updateNotice();
+      }, { once: true });
       function recoverEntry(event) {
         var asset = event.target;
         if (failed || !asset) return;
         // Vite's entry sheet is separate from the optional tools' styles.
         // Replace it once in the same cascade position without restarting the app.
         if (asset.tagName === 'LINK' && asset.rel === 'stylesheet' && /^\/assets\/index-[\w-]+\.css$/.test(asset.getAttribute('href'))) {
-          if (retriedStyle || navigator.onLine === false) return offerReload();
+          if (retriedStyle) return;
           retriedStyle = true;
-          asset.replaceWith(asset.cloneNode());
+          function retry() {
+            if (failed) return;
+            var copy = asset.cloneNode();
+            copy.onerror = function () { missingStyle = true; updateNotice(); };
+            copy.onload = function () { if (missingStyle) { missingStyle = false; updateNotice(); } };
+            asset.replaceWith(copy);
+          }
+          if (navigator.onLine === false) {
+            missingStyle = true;
+            updateNotice();
+            addEventListener('online', retry, { once: true });
+          } else retry();
           return;
         }
-        if (asset.tagName !== 'SCRIPT' || asset.type !== 'module' || !/^\/assets\/index-[\w-]+\.js$/.test(asset.getAttribute('src'))) return;
+        if (started || asset.tagName !== 'SCRIPT' || asset.type !== 'module' || !/^\/assets\/index-[\w-]+\.js$/.test(asset.getAttribute('src'))) return;
         failed = true;
+        stopWatching();
         // One attempt per navigation, even with browser storage blocked.
         // Updating only this history entry keeps the address and other tabs intact.
         try {
@@ -50,7 +103,7 @@
             return;
           }
         } catch (_) {}
-        offerReload();
+        updateNotice();
       }
       addEventListener('error', recoverEntry, true);
       addEventListener('load', function () {
@@ -65,7 +118,10 @@
       });
       addEventListener('unhandledrejection', function (event) {
         var message = String(event.reason && event.reason.message || event.reason || '');
-        if (/dynamically imported module|Importing a module script failed|error loading dynamically|Unable to preload CSS/i.test(message)) offerReload();
+        if (/dynamically imported module|Importing a module script failed|error loading dynamically|Unable to preload CSS/i.test(message)) {
+          missingChunk = true;
+          updateNotice();
+        }
       });
     })();
   </script>
@@ -123,10 +179,11 @@
     #load-retry:not([hidden]) {
       position: fixed; z-index: 3500; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
       display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 32px);
-      margin: 0; padding: 0 14px; border-radius: 16px; background: var(--modal-bg, #0a0a0a); color: var(--text, white);
+      margin: 0; padding: 0 14px; border-radius: 16px; background: var(--modal-bg, var(--ui-bg, #0a0a0a)); color: var(--text, white);
       font: 400 14px/1.4 'Geist', ui-sans-serif, system-ui, sans-serif;
     }
     #load-retry button { min-height: 44px; padding: 0 4px; border: none; background: none; color: inherit; text-decoration: underline; text-underline-offset: 3px; font: inherit; cursor: pointer; }
+    #load-retry:not([hidden]) ~ #door-wait { display: none; }
 
     #loading-screen {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
@@ -364,7 +421,7 @@
   </script>
 </head>
 <body>
-  <p id="load-retry" role="alert" hidden>Part of Orbital Works couldn’t load. <button type="button">Reload</button></p>
+  <p id="load-retry" role="alert" hidden><span></span><button type="button">Reload</button></p>
   <div id="pad-still" aria-hidden="true"></div>
   <p id="door-wait" role="status">Getting Starship ready</p>
   <main id="front-door" class="pl">

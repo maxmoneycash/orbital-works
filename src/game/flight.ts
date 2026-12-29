@@ -33,7 +33,22 @@ export function forgetFlight(key: FlightKey = KEY) {
  * without ever opening the previous one. Retire that save only once the
  * new flight has a checkpoint, never when browsing plans or resuming. */
 export function writeFlight(key: FlightKey, text: string, fresh: boolean) {
-  sessionStorage.setItem(key, text);
+  try {
+    sessionStorage.setItem(key, text);
+  } catch (error) {
+    if ((error as DOMException)?.name !== 'QuotaExceededError' || text === 'planning') throw error;
+    // Make one smaller attempt. Only trim old messages in the serialized
+    // copy, aiming for the size that already fit in this tab.
+    const saved = JSON.parse(text);
+    const flight = key === KEY ? saved.flight : saved;
+    const log: { tone: string }[] = flight.log;
+    if (!log.length) throw error;
+    // Command shows up to five recent entries. Quiet contacts never show.
+    const limit = Math.min(text.length - 1, sessionStorage.getItem(key)?.length ?? 0);
+    flight.log = log.filter(line => line.tone !== 'quiet').slice(-5);
+    while (flight.log.length && JSON.stringify(saved).length > limit) flight.log.shift();
+    sessionStorage.setItem(key, JSON.stringify(saved));
+  }
   if (fresh) forgetFlight(key === KEY ? ROMAN_KEY : KEY);
 }
 
@@ -46,8 +61,8 @@ export function keepFlight(sim: Sim, launch: Launch, speed: number, fresh: boole
     writeFlight(KEY, JSON.stringify(saved), fresh);
     return true;
   } catch {
-    // An old checkpoint would roll back the orders the player just gave.
-    if (!fresh) forgetFlight();
+    // A failed replacement leaves the last good pass available, paused.
+    // The live flight can still save its newer orders on the next suspend.
     return false;
   }
 }

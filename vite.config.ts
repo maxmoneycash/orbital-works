@@ -2,6 +2,7 @@ import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } fro
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PLACES, EDITION } from './src/voyage/places';
@@ -47,6 +48,7 @@ function buttplugWasmPlugin() {
 // build, at /moon/base.html, which the app shows in a frame as the ground under the Moon's pole. /moon is
 // the app. It needs a newer three.js than the app, which is installed as three-moon.
 const root = import.meta.dirname;
+let outputDir = path.join(root, 'dist');
 const isMoon = (file: string) => file.startsWith(`${root}/moon/`) || /\/node_modules\/(three-moon|simplex-noise)\//.test(file);
 const moonDir = (files: string[]) => (files.some((f) => isMoon(path.resolve(root, f))) ? 'assets/moon' : 'assets');
 
@@ -93,91 +95,6 @@ function moonPage(): Plugin {
     },
   };
 }
-
-// Match only app documents. Embedded pages, API calls and missing assets
-// must never get the app shell as a substitute.
-const appNavigation = ({ request, url }: { request: Request; url: URL }) => {
-  if (request.mode !== 'navigate' || url.origin !== location.origin) return false;
-  const { pathname, searchParams } = url;
-  // /s normally redirects to the app. Offline the same design can be decoded in place.
-  if (pathname === '/s') return !!searchParams.get('d');
-  return /^\/(index\.html|command(?:\.html|\/)?|starship\/?|earth\/?|roman\/?|catch\/?|moon\/?)?$/i.test(pathname)
-    || /^\/(sky|found)(?:\/[a-z0-9]+)?\/?$/i.test(pathname);
-};
-
-// Workbox serializes the hooks independently. Share a lazy lookup through
-// its per-request state so successful navigations never open the precache.
-type NavigationState = { state?: { shell?: () => Promise<Response | undefined> } };
-const offlinePages = {
-  handlerWillStart: async ({ request, state }: NavigationState & { request: Request }) => {
-    if (!state) return;
-    state.shell = async () => {
-      const command = /^\/command/i.test(new URL(request.url).pathname);
-      // Limit ignoreSearch to this worker's precache. Workbox stores the
-      // revision in the query and removes old revisions on activation.
-      const scope = new URL('./', location.href).href;
-      const cacheName = (await caches.keys()).find(name =>
-        name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
-      if (!cacheName) return;
-      const shell = command ? '/offline/command.html' : '/offline/index.html';
-      return caches.match(shell, { cacheName, ignoreSearch: true });
-    };
-  },
-  // NetworkFirst only falls back for rejected fetches and timeouts. Check
-  // the final response too, including the browser's navigation preload.
-  handlerWillRespond: async ({ response, state }: NavigationState & { response: Response }) => {
-    if (response.status < 500 && response.status !== 408 && response.status !== 429) return response;
-    return (await state?.shell?.().catch(() => undefined)) ?? response;
-  },
-  // A unique design or mission link otherwise stores yet another copy of
-  // the same HTML. Keep the installed shells as the only offline app pages.
-  cacheWillUpdate: async ({ response }: { response: Response }) =>
-    response.status === 200 && !response.headers.get('content-type')?.includes('text/html') ? response : null,
-  // On first install there is no pages-cache entry. On an update an older
-  // one can reference deleted assets. Prefer the current shell in either case.
-  cachedResponseWillBeUsed: async ({ state, cachedResponse }: NavigationState & { cachedResponse?: Response }) => {
-    if (cachedResponse && !cachedResponse.headers.get('content-type')?.includes('text/html')) return cachedResponse;
-    return state?.shell?.();
-  },
-};
-
-// Automatic quality installs the full country outlines. A phone still asks
-// for the smaller grid. Only on a cache and network miss, simplify the
-// installed copy here so the renderer receives its usual lite geometry.
-const offlineCountries = {
-  handlerDidError: async ({ request }: { request: Request }) => {
-    if (request.url !== location.origin + '/data/countries-110m.lite.json') return;
-    // Workbox emits each plugin function separately, without module helpers.
-    const scope = new URL('./', location.href).href;
-    const cacheName = (await caches.keys()).find(name =>
-      name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
-    if (!cacheName) return;
-    const full = await caches.match('/data/countries-110m.json', { cacheName, ignoreSearch: true });
-    if (!full) return;
-    const grid = await full.json();
-    for (const { geometry } of grid.features) {
-      // The shipped lite file keeps every third vertex and every endpoint.
-      geometry.coordinates = geometry.coordinates.map((arc: number[][]) =>
-        arc.filter((_, i) => i % 3 === 0 || i === arc.length - 1));
-    }
-    return new Response(JSON.stringify(grid), { headers: { 'Content-Type': 'application/json' } });
-  },
-};
-
-// All nine places together use 416 medium tiles, 69 scene files, 59
-// optional close-ups and star lists, plus the ship. Keep the existing cache
-// across upgrades. Old editions age out under the same entry limit.
-const voyageCache = {
-  cacheName: 'voyage-cache',
-  expiration: { maxEntries: 550, purgeOnQuotaError: true },
-  plugins: [{
-    // A missing asset may be rewritten to an HTML document by the host.
-    cacheWillUpdate: async ({ response }: { response: Response }) =>
-      response.status === 200 && !response.headers.get('content-type')?.includes('text/html') ? response : null,
-    cachedResponseWillBeUsed: async ({ cachedResponse }: { cachedResponse?: Response }) =>
-      cachedResponse?.headers.get('content-type')?.includes('text/html') ? undefined : cachedResponse,
-  }],
-};
 
 export default defineConfig({
   clearScreen: false,
@@ -244,6 +161,9 @@ export default defineConfig({
       // own title, description and card. The app reads the path and opens it.
       name: 'command-page',
       apply: 'build',
+      configResolved(config) {
+        outputDir = path.resolve(config.root, config.build.outDir);
+      },
       writeBundle(options) {
         const dir = options.dir || 'dist';
         const src = path.join(dir, 'index.html');
@@ -332,11 +252,13 @@ export default defineConfig({
           { src: '/textures/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ]
       },
-      workbox: {
-        clientsClaim: true,
-        // Activation retires the previous build's lazy modules. Let the
-        // browser wait until the tabs using those modules have closed.
-        skipWaiting: false,
+      // Use the same Workbox strategies with access to the active manifest
+      // and to cache write failures after an otherwise successful download.
+      strategies: 'injectManifest',
+      srcDir: '.',
+      filename: 'sw.ts',
+      injectManifest: {
+        rollupFormat: 'iife',
         globPatterns: [
           '**/*.{js,css,png,jpg,ttf,json}', 'offline/*.html',
           'starship-pad*.webp', 'places.webp', 'fonts/{geist-var,instrument-serif-*}-latin.woff2',
@@ -349,6 +271,16 @@ export default defineConfig({
           'places.webp': 'places.webp?v=2',
           'data/deep-space.json': 'data/deep-space.json?v=20261225b',
         },
+        // Workbox revisions identify cache entries, but don't check the
+        // downloaded bytes. Reject truncated or mixed deployments before
+        // activation and let Workbox repair evicted files on the next fetch.
+        manifestTransforms: [manifest => {
+          for (const entry of manifest) {
+            const bytes = fs.readFileSync(path.join(outputDir, entry.url.split('?')[0]));
+            entry.integrity = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
+          }
+          return { manifest };
+        }],
         globIgnores: [
           '**/textures/icons/**',
           // Only for link previews
@@ -367,96 +299,7 @@ export default defineConfig({
           '**/elevation.bin',
         ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        // Even a denied fallback tries to bind the unprecached index.html
-        // at startup and throws before the NetworkFirst routes can register.
-        navigationPreload: true,
-        navigateFallback: null,
-        runtimeCaching: [
-          {
-            // Network HTML in a newer tab can already use a waiting build.
-            // Its hashed chunks live in the same precache but aren't in the
-            // active worker's manifest. Match only exact, immutable URLs.
-            urlPattern: ({ request, url, sameOrigin }) => sameOrigin && request.mode !== 'navigate'
-              && !url.search && /^\/assets\/[^/]+-[\w-]{8}\.(js|css)$/.test(url.pathname),
-            handler: async ({ request }) => {
-              try {
-                const scope = new URL('./', location.href).href;
-                const cacheName = (await caches.keys()).find(name =>
-                  name.startsWith('workbox-precache-') && name.endsWith('-' + scope));
-                const cached = cacheName && await caches.match(request, { cacheName });
-                if (cached) return cached;
-              } catch { /* Storage can become unavailable while the tab is open. */ }
-              return fetch(request);
-            },
-          },
-          {
-            // The Moon base, in its frame, has no copy here: always the network, and no answer without one.
-            urlPattern: ({ request, url }) => request.mode === 'navigate' && /^\/moon\/./.test(url.pathname),
-            handler: 'NetworkOnly',
-          },
-          {
-            // Prefer the network and its preload so deploys take effect immediately.
-            urlPattern: appNavigation,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'pages-cache',
-              // Long enough for a phone on a cell network: a page served from
-              // the cache after a deploy asks for code that no longer exists.
-              networkTimeoutSeconds: 5,
-              plugins: [offlinePages],
-            },
-          },
-          {
-            // Preserve the existing navigation policy for other documents.
-            urlPattern: ({ request }) => request.mode === 'navigate',
-            handler: 'NetworkFirst',
-            options: { cacheName: 'pages-cache', networkTimeoutSeconds: 5 },
-          },
-          // The TLE loader tracks satellite data age in IndexedDB. A second
-          // CelesTrak cache would pass old data back as a fresh network result.
-          {
-            urlPattern: /\/data\//,
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'data-cache',
-              plugins: [offlineCountries],
-            }
-          },
-          {
-            // The edition changes with the photographs and terrain. Reuse
-            // those exact files without re-fetching them on every trip.
-            urlPattern: /\/voyage\/[a-z]+\/(?!hd\/)[\w/-]+\.(?:webp|json|bin)\?v=\d+$/,
-            handler: 'CacheFirst',
-            options: voyageCache,
-          },
-          {
-            // Older tabs request unversioned files. A decode retry must also
-            // go to the network, but replaces the file for the same edition.
-            urlPattern: /\/voyage\/[a-z]+\/(?!hd\/)[\w/-]+\.(?:webp|json|bin)(?:\?v=\d+&try=\d+)?$/,
-            handler: 'NetworkFirst',
-            options: {
-              ...voyageCache,
-              networkTimeoutSeconds: 5,
-              plugins: [...voyageCache.plugins, {
-                cacheKeyWillBeUsed: async ({ request }: { request: Request }) => request.url.replace(/&try=\d+$/, ''),
-              }],
-            },
-          },
-          {
-            urlPattern: /\/models\/starship\.glb$/,
-            handler: 'StaleWhileRevalidate',
-            options: voyageCache,
-          },
-          {
-            urlPattern: /\/textures\/.*\.webp$/,
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'texture-cache',
-              expiration: { maxEntries: 60 }
-            }
-          }
-        ]
-      }
+      },
     })
   ]
 });
