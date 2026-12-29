@@ -114,6 +114,51 @@ for (const mobile of [true, false]) {
 }
 assert.deepEqual(failures, []);
 
+// The first hint moves from the Sats tab to the search field. Both have
+// sheet content immediately above them, including after a rotation.
+{
+  const guide = readFileSync('src/ui/GuideRing.svelte', 'utf8')
+    .split('<script lang="ts">')[1].split('</script>')[0].replace(/^  import .*$/gm, '');
+  const code = transformSync(guide + '\n(() => box)', { loader: 'ts', target: 'es2022' }).code;
+  let top = 507;
+  class Control {
+    isConnected = true;
+    matches() { return false; }
+    contains(other: unknown) { return this === other; }
+    getBoundingClientRect() { return { left: 75, width: 56, height: 44, top, bottom: top + 44, right: 131 }; }
+  }
+  const target = new Control();
+  const uiStore = { isMobile: true, mobileSheetHeight: 327 };
+  let frame!: (time: number) => void;
+  const screen = {
+    innerWidth: 320, innerHeight: 568, uiStore, Element: Control,
+    document: { elementFromPoint: () => target }, addEventListener() {},
+    careerStore: { guiding: 'find-iss' }, gameStore: { phase: 'off' },
+    STEPS: [{ id: 'find-iss', point: () => target }],
+    requestAnimationFrame(fn: typeof frame) { frame = fn; return 1; },
+    $derived: { by: (fn: () => unknown) => fn() }, $state: (v: unknown) => v, $effect: (fn: () => void) => fn(),
+  };
+  const box = runInNewContext(code, screen);
+  frame(0);
+  assert.equal(box().sheet, 327, 'guide clears Career rows');
+  assert.equal(box().y, top - 4, 'the ring stays on the tab');
+  top = 390;
+  uiStore.mobileSheetHeight = 234;
+  frame(300);
+  assert.equal(box().sheet, 234, 'guide clears the Satellites title');
+  assert.match(box().cue, /25544/);
+  screen.innerHeight = 320;
+  top = 124;
+  uiStore.mobileSheetHeight = 266;
+  frame(600);
+  assert.equal(box().cue, '', 'leave the toolbar clear when the sheet fills the screen');
+  assert.equal(box().y, top - 4, 'the field remains ringed');
+  uiStore.mobileSheetHeight = 0;
+  frame(900);
+  assert.equal(box().sheet, 0, 'normal placement returns when the sheet closes');
+  assert.match(box().cue, /25544/);
+}
+
 // The Solar System can also be opened directly from Sky. The camera and the
 // ground overlay must both leave Sky before the orbital transition starts.
 const app = readFileSync('src/app.ts', 'utf8');

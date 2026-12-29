@@ -152,7 +152,7 @@ export class App {
   }
   private _romanLook = new THREE.Vector3();
   /** The camera on its way from one place to another (src/world/arc.ts); `to` moves with what it is going to. */
-  private trip: { arc: Arc; t: number; dur: number; ease: (t: number) => number; from: THREE.Vector3; to: () => THREE.Vector3; x: [number, number]; y: [number, number]; k: [number, number]; floor: [number, number]; soon: number; then?: () => void; done: () => void } | null = null;
+  private trip: { arc: Arc; t: number; dur: number; lastFrame?: number; ease: (t: number) => number; from: THREE.Vector3; to: () => THREE.Vector3; x: [number, number]; y: [number, number]; k: [number, number]; floor: [number, number]; soon: number; then?: () => void; done: () => void } | null = null;
   /** NASA's pictures along the line past Roman, drawn here in place of the globe. */
   private line: Line | null = null;
   private out: Out | null = null;
@@ -751,6 +751,9 @@ export class App {
   /** The camera at once to where another scene hands over. */
   private put(where: 'pad' | 'moon' | 'pole' | 'far' | 'orbit') {
     this.trip = null; this.plain(); this.catchUp(); this.timeSystem.currentEpoch = timeStore.epoch;
+    // Continue can return to a paused mission with no new focus event.
+    // Only request its pullback once the handoff has actually happened.
+    this.fromPad = where === 'orbit' && !gameStore.isFlagship;
     if (where === 'moon' || where === 'pole') {
       this.moonScene.update(timeStore.epoch); this.hold(TargetLock.MOON); this.camera.snapTarget3d(this.moonAt);
       if (where === 'moon') {
@@ -781,6 +784,7 @@ export class App {
    * comes up in the same movement, and slows down in it.
    */
   private async fly(to: 'earth' | 'moon' | 'roman' | 'coast' | 'pad' | 'pole' | 'far'): Promise<void> {
+    this.fromPad = false;
     // Direct mission and design links start in their own view. Returning
     // from a flight still needs the approach, even on the first visit.
     if (to === 'earth' && !this.landedOnce && worldStore.start.stop === 'earth') {
@@ -846,7 +850,12 @@ export class App {
   }
   /** One frame of a flight. */
   private advance(dt: number) {
-    const T = this.trip!, c = this.camera; T.t = Math.min(1, T.t + Math.min(dt, 0.05) / T.dur);
+    const T = this.trip!, c = this.camera;
+    // Keep a single stall from skipping the approach. On a consistently slow
+    // device, follow the visible frame cadence instead of stretching every leg.
+    const limit = THREE.MathUtils.clamp((T.lastFrame ?? 0) * 1.5, 0.05, 0.25);
+    T.lastFrame = dt;
+    T.t = Math.min(1, T.t + Math.min(dt, limit) / T.dur);
     const e = T.ease(T.t), a = T.arc.across(e), dive = T.ease === DIVE, turned = dive ? glide(Math.min(1, T.t * 1.35)) : e;
     c.snapTarget3d(this.tmpVec3.copy(T.from).lerp(T.to(), a)); c.snapDistance(THREE.MathUtils.lerp(T.floor[0], T.floor[1], T.arc.across(e)) + T.arc.distance(e));
     c.snapAngles(THREE.MathUtils.lerp(T.x[0], T.x[1], turned), THREE.MathUtils.lerp(T.y[0], T.y[1], turned)); worldStore.k = THREE.MathUtils.lerp(T.k[0], T.k[1], e);
@@ -1496,7 +1505,7 @@ export class App {
     };
     careerStore.start();
     uiStore.onLaunch = () => { this.catchUp(); boardMission(); };
-    uiStore.onOrbit = (watched) => { this.catchUp(); if (watched) careerStore.mark('starship'); this.fromPad = true; flyMission(); };
+    uiStore.onOrbit = (watched) => { this.catchUp(); if (watched) careerStore.mark('starship'); flyMission(); };
     worldStore.trackerReady(welcomePhone);
     // The launch began, or was over, while this loaded.
     if (uiStore.flight === 'up') uiStore.onLaunch(); else if (uiStore.flight) uiStore.onOrbit(uiStore.flight === 'watched');
@@ -2243,7 +2252,7 @@ export class App {
       if (worldStore.stop === 'roman' && this.camera.targetDistance < 6) this.camera.setTarget3d(this.romanShot().target); else this.camera.setTarget3d(this.romanTarget(this.camera.targetDistance));
     }
 
-    if (this.trip) this.advance(dt); else this.mark();
+    if (this.trip) this.advance(flightSeconds); else this.mark();
 
     // Expose lock target to UI
     const lockLabels: Record<number, string> = {
@@ -2454,10 +2463,12 @@ export class App {
         at(LOOKOUT_NORAD, 0), sim?.inspectorActive ? at(OBJECT_NORAD, 1) : null, at(sim?.target?.norad, 2),
         gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
     }
-    if (commandOn && lookoutAt && lookoutAt.lengthSq() > 0 && gameStore.focus !== this.commandFocus && worldStore.stop === 'earth' && !this.trip) {
+    if (commandOn && lookoutAt && lookoutAt.lengthSq() > 0 && (this.fromPad || gameStore.focus !== this.commandFocus) && worldStore.stop === 'earth' && !this.trip) {
       // Turn the globe to the satellite, so what just happened is in view; from
       // far out, come in to the distance the tracker arrives at after the story.
       this.commandFocus = gameStore.focus;
+      const fromPad = this.fromPad;
+      this.fromPad = false;
       // At launch, a camera riding a satellite that is not the game's lets go of it.
       let launched = false;
       if (gameStore.releaseCamera) {
@@ -2474,8 +2485,11 @@ export class App {
         const e = latLonToSurface(lat, lon, 0, 0), er = e.length();
         const ax = Math.atan2(e.x, e.z), ay = THREE.MathUtils.clamp(Math.asin(e.y / er), -1.2, 1.2);
         // Out of the launch: from right over it, back to where the whole of the globe can be seen.
-        if (this.fromPad) { this.fromPad = false; this.camera.snapAngles(ax + 0.14, ay - 0.10); this.camera.snapDistance(EARTH_R + 0.9); void this.travel(() => new THREE.Vector3(), 9 / Math.min(1, (innerWidth / innerHeight) * 1.25), ax, ay, 1, { f0: EARTH_R, f1: EARTH_R, dur: 4.6 }); }
-        else this.camera.setTargetAngles(ax, ay);
+        if (fromPad) {
+          this.camera.snapAngles(ax + 0.14, ay - 0.10);
+          this.camera.snapDistance(EARTH_R + 0.9);
+          void this.travel(() => new THREE.Vector3(), 9 / this.travelWidth, ax, ay, 1, { f0: EARTH_R, f1: EARTH_R, dur: 4.6 });
+        } else this.camera.setTargetAngles(ax, ay);
       }
     }
 

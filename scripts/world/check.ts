@@ -8,8 +8,10 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { transformSync } from 'esbuild';
 import * as THREE from 'three';
+import { latLonToSurface } from '../../src/astro/coordinates';
 import { DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM } from '../../src/constants';
 import { CameraController } from '../../src/interaction/camera-controller';
+import { STARBASE } from '../../src/scene/starbase';
 import { PLACES } from '../../src/voyage/places';
 import { Arc, glide, settle, turnTo } from '../../src/world/arc';
 import { addressOf, closest, firstInLine, FOUND_IN, LINE, line, spotOf, STOPS, visitTitle, type Spot, type StopId } from '../../src/world/stops';
@@ -234,7 +236,11 @@ class Fake extends Ways {
 {
   const was = bad, app = fs.readFileSync('src/app.ts', 'utf8');
   const constants = app.slice(app.indexOf('const EARTH_R ='), app.indexOf('const NONE:'));
-  const methods = app.slice(app.indexOf('private get travelWidth'), app.indexOf('private zoomed('));
+  const focusAt = app.indexOf('    if (commandOn && lookoutAt');
+  const focus = app.slice(focusAt, app.indexOf('    if (this.viewMode === ViewMode.VIEW_3D || isSkyView)', focusAt));
+  const methods = app.slice(app.indexOf('private over('), app.indexOf('private lit(')) +
+    app.slice(app.indexOf('private get travelWidth'), app.indexOf('private zoomed(')) +
+    'focus(commandOn, lookoutAt, gmstDeg) {\n' + focus + '\n}';
   const code = transformSync(constants + '\nclass Flight {\n' + methods + '\n}\nFlight', { loader: 'ts', target: 'es2022' }).code;
   for (const [innerWidth, innerHeight] of [[1366, 768], [390, 844]]) for (const still of [false, true]) {
     for (const path of ['/command', '/?d=fixture', '/earth']) for (const direct of [false, true]) {
@@ -267,6 +273,90 @@ class Fake extends Ways {
     }
   }
   part('Command and shared designs reach the globe on a first flight home', was);
+
+  // On a slow GPU the approach still needs to reach each handoff at speed.
+  // Measure only the globe camera, excluding frame loading and the pad's own lift.
+  const before = bad;
+  for (const [innerWidth, innerHeight] of [[1366, 768], [358, 780]]) {
+    const worldStore = { start: spotOf('/earth'), stop: 'earth', still: false, k: 1 };
+    const gameStore = { phase: 'ops', focus: 7, isFlagship: false };
+    const Flight = vm.runInNewContext(code, {
+      THREE, Arc, glide, settle, turnTo, DRAW_SCALE, EARTH_RADIUS_KM, MOON_RADIUS_KM,
+      gameStore, RAD2DEG: 180 / Math.PI,
+      STARBASE, latLonToSurface, innerWidth, innerHeight, worldStore, timeStore: { epoch: 0 }, TargetLock: { EARTH: 'earth', SAT: 'sat' },
+    });
+    const camera = new CameraController(new THREE.PerspectiveCamera(45, innerWidth / innerHeight), new THREE.OrthographicCamera());
+    const flight = Object.assign(new Flight(), {
+      camera, landedOnce: true, activeLock: 'earth', tmpVec3: new THREE.Vector3(), timeSystem: {},
+      plain() {}, prepare() {}, catchUp() {}, hold() {},
+    });
+    const earth = 11 / flight.travelWidth;
+    for (const fps of [60, 30, 15, 5, 4]) {
+      camera.snapDistance(earth);
+      const time = async (to: string) => {
+        const done = flight.fly(to), trip = flight.trip;
+        let frames = 0;
+        while (trip.t < trip.soon && frames < 600) { flight.advance(1 / fps); frames++; }
+        if (trip.t < trip.soon) throw Error('Flight never reached ' + to);
+        await done;
+        const seconds = frames / fps, expected = trip.dur * trip.soon;
+        is(seconds >= expected - 1e-8 && seconds <= expected + 2 / fps, `${to} at ${fps}fps took ${seconds}s, expected ${expected}s`);
+        return seconds;
+      };
+      const down = await time('coast') + await time('pad');
+      is(flight.trip?.t < 1, 'pad takes over during the dive');
+      flight.put('pad');
+      const up = await time('earth');
+      is(Math.abs(camera.distance - earth) < 1e-5 && worldStore.k === 1, 'return to Earth at ' + fps + 'fps');
+      console.log(`     ${innerWidth}px ${fps}fps: coast + dive ${down.toFixed(3)}s, back ${up.toFixed(3)}s`);
+    }
+    const down = flight.fly('pad');
+    for (let n = 0; n < 60; n++) flight.advance(1 / 60);
+    const trip = flight.trip, prev = trip.t;
+    flight.advance(0.5); // a single long stall on an otherwise smooth flight
+    is(Math.abs((trip.t - prev) * trip.dur - 0.05) < 1e-8, 'one stall still advances at most 50ms');
+    const height = camera.distance;
+    const back = flight.fly('earth');
+    await down;
+    is(camera.distance === height, 'reverse from the current height');
+    for (let n = 0; flight.trip && n < 600; n++) flight.advance(1 / 60);
+    if (flight.trip) throw Error('Reversal never reached Earth');
+    await back;
+    is(Math.abs(camera.distance - earth) < 1e-5, 'interrupted descent returns to Earth');
+
+    // Continue on the pad reopens a paused flight. It has no new launch or
+    // mission event to turn the globe back towards LOOKOUT-1.
+    const lookout = new THREE.Vector3(7, 1, 0.5);
+    flight.cfg = { earthRotationOffset: 0 };
+    flight.commandFocus = gameStore.focus;
+    for (const fps of [60, 4]) for (const still of [false, true]) {
+      worldStore.still = still;
+      worldStore.k = 0;
+      flight.put('orbit');
+      flight.focus(true, new THREE.Vector3(), 0);
+      is(!flight.trip, 'wait for a real satellite position');
+      flight.focus(true, lookout, 0);
+      let frames = 0;
+      while (flight.trip && frames < 600) { flight.advance(1 / fps); frames++; }
+      is(Math.abs(camera.distance - 9 / flight.travelWidth) < 1e-5 && worldStore.k === 1 &&
+        (still ? frames === 1 : frames >= 4.6 * fps && frames <= 4.6 * fps + 2),
+        `Continue frames the paused flight at ${innerWidth}px ${fps}fps still=${still} (${frames} frames)`);
+      camera.snapDistance(10);
+      flight.focus(true, lookout, 0);
+      is(!flight.trip && camera.targetDistance === 10, 'Continue hands back the camera after one pullback');
+    }
+    flight.put('orbit');
+    flight.activeLock = 'sat';
+    flight.focus(true, lookout, 0);
+    flight.activeLock = 'earth';
+    flight.focus(true, lookout, 0);
+    is(!flight.trip, 'a player-selected satellite takes precedence over the pending pullback');
+    gameStore.isFlagship = true;
+    flight.put('orbit');
+    flight.focus(true, lookout, 0);
+    is(!flight.trip, 'Continue leaves Roman in control of its own camera');
+  }
+  part('Earth and pad handoffs at low frame rates, after a stall, on reversal and on Continue', before);
 }
 {
   const was = bad, w = new Fake({ stop: 'earth' }, () => 0.1, false);

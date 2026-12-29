@@ -168,6 +168,7 @@ class GameStore {
   scenario = $state<Scenario>(SCENARIOS[0]);
   /** Missions won, and the fastest win of each, in seconds; for the flagship, the most years at L2. */
   wins = $state<Record<string, number>>(savedWins(readProgress(WINS_KEY)));
+  private pendingWins = false;
   /** The last win: which mission, launched when, and how long it took (the career reads it for the daily). */
   lastWin = $state<{ id: string; t0: number; took: number; fair: boolean; invitedAt: number | null } | null>(null);
   /** What the mission just finished paid. */
@@ -669,6 +670,11 @@ class GameStore {
 
   /** A phone may discard the page as soon as it leaves the foreground. */
   suspend() {
+    // A result can still be waiting for space after the mission has ended.
+    if (this.pendingWins) {
+      const saved = readProgress(WINS_KEY);
+      if (saved !== undefined) this.saveWins(saved, savedWins(saved, this.wins));
+    }
     if (this.phase !== 'ops') return;
     if (this.isFlagship) return romanStore.suspend();
     if (!this.sim) return;
@@ -710,14 +716,22 @@ class GameStore {
     if (this.earned) programStore.earn(this.earned);
   }
 
+  private saveWins(saved: ReturnType<typeof readProgress>, wins: Record<string, number>) {
+    this.wins = wins;
+    this.pendingWins = saved === undefined || !writeProgress(WINS_KEY, wins);
+    programStore.resolveFirstWins(saved, !this.pendingWins);
+  }
+
   private recordWin(sc: Scenario, score: number) {
     // A different tab may have finished a mission since this one launched.
     const saved = readProgress(WINS_KEY);
     const wins = savedWins(saved, this.wins), best = wins[sc.id];
     if (better(sc, score, best)) wins[sc.id] = score;
-    this.wins = wins;
-    if (saved !== undefined) writeProgress(WINS_KEY, wins);
-    return winPay(sc, score, best == null);
+    this.saveWins(saved, wins);
+    const pay = winPay(sc, score, best == null);
+    if (best != null || !this.pendingWins) return pay;
+    const extra = pay.total - winPay(sc, score, false).total;
+    return { ...pay, pendingFirst: { id: sc.id, extra } };
   }
 
   restart() { this.toBuild(); }

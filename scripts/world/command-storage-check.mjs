@@ -85,6 +85,35 @@ test('two tabs win the same daily while one cannot save', () => {
   a.destroy();
 });
 
+for (const edit of [false, true]) test('a concurrent first win pays its premium only once on ' +
+    (edit ? 'another edit' : 'suspend'), () => {
+  const data = new Map(), a = fixture(true, false, { data });
+  data.set = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  a.career.mark('observer');
+  a.program.earn(a.game.recordWin(a.game.scenario, 50950));
+  assert.ok(a.program.buy('propellant'));
+  delete data.set;
+  const b = fixture(false, false, { data });
+  b.career.mark('follow');
+  b.program.earn(b.game.recordWin(b.game.scenario, 50949));
+  assert.ok(b.program.buy('propellant'));
+  b.program.choose('wide-eye');
+  b.destroy();
+  if (edit) a.program.earn({ total: 5, lines: [] });
+  a.suspendCommand();
+  a.suspendCommand();
+  a.destroy();
+
+  const back = fixture(false, false, { data });
+  back.career.load();
+  assert.deepEqual([...back.career.done].sort(), ['follow', 'observer']);
+  assert.equal(back.game.wins['first-watch'], 50949);
+  assert.equal(back.program.craft.id, 'wide-eye');
+  assert.equal(back.program.levels.propellant, 1);
+  assert.equal(back.program.funds, 55 + 33 - 30 + (edit ? 5 : 0));
+  back.destroy();
+});
+
 test('older daily values leave the real win and first payday available', () => {
   const invalid = [0, -1, false, 'legacy', {}, []];
   let credited = 0;

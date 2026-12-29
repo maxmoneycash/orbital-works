@@ -7,6 +7,14 @@ import { preferences, savedFlag } from '../data/preferences';
 
 const shown = () => uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
 
+/** Save the flight and retry only unsaved progress, including steps earned
+ * before the tracker started. Each store merges any newer tab's changes. */
+export function suspendCommand() {
+  gameStore.suspend();
+  programStore.flush();
+  careerStore.flush();
+}
+
 /** Offer Career once, even if the browser cannot keep the dismissal.
  * An invitation or an existing flight owns its own sheet visibility. */
 export function welcomePhone() {

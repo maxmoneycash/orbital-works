@@ -401,6 +401,12 @@ class CareerStore {
     this.pending = !saved;
   }
 
+  flush() {
+    if (!this.pending) return;
+    this.load();
+    this.save();
+  }
+
   /** Fly today's challenge. */
   flyDaily() {
     if (gameStore.inFlight) return;

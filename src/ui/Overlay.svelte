@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { gameStore } from '../stores/game.svelte';
-  import { watchCommandVisibility } from './command-panel.svelte';
+  import { suspendCommand, watchCommandVisibility } from './command-panel.svelte';
   import DeferredPanel from './shared/DeferredPanel.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import TopPanel from './TopPanel.svelte';
@@ -35,8 +35,8 @@
   });
 </script>
 
-<svelte:document onvisibilitychange={() => { if (document.hidden) gameStore.suspend(); }} />
-<svelte:window onpagehide={() => gameStore.suspend()} />
+<svelte:document onvisibilitychange={() => { if (document.hidden) suspendCommand(); }} />
+<svelte:window onpagehide={suspendCommand} />
 
 <!-- The tracker's own things are at Earth: anywhere else they step aside, and are there again as they were. -->
 <div id="ui-overlay" class:elsewhere={worldStore.stop !== 'earth' || worldStore.scene === 'out'}>

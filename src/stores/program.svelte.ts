@@ -53,8 +53,21 @@ class ProgramStore {
   // be in a different tab or still waiting for room to save.
   private daily?: string;
   private pendingDailyPay = 0;
+  private pendingFirsts = new Map<string, number>();
   private pendingCraft = false;
   private pendingBuys: { id: UpgradeId; level: number }[] = [];
+
+  /** Two tabs may both have paid a first win while one couldn't save.
+   * Keep its repeat-win and medal pay. Once our score sticks, a later
+   * balance update mustn't mistake our own win for another tab's. */
+  resolveFirstWins(saved: ReturnType<typeof readProgress>, scoresSaved: boolean) {
+    for (const [id, extra] of this.pendingFirsts) {
+      if (validScore(saved?.[id])) this.pendingPay -= extra;
+      else if (!scoresSaved) continue;
+      this.pendingFirsts.delete(id);
+    }
+  }
+
   /** Take what storage holds; false if it holds nothing readable. */
   private load(): boolean {
     const v = readProgress(KEY);
@@ -63,6 +76,7 @@ class ProgramStore {
       return false;
     }
     this.writable = true;
+    if (this.pendingFirsts.size) this.resolveFirstWins(readProgress('orbital_command_wins'), false);
     if (this.pendingDailyPay && this.daily === v.daily) {
       this.pendingPay -= this.pendingDailyPay;
       this.pendingDailyPay = 0;
@@ -89,8 +103,15 @@ class ProgramStore {
   private save() {
     if (!this.writable || !writeProgress(KEY, { funds: this.funds, levels: this.levels, craft: this.preferredId, daily: this.daily })) return;
     this.pendingPay = this.pendingDailyPay = 0;
+    this.pendingFirsts.clear();
     this.pendingCraft = false;
     this.pendingBuys.length = 0;
+  }
+
+  flush() {
+    if (!this.pendingPay && !this.pendingCraft && !this.pendingBuys.length) return;
+    this.load();
+    this.save();
   }
 
   choose(id: string) {
@@ -106,7 +127,7 @@ class ProgramStore {
     this.save();
   }
 
-  earn(e: Earned, daily?: string) {
+  earn(e: Earned & { pendingFirst?: { id: string; extra: number } }, daily?: string) {
     if (!e.total) return false;
     this.load();
     if (daily) {
@@ -116,6 +137,7 @@ class ProgramStore {
     }
     this.funds += e.total;
     this.pendingPay += e.total;
+    if (e.pendingFirst) this.pendingFirsts.set(e.pendingFirst.id, e.pendingFirst.extra);
     this.save();
     return true;
   }

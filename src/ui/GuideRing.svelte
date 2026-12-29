@@ -45,7 +45,7 @@
     return st.title;
   }
 
-  type Box = { x: number; y: number; w: number; h: number; below: boolean; cue: string; spot: boolean };
+  type Box = { x: number; y: number; w: number; h: number; below: boolean; cue: string; spot: boolean; sheet: number };
   let box = $state<Box | null>(null);
   // A mission being planned or flown has the screen: the tour waits, except for the steps that are about missions.
   const step = $derived.by(() => {
@@ -90,11 +90,16 @@
       }
       const pad = 4, spot = !(el instanceof Element);
       const cue = spot ? (uiStore.isMobile ? (st.cue ?? st.title).replace('Double-click', 'Double-tap') : st.cue ?? st.title) : action;
+      // A chip above a tab or the first field can cover the last row or
+      // the sheet's title. Keep the ring on the control and the chip clear
+      // of the sheet. With only the top toolbar left, just show the ring.
+      const height = uiStore.mobileSheetHeight;
+      const sheet = !spot && r.bottom > innerHeight - height ? height : 0;
       const next: Box = {
         x: Math.round(r.left - pad), y: Math.round(r.top - pad), w: Math.round(r.width + pad * 2), h: Math.round(r.height + pad * 2),
-        below: r.top < 70, cue, spot,
+        below: !sheet && r.top < 70, cue: sheet && innerHeight - sheet < 96 ? '' : cue, spot, sheet,
       };
-      if (!box || box.x !== next.x || box.y !== next.y || box.w !== next.w || box.h !== next.h || box.below !== next.below || box.cue !== next.cue || box.spot !== next.spot) box = next;
+      if (!box || box.x !== next.x || box.y !== next.y || box.w !== next.w || box.h !== next.h || box.below !== next.below || box.cue !== next.cue || box.spot !== next.spot || box.sheet !== next.sheet) box = next;
     };
     raf = requestAnimationFrame(loop);
     const key = (e: KeyboardEvent) => {
@@ -116,7 +121,10 @@
 
 {#if step && box}
   <div class="guide" class:spot={box.spot} style="left: {box.x}px; top: {box.y}px; width: {box.w}px; height: {box.h}px" aria-hidden="true">
-    <span class="cue" style:--center={`${box.x + box.w / 2}px`} class:below={box.below}>{box.cue}<b>+{step.xp} XP</b></span>
+    {#if box.cue}
+      <span class="cue" style:--center={`${box.x + box.w / 2}px`} class:below={box.below}
+        class:above-sheet={!!box.sheet} style:--sheet={`${box.sheet}px`}>{box.cue}<b>+{step.xp} XP</b></span>
+    {/if}
   </div>
 {/if}
 
@@ -167,6 +175,7 @@
   }
   .cue b { font-weight: inherit; color: var(--live, #44ff44); }
   .cue.below { bottom: auto; top: calc(100% + 10px); }
+  .cue.above-sheet { position: fixed; left: var(--center); bottom: calc(var(--sheet) + 10px); }
   /* XP that landed with Command shut, over its tab or pill: rises a little, holds, fades. */
   .earned {
     position: fixed;

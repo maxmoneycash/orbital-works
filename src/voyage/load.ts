@@ -56,9 +56,9 @@ export function uploadTexture(renderer: THREE.WebGLRenderer, t: THREE.Texture, s
   }
 }
 /** A picture, decoded. By image tag, not as a blob: browsers keep big blobs in files of their own, and when those go missing nothing loads. */
-export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBitmap> {
+export async function bitmap(url: string, signal?: AbortSignal, advance?: (k: number) => void): Promise<ImageBitmap> {
   for (let n = 0; ; n++) {
-    try { return await decodeBitmap(url, signal, n); }
+    try { return await decodeBitmap(url, signal, n, advance); }
     catch (e) { if (signal?.aborted || n > 1) throw e; }
     await new Promise((next) => setTimeout(next, 500 * (n + 1)));
   }
@@ -66,19 +66,24 @@ export async function bitmap(url: string, signal?: AbortSignal): Promise<ImageBi
 
 /** One attempt. Terrain shares the decoder but schedules retries only
  * while the picture is visible and the tile is still wanted. */
-export async function decodeBitmap(url: string, signal?: AbortSignal, attempt = 0): Promise<ImageBitmap> {
+export async function decodeBitmap(url: string, signal?: AbortSignal, attempt = 0, advance?: (k: number) => void): Promise<ImageBitmap> {
   signal?.throwIfAborted();
   const i = new Image();
   const cancel = () => i.removeAttribute('src');
   signal?.addEventListener('abort', cancel, { once: true });
   try {
+    // A large star sheet can spend a separate wait in each of the
+    // download, decoder and bitmap queues. Report actual progress only.
+    if (advance) i.onload = () => advance(0.5);
     i.src = attempt ? `${url}&try=${attempt}` : url;
     await i.decode();
     signal?.throwIfAborted();
+    advance?.(0.75);
     const image = await createImageBitmap(i, { imageOrientation: 'none', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     if (signal?.aborted) { image.close(); throw signal.reason; }
     return image;
   } finally {
+    if (advance) i.onload = null;
     signal?.removeEventListener('abort', cancel);
   }
 }
@@ -123,6 +128,14 @@ function heights(px: Uint8ClampedArray, w: number, h: number, { lo, hi }: { lo: 
   return out;
 }
 
+/** The shape: two grey pictures one above the other. */
+function reliefMap(shape: ImageBitmap, G: NonNullable<Meta['ground']>): Relief {
+  const W = shape.width, H = shape.height / 2, px = pixels(shape), n = W * H;
+  const deep = heights(px, W, H, G, [1, 2, 3, 2, 1]), edge = new Float32Array(n);
+  for (let i = 0; i < n; i++) edge[i] = px[(n + i) * 4] / 255;
+  return { nx: W - 1, ny: H - 1, deep, edge };
+}
+
 /** The eight maps of free.webp. */
 function freeMap(b: ImageBitmap, F: NonNullable<Meta['free']>): FreeMap {
   const w = b.width, h = b.height / 8, n = w * h, px = pixels(b);
@@ -137,18 +150,13 @@ function freeMap(b: ImageBitmap, F: NonNullable<Meta['free']>): FreeMap {
 const bare = (aspect: number): FreeMap => ({ px: 2 * aspect, py: 2, ox: 0, turn: [0, 0], w: 2, h: 2, flat: new Float32Array(4), over: new Uint8Array(16).fill(255), gain: new Uint8Array(16).fill(128), span: 1 });
 export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onProgress: (k: number) => void = () => {}, crowds = false, signal?: AbortSignal): Promise<PlaceData> {
   const request = (name: string) => get(file(`${id}/${name}`), signal);
-  const bytes = (name: string) => request(name).then(r => r.arrayBuffer());
-  const meta: Meta = await (await request('place.json')).json(), G = meta.ground;
+  const meta: Meta = await (await request('place.json')).json(), G = meta.ground, F = meta.free;
+  signal?.throwIfAborted();
   // Include preparing the decoded maps. Their CPU work can be substantial
   // on a phone while the ship is still downloading in parallel.
-  const total = 3 + Number(!!G) + (G?.lift ? 2 : 0) + Number(crowds) + Number(!!meta.free) + Number(!!meta.glare);
+  const total = 3 + Number(!!G) + (G?.lift ? 2 : 0) + Number(crowds) + Number(!!F) + Number(!!meta.glare);
   let done = 1;
   onProgress(done / total);
-  const step = async <T>(task: Promise<T>) => {
-    const result = await task;
-    onProgress(++done / total);
-    return result;
-  };
   // Promise.all rejects as soon as one file fails. Close both the images it
   // already has and any still being decoded when the picture is abandoned.
   let pending: Set<ImageBitmap> | null = new Set();
@@ -160,35 +168,49 @@ export async function loadPlace(id: string, renderer: THREE.WebGLRenderer, onPro
   // createImageBitmap cannot be aborted. Don't hold the rest of this
   // picture in memory until the last conversion or retry finishes.
   signal?.addEventListener('abort', release, { once: true });
+  const bytes = async (name: string) => {
+    const result = await (await request(name)).arrayBuffer();
+    if (pending) onProgress(++done / total);
+    return result;
+  };
   const image = async (name: string) => {
-    const b = await bitmap(file(`${id}/${name}`), signal);
+    // A cache hit can decode before load fires. A retry can repeat both.
+    let reached = 0;
+    const advance = (k: number) => {
+      if (!pending || k <= reached) return;
+      done += k - reached;
+      reached = k;
+      onProgress(done / total);
+    };
+    const b = await bitmap(file(`${id}/${name}`), signal, advance);
     if (pending) pending.add(b); else b.close();
+    advance(1);
     return b;
+  };
+  // Neither map goes to the GPU. Finish each as soon as it arrives, so
+  // a slow star sheet doesn't hold the decoded maps or delay their work.
+  const prepare = async <T>(name: string, read: (b: ImageBitmap) => T) => {
+    const b = await image(name);
+    if (!pending?.delete(b)) return null;
+    try { return read(b); } finally { b.close(); }
   };
   try {
     const [all, shape, cuts, rows, stars, more, cells] = await Promise.all([
-      step(image(G ? 'ground.webp' : 'gas.webp')),
-      G ? step(image('relief.webp')) : null,
-      G?.lift ? step(image('lift.webp')) : null,
-      G?.lift ? step(bytes('lift.bin')) : null,
-      crowds ? step(bytes('found/stars.bin')) : null,
-      meta.free ? step(image('free.webp')) : null,
-      meta.glare ? step(bytes('glare.bin')) : null,
+      image(G ? 'ground.webp' : 'gas.webp'),
+      G ? prepare('relief.webp', b => reliefMap(b, G)) : null,
+      G?.lift ? image('lift.webp') : null,
+      G?.lift ? bytes('lift.bin') : null,
+      crowds ? bytes('found/stars.bin') : null,
+      F ? prepare('free.webp', b => freeMap(b, F)) : null,
+      meta.glare ? bytes('glare.bin') : null,
     ]);
     signal?.throwIfAborted();
     const tw = 48, th = Math.round(48 / meta.aspect), tp = pixels(all, tw, th), tint = { w: tw, h: th, rgb: new Float32Array(tw * th * 3) };
     for (let i = 0; i < tw * th; i++) for (let c = 0; c < 3; c++) tint.rgb[i * 3 + c] = (tp[i * 4 + c] / 255) ** 2;
 
-    // The shape: two grey pictures one above the other.
-    let relief: Relief = { nx: 1, ny: 1, deep: new Float32Array(4), edge: new Float32Array(4).fill(1) };
-    if (G && shape) {
-      const W = shape.width, H = shape.height / 2, px = pixels(shape), n = W * H;
-      const deep = heights(px, W, H, G, [1, 2, 3, 2, 1]), edge = new Float32Array(n);
-      for (let i = 0; i < n; i++) edge[i] = px[(n + i) * 4] / 255;
-      relief = { nx: W - 1, ny: H - 1, deep, edge };
-    }
+    const relief = shape ?? { nx: 1, ny: 1, deep: new Float32Array(4), edge: new Float32Array(4).fill(1) };
     const glare = meta.glare && cells ? { n: meta.glare[0], t: meta.glare[1], cells: new Uint8Array(cells) } : undefined;
-    const data: PlaceData = { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more && meta.free ? freeMap(more, meta.free) : meta.glare ? bare(meta.aspect) : null };
+    const data: PlaceData = { id, aspect: meta.aspect, picture: texture(all, renderer), grid: G?.grid ?? [1, 1], relief, lo: G?.lo ?? -0.9, hi: G?.hi ?? 0.2, cuts: G && cuts && rows ? { n: G.lift, rows: new Float32Array(rows), sheet: texture(cuts, renderer), size: G.sheet } : null, glare, finds: meta.finds, close: G?.close ?? [], tint, stars: stars && new Uint16Array(stars), free: more ?? (meta.glare ? bare(meta.aspect) : null) };
     onProgress(1);
     signal?.throwIfAborted();
     // Only these two images have been handed to the renderer. letGo owns them now.

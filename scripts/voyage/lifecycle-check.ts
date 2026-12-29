@@ -232,9 +232,10 @@ console.log('ok   Back out during catalog, engine and map loads, then re-enter t
 const decoded = new Map<string, number>();
 const waiting = new Map<Picture, { done: () => void; fail: (e: Error) => void }>();
 let hold = '', cancelled = 0;
-let conversion: Promise<void> | undefined;
+let conversion: { name: string; ready: Promise<void> } | undefined;
 class Picture {
   src = '';
+  onload: (() => void) | null = null;
   decode() {
     if (!hold || !this.src.includes(hold)) return Promise.resolve();
     return new Promise<void>((done, fail) => waiting.set(this, { done, fail }));
@@ -256,11 +257,12 @@ Object.assign(globalThis, {
   Image: Picture,
   createImageBitmap: async (image: Picture) => {
     const name = image.src.split('?')[0].split('/').pop()!;
-    if (name === 'free.webp' && conversion) await conversion;
+    if (conversion?.name === name) await conversion.ready;
     decoded.set(name, 0);
     return { width: 7, height: 56, close: () => decoded.set(name, decoded.get(name)! + 1) };
   },
-  fetch: async () => ({
+  fetch: async (url: string) => url.startsWith('/voyage/carina/')
+    ? new Response(readFileSync('public' + url.split('?')[0])) : ({
     ok: true, json: async () => data,
     arrayBuffer: () => new Promise<ArrayBuffer>((done, fail) => { finishRows = done; failRows = fail; }),
   }),
@@ -295,7 +297,7 @@ console.log('ok   companion request failure and late decode');
 hold = '';
 {
   const late = Promise.withResolvers<void>(), request = new AbortController();
-  conversion = late.promise;
+  conversion = { name: 'free.webp', ready: late.promise };
   const maps = loadPlace('tree', renderer, undefined, false, request.signal);
   await turn();
   finishRows!(new ArrayBuffer(40));
@@ -308,6 +310,58 @@ hold = '';
   conversion = undefined;
 }
 console.log('ok   cancellation frees decoded maps before a stalled bitmap conversion returns');
+
+// Real Carina metadata and star positions, simulated image queues.
+// The sheet can finish downloading well before decoding and conversion.
+mock.timers.enable({ apis: ['setTimeout'] });
+try {
+  for (const stall of [false, true]) {
+    const sheet = Promise.withResolvers<void>(), request = new AbortController();
+    hold = 'lift.webp';
+    conversion = { name: hold, ready: sheet.promise };
+    const deadline = loadDeadline(page, () => request.abort());
+    const steps: number[] = [];
+    const maps = loadPlace('carina', renderer, k => {
+      steps.push(k);
+      deadline.reset();
+    }, false, request.signal);
+    await turn();
+    for (const file of ['relief.webp', 'free.webp']) {
+      assert.equal(decoded.get(file), 1, 'free ' + file + ' before the star sheet arrives');
+    }
+    const [[picture, decoding]] = waiting;
+    mock.timers.tick(10_000);
+    picture.onload?.();
+    mock.timers.tick(10_000);
+    waiting.clear();
+    decoding.done();
+    await turn();
+    mock.timers.tick(stall ? 14_999 : 10_000);
+    assert(!request.signal.aborted);
+    picture.onload?.(); // A repeated milestone should never extend the wait.
+    if (stall) {
+      mock.timers.tick(1);
+      assert(request.signal.aborted, '15 seconds without progress still times out');
+      sheet.resolve();
+      await assert.rejects(maps, { name: 'AbortError' });
+    } else {
+      sheet.resolve();
+      const result = await maps;
+      assert(deadline.stop());
+      assert.equal(steps.at(-1), 1);
+      assert.equal(result.cuts!.rows.length, result.cuts!.n * 10);
+      result.picture.dispose();
+      result.cuts!.sheet.dispose();
+    }
+    assert(steps.every((k, i) => k > (steps[i - 1] ?? 0) && k <= 1));
+    allClosed(4);
+  }
+} finally {
+  hold = '';
+  conversion = undefined;
+  mock.timers.reset();
+}
+console.log('ok   both maps prepared before Carina’s star sheet, 3 × 10s phases succeed, 15s stall expires');
 
 const entered = loadPlace('tree', renderer);
 await turn();

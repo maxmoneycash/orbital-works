@@ -107,6 +107,64 @@ console.log('First watch won in', presses, 'steps after picture and order reload
   older.destroy();
 }
 
+// Finish the same last pass with nowhere to save. Storage returns before
+// the page goes away, with no second mission or purchase to trigger a write.
+{
+  const keys = ['orbital_career', 'orbital_command_wins', 'orbital_program'];
+  let recovered = 0;
+  for (const mobile of [false, true]) for (const denied of [false, true]) {
+    const shared = new Map(), tab = new Map([[key, lastPass]]);
+    let unavailable = true, programFull = mobile, writes = 0;
+    const get = shared.get.bind(shared), set = shared.set.bind(shared);
+    shared.get = k => {
+      if (unavailable && denied && keys.includes(k)) throw new DOMException('blocked', 'SecurityError');
+      return get(k);
+    };
+    shared.set = (k, v) => {
+      if (keys.includes(k)) {
+        if (unavailable || (programFull && k === 'orbital_program')) throw new DOMException('full', 'QuotaExceededError');
+        writes++;
+      }
+      return set(k, v);
+    };
+    const a = fixture(mobile, false, { session: tab, data: shared, now: () => ms });
+    a.career.start();
+    await a.game.reopen();
+    a.flushSync();
+    a.game.skip();
+    ms += 3100;
+    a.clock.tickWarp();
+    a.game.tick(a.epochToUnix(a.clock.epoch));
+    a.flushSync();
+    assert.equal(a.game.snap.outcome, 'won');
+    const xp = a.career.xp;
+    assert.equal(xp, 500);
+    assert.equal(a.program.funds, funds);
+    assert.equal(a.game.wins['first-watch'], best);
+    a.suspendCommand();
+    assert.ok(keys.every(k => !shared.has(k)));
+    unavailable = false;
+    // On phones the score fits before the program does. The next retry
+    // must recognize this tab's own first win and keep its full payment.
+    if (programFull) {
+      a.suspendCommand();
+      assert.equal(writes, 2);
+      programFull = false;
+    }
+    a.suspendCommand();
+    assert.equal(writes, 3);
+    a.suspendCommand();
+    assert.equal(writes, 3, 'a second suspend rewrote settled progress');
+    a.destroy();
+    const again = fixture(!mobile, false, { data: shared });
+    again.career.load();
+    if (again.game.wins['first-watch'] === best && again.career.xp === xp && again.program.funds === funds) recovered++;
+    again.destroy();
+  }
+  assert.equal(recovered, 4, 'winning passes kept through storage recovery');
+  console.log('All four winning passes retained their score, XP and full payout after storage recovery.');
+}
+
 // A challenge keeps the actual build at launch. A different link takes
 // precedence. Returning to the first link can still resume the old pass.
 f.game.openChallenge({ id: 'assembly', t: launch, altKm: 525 });
