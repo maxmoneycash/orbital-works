@@ -2,8 +2,18 @@ import { careerStore } from '../stores/career.svelte';
 import { gameStore } from '../stores/game.svelte';
 import { programStore } from '../stores/program.svelte';
 import { uiStore } from '../stores/ui.svelte';
+import { preferences, savedFlag } from '../data/preferences';
 
 const shown = () => uiStore.isMobile ? uiStore.activeMobileSheet === 'command' : gameStore.windowOpen;
+
+/** Offer Career once, even if the browser cannot keep the dismissal.
+ * An invitation or an existing flight owns its own sheet visibility. */
+export function welcomePhone() {
+  if (!uiStore.isMobile || uiStore.covered || uiStore.activeMobileSheet || careerStore.done.length ||
+      gameStore.phase !== 'off' || savedFlag('orbital_phone_welcomed')) return;
+  preferences.setItem('orbital_phone_welcomed', '1');
+  uiStore.openMobileSheet('command');
+}
 
 /** A phone can leave a build before its Command panel has even loaded.
  * Keep this watcher in the overlay, which is present for both transitions. */

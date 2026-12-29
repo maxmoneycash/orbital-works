@@ -151,7 +151,7 @@ setResponse(fail);
 loader = new SourceLoader(store);
 assert.equal(await firstName(id), 'Custom');
 assert.equal(store.loadState, 'stale');
-await store.convertToText(id, tle('Converted'));
+await store.updateCustomText(id, tle('Converted'));
 assert.equal(await firstName(id), 'Converted');
 await store.updateCustomText(id, tle('Edited'));
 assert.equal(await firstName(id), 'Edited');

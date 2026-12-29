@@ -723,7 +723,7 @@ class UIStore {
     const vis: Record<string, boolean> = {};
     for (const g of groups) {
       const saved = preferences.getItem(`orbital_markers_${g.id}`);
-      vis[g.id] = saved !== null ? saved === 'true' : g.defaultVisible;
+      vis[g.id] = saved === 'true' ? true : saved === 'false' ? false : g.defaultVisible;
     }
     this.markerVisibility = vis;
   }

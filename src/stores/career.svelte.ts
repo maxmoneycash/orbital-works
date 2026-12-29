@@ -21,6 +21,7 @@ import { gameStore, SCENARIOS, MISSIONS, medalFor } from './game.svelte';
 import { programStore } from './program.svelte';
 import { DAILY_PAY } from '../game/program';
 import { preferences } from '../data/preferences';
+import { dailyTimes, parseProgress, readProgress, writeProgress } from '../data/command-progress';
 import { epochToUnix } from '../astro/epoch';
 import type { Scenario } from '../game/sim';
 import { ViewMode } from '../types';
@@ -126,7 +127,10 @@ function mission(id: string, chapter: number, xp: number, hint: string): Step {
 }
 
 /** The Moon base keeps its own things: they say whether Starship has stood there (moon/src/land). */
-const landedOnMoon = () => { try { return (JSON.parse(localStorage.getItem('mbe:land') || '{}').landed ?? 0) > 0; } catch { return false; } };
+function landedOnMoon() {
+  const count = readProgress('mbe:land')?.landed;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count > 0;
+}
 
 export const STEPS: Step[] = [
   // Spotter: see one satellite properly.
@@ -338,25 +342,42 @@ class CareerStore {
 
   // A direct picture link can earn XP before the tracker starts, and
   // another tab can finish a challenge while this one is open. Read before
-  // awarding, without reapplying our own save or replaying its unlocks.
+  // awarding, keeping any steps learned while storage was unavailable.
+  private writable = false;
+  private pending = false;
   private saved?: string | null;
   load() {
-    const raw = preferences.getItem(KEY);
-    if (raw === this.saved) return;
-    this.saved = raw;
-    try {
-      const v = JSON.parse(raw || '{}');
-      if (Array.isArray(v.done)) this.done = v.done.filter((id: unknown) => STEPS.some((s) => s.id === id));
-      if (Number.isSafeInteger(v.bonus) && v.bonus >= 0) this.bonus = v.bonus;
-      if (v.dailies && typeof v.dailies === 'object' && !Array.isArray(v.dailies)) this.dailies = v.dailies;
-    } catch { /* fresh start */ }
+    let raw: string | null;
+    try { raw = localStorage.getItem(KEY); }
+    catch { this.writable = false; this.newlyOpen(); return; }
+    if (raw === this.saved) { this.writable = true; return; }
+    const v = parseProgress(raw);
+    this.writable = v !== undefined;
+    if (this.writable) this.saved = raw;
+    if (v) {
+      const done = Array.isArray(v.done) ? v.done.filter(id => STEPS.some(s => s.id === id)) : [];
+      const times = dailyTimes(v.dailies);
+      let bonus = typeof v.bonus === 'number' && Number.isSafeInteger(v.bonus) && v.bonus >= 0 ? v.bonus : 0;
+      if (this.pending) {
+        done.push(...this.done);
+        for (const [day, time] of Object.entries(this.dailies)) {
+          if (times[day] == null) bonus += DAILY_XP;
+          times[day] = Math.min(time, times[day] ?? time);
+        }
+        bonus = Math.max(this.bonus, bonus);
+      }
+      this.done = [...new Set(done)];
+      this.bonus = bonus;
+      this.dailies = times;
+    }
     if (this.guiding && this.done.includes(this.guiding)) this.stopGuide();
     this.newlyOpen();
   }
 
   private save() {
-    this.saved = JSON.stringify({ done: this.done, bonus: this.bonus, dailies: this.dailies });
-    preferences.setItem(KEY, this.saved);
+    const saved = this.writable && writeProgress(KEY, { done: this.done, bonus: this.bonus, dailies: this.dailies });
+    if (saved) this.saved = saved;
+    this.pending = !saved;
   }
 
   /** Fly today's challenge. */
@@ -378,7 +399,7 @@ class CareerStore {
     const prev = this.dailies[d.key];
     if (prev != null && prev <= w.took) return;
     const before = this.level;
-    if (prev == null) { this.bonus += DAILY_XP; gameStore.bonus('Daily challenge', DAILY_PAY); }
+    if (prev == null) { this.bonus += DAILY_XP; gameStore.bonus('Daily challenge', DAILY_PAY, d.key); }
     this.dailies = { ...this.dailies, [d.key]: w.took };
     if (prev == null) {
       const level = this.level > before ? this.level : null;
@@ -483,6 +504,7 @@ class CareerStore {
     this.dailies = {};
     this.recent = null;
     this.newlyOpen();
+    this.pending = false;
     this.saved = null;
     preferences.removeItem(KEY);
   }

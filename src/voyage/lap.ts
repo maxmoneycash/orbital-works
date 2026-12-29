@@ -128,23 +128,34 @@ export function pack(at: THREE.Vector3[], first: number, time: number, edition: 
 }
 /** The invitation holds the camera at the start. Check the whole recording
  * is there before offering Race, even while the picture is still loading. */
-function recording(code: string) {
+function recording(code: string, at?: THREE.Vector3[]) {
   if (!/^[\w-]{20,1200}$/.test(code)) return null;
   let b: number[];
   try { b = [...atob(code.replace(/-/g, '+').replace(/_/g, '/'))].map(c => c.charCodeAt(0)); }
   catch { return null; }
   const [ed, first, n, unit] = b, time = ((b[4] << 16) | (b[5] << 8) | b[6]) / 1000;
   if (n < 8 || n > 240 || b.length !== 13 + 3 * (n - 1) || !unit || time < 3 || time > 900) return null;
-  return { b, ed, first, n, unit, time };
+  // The invitation and the saved time must reject the same damaged paths
+  // as the race itself. Only a ship in flight needs the actual vectors.
+  const s16 = (i: number) => ((b[i] << 24) >> 16) | b[i + 1], s8 = (i: number) => (b[i] << 24) >> 24;
+  const point = [s16(7) * 2, s16(9) * 2, s16(11) * 2];
+  for (let i = 0, o = 13; i < n; i++) {
+    if (i) for (let c = 0; c < 3; c++) point[c] += s8(o++) * unit;
+    if (point[0] ** 2 + point[1] ** 2 + point[2] ** 2 >= (9 * FINE) ** 2) return null;
+    at?.push(new THREE.Vector3(point[0] / FINE, point[1] / FINE, point[2] / FINE));
+  }
+  return { ed, first, time };
 }
-export function timeOf(code: string): number | null { return recording(code)?.time ?? null; }
+/** Invited flights keep their time across editions. A personal best belongs to one course. */
+export function timeOf(code: string, edition?: number): number | null {
+  const data = recording(code);
+  return data && (edition === undefined || data.ed === (edition & 255)) ? data.time : null;
+}
 /** Read one back. Anything that is not a flight gives nothing; one round an older way keeps its time and no more. */
 export function unpack(code: string, name: string, way: Way, edition: number): Rival | null {
-  const data = recording(code);
+  const at: THREE.Vector3[] = [], data = recording(code, at);
   if (!data) return null;
-  const { b, ed, first, n, unit, time } = data;
+  const { ed, first, time } = data;
   if (ed !== (edition & 255) || first >= way.gates.length) return new Rival(name, time, 0, [], way);
-  const s16 = (i: number) => ((b[i] << 24) >> 16) | b[i + 1], s8 = (i: number) => (b[i] << 24) >> 24, is = [s16(7) * 2, s16(9) * 2, s16(11) * 2], at = [new THREE.Vector3(...is.map((v) => v / FINE))];
-  for (let i = 1, o = 13; i < n; i++) { for (let c = 0; c < 3; c++) is[c] += s8(o++) * unit; at.push(new THREE.Vector3(...is.map((v) => v / FINE))); }
-  return at.every((p) => p.length() < 9) ? new Rival(name, time, first, at, way) : null;
+  return new Rival(name, time, first, at, way);
 }

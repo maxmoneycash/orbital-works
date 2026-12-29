@@ -8,15 +8,10 @@ import { CRAFT, NO_LEVELS, STANDARD, UPGRADES, backPay, craftFromDesign, nextPri
 import { SCENARIOS } from '../game/sim';
 import { loadHistory } from '../data/design-history';
 import { designLabel } from '../data/design-label';
-import { preferences } from '../data/preferences';
+import { dailyTimes, isRecord, readProgress, validScore, writeProgress } from '../data/command-progress';
 
 const KEY = 'orbital_program';
 const FLEET_NAMES = CRAFT.map(c => c.name);
-
-function read(key: string): unknown {
-  try { return JSON.parse(preferences.getItem(key) ?? 'null'); } catch { return null; }
-}
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 class ProgramStore {
   /** Money in hand, in millions. */
@@ -33,11 +28,12 @@ class ProgramStore {
 
   constructor() {
     this.refreshDesigns();
-    if (this.load()) return;
+    if (this.load() || !this.writable) return;
     // A player from before there was funding: what their wins and dailies would have paid.
-    const wins = read('orbital_command_wins'), career = read('orbital_career');
-    const dailies = isObject(career) && isObject(career.dailies) ? Object.keys(career.dailies).length : 0;
-    this.funds = backPay(isObject(wins) ? wins as Record<string, number> : {}, SCENARIOS, dailies);
+    const wins = readProgress('orbital_command_wins'), career = readProgress('orbital_career');
+    const scores: Record<string, number> = {};
+    for (const [id, score] of Object.entries(wins ?? {})) if (validScore(score)) scores[id] = score;
+    this.funds = backPay(scores, SCENARIOS, Object.keys(dailyTimes(career?.dailies)).length);
     this.save();
   }
 
@@ -50,30 +46,51 @@ class ProgramStore {
   get bought() { return UPGRADES.reduce((n, u) => n + this.levels[u.id], 0); }
 
   private writable = false;
+  // Reapply only this tab's unsaved changes to a newer balance. A level
+  // another tab already bought must not cost the player a second time.
+  private pendingPay = 0;
+  // Keep the most recent daily with its payment. Its Career record can
+  // be in a different tab or still waiting for room to save.
+  private daily?: string;
+  private pendingDailyPay = 0;
+  private pendingCraft = false;
+  private pendingBuys: { id: UpgradeId; level: number }[] = [];
   /** Take what storage holds; false if it holds nothing readable. */
   private load(): boolean {
-    const v = read(KEY);
-    if (!isObject(v) || typeof v.funds !== 'number' || !Number.isFinite(v.funds)) {
-      // Preferences returns null for blocked reads too. Confirm an empty
-      // slot before writing defaults over a saved craft, funds or upgrades.
-      try { this.writable = localStorage.getItem(KEY) === null; }
-      catch { this.writable = false; }
+    const v = readProgress(KEY);
+    if (!v || typeof v.funds !== 'number' || !Number.isFinite(v.funds)) {
+      this.writable = v === null;
       return false;
     }
     this.writable = true;
-    this.funds = Math.max(0, Math.round(v.funds));
-    const l = isObject(v.levels) ? v.levels : {};
-    this.levels = Object.fromEntries(UPGRADES.map((u) => {
-      const n = Number(l[u.id]);
+    if (this.pendingDailyPay && this.daily === v.daily) {
+      this.pendingPay -= this.pendingDailyPay;
+      this.pendingDailyPay = 0;
+    }
+    if (!this.pendingDailyPay) this.daily = typeof v.daily === 'string' ? v.daily : undefined;
+    this.funds = Math.max(0, Math.round(v.funds)) + this.pendingPay;
+    const l = isRecord(v.levels) ? v.levels : {};
+    const levels = Object.fromEntries(UPGRADES.map((u) => {
+      const raw = l[u.id], n = typeof raw === 'string' || typeof raw === 'number' ? Number(raw) : 0;
       return [u.id, Number.isFinite(n) ? Math.min(u.prices.length, Math.max(0, Math.floor(n))) : 0];
     })) as Levels;
-    if (typeof v.craft === 'string') this.preferredId = v.craft;
+    for (const { id, level } of this.pendingBuys) {
+      if (levels[id] !== level) continue;
+      const price = UPGRADES.find(u => u.id === id)!.prices[level];
+      if (price > this.funds) continue;
+      this.funds -= price;
+      levels[id]++;
+    }
+    this.levels = levels;
+    if (!this.pendingCraft && typeof v.craft === 'string') this.preferredId = v.craft;
     return true;
   }
 
   private save() {
-    if (!this.writable) return;
-    preferences.setItem(KEY, JSON.stringify({ funds: this.funds, levels: this.levels, craft: this.preferredId }));
+    if (!this.writable || !writeProgress(KEY, { funds: this.funds, levels: this.levels, craft: this.preferredId, daily: this.daily })) return;
+    this.pendingPay = this.pendingDailyPay = 0;
+    this.pendingCraft = false;
+    this.pendingBuys.length = 0;
   }
 
   choose(id: string) {
@@ -85,14 +102,22 @@ class ProgramStore {
     }
     this.tabId = undefined;
     this.preferredId = id;
+    this.pendingCraft = true;
     this.save();
   }
 
-  earn(e: Earned) {
-    if (!e.total) return;
+  earn(e: Earned, daily?: string) {
+    if (!e.total) return false;
     this.load();
+    if (daily) {
+      if (this.daily === daily) return false;
+      this.daily = daily;
+      this.pendingDailyPay = e.total;
+    }
     this.funds += e.total;
+    this.pendingPay += e.total;
     this.save();
+    return true;
   }
 
   /** Buy the next level of an upgrade; false if it is not for sale or too dear. */
@@ -101,6 +126,7 @@ class ProgramStore {
     const u = UPGRADES.find((x) => x.id === id), price = u ? nextPrice(u, this.levels) : null;
     if (!u || price == null || price > this.funds) return false;
     this.funds -= price;
+    this.pendingBuys.push({ id, level: this.levels[id] });
     this.levels = { ...this.levels, [id]: this.levels[id] + 1 };
     this.save();
     return true;

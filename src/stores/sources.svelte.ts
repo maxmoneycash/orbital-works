@@ -1,6 +1,7 @@
 import type { FetchResult } from '../data/tle-loader';
 import { TLE_SOURCES, tleCacheMaxAgeMs } from '../data/tle-sources';
 import { cacheGetRaw, cachePutRaw, cacheGet, cacheDelete } from '../data/cache-db';
+import { preferences } from '../data/preferences';
 
 export type SourceType = 'celestrak' | 'url' | 'text';
 
@@ -11,6 +12,8 @@ export interface TLESourceConfig {
   group?: string;   // CelesTrak group slug
   url?: string;     // fetch URL (type='url')
   builtin: boolean; // true = CelesTrak, can't delete
+  /** While a text edit is tab-only, keep the previous source on disk. */
+  pending?: { previous: CustomSourceDef | null };
 }
 
 export interface EpochAgeStats {
@@ -45,6 +48,21 @@ const ENABLED_KEY = 'orbital_sources_enabled';
 const CUSTOM_KEY = 'orbital_sources_custom';
 const TEXT_KEY_PREFIX = 'orbital_source_text_';
 const LEGACY_GROUP_KEY = 'orbital_tle_group';
+
+function savedList(raw: string | null): unknown[] | null {
+  if (!raw) return null;
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list : null;
+  } catch { return null; }
+}
+
+function isCustomSource(value: unknown): value is CustomSourceDef {
+  const def = value as Partial<CustomSourceDef> | null;
+  return typeof def?.id === 'string' && def.id.startsWith('custom:') && def.id.length > 'custom:'.length &&
+    typeof def.name === 'string' && !!def.name.trim() &&
+    (def.type === 'text' || (def.type === 'url' && typeof def.url === 'string' && !!def.url.trim()));
+}
 
 class SourcesStore {
   sources = $state<TLESourceConfig[]>([]);
@@ -115,7 +133,7 @@ class SourcesStore {
 
   load() {
     // Build builtin CelesTrak sources
-    const builtins: TLESourceConfig[] = TLE_SOURCES
+    const sources: TLESourceConfig[] = TLE_SOURCES
       .filter(s => s.group !== 'none')
       .map(s => ({
         id: `celestrak:${s.group}`,
@@ -125,50 +143,40 @@ class SourcesStore {
         builtin: true,
       }));
 
-    // Load custom sources from localStorage
-    let customs: TLESourceConfig[] = [];
-    try {
-      const raw = localStorage.getItem(CUSTOM_KEY);
-      if (raw) {
-        const defs: CustomSourceDef[] = JSON.parse(raw);
-        customs = defs.map(d => ({
-          id: d.id,
-          name: d.name,
-          type: d.type as SourceType,
-          url: d.url,
-          builtin: false,
-        }));
-      }
-    } catch { /* ignore */ }
+    // A damaged entry must not hide neighboring imports or share a loader
+    // with another source. Keep the first usable definition of each ID.
+    const available = new Set(sources.map(src => src.id));
+    for (const def of savedList(preferences.getItem(CUSTOM_KEY)) ?? []) {
+      if (!isCustomSource(def) || available.has(def.id)) continue;
+      available.add(def.id);
+      sources.push({
+        id: def.id, name: def.name, type: def.type, builtin: false,
+        url: def.type === 'url' ? def.url : undefined,
+      });
+    }
+    this.sources = sources;
 
-    this.sources = [...builtins, ...customs];
-
-    // Load enabled set
-    let migrated = false;
-    try {
-      const raw = localStorage.getItem(ENABLED_KEY);
-      if (raw) {
-        const ids: string[] = JSON.parse(raw);
-        this.enabledIds = new Set(ids);
+    // Only an explicit empty list means "globe only". A list of retired
+    // IDs would leave the tracker waiting for satellites it cannot load.
+    const saved = preferences.getItem(ENABLED_KEY);
+    const ids = savedList(saved);
+    if (ids) {
+      const enabled = ids.filter((id): id is string => typeof id === 'string' && available.has(id));
+      if (!ids.length || enabled.length) {
+        this.enabledIds = new Set(enabled);
         return;
       }
-    } catch { /* ignore */ }
+    }
 
-    // Try legacy migration
-    try {
-      const oldGroup = localStorage.getItem(LEGACY_GROUP_KEY);
-      if (oldGroup && oldGroup !== 'none' && oldGroup !== '__custom__') {
-        this.enabledIds = new Set([`celestrak:${oldGroup}`]);
-        this.persistEnabled();
-        localStorage.removeItem(LEGACY_GROUP_KEY);
-        migrated = true;
-      }
-    } catch { /* ignore */ }
-
-    // Default if nothing saved and no migration
-    if (!migrated) {
+    const oldGroup = preferences.getItem(LEGACY_GROUP_KEY);
+    const oldId = `celestrak:${oldGroup}`;
+    if (oldGroup === 'none' || available.has(oldId)) {
+      this.enabledIds = new Set(oldGroup === 'none' ? [] : [oldId]);
+      // Never overwrite a newer list we could not read. If storage is
+      // full the next visit still needs the original key.
+      if (saved == null && this.persistEnabled()) preferences.removeItem(LEGACY_GROUP_KEY);
+    } else {
       this.enabledIds = new Set(['celestrak:visual']);
-      this.persistEnabled();
     }
   }
 
@@ -210,9 +218,9 @@ class SourcesStore {
 
   async addCustomFile(name: string, text: string): Promise<string> {
     const id = 'custom:' + crypto.randomUUID();
-    await cachePutRaw(TEXT_KEY_PREFIX + id, text);
+    const saved = await cachePutRaw(TEXT_KEY_PREFIX + id, text);
     this.sources = [...this.sources, {
-      id, name, type: 'text', builtin: false,
+      id, name, type: 'text', builtin: false, pending: saved ? undefined : { previous: null },
     }];
     this.persistCustom();
     const next = new Set(this.enabledIds);
@@ -230,9 +238,11 @@ class SourcesStore {
     this.enabledIds = next;
     this.persistCustom();
     this.persistEnabled();
-    // Clean up IndexedDB
-    cacheDelete(TEXT_KEY_PREFIX + id);
-    cacheDelete('orbital_tle_custom_' + id);
+    // A failed metadata write leaves the old file in the saved list.
+    if (this.customSaved) {
+      cacheDelete(TEXT_KEY_PREFIX + id);
+      cacheDelete('orbital_tle_custom_' + id);
+    }
     this.onSourcesChange?.();
   }
 
@@ -274,36 +284,39 @@ class SourcesStore {
     return null;
   }
 
-  /** Overwrite stored TLE text for a custom text source and trigger reload */
+  /** A failed conversion must not replace a working URL with an empty
+   * file on reload. A later successful edit can promote the local copy. */
   async updateCustomText(id: string, text: string) {
-    await cachePutRaw(TEXT_KEY_PREFIX + id, text);
-    this.onSourcesChange?.(id);
-  }
-
-  /** Convert a URL-type custom source to a text-type source */
-  async convertToText(id: string, text: string) {
-    await cachePutRaw(TEXT_KEY_PREFIX + id, text);
-    this.sources = this.sources.map(s =>
-      s.id === id ? { ...s, type: 'text' as SourceType, url: undefined } : s
-    );
-    this.persistCustom();
-    cacheDelete('orbital_tle_custom_' + id);
+    const saved = await cachePutRaw(TEXT_KEY_PREFIX + id, text);
+    const source = this.sources.find(s => s.id === id);
+    if (!source || source.builtin) return;
+    const previous: CustomSourceDef = { id, name: source.name, type: source.type === 'url' ? 'url' : 'text', url: source.url };
+    const pending = saved ? undefined : source.pending ?? { previous };
+    const wasUrl = source.type === 'url' || source.pending?.previous?.type === 'url';
+    if (pending || source.pending || wasUrl) {
+      this.sources = this.sources.map(s => s.id === id ? { ...s, type: 'text', url: undefined, pending } : s);
+      if (saved) {
+        this.persistCustom();
+        this.persistEnabled();
+        if (wasUrl && this.customSaved) cacheDelete('orbital_tle_custom_' + id);
+      }
+    }
     this.onSourcesChange?.(id);
   }
 
   private persistEnabled() {
-    try {
-      localStorage.setItem(ENABLED_KEY, JSON.stringify([...this.enabledIds]));
-    } catch { /* ignore */ }
+    const ids = new Set(this.enabledIds);
+    for (const s of this.sources) if (s.pending?.previous === null) ids.delete(s.id);
+    return preferences.setItem(ENABLED_KEY, JSON.stringify([...ids]));
   }
 
+  customSaved = $state(true);
   private persistCustom() {
     const defs: CustomSourceDef[] = this.sources
       .filter(s => !s.builtin)
-      .map(s => ({ id: s.id, name: s.name, type: s.type as 'url' | 'text', url: s.url }));
-    try {
-      localStorage.setItem(CUSTOM_KEY, JSON.stringify(defs));
-    } catch { /* ignore */ }
+      .flatMap(s => s.pending ? s.pending.previous ?? [] :
+        { id: s.id, name: s.name, type: s.type as 'url' | 'text', url: s.url });
+    this.customSaved = preferences.setItem(CUSTOM_KEY, JSON.stringify(defs));
   }
 }
 

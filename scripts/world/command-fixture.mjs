@@ -60,7 +60,7 @@ export function fixture(mobile, blocked = false, { data = new Map(), session = n
   const events = new EventTarget();
   let serial = 0;
   const page = {
-    module: { exports: {} }, innerWidth: mobile ? 390 : 1366,
+    module: { exports: {} }, innerWidth: mobile ? 390 : 1366, atob, btoa,
     location: new URL(path, 'https://test.local'), URL, URLSearchParams, performance: now ? { now } : performance, queueMicrotask, console,
     history: { state, replaceState(next, _, path) { this.state = next; if (path) page.location = new URL(path, page.location); } },
     document: Object.assign(new EventTarget(), { hidden: false, querySelector: () => null, querySelectorAll: () => [], documentElement: { dataset: {} } }),

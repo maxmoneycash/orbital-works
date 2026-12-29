@@ -26,6 +26,7 @@
   import FlightStick from './FlightStick.svelte';
   import { MISSED, Rival, clock, mark, medalFor, silver, timeOf, unpack, type Medal, type News } from '../voyage/lap';
   import CopyLink from './shared/CopyLink.svelte';
+  import { preferences, savedFlag } from '../data/preferences';
   import { ShareFeedback } from './shared/share-feedback.svelte';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
   import { isLite } from '../lite';
@@ -93,8 +94,8 @@
   const stir = () => { stirredAt = performance.now(); if (quiet) quiet = false; };
   /** Shown to someone who has never been inside one, until they have moved. */
   const HINTED = 'orbital_sky_hinted';
-  let hinted = $state((() => { try { return !!localStorage.getItem(HINTED); } catch { return true; } })());
-  function tried() { if (hinted) return; hinted = true; try { localStorage.setItem(HINTED, '1'); } catch { /* private window */ } }
+  let hinted = $state(savedFlag(HINTED));
+  function tried() { if (hinted) return; hinted = true; preferences.setItem(HINTED, '1'); }
   let boosting = $state(false);
   let stick = $state.raw<Drag | null>(null);
   // ── A lap ──

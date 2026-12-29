@@ -42,6 +42,12 @@ const page = Object.assign(new EventTarget(), {
 });
 mock.timers.enable({ apis: ['setTimeout'] });
 const view = Object.assign(new EventTarget(), { setTimeout, clearTimeout, matchMedia: () => ({ matches: coarse }) });
+// Another Moon tab can land while this one is still on approach.
+let record = JSON.stringify({ landed: 'old', off: -10, fast: [] });
+Object.assign(view, { localStorage: {
+  getItem: (key: string) => key === 'mbe:land' ? record : null,
+  setItem(key: string, text: string) { if (key === 'mbe:land') record = text; },
+} });
 const fixture = {
   module: { exports: {} as any }, innerWidth: 320, innerHeight: 568, document: page, window: view,
   HTMLButtonElement: Surface, navigator: { getGamepads: () => pads }, AbortController,
@@ -75,6 +81,8 @@ function key(code: string, type = 'keydown', props = {}, target?: Surface) {
 
 try {
   const land = enter();
+  assert.equal(land.kept.landed, 0, 'bad landing data must not skip first flight guidance');
+  record = JSON.stringify({ landed: 3, off: 0, fast: null });
   const read = () => ({ ...land.hands.read(dt) });
   const neutral = { x: 0, y: 0, burn: false };
   key('Space');
@@ -198,6 +206,7 @@ try {
     land.update(dt);
   }
   for (const value of ['end', 't', 'off', 'fast', 'fuel'] as const) assert.equal(land.flight[value], reference[value], value);
+  assert.deepEqual(JSON.parse(record), { landed: 4, off: 0, fast: reference.fast });
   mock.timers.tick(2300);
   assert.equal(control('.land-end').hidden, false);
   assert.equal(focused, control('[data-land="next"]'));

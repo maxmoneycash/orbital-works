@@ -68,9 +68,12 @@ export function readHash(hash = window.location.hash): Partial<Shared> {
 }
 
 /** The camera that a link describes, limited to poses the rig can take, or null when it makes no sense. */
-function parseCamera(text: string): SharedCamera | null {
-  const values = text.split(',').map(Number);
-  if (values.length !== 6 || !values.every(Number.isFinite)) return null;
+function parseCamera(text: unknown): SharedCamera | null {
+  if (typeof text !== 'string') return null;
+  const fields = text.split(',');
+  if (fields.length !== 6 || fields.some(field => !field.trim())) return null;
+  const values = fields.map(Number);
+  if (!values.every(Number.isFinite)) return null;
   const [x, z, lift, distance, azimuthDeg, elevationDeg] = values;
   return {
     x: clamp(x, -2900, 2900),
@@ -151,7 +154,7 @@ export function readView(): { view: string | null; camera: SharedCamera | null }
   const { cam, view } = presentEntry();
   return {
     view: data.views.find((v) => v.id === view)?.id ?? null,
-    camera: parseCamera(cam ?? params(window.location.hash).get('cam') ?? ''),
+    camera: parseCamera(cam) ?? parseCamera(params(window.location.hash).get('cam')),
   };
 }
 

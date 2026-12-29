@@ -2,6 +2,7 @@
   import { worldStore } from '../stores/world.svelte';
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
+  import { preferences, savedFlag } from '../data/preferences';
   import { uiStore } from '../stores/ui.svelte';
   import { sourcesStore } from '../stores/sources.svelte';
   import { ICON_SEARCH, ICON_STARSHIP, ICON_PLANET, ICON_COMMAND, ICON_SELECTION, ICON_VIEW, ICON_TIME, ICON_SETTINGS, ICON_OBSERVER, ICON_HELP, ICON_2D, ICON_3D, ICON_SKY, ICON_PASSES, ICON_DATA_SOURCES, ICON_DATABASE, ICON_RADAR, ICON_FEEDBACK, ICON_DESIGNER, ICON_ANATOMY, ICON_ARRAY, ICON_WAVEFORM, ICON_SHELLS, ICON_CENSUS, ICON_TELEMETRY } from './shared/icons';
@@ -59,8 +60,8 @@
 
   /** Search is always there; the rest of the tools come out when asked for, and stay out until they are put away. */
   const SEARCH = GROUPS[0].tools[0];
-  let tools = $state((() => { try { return localStorage.getItem('orbital_dock_tools') === 'true'; } catch { return false; } })());
-  function fold() { tools = !tools; try { localStorage.setItem('orbital_dock_tools', String(tools)); } catch { /* private window */ } }
+  let tools = $state(savedFlag('orbital_dock_tools'));
+  function fold() { tools = !tools; preferences.setItem('orbital_dock_tools', String(tools)); }
 
   function move(e: KeyboardEvent & { currentTarget: HTMLElement }) {
     if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;

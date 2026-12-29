@@ -24,6 +24,12 @@ export const preferences = {
   },
 };
 
+/** Older one-time hints use 1, while toggles use true. */
+export function savedFlag(key: string): boolean {
+  const value = preferences.getItem(key);
+  return value === '1' || value === 'true';
+}
+
 export function savedNumber(key: string): number | null {
   const raw = preferences.getItem(key);
   if (!raw?.trim()) return null;

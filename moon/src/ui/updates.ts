@@ -26,7 +26,7 @@ export class UpdateTracker {
   constructor() {
     const seen = loadSetting<string[] | null>('updates:seen', null);
     this.returning = Array.isArray(seen);
-    const seenSet = new Set(seen ?? []);
+    const seenSet = new Set(Array.isArray(seen) ? seen : []);
     for (const u of data.updates) {
       if (seenSet.has(u.id)) continue;
       this.fresh.add(u.id);
@@ -37,17 +37,16 @@ export class UpdateTracker {
     const current: Record<string, StatusId> = {};
     for (const a of data.assets) current[a.id] = a.status;
     const snap = loadSetting<StatusSnapshot | null>('statuses', null);
-    if (snap && snap.version === data.lastUpdated) {
-      this.statusChanges = snap.changed ?? {};
-    } else {
-      const changed: StatusSnapshot['changed'] = {};
-      if (snap) {
-        for (const a of data.assets) {
-          const before = snap.statuses[a.id];
-          if (before && before !== a.status) changed[a.id] = { from: before, to: a.status };
-        }
+    const changed: StatusSnapshot['changed'] = {};
+    const sameVersion = snap?.version === data.lastUpdated;
+    for (const a of data.assets) {
+      const before = sameVersion ? snap?.changed?.[a.id]?.from : snap?.statuses?.[a.id];
+      if (before && before !== a.status && data.statuses.some(s => s.id === before)) {
+        changed[a.id] = { from: before, to: a.status };
       }
-      this.statusChanges = changed;
+    }
+    this.statusChanges = changed;
+    if (!sameVersion) {
       saveSetting('statuses', { version: data.lastUpdated, statuses: current, changed } satisfies StatusSnapshot);
     }
   }

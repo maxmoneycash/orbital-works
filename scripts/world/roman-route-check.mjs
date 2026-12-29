@@ -19,6 +19,7 @@ const tick = () => new Promise(done => setImmediate(done));
 function visit(path, mobile) {
   const f = fixture(mobile, false, { path });
   const { world, ui, page } = f;
+  f.career.done = ['launch'];
   const history = [], flights = [];
   page.document.documentElement.toggleAttribute = () => {};
   page.history.length = 1;
@@ -29,7 +30,7 @@ function visit(path, mobile) {
   };
   let wait = 0;
   const tracker = runInNewContext(camera, {
-    uiStore: ui, worldStore: world, romanStore: { stepBack() {} }, careerStore: { done: ['fixture'] },
+    uiStore: ui, worldStore: world, romanStore: { stepBack() {} }, welcomePhone: f.welcomePhone,
     TargetLock: { EARTH: 1, ROMAN: 3 }, THREE: { Vector3: class {} }, settle() {},
     RomanStory: { anglesOf: () => [0, 0] }, console: { warn() {} },
     setTimeout(fn, ms) { wait += ms; setImmediate(fn); },

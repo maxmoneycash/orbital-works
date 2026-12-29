@@ -20,6 +20,8 @@ import { programStore } from './program.svelte';
 import { romanStore, type RomanResume } from './roman.svelte';
 import { ROMAN_START } from '../game/roman';
 import { preferences } from '../data/preferences';
+import { opensTrackerTool } from '../world/stops';
+import { readProgress, validScore, writeProgress } from '../data/command-progress';
 import { forgetFlight, keepFlight, readFlight, ROMAN_KEY, type TrackerClock } from '../game/flight';
 
 /** Catalogue numbers for the game's satellites, in the range no real object uses. */
@@ -71,15 +73,6 @@ export function readChallenge(q: URLSearchParams): Challenge | null {
 export const SHARE_URL = 'https://orbital-works.vercel.app/command';
 
 const WINDOW_KEY = 'orbital_command_open2';
-function savedOpen(): boolean {
-  // Give a shared spacecraft or mission first use of the screen. A mission
-  // opens its own window once the requested plan is in place.
-  if (typeof location !== 'undefined') {
-    const q = new URLSearchParams(location.search);
-    if (q.get('d') || q.has('command') || q.has('m') || /^\/command(?![a-z0-9])/i.test(location.pathname)) return false;
-  }
-  return preferences.getItem(WINDOW_KEY) === 'true';
-}
 
 /** Imaging builds the game tries at each launch moment, to start the player from one that forecasts a win. */
 const BUILD_PRESETS: Config[] = [
@@ -98,10 +91,8 @@ const RENDEZVOUS_START = 500;
 const SPARE_STATIONS = ['svalbard', 'awarua', 'inuvik', 'punta'];
 
 function readByStarship(): boolean {
-  try {
-    const saved = localStorage.getItem('orbital_command_starship');
-    if (saved != null) return saved === 'true';
-  } catch { /* no storage */ }
+  const saved = preferences.getItem('orbital_command_starship');
+  if (saved === 'true' || saved === 'false') return saved === 'true';
   return !(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 const WINS_KEY = 'orbital_command_wins';
@@ -109,15 +100,12 @@ const WINS_KEY = 'orbital_command_wins';
 function better(sc: Scenario, score: number, best?: number) {
   return best == null || (sc.kind === 'flagship' ? score > best : score < best);
 }
-function savedWins(current: Record<string, number> = {}) {
+function savedWins(saved: ReturnType<typeof readProgress>, current: Record<string, number> = {}) {
   const wins = { ...current };
-  try {
-    const saved = JSON.parse(preferences.getItem(WINS_KEY) || '{}');
-    for (const sc of MISSIONS) {
-      const score = saved?.[sc.id];
-      if (Number.isFinite(score) && score > 0 && better(sc, score, wins[sc.id])) wins[sc.id] = score;
-    }
-  } catch { /* keep this tab's results */ }
+  for (const sc of MISSIONS) {
+    const score = saved?.[sc.id];
+    if (validScore(score) && better(sc, score, wins[sc.id])) wins[sc.id] = score;
+  }
   return wins;
 }
 
@@ -179,7 +167,7 @@ class GameStore {
   /** The mission being planned or flown. */
   scenario = $state<Scenario>(SCENARIOS[0]);
   /** Missions won, and the fastest win of each, in seconds; for the flagship, the most years at L2. */
-  wins = $state<Record<string, number>>(savedWins());
+  wins = $state<Record<string, number>>(savedWins(readProgress(WINS_KEY)));
   /** The last win: which mission, launched when, and how long it took (the career reads it for the daily). */
   lastWin = $state<{ id: string; t0: number; took: number; fair: boolean; invitedAt: number | null } | null>(null);
   /** What the mission just finished paid. */
@@ -196,7 +184,7 @@ class GameStore {
 
   /** Desktop controls bind to this preference. Mission alerts, incoming links
    * and phone sheets can show or hide Command without changing it. */
-  private desktopOpen = $state(savedOpen());
+  private desktopOpen = $state(!opensTrackerTool && preferences.getItem(WINDOW_KEY) === 'true');
   get windowOpen() { return this.desktopOpen; }
   set windowOpen(open: boolean) {
     if (this.desktopOpen === open) return;
@@ -548,12 +536,18 @@ class GameStore {
   pick(id: string) {
     const sc = MISSIONS.find((x) => x.id === id);
     if (!sc || this.inFlight || this.phase === 'over') return;
-    if (sc.id !== this.scenario.id) this.tuned = false;
+    if (sc.id !== this.scenario.id) {
+      this.tuned = false;
+      // Choosing a different mission through Career retires the invitation.
+      // Keep challengeTime so closing Command still restores the old clock.
+      if (this.fair) {
+        this.challenged = this.challengeT = this.invitedAt = null;
+        setPath('/command');
+      }
+    }
     const was = this.isFlagship;
     this.scenario = sc;
     // To or from the flagship while planning: the clock moves to its launch, or back.
-    // A challenge's address does not lead to the flagship.
-    if (this.phase === 'build' && this.isFlagship) setPath('/command');
     if (this.phase === 'build' && was !== this.isFlagship) { if (was) romanStore.leave(); this.toBuild(); return; }
     if (this.isFlagship) return;
     this.fitStations();
@@ -639,7 +633,7 @@ class GameStore {
   byStarship = $state(readByStarship());
   setByStarship(on: boolean) {
     this.byStarship = on;
-    try { localStorage.setItem('orbital_command_starship', String(on)); } catch { /* not kept */ }
+    preferences.setItem('orbital_command_starship', String(on));
   }
 
   launch() {
@@ -718,10 +712,11 @@ class GameStore {
 
   private recordWin(sc: Scenario, score: number) {
     // A different tab may have finished a mission since this one launched.
-    const wins = savedWins(this.wins), best = wins[sc.id];
+    const saved = readProgress(WINS_KEY);
+    const wins = savedWins(saved, this.wins), best = wins[sc.id];
     if (better(sc, score, best)) wins[sc.id] = score;
     this.wins = wins;
-    preferences.setItem(WINS_KEY, JSON.stringify(wins));
+    if (saved !== undefined) writeProgress(WINS_KEY, wins);
     return winPay(sc, score, best == null);
   }
 
@@ -931,8 +926,8 @@ class GameStore {
   }
 
   /** A win paid something more (the daily's bonus): bank it, and add it to the result if that is still showing. */
-  bonus(what: string, pay: number) {
-    programStore.earn(total([{ what, pay }]));
+  bonus(what: string, pay: number, day: string) {
+    if (!programStore.earn(total([{ what, pay }]), day)) return;
     if (this.phase === 'over' && this.earned) this.earned = total([...this.earned.lines, { what, pay }]);
   }
 

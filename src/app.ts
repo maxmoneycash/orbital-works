@@ -35,6 +35,7 @@ import { RomanMissionLayer, ROMAN_SHOTS, type MissionFrame, type RomanShot } fro
 import { romanStore } from './stores/roman.svelte';
 import { gameStore, GAME_NORADS, LOOKOUT_NORAD, OBJECT_NORAD } from './stores/game.svelte';
 import { careerStore } from './stores/career.svelte';
+import { welcomePhone } from './ui/command-panel.svelte';
 import { SatelliteManager } from './scene/satellite-manager';
 import { OrbitRenderer } from './scene/orbit-renderer';
 import { satColorGl } from './constants';
@@ -1433,14 +1434,6 @@ export class App {
       this.trip = null;
       if (romanStore.active) { romanStore.stepAside(); this.romanMission.hush(); this.deepSpace.setPath(romanStore.path); }
       uiStore.romanStoryActive = true;
-    };
-    // A phone's first time in the tracker: open Command on the career, as a wide
-    // screen opens its window, so the first step (and its ring) is in front of them.
-    const welcomePhone = () => {
-      if (!uiStore.isMobile || uiStore.covered || uiStore.activeMobileSheet || careerStore.done.length > 0) return;
-      let first = false;
-      try { first = !localStorage.getItem('orbital_phone_welcomed'); localStorage.setItem('orbital_phone_welcomed', '1'); } catch { /* private window */ }
-      if (first) uiStore.openMobileSheet('command');
     };
     uiStore.onExitStory = (why) => {
       if (!uiStore.romanStoryActive) return;

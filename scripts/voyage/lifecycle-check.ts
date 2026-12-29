@@ -155,6 +155,7 @@ console.log('ok   keyboard focus after a replacement canvas');
     .replace(/^  import .*$/gm, '').replace('$props()', 'props()');
   const js = transformSync(`
     import { untrack } from 'svelte';
+    import { preferences, savedFlag } from './src/data/preferences';
     export const mount = found => $effect.root(() => {
       const uiStore = $state({ voyage: 'fornax', voyageFound: found });
       ${script}

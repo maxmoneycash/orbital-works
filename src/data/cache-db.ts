@@ -1,11 +1,14 @@
 /**
  * Thin async IndexedDB wrapper for TLE/catalog data caching.
- * Replaces localStorage for large data — effectively unlimited storage.
+ * Keeps large entries outside the localStorage quota.
  */
 
 const DB_NAME = 'threescope-cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'cache';
+// Imported files are the user's own data. Hold an unsaved edit ahead of
+// any older copy until a later edit commits or the user removes the file.
+const pendingFiles = new Map<string, string>();
 
 // A blocked upgrade or a stalled storage backend cannot hold up orbit data.
 // Let a late connection serve future requests without opening a second one.
@@ -88,6 +91,10 @@ export async function cachePut(key: string, entry: CacheEntry): Promise<void> {
 
 /** Delete a single cache entry. */
 export async function cacheDelete(key: string): Promise<void> {
+  pendingFiles.delete(key);
+  if (key.startsWith('orbital_source_text_')) {
+    try { localStorage.removeItem(key); } catch { /* no legacy storage */ }
+  }
   try {
     const store = await tx('readwrite');
     await wrap(store.delete(key));
@@ -96,22 +103,32 @@ export async function cacheDelete(key: string): Promise<void> {
 
 /** Get raw string value (for orbital_source_text_* entries). */
 export async function cacheGetRaw(key: string): Promise<string | null> {
+  if (pendingFiles.has(key)) return pendingFiles.get(key)!;
   try {
     const store = await tx('readonly');
     const val = await wrap(store.get(key));
-    return typeof val === 'string' ? val : null;
-  } catch {
-    return null;
-  }
+    if (typeof val === 'string') return val;
+  } catch { /* try the pre-IndexedDB copy */ }
+  if (!key.startsWith('orbital_source_text_')) return null;
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
-/** Put a raw string value. */
-export async function cachePutRaw(key: string, text: string): Promise<void> {
+/** A successful put can still roll back on quota at transaction commit. */
+export async function cachePutRaw(key: string, text: string): Promise<boolean> {
   try {
     const store = await tx('readwrite');
-    await wrap(store.put(text, key));
+    const transaction = store.transaction;
+    store.put(text, key);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Import timed out')), CACHE_WAIT_MS);
+      transaction.oncomplete = () => { clearTimeout(timer); resolve(); };
+      transaction.onabort = () => { clearTimeout(timer); reject(transaction.error); };
+    });
+    pendingFiles.delete(key);
+    return true;
   } catch {
-    console.warn(`[cache-db] failed to write raw "${key}"`);
+    pendingFiles.set(key, text);
+    return false;
   }
 }
 
@@ -148,10 +165,9 @@ export function cleanupLocalStorage(): void {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
-      if (
-        key?.startsWith('orbital_source_text_') ||
-        key?.startsWith('threescope_catalog_')
-      ) {
+      // Only downloaded catalogues are replaceable. A local import can
+      // still be the only copy on devices that never finished migration.
+      if (key?.startsWith('threescope_catalog_')) {
         localStorage.removeItem(key);
       }
     }

@@ -38,6 +38,27 @@ function visit(path, mobile = false, session = new Map()) {
   };
 }
 
+// Closing the welcome must stick for the rest of this visit. A failed
+// write must not open it over the next return to Earth.
+for (const mode of ['normal', 'blocked', 'full', 'legacy']) {
+  const key = 'orbital_phone_welcomed';
+  const data = new Map(mode === 'legacy' ? [[key, 'true']] : []);
+  if (mode === 'full') data.set = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  const f = fixture(true, mode === 'blocked', { data });
+  f.ui.openMobileSheet('designer');
+  f.welcomePhone();
+  assert.equal(f.ui.activeMobileSheet, 'designer');
+  f.ui.closeMobileSheet();
+  for (let trip = 0; trip < 5; trip++) {
+    f.welcomePhone();
+    assert.equal(f.ui.activeMobileSheet, trip || mode === 'legacy' ? null : 'command', mode);
+    f.ui.closeMobileSheet();
+  }
+  if (mode === 'normal') assert.equal(data.get(key), '1');
+  if (mode === 'full') assert(!data.has(key));
+  f.destroy();
+}
+
 // Pick Roman on the static strip before the tracker has loaded. The app
 // starts there, but Back should still open the original Command invitation.
 for (const resumed of [false, true]) {
@@ -133,7 +154,7 @@ for (const path of ['/command', '/?d=fixture', '/s?d=fixture#part']) {
 for (const path of ['/command', '/command?m=assembly&alt=500&t=1798718400']) {
   const mobile = path.includes('?'), session = new Map();
   const f = visit(path, mobile, session);
-  f.world.trackerReady(() => {});
+  f.world.trackerReady(f.welcomePhone);
   f.game.launch();
   f.flushSync();
   if (mobile) { f.game.goTo(525); f.ui.closeMobileSheet(); f.flushSync(); }

@@ -251,7 +251,7 @@
     door('go'); say('launch');
     cancelLaunch = afterVisible(document, Math.max(0, PATIENCE - (Date.now() - at)), () => arrive(false));
   }
-  function launchOff() { try { return localStorage.getItem('orbital_command_starship') === 'false'; } catch { return false; } }
+  function launchOff() { return gameStore.byStarship === false; }
   /** In orbit: the globe comes up in the ship's place. */
   function arrive(watched: boolean) {
     if (handedOff) return;

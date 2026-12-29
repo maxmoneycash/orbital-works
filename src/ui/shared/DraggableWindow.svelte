@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import { preferences, savedNumber } from '../../data/preferences';
+  import { opensTrackerTool } from '../../world/stops';
 
   const WIN_PREFIX = 'orbital_win_';
 
@@ -7,7 +8,7 @@
   // Read each key only once, including after resizing across the sheet breakpoint.
   const restored = new Set<string>();
   export function restoreWindowOpen(id: string): boolean {
-    if (!id || restored.has(id)) return false;
+    if (!id || opensTrackerTool || restored.has(id)) return false;
     restored.add(id);
     return preferences.getItem(WIN_PREFIX + id + '_open2') === 'true';
   }
@@ -332,8 +333,10 @@
     } else if (open) {
       zIndex = ++topZ;
     }
+    // Mounting a closed window on an invitation isn't a request to close
+    // it on the next ordinary visit. Persist actual opens and closes.
+    if ((open || prevOpen) && winKey && !modal && rememberOpen) preferences.setItem(sKey('open2'), String(open));
     prevOpen = open;
-    if (winKey && !modal && rememberOpen) preferences.setItem(sKey('open2'), String(open));
   });
 
   // External bring-to-front trigger — track focus value change

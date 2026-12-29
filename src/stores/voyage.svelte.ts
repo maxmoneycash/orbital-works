@@ -1,6 +1,6 @@
 /** What has been found in Roman's pictures and the best lap flown through each, kept in this browser, and what it pays toward the player's program. */
 import { PLACES } from '../voyage/places';
-import { medalFor, type Medal } from '../voyage/lap';
+import { medalFor, timeOf, type Medal } from '../voyage/lap';
 import { programStore } from './program.svelte';
 import { careerStore } from './career.svelte';
 import { total } from '../game/program';
@@ -19,16 +19,40 @@ class VoyageStore {
   seen = $state<string[]>([]);
   best = $state<Record<string, Best>>({});
 
+  // A shared race can open in another tab. Merge before awarding, keeping
+  // faster laps and finds from this tab even if the last write did not fit.
+  // Undefined means the slot was unreadable: never overwrite it.
+  private saved?: string | null;
   load() {
     try {
-      const v = JSON.parse(localStorage.getItem(KEY) || '{}');
-      const f: Record<string, string[]> = {};
-      for (const p of PLACES) if (Array.isArray(v.found?.[p.id])) f[p.id] = p.finds.map((x) => x.id).filter((id) => v.found[p.id].includes(id));
-      const b: Record<string, Best> = {}; for (const p of PLACES) { const x = v.best?.[p.id]; if (p.lap && x && Number.isFinite(x.t) && typeof x.code === 'string' && x.v === p.lap.v) b[p.id] = { t: x.t, code: x.code, v: x.v }; } this.best = b;
-      this.found = f; this.seen = Array.isArray(v.seen) ? v.seen.filter((id: unknown) => PLACES.some((p) => p.id === id)) : [];
-    } catch { /* fresh start */ }
+      const raw = localStorage.getItem(KEY);
+      if (raw === this.saved) return;
+      const v = raw === null ? {} : JSON.parse(raw);
+      if (!v || typeof v !== 'object' || Array.isArray(v)) { this.saved = undefined; return; }
+      for (const { id, finds, lap } of PLACES) {
+        if (Array.isArray(v.seen) && v.seen.includes(id) && !this.seen.includes(id)) this.seen.push(id);
+        const ids = v.found?.[id];
+        if (Array.isArray(ids)) {
+          const kept = this.found[id] ?? [];
+          this.found[id] = finds.map(f => f.id).filter(key => kept.includes(key) || ids.includes(key));
+        }
+        const x = v.best?.[id];
+        if (lap && x?.v === lap.v && Number.isFinite(x.t) && typeof x.code === 'string' &&
+            (!this.best[id] || x.t < this.best[id].t) && timeOf(x.code, lap.v) === Math.round(x.t * 1000) / 1000) {
+          this.best[id] = { t: x.t, code: x.code, v: lap.v };
+        }
+      }
+      this.saved = raw;
+    } catch { this.saved = undefined; }
   }
-  private save() { try { localStorage.setItem(KEY, JSON.stringify({ found: this.found, seen: this.seen, best: this.best })); } catch { /* private window */ } }
+  private save() {
+    if (this.saved === undefined) return;
+    try {
+      const raw = JSON.stringify({ found: this.found, seen: this.seen, best: this.best });
+      localStorage.setItem(KEY, raw);
+      this.saved = raw;
+    } catch { /* this tab keeps its progress */ }
+  }
 
   count(place: string) { return this.found[place]?.length ?? 0; }
   get all() { return PLACES.reduce((n, p) => n + this.count(p.id), 0); }
@@ -36,12 +60,14 @@ class VoyageStore {
   complete(place: string) { const p = PLACES.find((x) => x.id === place); return !!p && this.count(place) >= p.finds.length; }
 
   enter(place: string) {
+    this.load();
     if (!this.seen.includes(place)) { this.seen = [...this.seen, place]; this.save(); }
     careerStore.mark('voyage');
     if (this.seen.length >= PLACES.length) careerStore.mark('voyage-all');
   }
   /** Found something. What it earned, in millions: nothing the second time. */
   find(place: string, id: string): number {
+    this.load();
     if (this.found[place]?.includes(id)) return 0;
     this.found = { ...this.found, [place]: [...(this.found[place] ?? []), id] }; this.save();
     const done = this.complete(place), pay = FIND_PAY + (done ? PLACE_PAY : 0);
@@ -55,6 +81,7 @@ class VoyageStore {
   get golds() { return PLACES.filter((p) => this.medal(p.id) === 'gold').length; }
   /** A lap flown. What it won and earned, in millions, and the best there was before it. */
   lap(place: string, t: number, code: string): { medal: Medal; pay: number; was: number | null } {
+    this.load();
     const L = PLACES.find((p) => p.id === place)!.lap!, had = this.medal(place), was = this.best[place]?.t ?? null, medal = medalFor(t, L.gold), won = RANK.slice(had ? RANK.indexOf(had) + 1 : 0, RANK.indexOf(medal) + 1), pay = won.reduce((n, m) => n + LAP_PAY[m], 0);
     if (was == null || t < was) { this.best = { ...this.best, [place]: { t, code, v: L.v } }; this.save(); }
     if (pay) programStore.earn(total([{ what: 'Laps through Roman’s pictures', pay }]));

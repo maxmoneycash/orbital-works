@@ -58,6 +58,7 @@ for (const mobile of [false, true]) {
     ui.selectedSatCount = 0;
     ui.passMinEl = 0;
     sources.load();
+    sources.enableAllSources([visual]); // The preceding case disabled every source in this tab.
     sources.loading = true;
     assert.match(panel(), /Loading satellites/);
     assert.doesNotMatch(panel(), /No nearby passes|Select satellites|Data sources/);

@@ -72,6 +72,14 @@ export function spotOf(path: string, search = '', gallery?: unknown): Spot {
   return { stop: 'pad' };
 }
 
+/** Take the incoming address before a successful import shortens it.
+ * A shared spacecraft or mission gets the first use of the tracker. */
+export const opensTrackerTool = (() => {
+  if (typeof location === 'undefined') return false;
+  const q = new URLSearchParams(location.search);
+  return !!q.get('d') || q.has('command') || q.has('m') || /^\/command(?![a-z0-9-])/i.test(location.pathname);
+})();
+
 /** Give the tab and browser history the name of the visit. Camera
  * coordinates and gallery swipes don't create new destinations. */
 export function visitTitle(path: string, search: string) {

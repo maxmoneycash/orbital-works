@@ -215,14 +215,8 @@
     } else if (editOriginalType === 'celestrak') {
       // Fork celestrak as new custom
       sourcesStore.addCustomFile(name, text);
-    } else if (editOriginalType === 'url') {
-      // Convert URL source to text
-      sourcesStore.convertToText(editSourceId, text);
-      if (name !== sourcesStore.sources.find(s => s.id === editSourceId)?.name) {
-        sourcesStore.renameCustom(editSourceId, name);
-      }
     } else {
-      // Update existing text source
+      // Editing a URL feed turns it into a local file.
       sourcesStore.updateCustomText(editSourceId, text);
       if (name !== sourcesStore.sources.find(s => s.id === editSourceId)?.name) {
         sourcesStore.renameCustom(editSourceId, name);
@@ -286,7 +280,9 @@
     </div>
 
     <div class="section" bind:this={customSection}>
-      <div class="section-header">Custom</div>
+      <div class="section-header">Custom{#if !sourcesStore.customSaved || customSources.some(s => s.pending)}
+        <span class="filter-count" role="status">Changes kept in this tab only</span>
+      {/if}</div>
       {#if customSources.length > 0}
         <div class="source-list custom-list">
           {#each customSources as src}

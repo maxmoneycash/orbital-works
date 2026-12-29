@@ -21,6 +21,7 @@
   import { ICON_RADAR, ICON_SOUND_ON, ICON_SOUND_OFF } from './shared/icons';
   import { gameStore, RULES, SCENARIOS, MISSIONS, STATIONS, SITES, SHARE_URL, medalFor, LOOKOUT_NAME, LOOKOUT_NORAD, OBJECT_NAME, OBJECT_NORAD } from '../stores/game.svelte';
   import { periodMin } from '../game/sim';
+  import { preferences, savedFlag } from '../data/preferences';
   import { timeStore } from '../stores/time.svelte';
   import { uiStore } from '../stores/ui.svelte';
   import { worldStore } from '../stores/world.svelte';
@@ -54,9 +55,8 @@
   }
   let tall = $state(typeof innerHeight === 'number' ? innerHeight : 0);
   /** The readouts, the targets and the log: a press away, and as they were left. */
-  const kept = () => { try { return localStorage.getItem('orbital_command_details') === 'true'; } catch { return false; } };
-  let details = $state(kept());
-  function unfold() { details = !details; try { localStorage.setItem('orbital_command_details', String(details)); } catch { /* private window */ } }
+  let details = $state(savedFlag('orbital_command_details'));
+  function unfold() { details = !details; preferences.setItem('orbital_command_details', String(details)); }
   const folds = $derived(uiStore.isMobile || tall < 1040);
   /** Where there is little room the build starts folded: the suggested one can launch as it is. */
   let buildOpen = $state(false);

@@ -65,6 +65,15 @@ interface Kept {
   fast: number;
 }
 
+function landings(): Kept {
+  const { landed, off, fast } = loadSetting<Kept>('land', { landed: 0, off: Infinity, fast: Infinity });
+  return {
+    landed: Number.isSafeInteger(landed) && landed > 0 ? landed : 0,
+    off: Number.isFinite(off) && off >= 0 ? off : Infinity,
+    fast: Number.isFinite(fast) && fast >= 0 ? fast : Infinity,
+  };
+}
+
 /**
  * Flies Starship down to her own pad at the base, by hand. The flight is flight.ts; the ship, her exhaust and the
  * dust are the base's own (scene/landing.ts). Call `update` once per frame before the camera rig's own update.
@@ -91,7 +100,7 @@ export class LandMode {
   private gone = false;
   private events?: AbortController;
   private timers: number[] = [];
-  private kept = loadSetting<Kept>('land', { landed: 0, off: Infinity, fast: Infinity });
+  private kept = landings();
   private readonly calm = prefersReducedMotion();
   // Reused every frame.
   private readonly middle = new THREE.Vector3();
@@ -247,8 +256,12 @@ export class LandMode {
     this.$('.land-read').hidden = true;
     if (this.hands.touch) navigator.vibrate?.(how === 'landed' ? 40 : 160);
     if (how === 'landed') {
-      const { kept } = this;
-      this.kept = { landed: kept.landed + 1, off: Math.min(kept.off ?? Infinity, g.off), fast: Math.min(kept.fast ?? Infinity, g.fast) };
+      const other = landings();
+      this.kept = {
+        landed: Math.max(this.kept.landed, other.landed) + 1,
+        off: Math.min(this.kept.off, other.off, g.off),
+        fast: Math.min(this.kept.fast, other.fast, g.fast),
+      };
       saveSetting('land', this.kept);
     }
     this.after(how === 'landed' ? 2300 : how === 'tipped' ? 4200 : 2200, () => {
