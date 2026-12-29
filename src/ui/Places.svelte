@@ -50,6 +50,8 @@
   /** What can be done here now. */
   const missingBase = $derived(w.stop === 'moon' && w.scene === 'space' && w.baseless);
   const here = $derived(!w.going && (missingBase || (w.stop === 'moon' && w.scene === 'base') || (w.stop === 'roman' && w.scene === 'space') || (deep && w.scene === 'line')));
+  const waitingForRoman = $derived(words && here && w.stop === 'roman' && uiStore.romanModel === 'loading');
+  const missingRoman = $derived(w.stop === 'roman' && uiStore.romanModel === 'failed');
 
   function on() { if (deep && near) w.go({ stop: 'deep', at: near.id, people: w.people }); else if (w.stop === 'moon') w.go({ stop: 'moon', at: 'land' }); else if (w.stop === 'roman') w.go({ stop: 'roman', at: 'story' }); }
 
@@ -197,6 +199,7 @@
       {#if deep && w.scene === 'line' && near}{#key near.id}<p in:fade={{ duration: still ? 0 : 520, delay: still ? 0 : 200 }}>{near.far}{#if !w.people && voyageStore.best[near.id]}<b class={voyageStore.medal(near.id)}>{clock(voyageStore.best[near.id].t)}</b>{/if}</p>{/key}{/if}
       {#if here}
         {#if missingBase}<p role="status">Couldn’t load the base.</p>{/if}
+        {#if missingRoman}<p role="status">Couldn’t load the telescope.</p>{/if}
         <div class="pl-acts" in:fade={{ duration: still ? 0 : 420, delay: still ? 0 : 160 }}>
           {#if missingBase}
             <button class="pl-go" onclick={() => w.go(w.at, false)}>Try again</button>
@@ -205,6 +208,7 @@
             <button class="pl-glass" onclick={() => w.base?.open('explore')}>Explore</button>
           {:else if w.stop === 'roman'}
             <button class="pl-go" onclick={on}>{@html IN}Look inside</button>
+            {#if missingRoman}<button class="pl-glass" onclick={() => uiStore.onRetryRomanModel?.()}>Try again</button>{/if}
           {:else}
             <button class="pl-go" onclick={on}>{@html ICON_STARSHIP}Fly in</button>
             <button class="pl-glass" onclick={() => w.go({ stop: 'deep', near: w.near, people: !w.people })}>{w.people ? 'All of them' : 'Found by people'}</button>
@@ -218,7 +222,7 @@
   {#if restoring}<span role="status">Restoring the view…</span>{/if}
   {#if canReload}<button class="pl-go" onclick={() => location.reload()}>Reload page</button>{/if}
 </dialog>
-{#if !interrupted && w.slow}<i class="wait" data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
+{#if !interrupted && (w.slow || waitingForRoman)}<i class="wait" class:below={waitingForRoman} data-world role="progressbar" aria-label="Loading" transition:fade={{ duration: 250 }}></i>{/if}
 
 <style>
   .restore[open] {
@@ -265,6 +269,7 @@
   @media (hover: hover) { .further button:hover i { transform: scale(1.7); opacity: 1; } .further button:hover span { opacity: 1; transform: none; } }
 
   .wait { position: fixed; z-index: 3004; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); width: 140px; height: 2px; margin-left: -70px; border-radius: 1px; overflow: hidden; background: rgba(255, 255, 255, 0.18); pointer-events: none !important; }
+  .wait.below { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
   .wait::after { content: ''; position: absolute; inset: 0; border-radius: 1px; background: #fff; transform-origin: 0 0; animation: wait 1.5s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
   @keyframes wait { 0% { transform: translateX(-100%) scaleX(0.4); } 100% { transform: translateX(100%) scaleX(0.6); } }
 

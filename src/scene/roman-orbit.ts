@@ -313,6 +313,8 @@ export class RomanInOrbit {
     this.body.add(this.sunlight.obj);
 
     this.sunLight.castShadow = true;
+    // Command can enable shadows on the shared renderer before Roman is in view.
+    this.sunLight.shadow.autoUpdate = false;
     this.sunLight.shadow.mapSize.setScalar(Math.min(window.innerWidth, window.innerHeight) < 600 ? 2048 : 4096);
     Object.assign(this.sunLight.shadow.camera, { left: -0.22, right: 0.22, top: 0.22, bottom: -0.22, near: 0.4, far: 1.8 });
     this.sunLight.shadow.bias = -0.0004;
@@ -452,24 +454,17 @@ export class RomanInOrbit {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.model = model;
 
-    // Compile every program now, off the critical path, rather than in the
-    // first frame the camera arrives. compileAsync skips hidden objects, so
-    // everything the story can reveal is shown for the pass; capped, since a
-    // hidden tab never resolves it.
+    // Three traverses hidden meshes too. Leave visibility to the current
+    // frame throughout compilation, even if the flight changes course.
     let scene: THREE.Object3D = this.holder;
     while (scene.parent) scene = scene.parent;
-    const reveal = [this.holder, this.light.group, this.beamGroup, this.sunlight.obj];
-    const was = reveal.map((o) => o.visible);
-    for (const o of reveal) o.visible = true;
-    this.light.set(this.light.length, false, 1);
     try {
       await Promise.race([
         this.renderer.compileAsync(this.holder, camera, (scene as THREE.Scene).isScene ? scene as THREE.Scene : null),
+        // A hidden tab may never resolve the compile.
         new Promise((r) => setTimeout(r, 8000)),
       ]);
     } catch { /* compiles lazily instead */ }
-    reveal.forEach((o, i) => { o.visible = was[i]; });
-    this.light.set(0, false, 0);
   }
 
   /* ------------------------------------------------------------ attitude -- */
@@ -530,6 +525,7 @@ export class RomanInOrbit {
 
     const on = this.visible && !!m;
     this.holder.visible = on;
+    this.sunLight.shadow.autoUpdate = on;
     this.tagHost.style.display = on && o.showTags ? '' : 'none';
     if (!on || !m) return;
     const dt = Math.min(o.dt, 0.1);

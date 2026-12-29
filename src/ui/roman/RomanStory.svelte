@@ -409,7 +409,7 @@
       </section>
     </div>
 
-    {#if modelNote !== 'ready'}
+    {#if modelNote === 'loading' || modelNote === 'failed'}
       <div class="model-note" role="status">
         {#if modelNote === 'loading'}
           <i class="breathe" aria-hidden="true"></i>Bringing the observatory in

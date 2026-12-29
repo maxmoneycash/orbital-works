@@ -210,7 +210,6 @@ export class DeepSpaceLayer {
   async load() {
     this.published = await loadDeepSpace();
     this.ds = this.flown ?? this.published;
-    this.loadModel();
   }
 
   /** Fly Roman on another path (the mission's, carried on past the published one), or on the published one again with null. */
@@ -229,11 +228,13 @@ export class DeepSpaceLayer {
     s.cursor = on ? 'pointer' : 'default';
   }
 
-  /** Load the observatory; the story shows how that is going, and offers a retry. */
-  loadModel() {
+  /** Travel, story and close frames can all ask for the same observatory.
+   * Only a deliberate retry should start another attempt after a failure. */
+  loadModel(retry = false) {
+    if (uiStore.romanModel !== (retry ? 'failed' : 'idle')) return;
     uiStore.romanModel = 'loading';
     this.orbit.load(this.camera).then(
-      () => { uiStore.romanModel = 'ready'; },
+      () => { this.orbit.setLive(this.live); uiStore.romanModel = 'ready'; },
       (e) => { console.warn('[deep-space] Roman model unavailable', e); uiStore.romanModel = 'failed'; },
     );
   }
@@ -445,8 +446,9 @@ export class DeepSpaceLayer {
       if (v) m.position.copy(v);
     };
     place('roman', head);
-    this.pulse.visible = true;
     const near = this.camera.position.distanceTo(draw) < SHOW_MODEL_WITHIN;
+    // Free flight can come close without choosing Roman on the strip.
+    if (near && !this.orbit.model) this.loadModel();
     this.modelShown = near && !!this.orbit.model;
     this.orbit.visible = near;
     const sun = positionAt(ds, 'sun', now);
@@ -460,12 +462,13 @@ export class DeepSpaceLayer {
     const ph = (this.clock % 2.4) / 2.4;
     this.pulse.scale.setScalar(0.02 + ph * 0.05);
     this.pulse.material.opacity = (this.modelShown ? 0 : 0.8) * (1 - ph);
-    this.markers.get('roman')!.visible = !this.modelShown;
     const jw = positionAt(ds, 'jwst', now), eu = positionAt(ds, 'euclid', now);
     place('jwst', jw && toRender(jw));
     place('euclid', eu && toRender(eu));
     place('l2', l2 && toRender(l2));
-    if (view.marks === false) { for (const m of this.markers.values()) m.visible = false; this.pulse.visible = false; }
+    if (view.marks === false) for (const m of this.markers.values()) m.visible = false;
+    // Keep a point to fly towards even if the model is late or unavailable.
+    this.markers.get('roman')!.visible = this.pulse.visible = !this.modelShown && (near || view.marks !== false);
 
     // The downlink: dashes running from Roman down to the station.
     if (contact && view.beam > 0.01) {

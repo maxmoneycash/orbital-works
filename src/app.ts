@@ -595,6 +595,7 @@ export class App {
     // Its name leads to the story, which would take a flight off the screen by accident.
     this.deepSpace.setPickable(!this.romanMissionOn);
     if (this.romanMissionOn) {
+      this.deepSpace.loadModel();
       if (this.lockedSat) this.exitSatLock();
       if (uiStore.censusActive) { if (uiStore.isMobile) uiStore.openMobileSheet('command'); else uiStore.censusOpen = false; }
       if (this.orreryCtrl.isOrreryMode) { this.orreryCtrl.exitOrrery(); this.orreryCtrl.navigateToEarth(); }
@@ -729,8 +730,15 @@ export class App {
    * comes up in the same movement, and slows down in it.
    */
   private async fly(to: 'earth' | 'moon' | 'roman' | 'coast' | 'pad' | 'pole' | 'far'): Promise<void> {
-    // Where Roman is comes in a file of its own, a moment after the globe.
-    if (to === 'roman') { for (let n = 0; !this.deepSpace.roman && n < 200; n++) await new Promise((next) => setTimeout(next, 60)); if (!this.deepSpace.roman) return; }
+    // Use the flight to load the model. Only its position is needed to set off.
+    if (to === 'roman') {
+      this.deepSpace.loadModel();
+      for (let n = 0; !this.deepSpace.roman && n < 200; n++) {
+        await new Promise((next) => setTimeout(next, 60));
+        if (worldStore.stop !== 'roman') return;
+      }
+      if (!this.deepSpace.roman) return;
+    }
     // A mission, a challenge or a design has a view of its own.
     if (to === 'earth' && !this.landedOnce && (gameStore.phase !== 'off' || new URLSearchParams(location.search).has('d'))) { this.landedOnce = true; worldStore.k = 1; return; }
     // The first look at the globe, when nothing has been seen of it yet, is at its sunlit side.
@@ -979,6 +987,8 @@ export class App {
     };
     this.hookCensusInput();
     this.story = new RomanStory(this.deepSpace);
+    // Direct links can begin decoding alongside the trajectory, before takeoff.
+    if (worldStore.stop === 'roman') this.deepSpace.loadModel();
     this.deepSpace.load().then(() => {
       // The moon crossing for the story's words, once the ephemeris is in.
       this.romanMoonCrossing = this.deepSpace.moonCrossing;
@@ -1320,6 +1330,7 @@ export class App {
     // the camera back where it leaves it.
     uiStore.onEnterStory = (t = 0) => {
       if (uiStore.romanStoryActive) return;
+      this.deepSpace.loadModel();
       if (this.lockedSat) this.exitSatLock();
       if (this.viewMode === ViewMode.VIEW_SKY) this.exitSkyView();
       if (this.viewMode === ViewMode.VIEW_2D) { this.viewMode = ViewMode.VIEW_3D; uiStore.viewMode = ViewMode.VIEW_3D; }
@@ -1368,7 +1379,7 @@ export class App {
         if (!worldStore.going) worldStore.settle({ stop: 'earth' });
       }
     };
-    uiStore.onRetryRomanModel = () => this.deepSpace.loadModel();
+    uiStore.onRetryRomanModel = () => this.deepSpace.loadModel(true);
     uiStore.onStoryDrag = (dx, dy, held) => {
       this.story.dragging = held;
       this.story.yaw -= dx * 0.005;
@@ -2371,7 +2382,8 @@ export class App {
         // Contact shade on the hardware, close in, on screens with room for it;
         // not through the x-ray, which draws its own edges.
         const inClose = (!!missionView && this.romanMission.near) || (!storyOn && worldStore.stop === 'roman' && this.activeLock === TargetLock.ROMAN && this.camera.distance < 3);
-        const ao = (storyOn ? t > 3.3 : inClose) && !uiStore.isMobile && (storyView.model?.xray ?? 0) < 0.02;
+        // The normal pass also occludes the marker while the model is missing.
+        const ao = this.deepSpace.orbit.holder.visible && (storyOn ? t > 3.3 : inClose) && !uiStore.isMobile && (storyView.model?.xray ?? 0) < 0.02;
         this.postProcessing.setAO(ao, 0.6 * MODEL_SCALE);
         if ((this.liveCssClock += dt) > 1) {
           this.liveCssClock = 0;

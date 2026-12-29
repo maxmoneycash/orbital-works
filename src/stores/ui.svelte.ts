@@ -305,7 +305,7 @@ class UIStore {
   }
 
   /** Whether the observatory's 3D model has loaded (set by the deep-space layer). */
-  romanModel = $state<'loading' | 'ready' | 'failed'>('loading');
+  romanModel = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   /** Try loading the model again after a failure (set by the app). */
   onRetryRomanModel: (() => void) | null = null;
   /**
