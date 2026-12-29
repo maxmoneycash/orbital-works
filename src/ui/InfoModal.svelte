@@ -1,5 +1,6 @@
 <script lang="ts">
   import DraggableWindow from './shared/DraggableWindow.svelte';
+  import { ViewMode } from '../types';
   import { uiStore } from '../stores/ui.svelte';
   import { ICON_HELP } from './shared/icons';
 </script>
@@ -50,9 +51,9 @@
         </div>
         <div class="kb-group">
           <span class="kb-label">Toggle</span>
-          <span class="kb-item"><kbd>C</kbd> clouds</span>
+          {#if uiStore.viewMode !== ViewMode.VIEW_2D}<span class="kb-item"><kbd>C</kbd> clouds</span>{/if}
           <span class="kb-item"><kbd>N</kbd> night</span>
-          <span class="kb-item"><kbd>L</kbd> orbits</span>
+          {#if uiStore.viewMode !== ViewMode.VIEW_2D}<span class="kb-item"><kbd>L</kbd> orbits</span>{/if}
         </div>
         <div class="kb-group">
           <span class="kb-label">Window</span>

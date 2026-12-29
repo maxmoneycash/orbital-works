@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ViewMode } from '../types';
   import { uiStore } from '../stores/ui.svelte';
   import { worldStore } from '../stores/world.svelte';
   import { rotatorStore } from '../stores/rotator.svelte';
@@ -206,9 +207,12 @@
 
   // Build full action list (static + dynamic per-selected-sat deselect, grouped with Satellite category)
   let allActions = $derived.by(() => {
-    // Only the selection snapshot can change which commands to offer.
+    // Only offer layers that can be changed in the active projection.
+    const actions = uiStore.viewMode === ViewMode.VIEW_2D
+      ? staticActions.filter(a => a.id !== 'view-orbits' && a.id !== 'view-clouds')
+      : staticActions;
     const selectedSats = uiStore.selectedSatellites;
-    if (!selectedSats.size) return staticActions;
+    if (!selectedSats.size) return actions;
     const dynamicActions: PaletteAction[] = Array.from(selectedSats, s => ({
       id: `sat-deselect-${s.noradId}`,
       category: 'Satellite',
@@ -217,7 +221,7 @@
       execute: () => { uiStore.onDeselectSatellite?.(s.noradId); close(); },
     }));
     // Insert after last Satellite action so they're grouped together
-    const result = [...staticActions];
+    const result = [...actions];
     result.splice(lastSatIdx + 1, 0, ...dynamicActions);
     return result;
   });

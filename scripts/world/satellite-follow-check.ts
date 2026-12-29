@@ -15,6 +15,7 @@ const screen = { innerWidth: 1280, innerHeight: 800 };
 Object.assign(globalThis, { window: screen });
 const radius = EARTH_RADIUS_KM + 420;
 let centered = 0, samples = 0, visible = 0, globeSamples = 0;
+let settled = 0;
 let eased = true, steered = true;
 for (const [width, height, sheet] of [[1280, 800, 0], [358, 760, 332]]) {
   Object.assign(screen, { innerWidth: width, innerHeight: height });
@@ -35,8 +36,8 @@ for (const [width, height, sheet] of [[1280, 800, 0], [358, 760, 332]]) {
     });
     function update() {
       lock.runInContext(frame);
-      uiStore.lockedSatNoradId = 25544;
-      camera.updateFrame(1 / 60, 0, true);
+      uiStore.lockedSatNoradId = frame.activeLock === TargetLock.SAT ? 25544 : null;
+      camera.updateFrame(1 / 60, 0, frame.activeLock === TargetLock.SAT);
     }
     // Begin behind Earth. First approach, then a moving inclined orbit
     // crossing the map seam, and a user-controlled change of viewing angle.
@@ -68,6 +69,16 @@ for (const [width, height, sheet] of [[1280, 800, 0], [358, 760, 332]]) {
       samples++;
       if (miss < 0.5) centered++;
     }
+    // Hiding a followed object releases to Earth. Once that motion has
+    // settled, switching projections must not replay the return flight.
+    if (!still) {
+      frame.activeLock = TargetLock.EARTH;
+      for (let i = 0; i < 150; i++) update();
+      frame.viewMode = isMap ? ViewMode.VIEW_3D : ViewMode.VIEW_2D;
+      update();
+      const released = isMap ? camera.target3d.length() : camera.target2d.length();
+      if (released < 0.001) settled++;
+    }
     // Home should never replay the turns accumulated while following.
     camera.setAngleX(camera.angleX + 20 * Math.PI);
     camera.resetView(still);
@@ -81,6 +92,8 @@ for (const [width, height, sheet] of [[1280, 800, 0], [358, 760, 332]]) {
   }
 }
 console.log('Centered within half a pixel:', centered, '/', samples, 'on the visible side:', visible, '/', globeSamples);
+console.log('First frame settled after releasing Follow and switching views:', settled, '/ 4');
+assert.equal(settled, 4);
 assert.equal(centered, samples);
 assert.equal(visible, globeSamples);
 assert(eased, 'approach eases into the lock');

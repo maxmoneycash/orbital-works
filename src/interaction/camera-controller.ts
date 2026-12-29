@@ -259,15 +259,16 @@ export class CameraController {
 
   /** Apply 2D pan to targetCam2dTarget. */
   pan2d(dx: number, dy: number): void {
-    const scale = 1.0 / this._targetCam2dZoom;
+    // Mouse, touch and coast all arrive in CSS pixels.
+    const scale = MAP_H / Math.max(1, window.innerHeight) / this._targetCam2dZoom;
     this._targetCam2dTarget.x -= dx * scale;
     this._targetCam2dTarget.y += dy * scale;
+    this.clamp2dBounds();
   }
 
   /** Apply 2D pan with velocity tracking (for touch inertia). */
   pan2dWithVelocity(dx: number, dy: number): void {
-    const scale = MAP_H / Math.max(1, window.innerHeight);
-    this.pan2d(dx * scale, dy * scale);
+    this.pan2d(dx, dy);
     this.trackDrag();
     this._pan2dVelX = this._pan2dVelX * 0.3 + dx * 0.7;
     this._pan2dVelY = this._pan2dVelY * 0.3 + dy * 0.7;
@@ -280,9 +281,8 @@ export class CameraController {
   }
 
   /** Apply 2D scroll zoom to targetCam2dZoom with clamping. */
-  applyZoom2d(delta: number): void {
-    this._targetCam2dZoom += delta * 0.1 * this._targetCam2dZoom;
-    this._targetCam2dZoom = Math.max(0.1, this._targetCam2dZoom);
+  applyZoom2d(delta: number, x?: number, y?: number): void {
+    this.pinchZoom2d(1 + delta * 0.1, x, y);
   }
 
   /** InputHandler already distinguishes a pinch from a pan. Keep even small
@@ -298,15 +298,15 @@ export class CameraController {
   pinchZoom2d(scale: number, x?: number, y?: number): void {
     if (scale <= 0 || !Number.isFinite(scale)) return;
     const from = this._targetCam2dZoom;
-    const to = Math.max(0.1, from * scale);
+    const to = Math.max(this.minZoom2d(), from * scale);
     if (!Number.isFinite(to) || from === to) return;
     this._targetCam2dZoom = to;
-    if (x === undefined || y === undefined) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x === undefined || y === undefined) return;
     const cx = (1 - this._viewOffsetX) * window.innerWidth / 2;
     const cy = (1 - this._viewOffsetY) * window.innerHeight / 2;
     const delta = MAP_H / Math.max(1, window.innerHeight) * (1 / from - 1 / to);
     const target = this._targetCam2dTarget;
-    target.x = THREE.MathUtils.clamp(target.x + (x - cx) * delta, -MAP_W / 2, MAP_W / 2);
+    target.x += (x - cx) * delta;
     target.y -= (y - cy) * delta;
     this.clamp2dBounds();
   }
@@ -421,6 +421,12 @@ export class CameraController {
     this._targetCam2dTarget.y = Math.max(-MAP_H / 2, Math.min(MAP_H / 2, this._targetCam2dTarget.y));
   }
 
+  // The center can reach either seam. At most one copy of the world is
+  // available on each side of it, including after a phone rotates.
+  private minZoom2d(): number {
+    return Math.max(0.1, window.innerWidth / Math.max(1, window.innerHeight) * MAP_H / (2 * MAP_W));
+  }
+
   private updateInertia(dt: number): void {
     if (!this._coasting) {
       if (this._throwWindow > 0) {
@@ -492,6 +498,13 @@ export class CameraController {
     // Projected displacement is proportional to zoom. Interpolate in
     // screen space so the focal point stays put during the easing too.
     this._cam2dTarget.lerp(this._targetCam2dTarget, smooth * this._targetCam2dZoom / this._cam2dZoom);
+    // Rebase both ends of the pan together, retaining its direction and
+    // remaining displacement through any number of date-line crossings.
+    if (Math.abs(this._cam2dTarget.x) > MAP_W / 2 && Math.abs(this._targetCam2dTarget.x) > MAP_W / 2) {
+      const shift = Math.round(this._cam2dTarget.x / MAP_W) * MAP_W;
+      this._cam2dTarget.x -= shift;
+      this._targetCam2dTarget.x -= shift;
+    }
 
     // Lerp 3D state
     this._camAngleX += (this._targetCamAngleX - this._camAngleX) * smooth;
@@ -562,11 +575,15 @@ export class CameraController {
    * Re-computes left/right/top/bottom from current cam2dZoom and cam2dTarget.
    */
   updateCamera2dProjection(): void {
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const minZoom = this.minZoom2d();
+    this._cam2dZoom = Math.max(minZoom, this._cam2dZoom);
+    this._targetCam2dZoom = Math.max(minZoom, this._targetCam2dZoom);
     const halfH = MAP_H / 2 / this._cam2dZoom;
     const halfW = halfH * aspect;
     // Same screen position in both views, also on the first frame of a resize.
-    const x = this._cam2dTarget.x + this._viewOffsetX * halfW;
+    let x = this._cam2dTarget.x + this._viewOffsetX * halfW;
+    if (Math.abs(x) + halfW > 1.5 * MAP_W) x -= Math.round(x / MAP_W) * MAP_W;
     const y = this._cam2dTarget.y - this._viewOffsetY * halfH;
     this.camera2d.left = x - halfW;
     this.camera2d.right = x + halfW;

@@ -23,7 +23,7 @@ export interface InputCallbacks {
   onSkyDrag(ndcX: number, ndcY: number): void;
   /** The 3D view has been zoomed by hand: in above 0, out below. */
   onZoom(delta: number): void;
-  tryStartObserverDrag(): boolean;
+  tryStartObserverDrag(start?: THREE.Vector2): boolean;
   onObserverDrag(): void;
   tryStartOrbitScrub(): boolean;
   onOrbitScrub(): void;
@@ -38,6 +38,8 @@ export class InputHandler {
   private _mousePos = new THREE.Vector2();
   private _mouseNDC = new THREE.Vector2();
   private _lastLeftClickTime = -Infinity;
+  private _lastClickPos = new THREE.Vector2();
+  private _lastClickView?: ViewMode;
   private _isRightDragging = false;
   private _isMiddleDragging = false;
   private _mouseDelta = new THREE.Vector2();
@@ -47,6 +49,7 @@ export class InputHandler {
   private _lastTwoTouchCenter = new THREE.Vector2();
   private _touchStartTime = 0;
   private _lastTapTime = -Infinity;
+  private _lastTapView?: ViewMode;
   private _lastTapPos = new THREE.Vector2();
   private _touchGesture: 'tap' | 'drag' | 'pinch' | 'pan' | 'resume' | null = null;
 
@@ -104,16 +107,27 @@ export class InputHandler {
   /** Mark hover as needing recomputation (called when camera moves). */
   markHoverDirty(): void { this._hoverDirty = true; }
 
+  // A pointer sequence, including a picked-up observer pin, belongs to
+  // the projection where it began.
+  interrupt = () => {
+    this._leftDown = this._isLeftDragging = this._isRightDragging = this._isMiddleDragging = false;
+    this._handleTouchCancel();
+    this._hoverDirty = false;
+  };
+
+  private pointAt(x: number, y: number) {
+    this._mousePos.set(x, y);
+    this._mouseNDC.set(2 * x / window.innerWidth - 1, 1 - 2 * y / window.innerHeight);
+    this._hoverDirty = true;
+  }
+
   // ====================== Event setup ======================
 
   private setupEvents(canvas: HTMLCanvasElement): void {
     this._canvas = canvas;
 
     // A suspended page may never receive the matching up or cancel event.
-    const interrupt = () => {
-      this._leftDown = this._isLeftDragging = this._isRightDragging = this._isMiddleDragging = false;
-      this._handleTouchCancel();
-    };
+    const interrupt = this.interrupt;
     window.addEventListener('blur', interrupt);
     window.addEventListener('pagehide', interrupt);
     window.addEventListener('resize', interrupt);
@@ -123,12 +137,7 @@ export class InputHandler {
     window.addEventListener('mousemove', (e) => {
       const dx = e.movementX, dy = e.movementY;
       this._mouseDelta.set(dx, dy);
-      this._mousePos.set(e.clientX, e.clientY);
-      this._mouseNDC.set(
-        (e.clientX / window.innerWidth) * 2 - 1,
-        -(e.clientY / window.innerHeight) * 2 + 1,
-      );
-      this._hoverDirty = true;
+      this.pointAt(e.clientX, e.clientY);
       this._pointerOverUI = e.target !== this._canvas;
 
       // Observer marker drag / orbit scrub / left-drag orbit (skip in sky view)
@@ -140,7 +149,7 @@ export class InputHandler {
             this._isLeftDragging = true;
           } else {
             // Moved enough to start drag — check observer first, then orbit scrub, then orbit
-            this._isDraggingObserver = this.cb.tryStartObserverDrag();
+            this._isDraggingObserver = this.cb.tryStartObserverDrag(this._leftDownPos);
             if (!this._isDraggingObserver) {
               this._isDraggingOrbit = this.cb.tryStartOrbitScrub();
             }
@@ -231,8 +240,11 @@ export class InputHandler {
       if (vm === ViewMode.VIEW_SKY) {
         this.camera.applySkyZoom(delta);
       } else if (vm === ViewMode.VIEW_2D) {
-        this.camera.applyZoom2d(delta);
-        if (this.cb.getActiveLock() === TargetLock.EARTH) this.cb.clearTargetLock();
+        const lock = this.cb.getActiveLock();
+        if (lock === TargetLock.NONE || lock === TargetLock.EARTH) {
+          this.camera.applyZoom2d(delta, e.clientX, e.clientY);
+          if (lock === TargetLock.EARTH) this.cb.clearTargetLock();
+        } else this.camera.applyZoom2d(delta);
       } else {
         this.camera.applyZoom3d(delta, this.cb.getMinZoom());
         this.cb.onZoom(delta);
@@ -246,7 +258,8 @@ export class InputHandler {
       // Suppress click if we just finished dragging the observer or orbit scrub
       if (this._isDraggingObserver || this._isDraggingOrbit) return;
 
-      const wasDrag = this._leftDownPos.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 8;
+      this.pointAt(e.clientX, e.clientY);
+      const wasDrag = this._leftDownPos.distanceTo(this._mousePos) > 8;
 
       // Sky view: single click selects sat + aims beam (double-click handled by dblclick event)
       if (this.cb.getViewMode() === ViewMode.VIEW_SKY) {
@@ -271,14 +284,19 @@ export class InputHandler {
 
       // Double click detection for target lock
       const now = performance.now() / 1000;
-      if (now - this._lastLeftClickTime < 0.3) {
-        if (this.cb.getViewMode() === ViewMode.VIEW_3D) {
+      const view = this.cb.getViewMode();
+      if (view === this._lastClickView && now - this._lastLeftClickTime < 0.3 && this._lastClickPos.distanceTo(this._mousePos) <= 8) {
+        this._lastLeftClickTime = -Infinity;
+        if (view === ViewMode.VIEW_3D) {
           this.cb.onDoubleClick3D();
         } else {
           this.cb.onDoubleClick2D();
         }
+      } else {
+        this._lastLeftClickTime = now;
+        this._lastClickView = view;
+        this._lastClickPos.copy(this._mousePos);
       }
-      this._lastLeftClickTime = now;
     });
 
     // Keyboard
@@ -339,7 +357,7 @@ export class InputHandler {
           break;
         case 'c':
         case 'C':
-          uiStore.setToggle('showClouds', !uiStore.showClouds);
+          if (this.cb.getViewMode() !== ViewMode.VIEW_2D) uiStore.setToggle('showClouds', !uiStore.showClouds);
           break;
         case 'n':
         case 'N':
@@ -347,7 +365,7 @@ export class InputHandler {
           break;
         case 'l':
         case 'L':
-          uiStore.setToggle('showOrbits', !uiStore.showOrbits);
+          if (this.cb.getViewMode() !== ViewMode.VIEW_2D) uiStore.setToggle('showOrbits', !uiStore.showOrbits);
           break;
         case '?':
           uiStore.infoModalOpen = true;
@@ -464,12 +482,7 @@ export class InputHandler {
     this._touchGesture = 'tap';
     this._lastTouchPos.set(touches[0].x, touches[0].y);
     this._touchStartTime = performance.now();
-    this._mousePos.copy(this._lastTouchPos);
-    this._mouseNDC.set(
-      (touches[0].x / window.innerWidth) * 2 - 1,
-      -(touches[0].y / window.innerHeight) * 2 + 1,
-    );
-    this._hoverDirty = true;
+    this.pointAt(touches[0].x, touches[0].y);
   }
 
   // Changing fingers hands control back to the camera. A pinch can continue
@@ -504,12 +517,7 @@ export class InputHandler {
       const tx = touches[0].x, ty = touches[0].y;
       const dx = tx - this._lastTouchPos.x;
       const dy = ty - this._lastTouchPos.y;
-      this._mousePos.set(tx, ty);
-      this._mouseNDC.set(
-        (tx / window.innerWidth) * 2 - 1,
-        -(ty / window.innerHeight) * 2 + 1,
-      );
-      this._hoverDirty = true;
+      this.pointAt(tx, ty);
 
       if (this._touchGesture === 'tap' || this._touchGesture === 'resume') {
         // Keep the original position until a real drag begins. A small
@@ -520,7 +528,7 @@ export class InputHandler {
           // must not inherit momentum from a two-finger pan.
           this.camera.stopInertia();
         } else if (!this._observerPickedUp && this.cb.getViewMode() !== ViewMode.VIEW_SKY) {
-          this._isDraggingObserver = this.cb.tryStartObserverDrag();
+          this._isDraggingObserver = this.cb.tryStartObserverDrag(this._lastTouchPos);
           if (!this._isDraggingObserver) {
             this._isDraggingOrbit = this.cb.tryStartOrbitScrub();
           }
@@ -613,7 +621,8 @@ export class InputHandler {
     const view = this.cb.getViewMode();
     // A second tap must be near the first. Two distinct satellite picks
     // shouldn't unexpectedly change what the camera follows.
-    const double = now - this._lastTapTime < 300 && this._lastTapPos.distanceTo(this._mousePos) <= 32;
+    this.pointAt(end.clientX, end.clientY);
+    const double = view === this._lastTapView && now - this._lastTapTime < 300 && this._lastTapPos.distanceTo(this._mousePos) <= 32;
     this._lastTapTime = -Infinity;
     if (view !== ViewMode.VIEW_SKY) {
       if (this._observerPickedUp) {
@@ -634,6 +643,7 @@ export class InputHandler {
       else this.cb.onDoubleClickSky();
     } else {
       this._lastTapTime = now;
+      this._lastTapView = view;
       this._lastTapPos.copy(this._mousePos);
       if (view === ViewMode.VIEW_SKY) this.cb.onSkyClick(this._mouseNDC.x, this._mouseNDC.y);
     }

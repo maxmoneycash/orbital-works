@@ -2,7 +2,7 @@
  * Project the tracked point through both real Three.js cameras. */
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { MAP_W } from '../../src/constants';
+import { MAP_W, MAP_H } from '../../src/constants';
 import { CameraController } from '../../src/interaction/camera-controller';
 
 const viewport = { innerWidth: 358, innerHeight: 800 };
@@ -160,3 +160,47 @@ spread(scale => camera.pinchSkyZoom(scale));
 camera.updateFrame(0.1, 0, false);
 assert(Math.abs(camera.skyFov - 90 / 1.2) < 1e-6);
 console.log('ok   slow pinches accumulate on the globe, map and sky');
+
+// Drag, coast, wheel and pinch must use CSS pixels, even on the wrapped
+// copy of a map. Follow locks do not pass an anchor to the zoom controls.
+let panError = 0, wheelError = 0, seamError = 0, blank = 0;
+for (const [w, h] of [[358, 760], [844, 390], [1440, 900]]) {
+  resize(w, h);
+  const c = new CameraController(globe, map);
+  const step = () => c.updateFrame(0.1, 0, false);
+  const pixels = () => h * c.zoom2d / MAP_H;
+  for (const zoom of [1, 4]) {
+    c.resetView(true);
+    c.setTargetZoom2d(zoom);
+    step();
+    c.pan2d(80, 0);
+    step();
+    panError = Math.max(panError, Math.abs(c.target2d.x * pixels() + 80));
+    const x = Math.round(w * 0.74), y = h / 2;
+    const anchor = () => map.left + (map.right - map.left) * x / w;
+    const before = anchor();
+    c.applyZoom2d(1, x, y);
+    step();
+    wheelError = Math.max(wheelError, Math.abs(anchor() - before) * pixels());
+
+    c.setTarget2dXY(MAP_W / 2 - 1, 0);
+    step();
+    const seam = anchor();
+    c.pinchZoom2d(2, x, y);
+    for (let i = 0; i < 50; i++) {
+      c.updateFrame(1 / 60, 0, false);
+      const drift = anchor() - seam;
+      seamError = Math.max(seamError, Math.abs(drift - Math.round(drift / MAP_W) * MAP_W) * pixels());
+    }
+    // Travel more than four full turns at each scale, in both directions.
+    for (const dir of [-1, 1]) for (let i = 0; i < 48; i++) {
+      c.pan2d(dir * MAP_W * pixels() / 10, 0);
+      step();
+      if (map.left < -1.5 * MAP_W || map.right > 1.5 * MAP_W) blank++;
+    }
+  }
+}
+console.log('Worst pan, wheel, date-line pinch error (px), frames beyond the rendered map:',
+  ...[panError, wheelError, seamError].map(n => n.toFixed(2)), blank);
+assert(Math.max(panError, wheelError, seamError) < 0.5);
+assert.equal(blank, 0);

@@ -114,6 +114,7 @@ export class MarkerManager {
       map: this.pinTex, color, depthTest: false, transparent: true, alphaTest: 0.1, sizeAttenuation: false, toneMapped: false,
     });
     const sprite = new THREE.Sprite(mat);
+    sprite.visible = false;
     sprite.scale.set(0.015, 0.018, 1);
     sprite.center.set(0.5, 0); // anchor at pin tip (bottom center)
     sprite.renderOrder = 999;
@@ -133,18 +134,29 @@ export class MarkerManager {
   updateGroupMarkers(groupId: string, markers: Marker[]) {
     const entry = this.groups.find(g => g.group.id === groupId);
     if (!entry) return;
-    // Remove old sprites and labels
-    for (const s of entry.sprites) this.scene.remove(s);
-    for (const l of entry.labels) l.remove();
-    entry.sprites = [];
-    entry.labels = [];
+    // A moving pin only changes its coordinates and text. Keep its
+    // sprite, material and label in place throughout the drag.
     entry.group.markers = markers;
-    // Create new ones
-    const color = new THREE.Color(entry.group.color);
-    for (const m of markers) {
-      entry.sprites.push(this.createSprite(color));
-      entry.labels.push(this.createLabel(m.name, entry.group.color));
+    while (entry.sprites.length > markers.length) {
+      const sprite = entry.sprites.pop()!;
+      this.scene.remove(sprite);
+      sprite.material.dispose();
+      entry.labels.pop()!.remove();
     }
+    for (let i = 0; i < markers.length; i++) {
+      const name = markers[i].name;
+      if (i === entry.sprites.length) {
+        entry.sprites.push(this.createSprite(new THREE.Color(entry.group.color)));
+        entry.labels.push(this.createLabel(name, entry.group.color));
+      } else if (entry.labels[i].textContent !== name) {
+        entry.labels[i].textContent = name;
+      }
+    }
+  }
+
+  visiblePosition(groupId: string) {
+    const sprite = this.groups.find(g => g.group.id === groupId)?.sprites[0];
+    return sprite?.visible && sprite.material.opacity > 0 ? sprite.position : null;
   }
 
   setGroupVisible(groupId: string, visible: boolean) {

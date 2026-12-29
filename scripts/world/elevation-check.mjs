@@ -13,7 +13,7 @@ function between(first, last) {
   return app.slice(start, end);
 }
 const setup = between('observerStore.load();', 'this.orreryCtrl.updatePlanetPickerUI();');
-const drag = between('private tryStartObserverDrag()', 'private exitSatLock()');
+const drag = between('private tryStartObserverDrag(', 'private exitSatLock()');
 const { code } = transformSync(`new class { start() { ${setup} } ${drag} }()`, { loader: 'ts', target: 'es2022' });
 
 const grid = new ArrayBuffer(4320 * 2160 * 2);
@@ -33,10 +33,13 @@ function visit(lite = false) {
     return request.promise;
   };
   const controls = runInNewContext(code, {
-    observerStore: f.observer, uiStore: f.ui, feedbackStore: { fire() {} }, FeedbackEvent: {},
+    DEG2RAD: Math.PI / 180, observerStore: f.observer, uiStore: f.ui, feedbackStore: { fire() {} }, FeedbackEvent: {},
   });
   controls.forecasts = { selected: {}, nearby: {}, watchInputs: () => () => {} };
   controls.updateObserverMarker = () => {};
+  controls.timeSystem = { getGmstDeg: () => 0 };
+  controls.cfg = { earthRotationOffset: 0 };
+  controls.cursorSurface = () => f.ui.cursorLatLon;
   controls.hitTestObserver = () => false;
   controls.start();
   assert.equal(controls.tryStartObserverDrag(), false);

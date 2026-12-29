@@ -75,7 +75,7 @@ import { PassForecasts } from './passes/pass-forecasts';
 import { passEpoch } from './passes/pass-time';
 import { getAzEl, renderToEci } from './astro/az-el';
 import { propagate } from 'satellite.js';
-import { getCurrentRealTimeEpoch, epochToUnix, epochToGmst, unixToEpoch } from './astro/epoch';
+import { getCurrentRealTimeEpoch, epochToUnix, epochToGmst, normalizeEpoch, unixToEpoch } from './astro/epoch';
 import { sunDirectionECI } from './astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible } from './astro/eclipse';
 import { moonPositionECI } from './astro/moon-observer';
@@ -217,10 +217,9 @@ export class App {
       }
       this.selectedSats.clear();
       if (uiStore.hiddenSelectedSats.size > 0) {
-        uiStore.hiddenSelectedSats = new Set();
-        uiStore.hiddenSelectedSatsVersion++;
+        uiStore.setHiddenSelectedSats(new Set());
       }
-    }
+    } else if (uiStore.hiddenSelectedSats.has(sat.noradId)) uiStore.toggleSatVisibility(sat.noradId);
     this.selectedSats.add(sat);
     if (changed) this.selectionChanged();
     uiStore.lastAddedSatNoradId = sat.noradId;
@@ -244,7 +243,7 @@ export class App {
     if (uiStore.hiddenSelectedSats.has(sat.noradId)) {
       const next = new Set(uiStore.hiddenSelectedSats);
       next.delete(sat.noradId);
-      uiStore.hiddenSelectedSats = next;
+      uiStore.setHiddenSelectedSats(next);
     }
     feedbackStore.fire(FeedbackEvent.SatelliteDeselected);
   }
@@ -258,7 +257,7 @@ export class App {
     else this.lockedSat = null;
     this.selectedSats.clear();
     this.selectionChanged();
-    uiStore.hiddenSelectedSats = new Set();
+    if (uiStore.hiddenSelectedSats.size) uiStore.setHiddenSelectedSats(new Set());
     if (hadSats) feedbackStore.fire(FeedbackEvent.SatelliteDeselected);
   }
 
@@ -268,6 +267,7 @@ export class App {
   }
   private activeLock = TargetLock.EARTH;
   private lockedSat: Satellite | null = null;
+  private acquiredSatId: number | null = null;
   private viewMode = ViewMode.VIEW_3D;
   private hideUnselected = false;
   private unselectedFade = 1.0;
@@ -483,7 +483,10 @@ export class App {
       getMinZoom: () => (this.activeLock === TargetLock.ROMAN ? 0.1 : getMinZoom(this.activeLock)),
       clearTargetLock: () => {
         // A pan takes over at the current point, without flying back to Earth.
-        if (this.lockedSat) this.hold(TargetLock.NONE);
+        if (this.lockedSat) {
+          this.hold(TargetLock.NONE);
+          this.acquiredSatId = uiStore.lockedSatNoradId = null;
+        }
         this.lockedSat = null;
         this.activeLock = TargetLock.NONE;
       },
@@ -492,24 +495,19 @@ export class App {
       onDoubleClick3D: () => { if (!this.encounter.swallowing) this.handleDoubleClickLock(); },
       onDoubleClick2D: () => {
         if (this.hitTestObserver()) { this.enterSkyView(); return; }
-        if (!this.hoveredSat && this.selectedSats.size > 0) this.clearSelection();
+        if (this.hoveredSat) { this.handleDoubleClickLock(); return; }
+        if (this.selectedSats.size > 0) this.clearSelection();
         if (this.lockedSat) this.exitSatLock();
         this.activeLock = TargetLock.EARTH;
       },
       onDoubleClickSky: () => this.skyHud.handleDoubleClick(this.hoveredSat),
       onOrreryClick: () => this.orreryCtrl.handleClick(this.raycaster, this.input.mouseNDC),
-      onToggleViewMode: () => {
-        if (this.viewMode === ViewMode.VIEW_SKY) return;
-        if (!this.orreryCtrl.isOrreryMode) {
-          this.viewMode = this.viewMode === ViewMode.VIEW_3D ? ViewMode.VIEW_2D : ViewMode.VIEW_3D;
-          uiStore.viewMode = this.viewMode;
-        }
-      },
+      onToggleViewMode: () => uiStore.onToggleViewMode?.(),
       onToggleSkyView: () => this.toggleSkyView(),
       onSkyClick: (ndcX, ndcY) => this.skyHud.handleClick(ndcX, ndcY),
       onSkyDrag: (dx, dy) => this.skyHud.handleDrag(dx, dy),
       onZoom: (delta) => this.zoomed(delta),
-      tryStartObserverDrag: () => !this.encounter.swallowing && this.tryStartObserverDrag(),
+      tryStartObserverDrag: start => !this.encounter.swallowing && this.tryStartObserverDrag(start),
       onObserverDrag: () => this.handleObserverDrag(),
       tryStartOrbitScrub: () => !this.encounter.swallowing && this.tryStartOrbitScrub(),
       onOrbitScrub: () => this.handleOrbitScrub(),
@@ -1161,9 +1159,6 @@ export class App {
       else this.exitSatLock();
     }
     this.tracker.replaceSatellites(byNorad);
-    if (uiStore.hiddenSelectedSats.size) {
-      uiStore.hiddenSelectedSats = new Set([...uiStore.hiddenSelectedSats].filter(id => byNorad.has(id)));
-    }
     this.orbitRenderer.precomputeOrbits(this.satellites, this.timeSystem.currentEpoch);
 
     // A catalogue replacement can change the orbit under the same NORAD ID.
@@ -1225,6 +1220,8 @@ export class App {
     if (!observerStore.isSet) return;
     if (this.viewMode === ViewMode.VIEW_SKY) return;
     if (this.orreryCtrl.isOrreryMode) return;
+    this.input.interrupt();
+    this.hoveredSat = null;
     const gmstDeg = this.timeSystem.getGmstDeg();
     const frame = observerFrame(observerStore.location.lat, observerStore.location.lon, gmstDeg, this.cfg.earthRotationOffset);
     if (this.lockedSat) this.exitSatLock();
@@ -1239,6 +1236,8 @@ export class App {
 
   private exitSkyView() {
     if (this.viewMode !== ViewMode.VIEW_SKY) return;
+    this.input.interrupt();
+    this.hoveredSat = null;
     this.camera.exitSkyView();
     this.viewMode = ViewMode.VIEW_3D;
     uiStore.viewMode = ViewMode.VIEW_3D;
@@ -1414,6 +1413,8 @@ export class App {
     uiStore.onToggleViewMode = () => {
       if (this.viewMode === ViewMode.VIEW_SKY) return;
       if (this.orreryCtrl.isOrreryMode) return;
+      this.input.interrupt();
+      this.hoveredSat = null;
       this.viewMode = this.viewMode === ViewMode.VIEW_3D ? ViewMode.VIEW_2D : ViewMode.VIEW_3D;
       uiStore.viewMode = this.viewMode;
       feedbackStore.fire(FeedbackEvent.ViewModeSwitch);
@@ -1518,7 +1519,7 @@ export class App {
 
     uiStore.satScreenPos = (noradId: number) => {
       const sat = this.satByNorad.get(noradId);
-      if (!sat || this.viewMode !== ViewMode.VIEW_3D || this.orreryCtrl.isOrreryMode || sat.currentPos.lengthSq() === 0) return null;
+      if (!sat || this.viewMode !== ViewMode.VIEW_3D || this.orreryCtrl.isOrreryMode || !this.canPickSatellite(sat)) return null;
       const w = sat.currentPos.clone().divideScalar(DRAW_SCALE);
       // Behind the Earth's disc: not on screen.
       const toCam = this.camera3d.position.clone().sub(w), d = toCam.length(), dir = toCam.divideScalar(d);
@@ -1540,8 +1541,10 @@ export class App {
         beamStore.lockToSatellite(noradId, sat.name);
         return;
       }
+      if (uiStore.hiddenSelectedSats.has(noradId)) uiStore.toggleSatVisibility(noradId);
       this.hold(TargetLock.SAT);
       this.lockedSat = sat;
+      uiStore.lockedSatNoradId = noradId;
     };
     uiStore.onReleaseSatLock = () => {
       if (this.activeLock === TargetLock.SAT) this.exitSatLock();
@@ -1810,48 +1813,75 @@ export class App {
     this.mapRenderer.updateGroupMarkers('observer', markers, '#ff8800', this.overlayEl);
   }
 
-  private getObserverScreenPos(): { x: number; y: number } | null {
-    if (!observerStore.isSet || !(uiStore.markerVisibility['observer'] ?? false)) return null;
+  private getObserverScreenPos(pointerX: number): { x: number; y: number } | null {
+    if (!observerStore.isSet || !observerStore.chosen || !uiStore.markerVisibility.observer) return null;
     const loc = observerStore.location;
     if (this.viewMode === ViewMode.VIEW_3D) {
-      const gmstDeg = this.timeSystem.getGmstDeg();
-      const pos = latLonToSurface(loc.lat, loc.lon, gmstDeg, this.cfg.earthRotationOffset);
-      const projected = pos.project(this.camera3d);
+      // Use the pin that was actually rendered. A marker behind Earth
+      // must not capture a gesture on the near side of the globe.
+      const pos = this.markerManager.visiblePosition('observer');
+      if (!pos) return null;
+      const projected = this.tmpVec3.copy(pos).project(this.camera3d);
       return {
         x: (projected.x * 0.5 + 0.5) * window.innerWidth,
         y: (-projected.y * 0.5 + 0.5) * window.innerHeight,
       };
-    } else {
+    } else if (this.viewMode === ViewMode.VIEW_2D) {
       const mapX = (loc.lon / 360.0) * MAP_W;
       const mapY = (loc.lat / 180.0) * MAP_H;
       const cam = this.camera2d;
+      const span = cam.right - cam.left;
+      const pointer = cam.left + pointerX / window.innerWidth * span;
+      const copy = Math.round((pointer - mapX) / MAP_W);
       return {
-        x: ((mapX - cam.left) / (cam.right - cam.left)) * window.innerWidth,
+        x: (mapX + copy * MAP_W - cam.left) / span * window.innerWidth,
         y: ((mapY - cam.top) / (cam.bottom - cam.top)) * window.innerHeight,
       };
     }
+    return null;
   }
 
-  private hitTestObserver(): boolean {
-    const sp = this.getObserverScreenPos();
+  private hitTestObserver(pointer = this.input.mousePos): boolean {
+    const sp = this.getObserverScreenPos(pointer.x);
     if (!sp) return false;
-    const dx = Math.abs(this.input.mousePos.x - sp.x);
-    const dy = sp.y - this.input.mousePos.y; // positive = mouse above tip
+    const dx = Math.abs(pointer.x - sp.x);
+    const dy = sp.y - pointer.y; // positive = mouse above tip
     const hr = chart.hitRadius;
     return dx < hr && dy > -(hr * 0.5) && dy < (hr * 1.75);
   }
 
-  private tryStartObserverDrag(): boolean {
-    if (!this.hitTestObserver()) return false;
+  /** Use the same projection for the HUD and a drop between animation frames. */
+  private cursorSurface(earthRotRad: number) {
+    if (this.viewMode === ViewMode.VIEW_3D) {
+      this.raycaster.setFromCamera(this.input.mouseNDC, this.camera3d);
+      this.tmpSphere.set(this.tmpVec3.set(0, 0, 0), EARTH_R);
+      if (!this.raycaster.ray.intersectSphere(this.tmpSphere, this.tmpVec3)) return null;
+      this.tmpVec3.applyAxisAngle(App.Y_AXIS, -earthRotRad);
+      return {
+        lat: Math.asin(this.tmpVec3.y / this.tmpVec3.length()) * RAD2DEG,
+        lon: Math.atan2(-this.tmpVec3.z, this.tmpVec3.x) * RAD2DEG,
+      };
+    }
+    if (this.viewMode !== ViewMode.VIEW_2D) return null;
+    const { left, right, top, bottom } = this.camera2d;
+    const { x, y } = this.input.mouseNDC;
+    const wy = bottom + (y + 1) / 2 * (top - bottom);
+    if (Math.abs(wy) > MAP_H / 2) return null;
+    const wx = left + (x + 1) / 2 * (right - left);
+    const lon = (wx / MAP_W) * 360;
+    return { lat: (wy / MAP_H) * 180, lon: lon - 360 * Math.round(lon / 360) };
+  }
+
+  private tryStartObserverDrag(start?: THREE.Vector2): boolean {
+    if (!this.hitTestObserver(start)) return false;
     void observerStore.prepareElevation();
     return true;
   }
 
   private handleObserverDrag() {
-    const ll = uiStore.cursorLatLon;
+    const ll = this.cursorSurface((this.timeSystem.getGmstDeg() + this.cfg.earthRotationOffset) * DEG2RAD);
     if (!ll) return;
     observerStore.setFromSurface(ll.lat, ll.lon);
-    this.updateObserverMarker();
     feedbackStore.fire(FeedbackEvent.ObserverDrag);
   }
 
@@ -1869,6 +1899,7 @@ export class App {
     }
     this.activeLock = TargetLock.EARTH;
     this.lockedSat = null;
+    this.acquiredSatId = uiStore.lockedSatNoradId = null;
   }
 
   // Orbit scrub state
@@ -1889,6 +1920,7 @@ export class App {
     );
     if (!hit) return false;
 
+    timeStore.cancelMotion();
     this.scrubStartCamAngleX = this.camera.angleX;
     this.scrubBaseEpoch = timeStore.epoch;
     this.scrubLastM = hit.M;
@@ -1927,17 +1959,26 @@ export class App {
 
     // Total mean anomaly offset from M0 = initial offset + accumulated delta
     const totalDM = this.scrubInitDM + this.scrubAccumM;
-    const epoch = this.scrubBaseEpoch + totalDM / this.scrubSat.meanMotion / 86400;
-
-    timeStore.epoch = epoch;
+    const epochDeltaDays = totalDM / this.scrubSat.meanMotion / 86400;
+    timeStore.epoch = normalizeEpoch(this.scrubBaseEpoch, epochDeltaDays);
     timeStore.paused = true;
 
     // Compensate camera for Earth rotation using continuous rate
-    const epochDeltaDays = epoch - this.scrubBaseEpoch;
     const earthRotDelta = epochDeltaDays * 360.98564736629 * DEG2RAD;
     this.camera.setAngleX(this.scrubStartCamAngleX - earthRotDelta);
     this.renderer.domElement.style.cursor = 'grabbing';
     feedbackStore.fire(FeedbackEvent.OrbitScrub);
+  }
+
+  private canPickSatellite(sat: Satellite, hidden = uiStore.hiddenSelectedSats) {
+    return !sat.decayed && sat.currentPos.lengthSq() > 0 && !hidden.has(sat.noradId)
+      && (!this.hideUnselected || !this.selectedSats.size || this.selectedSats.has(sat));
+  }
+
+  private activeSatellite() {
+    if (this.hoveredSat) return this.hoveredSat;
+    for (const sat of this.selectedSats) if (this.canPickSatellite(sat)) return sat;
+    return null;
   }
 
   /** Handle click/tap satellite selection */
@@ -1950,17 +1991,15 @@ export class App {
       this.census.marked = pick?.index ?? null;
       return;
     }
-    // A tap can start and finish between frames, before hover has moved
-    // away from the previous satellite.
-    if (this.input.touchCount) this.hoveredSat = null;
-    if (!this.hoveredSat) {
-      if (this.viewMode === ViewMode.VIEW_SKY) {
-        this.detectHoverSky();
-      } else if (this.viewMode === ViewMode.VIEW_3D) {
-        this.detectHover3D();
-      } else {
-        this.hoveredSat = this.mapRenderer.detectHover(this.input.mousePos, this.camera2d, this.satellites, this.timeSystem.getGmstDeg(), this.cfg, this.hideUnselected, this.selectedSats, this.input.touchCount);
-      }
+    // Even a stationary pointer can now be over a different satellite
+    // after changing the view, map scale or time. Ignore hover hysteresis.
+    this.hoveredSat = null;
+    if (this.viewMode === ViewMode.VIEW_SKY) {
+      this.detectHoverSky();
+    } else if (this.viewMode === ViewMode.VIEW_3D) {
+      this.detectHover3D();
+    } else {
+      this.hoveredSat = this.mapRenderer.detectHover(this.input.mousePos, this.camera2d, this.satellites, this.timeSystem.getGmstDeg(), this.cfg, this.hideUnselected, this.selectedSats, this.input.touchCount);
     }
     if (this.hoveredSat) this.toggleSat(this.hoveredSat);
   }
@@ -2123,6 +2162,15 @@ export class App {
     const epoch = this.timeSystem.currentEpoch;
     const gmstDeg = this.timeSystem.getGmstDeg();
 
+    // A burn replaces the satellite object. Publish it before selection,
+    // propagation and camera tracking so all three see the same position.
+    const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
+    if (commandOn) gameStore.tick(epochToUnix(epoch));
+    if (gameStore.satsRev !== this.gameSatsRev) {
+      this.gameSatsRev = gameStore.satsRev;
+      this.setGameSatellites(gameStore.satellites);
+    }
+
     // Unselected fade
     const shouldHide = this.hideUnselected && this.selectedSats.size > 0;
     if (shouldHide) {
@@ -2149,7 +2197,7 @@ export class App {
     // after a time jump. Selected objects bypass the background batching.
     this.satManager.propagatePositions(
       this.satellites, epoch, this.hoveredSat, this.selectedSats,
-      this.timeSystem.timeMultiplier, dt, this.maxBatch
+      this.timeSystem.timeMultiplier, dt, this.maxBatch, timeStore.warping || this.input.isDraggingOrbit
     );
 
     // Earth rotation (needed for target lock + camera update)
@@ -2162,13 +2210,14 @@ export class App {
       this.moonScene.update(epoch);
     }
     if (this.activeLock === TargetLock.EARTH) {
-      if (this.viewMode === ViewMode.VIEW_2D) this.camera.setTarget2dXY(0, 0);
-      else this.camera.setTarget3dXYZ(0, 0, 0);
+      // The hidden projection must finish the same return from Follow.
+      this.camera.setTarget2dXY(0, 0);
+      this.camera.setTarget3dXYZ(0, 0, 0);
     } else if (this.activeLock === TargetLock.MOON) {
       this.camera.setTarget3d(this.moonScene.drawPos);
       if (this.viewMode === ViewMode.VIEW_2D) {
         const mc = getMapCoordinates(this.moonScene.drawPos, gmstDeg, this.cfg.earthRotationOffset);
-        this.camera.setTarget2dXY(mc.x, mc.y);
+        this.camera.followMapPoint(mc.x, -mc.y, this.prevLock !== TargetLock.MOON, worldStore.still);
       } else if (this.viewMode === ViewMode.VIEW_3D) {
         this.moonScene.loadDetail(this.prevLock !== TargetLock.MOON);
       }
@@ -2184,12 +2233,11 @@ export class App {
       if (sat.decayed || !sat.currentPos.lengthSq()) {
         this.exitSatLock();
       } else {
-        const acquire = uiStore.lockedSatNoradId !== sat.noradId;
+        const acquire = this.acquiredSatId !== sat.noradId;
+        this.acquiredSatId = sat.noradId;
         this.camera.followSatellite(this.tmpVec3.copy(sat.currentPos).divideScalar(DRAW_SCALE), acquire, worldStore.still);
-        if (this.viewMode === ViewMode.VIEW_2D) {
-          const mc = getMapCoordinates(sat.currentPos, gmstDeg, this.cfg.earthRotationOffset, this.lockMapPoint);
-          this.camera.followMapPoint(mc.x, -mc.y, acquire, worldStore.still);
-        }
+        const mc = getMapCoordinates(sat.currentPos, gmstDeg, this.cfg.earthRotationOffset, this.lockMapPoint);
+        this.camera.followMapPoint(mc.x, -mc.y, acquire, worldStore.still);
       }
     } else if (this.activeLock === TargetLock.ROMAN && this.deepSpace.roman) {
       if (worldStore.stop === 'roman' && this.camera.targetDistance < 6) this.camera.setTarget3d(this.romanShot().target); else this.camera.setTarget3d(this.romanTarget(this.camera.targetDistance));
@@ -2288,9 +2336,8 @@ export class App {
       this.skyHud.clearHud();
     }
 
-    // Hover detection — only recompute when pointer moved
-    // Camera movement alone doesn't trigger hover recompute (user is orbiting, not hovering).
-    // Stale hover persists during camera motion — corrected on next pointer move.
+    // A visibility change invalidates a stationary hover too.
+    if (this.hoveredSat && !this.canPickSatellite(this.hoveredSat)) this.hoveredSat = null;
     const cp = this.camera3d.position;
     const cameraMoved = cp.x !== this._lastHoverCamX || cp.y !== this._lastHoverCamY || cp.z !== this._lastHoverCamZ;
     const hoverDirty = this.input.consumeHoverDirty();
@@ -2347,44 +2394,10 @@ export class App {
       }
     }
 
-    // activeSat = hovered, or first selected if nothing hovered
-    const firstSelected = this.selectedSats.size > 0 ? this.selectedSats.values().next().value! : null;
-    const activeSat = this.hoveredSat ?? firstSelected;
-
     const earthMode = this.activeLock !== TargetLock.PLANET && this.activeLock !== TargetLock.MOON && !this.orreryCtrl.isOrreryMode;
 
-    // Cursor lat/lon (skip when pointer is over UI or in sky view)
-    if (earthMode && !isSkyView && !this.input.isOverUI) {
-      if (this.viewMode === ViewMode.VIEW_3D) {
-        this.raycaster.setFromCamera(this.input.mouseNDC, this.camera3d);
-        const earthR = EARTH_RADIUS_KM / DRAW_SCALE;
-        this.tmpSphere.set(this.tmpVec3.set(0, 0, 0), earthR);
-        const hit = this.raycaster.ray.intersectSphere(this.tmpSphere, this.tmpVec3);
-        if (hit) {
-          this.tmpVec3.applyAxisAngle(App.Y_AXIS, -earthRotRad);
-          const r = this.tmpVec3.length();
-          uiStore.cursorLatLon = {
-            lat: Math.asin(this.tmpVec3.y / r) * RAD2DEG,
-            lon: Math.atan2(-this.tmpVec3.z, this.tmpVec3.x) * RAD2DEG,
-          };
-        } else {
-          uiStore.cursorLatLon = null;
-        }
-      } else {
-        const wx = (this.input.mouseNDC.x + 1) / 2 * (this.camera2d.right - this.camera2d.left) + this.camera2d.left;
-        const wy = (this.input.mouseNDC.y + 1) / 2 * (this.camera2d.top - this.camera2d.bottom) + this.camera2d.bottom;
-        if (Math.abs(wy) <= MAP_H / 2) {
-          let lon = (wx / MAP_W) * 360;
-          while (lon > 180) lon -= 360;
-          while (lon < -180) lon += 360;
-          uiStore.cursorLatLon = { lat: (wy / MAP_H) * 180, lon };
-        } else {
-          uiStore.cursorLatLon = null;
-        }
-      }
-    } else {
-      uiStore.cursorLatLon = null;
-    }
+    uiStore.cursorLatLon = earthMode && !isSkyView && !this.input.isOverUI
+      ? this.cursorSurface(earthRotRad) : null;
 
     // Tracking: lock aim (every frame), radar blips + sky path (throttled)
     if (observerStore.isSet && (uiStore.rotatorOpen || beamStore.locked || isSkyView)) {
@@ -2410,26 +2423,18 @@ export class App {
       gmstDeg, this.cfg.earthRotationOffset, this.camera3d);
 
     this.syncRomanMission();
-    // Command, the game: it runs on this clock, its satellites are in this catalogue.
-    const commandOn = gameStore.phase !== 'off' && !uiStore.romanStoryActive;
-    if (commandOn) gameStore.tick(epochToUnix(epoch));
     {
       const flying = commandOn && !uiStore.covered && (gameStore.phase === 'ops' || gameStore.phase === 'over');
       soundStore.frame(flying ? gameStore.sim : null, flying && gameStore.isFlagship ? romanStore.sim : null, timeStore.warping);
-    }
-    if (gameStore.satsRev !== this.gameSatsRev) {
-      this.gameSatsRev = gameStore.satsRev;
-      this.setGameSatellites(gameStore.satellites);
     }
     if (gameStore.markersRev !== this.gameMarkersRev) {
       this.gameMarkersRev = gameStore.markersRev;
       for (const [id, markers] of Object.entries(gameStore.markers)) {
         this.markerManager.updateGroupMarkers(id, markers);
+        const group = this.cfg.markerGroups.find(g => g.id === id);
+        if (group) this.mapRenderer.updateGroupMarkers(id, markers, group.color, this.overlayEl);
         this.markerManager.setGroupVisible(id, markers.length > 0 && (uiStore.markerVisibility[id] ?? true));
       }
-      // Until someone says where they are, the observer is a made-up place: not on the board during a mission.
-      const placed = Math.abs(observerStore.location.lat - 51.4769) > 0.01 || Math.abs(observerStore.location.lon) > 0.01;
-      this.markerManager.setGroupVisible('observer', (uiStore.markerVisibility['observer'] ?? false) && (placed || gameStore.phase === 'off'));
     }
     // Render coordinates back to the inertial frame; zero until its first position.
     const lookoutAt = this.satByNorad.get(LOOKOUT_NORAD)?.currentPos;
@@ -2594,7 +2599,7 @@ export class App {
           this.satellites, epoch, this.hoveredSat, this.selectedSats,
           this.selectedSatsVersion, this.unselectedFade, this.sim.orbitsToDraw,
           { orbitNormal: this.cfg.orbitNormal, orbitHighlighted: this.cfg.orbitHighlighted },
-          this.camera3d.position, gmstDeg, this.cfg.earthRotationOffset,
+          this.camera3d.position, gmstDeg, this.cfg.earthRotationOffset, this.satManager.decayVersion,
         );
         // In sky view, hide ground-reference lines (nadir from Earth center, observer-to-sat)
         if (isSkyView) this.orbitRenderer.hideGroundLines();
@@ -2606,7 +2611,7 @@ export class App {
             const hiddenIds = uiStore.hiddenSelectedSats;
             let fpIdx = 0;
             for (const sat of this.selectedSats) {
-              if (!hiddenIds.has(sat.noradId)) {
+              if (!sat.decayed && sat.currentPos.lengthSq() > 0 && !hiddenIds.has(sat.noradId)) {
                 fpEntries.push({
                   position: sat.currentPos,
                   color: satColorGl(fpIdx) as [number, number, number],
@@ -2692,7 +2697,13 @@ export class App {
       if (!(uiStore.romanStoryActive && stageCover(uiStore.romanStoryT) >= 0.999)) this.postProcessing.render();
     } else {
       // Update 2D map
-      this.mapRenderer.update({ epoch, gmstDeg, cfg: this.cfg, satellites: this.satellites, hoveredSat: this.hoveredSat, selectedSats: this.selectedSats, cam2dZoom: this.camera.zoom2d, camera2d: this.camera2d });
+      uiStore.earthTogglesVisible = uiStore.satTogglesVisible = uiStore.nightToggleVisible = true;
+      this.mapRenderer.update({
+        epoch, gmstDeg, cfg: this.cfg, satellites: this.satellites,
+        hoveredSat: this.hoveredSat, selectedSats: this.selectedSats,
+        unselectedFade: this.unselectedFade, fadingInSats: this.fadingInSats,
+        cam2dZoom: this.camera.zoom2d, camera2d: this.camera2d,
+      });
       this.markerManager.hide();
       this.orbitRenderer.clear();
       this.footprintRenderer.clear();
@@ -2796,7 +2807,7 @@ export class App {
     }
 
     this.uiUpdater.update({
-      activeSat: this.encounter.near || (this.romanMissionOn && this.romanMission.near) ? null : activeSat,
+      activeSat: this.encounter.near || (this.romanMissionOn && this.romanMission.near) ? null : this.activeSatellite(),
       hoveredSat: this.hoveredSat,
       selectedSats: this.selectedSats,
       gmstDeg,
@@ -2804,6 +2815,7 @@ export class App {
       viewMode: this.viewMode,
       camera3d: this.camera3d,
       camera2d: this.camera2d,
+      pointerX: this.input.mousePos.x,
       currentEpoch: this.timeSystem.currentEpoch,
       periSprite3d: this.periSprite3d,
       apoSprite3d: this.apoSprite3d,
@@ -2855,7 +2867,8 @@ export class App {
     const halfH = window.innerHeight * 0.5;
 
     // Hysteresis: keep current hover if still within retention zone
-    if (this.hoveredSat && !this.hoveredSat.decayed) {
+    const hidden = uiStore.hiddenSelectedSats;
+    if (this.hoveredSat && this.canPickSatellite(this.hoveredSat, hidden)) {
       this.tmpVec3.copy(this.hoveredSat.currentPos).divideScalar(DRAW_SCALE);
       // Check above horizon
       this.tmpVec3.sub(camPos);
@@ -2876,8 +2889,7 @@ export class App {
     this.hoveredSat = null;
     let closestDist2 = hitPx * hitPx;
     for (const sat of this.satellites) {
-      if (sat.decayed) continue;
-      if (this.hideUnselected && this.selectedSats.size > 0 && !this.selectedSats.has(sat)) continue;
+      if (!this.canPickSatellite(sat, hidden)) continue;
 
       this.tmpVec3.copy(sat.currentPos).divideScalar(DRAW_SCALE);
       // Skip satellites below horizon
@@ -2973,7 +2985,8 @@ export class App {
     const earthHitDist = disc > 0 ? (-b - Math.sqrt(disc)) / 2 : Infinity;
 
     // Hysteresis: keep current hover with a larger retention radius to prevent blinking
-    if (this.hoveredSat && !this.hoveredSat.decayed) {
+    const hidden = uiStore.hiddenSelectedSats;
+    if (this.hoveredSat && this.canPickSatellite(this.hoveredSat, hidden)) {
       this.tmpVec3.copy(this.hoveredSat.currentPos).divideScalar(DRAW_SCALE);
       const distToCam = camPos.distanceTo(this.tmpVec3);
       if (distToCam <= earthHitDist) {
@@ -2988,8 +3001,7 @@ export class App {
     this.hoveredSat = null;
     let closestRayDist = 9999;
     for (const sat of this.satellites) {
-      if (sat.decayed) continue;
-      if (this.hideUnselected && this.selectedSats.size > 0 && !this.selectedSats.has(sat)) continue;
+      if (!this.canPickSatellite(sat, hidden)) continue;
 
       this.tmpVec3.copy(sat.currentPos).divideScalar(DRAW_SCALE);
       const distToCam = camPos.distanceTo(this.tmpVec3);

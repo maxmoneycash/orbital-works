@@ -154,8 +154,7 @@
   let someHidden = $derived(uiStore.hiddenSelectedSats.size > 0);
 
   function toggleAll() {
-    uiStore.hiddenSelectedSats = someHidden ? new Set() : new Set(uiStore.selectedSatData.map(s => s.noradId));
-    uiStore.hiddenSelectedSatsVersion++;
+    uiStore.setHiddenSelectedSats(someHidden ? new Set() : new Set(uiStore.selectedSatData.map(s => s.noradId)));
   }
 
   function colorRgb(sat: SelectedSatInfo) {

@@ -142,14 +142,33 @@ class UIStore {
   // Reuse App's catalogue and selection snapshots. Search only depends on
   // membership and names, not the telemetry in selectedSatData on each frame.
   satelliteList = $state.raw<readonly SatelliteChoice[]>([]);
-  selectedSatellites = $state.raw<ReadonlySet<SatelliteChoice>>(new Set());
+  private selection = $state.raw<ReadonlySet<SatelliteChoice>>(new Set());
+
+  get selectedSatellites() { return this.selection; }
+  set selectedSatellites(sats: ReadonlySet<SatelliteChoice>) {
+    this.selection = sats;
+    // Orbit changes can replace the object without removing its NORAD ID.
+    // Drop the mask only when the satellite leaves the selection entirely.
+    if (!this.hiddenSelectedSats.size) return;
+    const selected = this.selectionColors;
+    const kept = new Set([...this.hiddenSelectedSats].filter(id => selected.has(id)));
+    if (kept.size !== this.hiddenSelectedSats.size) this.setHiddenSelectedSats(kept);
+  }
 
   satelliteMatches(query: string, limit: number, excludeSelected = false) {
-    const q = query.trim().replace(/^#(?=\d+$)/, '').toLowerCase();
+    const q = query.trim().toLowerCase();
     const matches: SatelliteChoice[] = [];
-    const selected = excludeSelected ? this.selectedSatellites : null;
+    const selected = excludeSelected ? this.selectionColors : null;
+    // Prefer an exact NORAD ID over an earlier name or longer number
+    // containing those digits. A pasted #ID targets only that satellite.
+    const id = /^#?\d+$/.test(q) ? Number(q.replace(/^#/, '')) : null;
+    if (id !== null) {
+      const exact = selected?.has(id) ? null : this.satelliteList.find(sat => sat.noradId === id);
+      if (exact) matches.push(exact);
+      if (q.startsWith('#') || matches.length >= limit) return matches;
+    }
     for (const sat of this.satelliteList) {
-      if (selected?.has(sat)) continue;
+      if (sat.noradId === id || selected?.has(sat.noradId)) continue;
       if (q && !sat.name.toLowerCase().includes(q) && !String(sat.noradId).includes(q)) continue;
       matches.push(sat);
       if (matches.length >= limit) break;
@@ -164,8 +183,13 @@ class UIStore {
     const next = new Set(this.hiddenSelectedSats);
     if (next.has(noradId)) next.delete(noradId);
     else next.add(noradId);
+    this.setHiddenSelectedSats(next);
+  }
+
+  setHiddenSelectedSats(next: Set<number>) {
     this.hiddenSelectedSats = next;
     this.hiddenSelectedSatsVersion++;
+    if (this.lockedSatNoradId !== null && next.has(this.lockedSatNoradId)) this.onReleaseSatLock?.();
   }
 
   // Pass predictor

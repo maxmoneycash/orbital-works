@@ -76,6 +76,7 @@ export class OrbitRenderer {
   private _effectiveSpeed = 1; // smoothed |sim-seconds per real-second|
   private _wasFastTime = false;
   private _recomputeBatch = 0; // frame counter for chunked recomputeECI
+  private _recomputeChunks = 1;
   private _sgp4Batch = 0;      // frame counter for chunked computeSGP4Orbits
   private _sgp4ChunksRemaining = 0; // >0 while SGP4 chunked recompute is in progress
   private satellites: Satellite[] = [];
@@ -90,6 +91,7 @@ export class OrbitRenderer {
   // Assembly state — only rebuild GPU buffer when visibility changes
   private lastActiveSat: Satellite | null | undefined = undefined; // undefined = never assembled
   private lastSelectedSatsVersion = -1;
+  private lastDecayVersion = -1;
 
   // Highlight orbit dirty tracking — skip SGP4 recompute when nothing changed
   private _lastHighlightEpoch = NaN;
@@ -302,7 +304,11 @@ export class OrbitRenderer {
     const periVertsPerOrbit = this.perifocalVertsPerOrbit;
     const periFloatsPerOrbit = periVertsPerOrbit * 2;
     const eciFloatsPerOrbit = this.precomputedFloatsPerOrbit;
-    const batch = this._recomputeBatch++ % chunks;
+    // A change in speed mid-cycle must not change which slots belong
+    // to a batch. Returning to 1 replaces the partial cycle in full.
+    if (!this._recomputeBatch || chunks === 1) this._recomputeChunks = chunks;
+    chunks = this._recomputeChunks;
+    const batch = chunks === 1 ? 0 : this._recomputeBatch;
 
     for (let s = 0; s < this.precomputedSatCount; s++) {
       if (chunks > 1 && s % chunks !== batch) continue;
@@ -359,9 +365,9 @@ export class OrbitRenderer {
     }
 
     // Only force GPU buffer reassembly when full cycle completes
-    const cycleComplete = chunks <= 1 || batch === chunks - 1;
-    if (cycleComplete) this.lastActiveSat = undefined;
-    return cycleComplete;
+    this._recomputeBatch = (batch + 1) % chunks;
+    if (!this._recomputeBatch) this.lastActiveSat = undefined;
+    return !this._recomputeBatch;
   }
 
   /**
@@ -425,6 +431,7 @@ export class OrbitRenderer {
     cameraPos?: THREE.Vector3,
     gmstDeg = 0,
     earthRotationOffset = 0,
+    decayVersion = 0,
   ) {
     // --- Measure effective time speed (accounts for scrub, chart drag, multiplier, etc.) ---
     const now = performance.now();
@@ -452,15 +459,17 @@ export class OrbitRenderer {
     if (wantsNormal && !this.normalBuffer) {
       this.buildNormalOrbits(currentEpoch);
     } else if (wantsNormal) {
-      // On fast→normal transition: force immediate SGP4 recompute to restore accuracy
       const becameNormal = this._wasFastTime && !fastTime;
       this._wasFastTime = fastTime;
 
-      // On fast→normal transition: instant analytical snap, then gradual SGP4 refinement
-      if (becameNormal && this.orbitMode === 'sgp4') {
-        this.recomputeECI(currentEpoch); // cheap analytical for immediate visual accuracy
-        this._sgp4ChunksRemaining = 64;  // spread SGP4 refinement across 64 frames
-        this._sgp4Batch = 0;
+      // Even a complete chunked cycle can span several different epochs.
+      // Settle the whole catalogue together before optional SGP4 refinement.
+      if (becameNormal && (this._recomputeChunks > 1 || this.orbitMode === 'sgp4')) {
+        this.recomputeECI(currentEpoch);
+        if (this.orbitMode === 'sgp4') {
+          this._sgp4ChunksRemaining = 64;
+          this._sgp4Batch = 0;
+        }
         this.lastRecomputeEpoch = currentEpoch;
         this.lastRecomputeWallMs = now;
       }
@@ -474,7 +483,7 @@ export class OrbitRenderer {
 
       // Chunked analytical recompute: at high speeds, spread across frames
       const eciChunks = fastTime ? Math.min(16, Math.ceil(Math.sqrt(this._effectiveSpeed / SGP4_SPEED_THRESHOLD))) : 1;
-      const inChunkedCycle = eciChunks > 1 && this._recomputeBatch % eciChunks !== 0;
+      const inChunkedCycle = this._recomputeBatch !== 0;
 
       // Wall-clock guard: 30Hz — normal periodic recompute
       if (this._sgp4ChunksRemaining === 0 && now - this.lastRecomputeWallMs > 33) {
@@ -549,7 +558,7 @@ export class OrbitRenderer {
 
         for (let si = 0; si < highlightSats.length; si++) {
           const sat = highlightSats[si];
-          if (hiddenIds.has(sat.noradId)) continue;
+          if (sat.decayed || hiddenIds.has(sat.noradId)) continue;
           const [cr, cg, cb] = satColorGl(si);
           const periodDays = TWO_PI / sat.meanMotion / 86400.0;
           // Scale segments by period: LEO gets full 400, long-period sats get fewer but floor at 360.
@@ -565,6 +574,9 @@ export class OrbitRenderer {
           for (let i = 0; i <= segments; i++) {
             const t = currentEpoch + i * timeStep;
             calculatePosition(sat, t, this._tmpPos);
+            // A future sample can fail before the current satellite
+            // decays. Stop the line instead of joining it to Earth's centre.
+            if (this._tmpPos.lengthSq() <= EARTH_RADIUS_KM * EARTH_RADIUS_KM) break;
             const px2 = this._tmpPos.x, py2 = this._tmpPos.y, pz2 = this._tmpPos.z;
             // Eclipse check: skip during fast time for performance
             let dim = 1.0;
@@ -608,7 +620,7 @@ export class OrbitRenderer {
       let nadirs = 0, observers = 0;
       for (let si = 0; si < highlightSats.length; si++) {
         const sat = highlightSats[si];
-        if (hiddenIds.has(sat.noradId)) continue;
+        if (sat.decayed || hiddenIds.has(sat.noradId)) continue;
         const sx = sat.currentPos.x / DRAW_SCALE;
         const sy = sat.currentPos.y / DRAW_SCALE;
         const sz = sat.currentPos.z / DRAW_SCALE;
@@ -634,20 +646,15 @@ export class OrbitRenderer {
       const passList = uiStore.activePassList;
       if (passIdx >= 0 && passIdx < passList.length && !hiddenIds.has(passList[passIdx].satNoradId)) {
         const pass = passList[passIdx];
-        const arcKey = `${selectedSatsVersion}:${pass.satNoradId}:${pass.aosEpoch}:${pass.losEpoch}`;
+        const satIdx = highlightSats.findIndex(s => !s.decayed && s.noradId === pass.satNoradId);
+        const arcKey = `${selectedSatsVersion}:${pass.satNoradId}:${pass.aosEpoch}:${pass.losEpoch}` +
+          `:${pass.maxElEpoch}:${pass.aosAz}:${pass.losAz}:${pass.maxEl}`;
         if (arcKey !== this.lastPassArcKey) {
-          this.lastPassArcKey = arcKey;
-          // Find matching satellite index in highlightSats
-          let satIdx = -1;
-          let arcSat: Satellite | null = null;
-          for (let si = 0; si < highlightSats.length; si++) {
-            if (highlightSats[si].noradId === pass.satNoradId) {
-              satIdx = si;
-              arcSat = highlightSats[si];
-              break;
-            }
-          }
-          if (arcSat && satIdx >= 0) {
+          // A Nearby choice can outlive its highlight. Only cache a key
+          // after finding the satellite so a later hover builds a fresh arc.
+          if (satIdx >= 0) {
+            this.lastPassArcKey = arcKey;
+            const arcSat = highlightSats[satIdx];
             const [cr, cg, cb] = satColorGl(satIdx);
             const arcDuration = pass.losEpoch - pass.aosEpoch;
             const arcSteps = 60;
@@ -701,16 +708,10 @@ export class OrbitRenderer {
             L.aos.text = `AOS ${pass.aosAz.toFixed(0)}°`;
             L.los.text = `LOS ${pass.losAz.toFixed(0)}°`;
             L.tca.text = `TCA ${pass.maxEl.toFixed(0)}°`;
-          } else {
-            this.passArcLine.visible = false;
-            this.passAosMarker.visible = false;
-            this.passLosMarker.visible = false;
-            this.passTcaMarker.visible = false;
           }
         }
         // Verify the pass's satellite is still highlighted before showing the cached arc
-        const arcSatStillHighlighted = highlightSats.some(s => s.noradId === pass.satNoradId);
-        if (arcSatStillHighlighted && this.lastPassArcKey === arcKey && this.passArcLine.geometry.attributes.position) {
+        if (satIdx >= 0 && this.lastPassArcKey === arcKey) {
           this.passArcMat.resolution.set(window.innerWidth, window.innerHeight);
           this.passArcMat.opacity = cHL.a;
           this.passArcLine.visible = true;
@@ -735,33 +736,15 @@ export class OrbitRenderer {
             this.passTcaMarker.visible = true;
           }
         } else {
-          this.passArcLine.visible = false;
-          this.passAosMarker.visible = false;
-          this.passLosMarker.visible = false;
-          this.passTcaMarker.visible = false;
+          this.hidePassArc();
         }
       } else {
-        this.passArcLine.visible = false;
-        this.passAosMarker.visible = false;
-        this.passLosMarker.visible = false;
-        this.passTcaMarker.visible = false;
-        this.lastPassArcKey = '';
-        uiStore.labels.aos.drawPos = null;
-        uiStore.labels.los.drawPos = null;
-        uiStore.labels.tca.drawPos = null;
+        this.hidePassArc();
       }
     } else {
       this.highlightLine.visible = false;
-      this.nadirLine.visible = false;
-      this.observerLine.visible = false;
-      this.passArcLine.visible = false;
-      this.passAosMarker.visible = false;
-      this.passLosMarker.visible = false;
-      this.passTcaMarker.visible = false;
-      this.lastPassArcKey = '';
-      uiStore.labels.aos.drawPos = null;
-      uiStore.labels.los.drawPos = null;
-      uiStore.labels.tca.drawPos = null;
+      this.hideGroundLines();
+      this.hidePassArc();
     }
 
     // --- Normal orbits: assembled from precomputed analytical data ---
@@ -773,18 +756,20 @@ export class OrbitRenderer {
     // Only reassemble GPU buffer when visibility state actually changes
     const needsAssemble = this.lastActiveSat !== hoveredSat
       || this.lastSelectedSatsVersion !== selectedSatsVersion
+      || this.lastDecayVersion !== decayVersion
       || this.lastSelectedSatsSize !== selectedSats.size;
 
     if (needsAssemble) {
       this.lastActiveSat = hoveredSat;
       this.lastSelectedSatsVersion = selectedSatsVersion;
+      this.lastDecayVersion = decayVersion;
       this.lastSelectedSatsSize = selectedSats.size;
 
       const arr = this.normalBuffer.array as Float32Array;
       const fpo = this.precomputedFloatsPerOrbit;
       let vertIdx = 0;
 
-      if (!hoveredSat && !hasSelection) {
+      if (!hoveredSat && !hasSelection && !satellites.some((sat, i) => i < count && sat.decayed)) {
         // Fast path: no filtering needed — single memcpy of entire precomputed buffer
         arr.set(this.precomputedAll);
         vertIdx = this.precomputedAll.length;
@@ -793,7 +778,7 @@ export class OrbitRenderer {
         // at most two views, even for a catalogue of 25,000 orbits.
         let start = 0;
         for (let i = 0; i <= count; i++) {
-          if (i < count && satellites[i] !== hoveredSat && !selectedSats.has(satellites[i])) continue;
+          if (i < count && !satellites[i].decayed && satellites[i] !== hoveredSat && !selectedSats.has(satellites[i])) continue;
           if (start < i) {
             arr.set(this.precomputedAll.subarray(start * fpo, i * fpo), vertIdx);
             vertIdx += (i - start) * fpo;
@@ -892,7 +877,7 @@ export class OrbitRenderer {
     let index = 0;
     for (const sat of selected) {
       if (index++ >= this.maxHighlightOrbits) break;
-      if (!uiStore.hiddenSelectedSats.has(sat.noradId)) return sat;
+      if (!sat.decayed && !uiStore.hiddenSelectedSats.has(sat.noradId)) return sat;
     }
     return null;
   }
@@ -907,7 +892,7 @@ export class OrbitRenderer {
     mousePos: THREE.Vector2, currentEpoch: number, hitThresholdPx: number,
     sat?: Satellite,
   ): { M: number; dist: number } | null {
-    if (!sat || uiStore.hiddenSelectedSats.has(sat.noradId)) return null;
+    if (!sat || sat.decayed || uiStore.hiddenSelectedSats.has(sat.noradId)) return null;
 
     // Get orbital plane orientation (J2-corrected)
     const corrected = this.j2Enabled ? getCorrectedElements(sat, currentEpoch) : null;
@@ -1011,15 +996,21 @@ export class OrbitRenderer {
     this.observerLine.visible = false;
   }
 
-  clear() {
-    this.highlightLine.visible = false;
-    this.nadirLine.visible = false;
-    this.observerLine.visible = false;
-    this.normalLines.visible = false;
+  private hidePassArc() {
     this.passArcLine.visible = false;
     this.passAosMarker.visible = false;
     this.passLosMarker.visible = false;
     this.passTcaMarker.visible = false;
     this.lastPassArcKey = '';
+    uiStore.labels.aos.drawPos = null;
+    uiStore.labels.los.drawPos = null;
+    uiStore.labels.tca.drawPos = null;
+  }
+
+  clear() {
+    this.highlightLine.visible = false;
+    this.hideGroundLines();
+    this.normalLines.visible = false;
+    this.hidePassArc();
   }
 }

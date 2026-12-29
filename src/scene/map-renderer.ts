@@ -7,7 +7,7 @@ import { satColorGl } from '../constants';
 import { FP_VERTICES, FP_INDICES, computeFootprintGrid, writeFootprintIndices } from '../astro/footprint';
 import { getMapCoordinates } from '../astro/coordinates';
 import { calculatePosition } from '../astro/propagator';
-import { epochToGmst } from '../astro/epoch';
+import { epochToGmst, epochToUnix } from '../astro/epoch';
 import { sunDirectionECI } from '../astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible } from '../astro/eclipse';
 import { moonPositionECI } from '../astro/moon-observer';
@@ -22,13 +22,66 @@ import { uploadVertices } from './upload-vertices';
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const MAX_HIGHLIGHTS = 20;
 const MAX_TRACK_SEGMENTS = 4000;
+const SAMPLE_STRIDE = 5; // absolute sample index, ECI x/y/z and GMST
 const FILL_VERTICES = FP_VERTICES * 3; // Three map copies
 const BORDER_VERTICES = FP_PTS * 2 * 3;
 
-/** Reserve only what the first visible highlight needs, then grow geometrically.
+function visibleSatellite(sat: Satellite, hidden: Set<number>) {
+  return !sat.decayed && sat.currentPos.lengthSq() > 0 && !hidden.has(sat.noradId);
+}
+
+/** Use the adjacent map copy when a line crosses the date line. */
+function nextMapX(start: number, end: number) {
+  const dx = end - start;
+  return dx > MAP_W / 2 ? end - MAP_W : dx < -MAP_W / 2 ? end + MAP_W : end;
+}
+
+/** One bounded ring per highlight. Only interior samples lie on a fixed
+ * grid. The satellite and the forecast endpoint move on every frame. */
+class TrackSamples {
+  private samples = new Float64Array(0);
+  private orbit?: Satellite['satrec'];
+  private step = 0;
+  private unix = 0;
+  private start = 0;
+  private count = 0;
+
+  prepare(sat: Satellite, unix: number, duration: number, count: number) {
+    const step = duration / count;
+    if (this.samples.length < count * SAMPLE_STRIDE) this.samples = new Float64Array(count * SAMPLE_STRIDE);
+    if (this.orbit !== sat.satrec || step !== this.step || this.count !== count) {
+      this.samples.fill(NaN);
+      this.orbit = sat.satrec;
+      this.step = step;
+      this.count = count;
+    }
+    this.unix = unix;
+    this.start = Math.floor(unix / step);
+  }
+
+  /** Cache ECI and sidereal angle together. Projection and eclipse shading
+   * still use the current settings and lighting, including when rewinding. */
+  read(sat: Satellite, epoch: number, j: number, out: THREE.Vector3) {
+    const index = this.start + j;
+    const slot = ((index % this.count + this.count) % this.count) * SAMPLE_STRIDE;
+    const data = this.samples;
+    if (data[slot] !== index) {
+      // Use elapsed seconds, never a difference of packed year/day epochs.
+      const t = epoch + (index * this.step - this.unix) / 86400;
+      data[slot] = index;
+      calculatePosition(sat, t, out).toArray(data, slot + 1);
+      data[slot + 4] = epochToGmst(t);
+    } else {
+      out.fromArray(data, slot + 1);
+    }
+    return data[slot + 4];
+  }
+}
+
+/** Reserve only what the first visible layer needs, then grow geometrically.
  * Keep the allocation between hovers. Three can't resize an uploaded attribute,
  * so dispose of the old geometry with both attributes still attached. */
-function highlightBuffers(layer: THREE.LineSegments | THREE.Mesh, needed: number, limit: number, indexedFill = false) {
+function mapBuffers(layer: THREE.LineSegments | THREE.Mesh | THREE.Points, needed: number, limit = Infinity, indexedFill = false) {
   const capacity = layer.geometry.getAttribute('position')?.count ?? 0;
   if (needed > capacity) {
     const count = Math.min(limit, Math.max(needed, capacity * 2));
@@ -65,6 +118,8 @@ export interface MapUpdateParams {
   satellites: Satellite[];
   hoveredSat: Satellite | null;
   selectedSats: Set<Satellite>;
+  unselectedFade?: number;
+  fadingInSats?: Set<Satellite>;
   cam2dZoom: number;
   camera2d: THREE.OrthographicCamera;
 }
@@ -73,6 +128,7 @@ export class MapRenderer {
   private _tmpPos = new THREE.Vector3();
   private mapPoint = { x: 0, y: 0 };
   private trackPoints: { x: number; y: number; dim: number }[] = [];
+  private trackSamples: TrackSamples[] = [];
   private highlights: (Satellite | null)[] = [];
   private highlightPositions: THREE.Vector3[] = [];
   private highlightEpoch = NaN;
@@ -94,10 +150,12 @@ export class MapRenderer {
   private footprint2dBorder!: THREE.LineSegments;
   // 2D markers
   private markerPoints2d!: THREE.Points;
-  private markerPosBuffer2d!: THREE.BufferAttribute;
-  private markerColorBuffer2d!: THREE.BufferAttribute;
-  private markerLabels2d: { div: HTMLDivElement; groupId: string; mapX: number; mapY: number }[] = [];
-  private markerData2d: { groupId: string; mapX: number; mapY: number; color: THREE.Color }[] = [];
+  private markerCount = 0;
+  private markerLabelsVisible = false;
+  private markerGroups = new Map<string, {
+    color: THREE.Color;
+    points: { div: HTMLDivElement; mapX: number; mapY: number }[];
+  }>();
   // 2D apsis
   private apsisPoints2d!: THREE.Points;
   private apsisPosBuffer2d!: THREE.BufferAttribute;
@@ -182,6 +240,13 @@ export class MapRenderer {
     planeUv.needsUpdate = true;
     this.mapPlane = new THREE.Mesh(planeGeo, this.mapMaterial);
     scene2d.add(this.mapPlane);
+    // Match the three marker, overlay and satellite copies. The planes
+    // share textures, uniforms and geometry, and are culled independently.
+    for (const x of [-MAP_W, MAP_W]) {
+      const copy = new THREE.Mesh(planeGeo, this.mapMaterial);
+      copy.position.x = x;
+      scene2d.add(copy);
+    }
 
     // Pre-allocate 2D satellite points buffer
     const satGeo2d = new THREE.BufferGeometry();
@@ -189,11 +254,12 @@ export class MapRenderer {
     this.satPosBuffer2d.setUsage(THREE.DynamicDrawUsage);
     this.satColorBuffer2d = new THREE.BufferAttribute(new Float32Array(this.maxSatVerts2d * 3), 3);
     this.satColorBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    this.satSpriteBuffer2d = new THREE.BufferAttribute(new Float32Array(this.maxSatVerts2d), 1);
+    // One byte each for the atlas slot and Spotlight opacity.
+    this.satSpriteBuffer2d = new THREE.BufferAttribute(new Uint8Array(this.maxSatVerts2d * 2), 2);
     this.satSpriteBuffer2d.setUsage(THREE.DynamicDrawUsage);
     satGeo2d.setAttribute('position', this.satPosBuffer2d);
     satGeo2d.setAttribute('color', this.satColorBuffer2d);
-    satGeo2d.setAttribute('spriteIndex', this.satSpriteBuffer2d);
+    satGeo2d.setAttribute('sprite', this.satSpriteBuffer2d);
     satGeo2d.setDrawRange(0, 0);
     this.satPoints2d = new THREE.Points(satGeo2d, new THREE.ShaderMaterial({
       uniforms: {
@@ -202,13 +268,15 @@ export class MapRenderer {
         spriteCount: { value: spriteCount },
       },
       vertexShader: /* glsl */ `
-        attribute float spriteIndex;
+        attribute vec2 sprite;
         uniform float dpr;
         varying vec3 vColor;
         varying float vSpriteIndex;
+        varying float vOpacity;
         void main() {
           vColor = color;
-          vSpriteIndex = spriteIndex;
+          vSpriteIndex = sprite.x;
+          vOpacity = sprite.y / 255.0;
           gl_PointSize = 20.0 * dpr;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
@@ -218,6 +286,7 @@ export class MapRenderer {
         uniform float spriteCount;
         varying vec3 vColor;
         varying float vSpriteIndex;
+        varying float vOpacity;
 
         // Sample sprite atlas at local UV (0-1 within sprite cell), clamped to prevent bleed
         float sampleAlpha(vec2 uv) {
@@ -230,7 +299,7 @@ export class MapRenderer {
           vec2 atlasUV = vec2((vSpriteIndex + uv.x) / spriteCount, uv.y);
           vec4 texel = texture2D(pointTexture, atlasUV);
           if (texel.a > 0.3) {
-            gl_FragColor = vec4(vColor * texel.rgb, texel.a);
+            gl_FragColor = vec4(vColor * texel.rgb, texel.a * vOpacity);
             return;
           }
           float na = 0.0;
@@ -249,7 +318,7 @@ export class MapRenderer {
             ));
           }
           if (na > 0.3) {
-            gl_FragColor = vec4(0.0, 0.0, 0.0, 0.9);
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 0.9 * vOpacity);
             return;
           }
           discard;
@@ -285,32 +354,10 @@ export class MapRenderer {
     this.footprint2dBorder.frustumCulled = false;
     scene2d.add(this.footprint2dBorder);
 
-    // 2D markers (pre-compute map positions from lat/lon)
-    const allMarkers: { groupId: string; mapX: number; mapY: number; color: THREE.Color }[] = [];
     for (const group of markerGroups) {
-      const color = new THREE.Color(group.color);
-      for (const m of group.markers) {
-        const mapX = (m.lon / 360.0) * MAP_W;
-        const mapY = (m.lat / 180.0) * MAP_H;
-        allMarkers.push({ groupId: group.id, mapX, mapY, color });
-
-        const label = document.createElement('div');
-        label.style.cssText = `position:absolute;font-size:11px;color:${group.color};pointer-events:none;white-space:nowrap;display:none;text-shadow:-1px -1px 0 var(--scene-shadow),1px -1px 0 var(--scene-shadow),-1px 1px 0 var(--scene-shadow),1px 1px 0 var(--scene-shadow);`;
-        label.textContent = m.name;
-        overlay.appendChild(label);
-        this.markerLabels2d.push({ div: label, groupId: group.id, mapX, mapY });
-      }
+      this.updateGroupMarkers(group.id, group.markers, group.color, overlay);
     }
-    this.markerData2d = allMarkers;
-
-    const maxMarkerVerts = (allMarkers.length + 4) * 3; // 3 offsets per marker + headroom
     const mGeo2d = new THREE.BufferGeometry();
-    this.markerPosBuffer2d = new THREE.BufferAttribute(new Float32Array(maxMarkerVerts * 3), 3);
-    this.markerPosBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    this.markerColorBuffer2d = new THREE.BufferAttribute(new Float32Array(maxMarkerVerts * 3), 3);
-    this.markerColorBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    mGeo2d.setAttribute('position', this.markerPosBuffer2d);
-    mGeo2d.setAttribute('color', this.markerColorBuffer2d);
     mGeo2d.setDrawRange(0, 0);
     const pinTex = createPinTexture();
     this.markerPoints2d = new THREE.Points(mGeo2d, new THREE.PointsMaterial({
@@ -340,44 +387,87 @@ export class MapRenderer {
   }
 
   hideMarkerLabels() {
-    for (const ml of this.markerLabels2d) ml.div.style.display = 'none';
+    if (!this.markerLabelsVisible) return;
+    this.markerLabelsVisible = false;
+    for (const { points } of this.markerGroups.values()) {
+      for (const { div } of points) div.style.display = 'none';
+    }
   }
 
   updateGroupMarkers(groupId: string, markers: Marker[], color: string, overlay: HTMLElement) {
-    // Remove old entries for this group
-    for (let i = this.markerLabels2d.length - 1; i >= 0; i--) {
-      if (this.markerLabels2d[i].groupId === groupId) {
-        this.markerLabels2d[i].div.remove();
-        this.markerLabels2d.splice(i, 1);
+    let group = this.markerGroups.get(groupId);
+    if (!group) {
+      group = { color: new THREE.Color(), points: [] };
+      this.markerGroups.set(groupId, group);
+    }
+    group.color.set(color);
+    const points = group.points;
+    this.markerCount += markers.length - points.length;
+    while (points.length > markers.length) points.pop()!.div.remove();
+
+    // A moving observer or a mission update keeps the existing labels.
+    for (let i = 0; i < markers.length; i++) {
+      const marker = markers[i];
+      let pin = points[i];
+      if (!pin) {
+        const div = document.createElement('div');
+        div.className = 'scene-label';
+        div.style.cssText = 'position:absolute;left:0;top:0;font-size:11px;line-height:1.4;pointer-events:none;white-space:nowrap;display:none;overflow:hidden;text-overflow:ellipsis;text-shadow:-1px -1px 0 var(--scene-shadow),1px -1px 0 var(--scene-shadow),-1px 1px 0 var(--scene-shadow),1px 1px 0 var(--scene-shadow);';
+        overlay.appendChild(div);
+        pin = points[i] = { div, mapX: 0, mapY: 0 };
+      }
+      pin.mapX = marker.lon / 360 * MAP_W;
+      pin.mapY = marker.lat / 180 * MAP_H;
+      pin.div.style.color = color;
+      if (pin.div.textContent !== marker.name) pin.div.textContent = marker.name;
+    }
+  }
+
+  private updateMarkers(camera: THREE.OrthographicCamera, zoom: number) {
+    this.markerLabelsVisible = false;
+    if (!this.markerCount) {
+      this.markerPoints2d.geometry.setDrawRange(0, 0);
+      return;
+    }
+    const { position, color } = mapBuffers(this.markerPoints2d, this.markerCount * 3);
+    const { left, right, top, bottom } = camera;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const pinSize = 20;
+    const yOffset = pinSize / 2 * (top - bottom) / vh;
+    let vertex = 0;
+    for (const [id, group] of this.markerGroups) {
+      const visible = uiStore.markerVisibility[id];
+      const { r, g, b } = group.color;
+      for (const { div, mapX, mapY } of group.points) {
+        if (visible) {
+          for (let copy = -1; copy <= 1; copy++) {
+            position.setXYZ(vertex, mapX + copy * MAP_W, mapY + yOffset, 0.04);
+            color.setXYZ(vertex++, r, g, b);
+          }
+        }
+        // Keep one label on the copy nearest the center. Flip it inward
+        // near the right edge without a layout read while the pin moves.
+        const x = (nextMapX((left + right) / 2, mapX) - left) / (right - left) * vw;
+        const y = (mapY - top) / (bottom - top) * vh;
+        if (!visible || zoom <= 0.5 || x < 0 || x > vw || y < 0 || y > vh) {
+          div.style.display = 'none';
+          continue;
+        }
+        const flip = vw - x < Math.min(vw / 2, (div.textContent?.length ?? 0) * 8 + 16);
+        const sx = x + (flip ? -8 : 8), sy = Math.max(4, y - pinSize);
+        const extra = flip ? ' translateX(-100%)' : '';
+        this.markerLabelsVisible = true;
+        div.style.display = 'block';
+        div.style.maxWidth = `${Math.floor((flip ? x : vw - x) - 12)}px`;
+        div.dataset.sx = String(sx);
+        div.dataset.sy = String(sy);
+        div.dataset.transformExtra = extra;
+        div.style.transform = `translate(${sx}px,${sy}px)${extra}`;
       }
     }
-    this.markerData2d = this.markerData2d.filter(d => d.groupId !== groupId);
-
-    // Add new entries
-    const c = new THREE.Color(color);
-    for (const m of markers) {
-      const mapX = (m.lon / 360.0) * MAP_W;
-      const mapY = (m.lat / 180.0) * MAP_H;
-      this.markerData2d.push({ groupId, mapX, mapY, color: c });
-
-      const label = document.createElement('div');
-      label.style.cssText = `position:absolute;font-size:11px;color:${color};pointer-events:none;white-space:nowrap;display:none;text-shadow:-1px -1px 0 var(--scene-shadow),1px -1px 0 var(--scene-shadow),-1px 1px 0 var(--scene-shadow),1px 1px 0 var(--scene-shadow);`;
-      label.textContent = m.name;
-      overlay.appendChild(label);
-      this.markerLabels2d.push({ div: label, groupId, mapX, mapY });
-    }
-
-    // Reallocate buffers if needed
-    const needed = this.markerData2d.length * 3 * 3;
-    if (needed > (this.markerPosBuffer2d.array as Float32Array).length) {
-      const geo = this.markerPoints2d.geometry;
-      this.markerPosBuffer2d = new THREE.BufferAttribute(new Float32Array(needed + 12), 3);
-      this.markerPosBuffer2d.setUsage(THREE.DynamicDrawUsage);
-      this.markerColorBuffer2d = new THREE.BufferAttribute(new Float32Array(needed + 12), 3);
-      this.markerColorBuffer2d.setUsage(THREE.DynamicDrawUsage);
-      geo.setAttribute('position', this.markerPosBuffer2d);
-      geo.setAttribute('color', this.markerColorBuffer2d);
-    }
+    uploadVertices(position, vertex);
+    uploadVertices(color, vertex);
+    this.markerPoints2d.geometry.setDrawRange(0, vertex);
   }
 
   detectHover(
@@ -400,9 +490,10 @@ export class MapRenderer {
     const worldPerPx = (camera2d.top - camera2d.bottom) / window.innerHeight;
     let closestSq = (radiusPx * worldPerPx) ** 2;
     let hoveredSat: Satellite | null = null;
+    const hidden = uiStore.hiddenSelectedSats;
 
     for (const sat of satellites) {
-      if (sat.decayed) continue;
+      if (!visibleSatellite(sat, hidden)) continue;
       if (hideUnselected && selectedSats.size > 0 && !selectedSats.has(sat)) continue;
 
       const mc = getMapCoordinates(sat.currentPos, gmstDeg, cfg.earthRotationOffset, this.mapPoint);
@@ -424,7 +515,7 @@ export class MapRenderer {
 
   /** Tracks, footprints and apsides are in map coordinates. Panning or
    * zooming a paused map only changes the camera, even across a 3D visit. */
-  private updateHighlights({ epoch, gmstDeg, cfg, selectedSats, hoveredSat }: MapUpdateParams) {
+  private updateHighlights({ epoch, gmstDeg, cfg, selectedSats, hoveredSat, unselectedFade }: MapUpdateParams) {
     const hlSats = this.highlights;
     const hiddenIds = uiStore.hiddenSelectedSats;
     let changed = epoch !== this.highlightEpoch || gmstDeg !== this.highlightGmst ||
@@ -434,7 +525,7 @@ export class MapRenderer {
     const add = (sat: Satellite) => {
       // Hidden entries retain their palette slot. A catalogue refresh replaces
       // the satellite object, while normal propagation mutates its position.
-      const visible = hiddenIds.has(sat.noradId) ? null : sat;
+      const visible = visibleSatellite(sat, hiddenIds) ? sat : null;
       if (hlSats[count] !== visible) changed = true;
       if (visible) {
         const prev = this.highlightPositions[count] ??= new THREE.Vector3();
@@ -448,7 +539,8 @@ export class MapRenderer {
       if (count === MAX_HIGHLIGHTS) break;
       add(sat);
     }
-    if (hoveredSat && !selectedSats.has(hoveredSat) && count < MAX_HIGHLIGHTS) add(hoveredSat);
+    if (hoveredSat && !selectedSats.has(hoveredSat) && count < MAX_HIGHLIGHTS &&
+      (selectedSats.size === 0 || unselectedFade !== 0)) add(hoveredSat);
     if (!changed && hlSats.length === count) return;
     hlSats.length = count;
     this.highlightEpoch = epoch;
@@ -458,10 +550,10 @@ export class MapRenderer {
     this.highlightColor = cfg.orbitHighlighted;
 
     // Ground tracks for all highlighted sats (rainbow colors, eclipse-dimmed)
-    if (visibleCount && Number.isFinite(cfg.orbitsToDraw)) {
+    if (visibleCount && Number.isFinite(cfg.orbitsToDraw) && cfg.orbitsToDraw > 0) {
       const cHL = parseHexColor(cfg.orbitHighlighted);
       const segments = Math.min(MAX_TRACK_SEGMENTS, Math.max(50, Math.floor(400 * cfg.orbitsToDraw)));
-      const track = highlightBuffers(this.hlTrack2d, visibleCount * segments * 6, MAX_HIGHLIGHTS * MAX_TRACK_SEGMENTS * 6);
+      const track = mapBuffers(this.hlTrack2d, visibleCount * segments * 6, MAX_HIGHLIGHTS * MAX_TRACK_SEGMENTS * 6);
       const arr = track.position.array as Float32Array;
       const col = track.color.array as Float32Array;
       let vi = 0;
@@ -473,19 +565,29 @@ export class MapRenderer {
       const moonRender = { x: moonEci.x, y: moonEci.z, z: -moonEci.y };
       const checkSolarEclipse = solarEclipsePossible(moonRender, sunRender);
       const ECLIPSE_DIM = 0.3;
+      const unix = epochToUnix(epoch);
 
       for (let si = 0; si < hlSats.length; si++) {
         const sat = hlSats[si];
         if (!sat) continue;
         const [cr, cg, cb] = satColorGl(si);
-        const periodDays = TWO_PI / sat.meanMotion / 86400.0;
-        const timeStep = (periodDays * cfg.orbitsToDraw) / segments;
+        const duration = TWO_PI / sat.meanMotion * cfg.orbitsToDraw;
+        const samples = this.trackSamples[si] ??= new TrackSamples();
+        samples.prepare(sat, unix, duration, segments - 1);
 
         const trackPts = this.trackPoints;
         for (let j = 0; j <= segments; j++) {
-          const t = epoch + j * timeStep;
-          calculatePosition(sat, t, this._tmpPos);
-          const gm = epochToGmst(t);
+          let gm: number;
+          if (j === 0) {
+            this._tmpPos.copy(sat.currentPos);
+            gm = gmstDeg;
+          } else if (j === segments) {
+            const t = epoch + duration / 86400;
+            calculatePosition(sat, t, this._tmpPos);
+            gm = epochToGmst(t);
+          } else {
+            gm = samples.read(sat, epoch, j, this._tmpPos);
+          }
           const point = trackPts[j] ??= { x: 0, y: 0, dim: 0 };
           getMapCoordinates(this._tmpPos, gm, cfg.earthRotationOffset, point);
           let shadowFactor = earthShadowFactor(this._tmpPos.x, this._tmpPos.y, this._tmpPos.z, sunRender);
@@ -497,15 +599,15 @@ export class MapRenderer {
           const xOff = off * MAP_W;
           for (let j = 1; j <= segments; j++) {
             if (vi + 6 > arr.length) break;
-            if (Math.abs(trackPts[j].x - trackPts[j - 1].x) < MAP_W * 0.6) {
-              const d0 = trackPts[j - 1].dim, d1 = trackPts[j].dim;
-              arr[vi] = trackPts[j - 1].x + xOff; arr[vi+1] = -trackPts[j - 1].y; arr[vi+2] = 0.02;
-              col[vi] = cr * d0; col[vi+1] = cg * d0; col[vi+2] = cb * d0;
-              vi += 3;
-              arr[vi] = trackPts[j].x + xOff; arr[vi+1] = -trackPts[j].y; arr[vi+2] = 0.02;
-              col[vi] = cr * d1; col[vi+1] = cg * d1; col[vi+2] = cb * d1;
-              vi += 3;
-            }
+            const a = trackPts[j - 1], b = trackPts[j];
+            const x = nextMapX(a.x, b.x);
+            if (!Number.isFinite(a.y + b.y) || Math.abs(x - a.x) > MAP_W * 0.4) continue;
+            arr[vi] = a.x + xOff; arr[vi+1] = -a.y; arr[vi+2] = 0.02;
+            col[vi] = cr * a.dim; col[vi+1] = cg * a.dim; col[vi+2] = cb * a.dim;
+            vi += 3;
+            arr[vi] = x + xOff; arr[vi+1] = -b.y; arr[vi+2] = 0.02;
+            col[vi] = cr * b.dim; col[vi+1] = cg * b.dim; col[vi+2] = cb * b.dim;
+            vi += 3;
           }
         }
       }
@@ -523,10 +625,10 @@ export class MapRenderer {
 
     // 2D footprints for highlighted sats (per-sat orbit color)
     if (visibleCount) {
-      const fill = highlightBuffers(this.footprint2dMesh, visibleCount * FILL_VERTICES, MAX_HIGHLIGHTS * FILL_VERTICES, true);
+      const fill = mapBuffers(this.footprint2dMesh, visibleCount * FILL_VERTICES, MAX_HIGHLIGHTS * FILL_VERTICES, true);
       const index = this.footprint2dMesh.geometry.index!;
       const indices = index.array as Uint16Array | Uint32Array;
-      const border = highlightBuffers(this.footprint2dBorder, visibleCount * BORDER_VERTICES, MAX_HIGHLIGHTS * BORDER_VERTICES);
+      const border = mapBuffers(this.footprint2dBorder, visibleCount * BORDER_VERTICES, MAX_HIGHLIGHTS * BORDER_VERTICES);
       const fpArr = fill.position.array as Float32Array;
       const fpCol = fill.color.array as Float32Array;
       const bArr = border.position.array as Float32Array;
@@ -548,7 +650,7 @@ export class MapRenderer {
 
         for (let off = -1; off <= 1; off++) {
           const xOff = off * MAP_W;
-          indexCount = writeFootprintIndices(indices, indexCount, fvi / 3, grid2d);
+          indexCount = writeFootprintIndices(indices, indexCount, fvi / 3, grid2d, off);
           for (const ring of grid2d) {
             for (const pt of ring) {
               fpArr[fvi] = pt.x + xOff; fpArr[fvi+1] = -pt.y; fpArr[fvi+2] = 0.01;
@@ -560,11 +662,12 @@ export class MapRenderer {
           const outerRing = grid2d[FP_RINGS];
           for (let k = 0; k < FP_PTS; k++) {
             const next = (k + 1) % FP_PTS;
-            if (Math.abs(outerRing[k].x - outerRing[next].x) > MAP_W * 0.4) continue;
+            const x = nextMapX(outerRing[k].x, outerRing[next].x);
+            if (Math.abs(outerRing[k].x - x) > MAP_W * 0.4) continue;
             if (bvi + 6 > bArr.length) break;
             bArr[bvi] = outerRing[k].x + xOff; bArr[bvi+1] = -outerRing[k].y; bArr[bvi+2] = 0.015;
             bCol[bvi] = cr; bCol[bvi+1] = cg; bCol[bvi+2] = cb; bvi += 3;
-            bArr[bvi] = outerRing[next].x + xOff; bArr[bvi+1] = -outerRing[next].y; bArr[bvi+2] = 0.015;
+            bArr[bvi] = x + xOff; bArr[bvi+1] = -outerRing[next].y; bArr[bvi+2] = 0.015;
             bCol[bvi] = cr; bCol[bvi+1] = cg; bCol[bvi+2] = cb; bvi += 3;
           }
         }
@@ -597,6 +700,7 @@ export class MapRenderer {
         if (!sat) continue;
         const peri = computeApsis2D(sat, epoch, false, cfg.earthRotationOffset);
         const apo = computeApsis2D(sat, epoch, true, cfg.earthRotationOffset);
+        if (!Number.isFinite(peri.y + apo.y)) continue;
 
         for (let off = -1; off <= 1; off++) {
           if (ai + 6 > aPos.length) break;
@@ -616,7 +720,8 @@ export class MapRenderer {
   }
 
   update(params: MapUpdateParams) {
-    const { epoch, gmstDeg, cfg, satellites, hoveredSat, selectedSats, cam2dZoom, camera2d } = params;
+    const { epoch, gmstDeg, cfg, satellites, hoveredSat, selectedSats, cam2dZoom, camera2d,
+      unselectedFade = 1, fadingInSats } = params;
 
     // Update map shader sun + moon direction for terminator and eclipse shadow
     this.mapMaterial.uniforms.showNight.value = cfg.showNightLights ? 1.0 : 0.0;
@@ -627,60 +732,7 @@ export class MapRenderer {
 
     this.updateHighlights(params);
 
-    // 2D markers (pin-shaped, offset up so tip = actual position)
-    {
-      const PIN_SIZE = 20;
-      const mPos = this.markerPosBuffer2d.array as Float32Array;
-      const mCol = this.markerColorBuffer2d.array as Float32Array;
-      let mi = 0;
-
-      // Offset point center up by half pin size so tip aligns with position
-      const worldPerPx = (camera2d.top - camera2d.bottom) / window.innerHeight;
-      const yOff = (PIN_SIZE / 2) * worldPerPx;
-
-      for (const md of this.markerData2d) {
-        const visible = uiStore.markerVisibility[md.groupId] ?? false;
-        if (!visible) continue;
-        for (let off = -1; off <= 1; off++) {
-          if (mi + 3 > mPos.length) break;
-          mPos[mi] = md.mapX + off * MAP_W; mPos[mi + 1] = md.mapY + yOff; mPos[mi + 2] = 0.04;
-          mCol[mi] = md.color.r; mCol[mi + 1] = md.color.g; mCol[mi + 2] = md.color.b;
-          mi += 3;
-        }
-      }
-
-      uploadVertices(this.markerPosBuffer2d, mi / 3);
-      uploadVertices(this.markerColorBuffer2d, mi / 3);
-      this.markerPoints2d.geometry.setDrawRange(0, mi / 3);
-
-      // Position marker labels
-      const showLabels = cam2dZoom > 0.5;
-      const camL = camera2d.left, camR = camera2d.right;
-      const camT = camera2d.top, camB = camera2d.bottom;
-      const vw = window.innerWidth, vh = window.innerHeight;
-      for (const ml of this.markerLabels2d) {
-        const visible = (uiStore.markerVisibility[ml.groupId] ?? false) && showLabels;
-        if (!visible) {
-          ml.div.style.display = 'none';
-          continue;
-        }
-        // Find best x-offset for this marker relative to camera center
-        const camCenterX = (camL + camR) / 2;
-        let bestX = ml.mapX;
-        for (const off of [-MAP_W, 0, MAP_W]) {
-          if (Math.abs(ml.mapX + off - camCenterX) < Math.abs(bestX - camCenterX)) bestX = ml.mapX + off;
-        }
-        const nx = (bestX - camL) / (camR - camL);
-        const ny = (ml.mapY - camT) / (camB - camT);
-        if (nx < -0.1 || nx > 1.1 || ny < -0.1 || ny > 1.1) {
-          ml.div.style.display = 'none';
-          continue;
-        }
-        ml.div.style.display = 'block';
-        ml.div.style.left = `${nx * vw + 8}px`;
-        ml.div.style.top = `${ny * vh - PIN_SIZE}px`;
-      }
-    }
+    this.updateMarkers(camera2d, cam2dZoom);
 
     // Satellite dots on map (rainbow colors for selected, hover = brighter)
     const hiddenIds = uiStore.hiddenSelectedSats;
@@ -688,24 +740,31 @@ export class MapRenderer {
 
     // Build rainbow map for selected sats (index matches orbit color)
     // Hidden sats advance index but get no color entry
-    const selColorMap2d = new Map<Satellite, number[]>();
+    const selColorMap2d = new Map<Satellite, readonly number[]>();
     let selIdx2d = 0;
     for (const s of selectedSats) {
       if (!hiddenIds.has(s.noradId)) {
-        selColorMap2d.set(s, satColorGl(selIdx2d) as unknown as number[]);
+        selColorMap2d.set(s, satColorGl(selIdx2d));
       }
       selIdx2d++;
     }
 
     const posArr = this.satPosBuffer2d.array as Float32Array;
     const colArr = this.satColorBuffer2d.array as Float32Array;
-    const sprArr = this.satSpriteBuffer2d.array as Float32Array;
+    const sprArr = this.satSpriteBuffer2d.array as Uint8Array;
+    const unselectedAlpha = Math.round(255 * unselectedFade);
+    const previous = this.satPoints2d.geometry.drawRange.count * 3;
+    let moved = false, recolored = false, spritesChanged = false;
     let si = 0;
     for (const sat of satellites) {
       if (si + 9 > this.maxSatVerts2d * 3) break;
-      const mc = getMapCoordinates(sat.currentPos, gmstDeg, cfg.earthRotationOffset, this.mapPoint);
+      if (!visibleSatellite(sat, hiddenIds)) continue;
       const rainbow = selColorMap2d.get(sat);
       const isHov = sat === hoveredSat;
+      const opacity = unselectedAlpha === 255 || rainbow || (isHov && !selectedSats.size) ||
+        fadingInSats?.has(sat) ? 255 : unselectedAlpha;
+      if (!opacity) continue;
+      const mc = getMapCoordinates(sat.currentPos, gmstDeg, cfg.earthRotationOffset, this.mapPoint);
       let cr: number, cg: number, cb: number;
       if (rainbow) {
         const b = isHov ? 1.5 : 1.0;
@@ -717,18 +776,36 @@ export class MapRenderer {
         cr = cNorm.r; cg = cNorm.g; cb = cNorm.b;
       }
 
-      const sprIdx = getSpriteIndex(sat);
+      // The three copies share color and sprite. Compare in buffer precision
+      // so a pan needn't upload any dots, and live motion only moves them.
+      const sprIdx = getSpriteIndex(sat), sprite = si / 3 * 2;
+      const newSlot = si >= previous;
+      const colorChanged = newSlot || colArr[si] !== Math.fround(cr) ||
+        colArr[si + 1] !== Math.fround(cg) || colArr[si + 2] !== Math.fround(cb);
+      const spriteChanged = newSlot || sprArr[sprite] !== sprIdx || sprArr[sprite + 1] !== opacity;
+      if (colorChanged) recolored = true;
+      if (spriteChanged) spritesChanged = true;
+      const y = Math.fround(-mc.y);
       for (let off = -1; off <= 1; off++) {
-        posArr[si] = mc.x + off * MAP_W; posArr[si + 1] = -mc.y; posArr[si + 2] = 0.05;
-        colArr[si] = cr; colArr[si + 1] = cg; colArr[si + 2] = cb;
-        sprArr[si / 3] = sprIdx;
+        const x = Math.fround(mc.x + off * MAP_W);
+        if (newSlot || posArr[si] !== x || posArr[si + 1] !== y) {
+          posArr[si] = x; posArr[si + 1] = y; posArr[si + 2] = 0.05;
+          moved = true;
+        }
+        if (colorChanged) {
+          colArr[si] = cr; colArr[si + 1] = cg; colArr[si + 2] = cb;
+        }
+        if (spriteChanged) {
+          sprArr[si / 3 * 2] = sprIdx;
+          sprArr[si / 3 * 2 + 1] = opacity;
+        }
         si += 3;
       }
     }
 
-    uploadVertices(this.satPosBuffer2d, si / 3);
-    uploadVertices(this.satColorBuffer2d, si / 3);
-    uploadVertices(this.satSpriteBuffer2d, si / 3);
+    if (moved) uploadVertices(this.satPosBuffer2d, si / 3);
+    if (recolored) uploadVertices(this.satColorBuffer2d, si / 3);
+    if (spritesChanged) uploadVertices(this.satSpriteBuffer2d, si / 3);
     this.satPoints2d.geometry.setDrawRange(0, si / 3);
   }
 }

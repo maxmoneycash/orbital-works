@@ -3,6 +3,7 @@ import type { Satellite } from '../types';
 import { DRAW_SCALE, EARTH_RADIUS_KM } from '../constants';
 import { parseHexColor } from '../config';
 import { calculatePosition } from '../astro/propagator';
+import { epochToUnix } from '../astro/epoch';
 import { satColorGl } from '../constants';
 import { uiStore } from '../stores/ui.svelte';
 import { earthShadowFactor } from '../astro/eclipse';
@@ -12,6 +13,7 @@ import { uploadVertices } from './upload-vertices';
 
 export class SatelliteManager {
   points: THREE.Points;
+  decayVersion = 0;
   private posAttr: THREE.BufferAttribute;
   private colorAttr: THREE.BufferAttribute;
   private alphaAttr: THREE.BufferAttribute;
@@ -20,8 +22,14 @@ export class SatelliteManager {
   private maxSats: number;
   private updateFrame = 0;
   private _tmpPos = new THREE.Vector3();
+  private sampledCatalogue?: Satellite[];
+  private sampledCount = 0;
+  private sampledEpoch = NaN;
+  private completeSample = false;
+  private wasSeeking = false;
 
   // Dirty tracking — skip buffer uploads when data hasn't changed
+  private drawnCatalogue?: Satellite[];
   private _prevHoveredSat: Satellite | null = null;
   private _prevSelectedVersion = -1;
   private _prevBloomEnabled = false;
@@ -29,6 +37,7 @@ export class SatelliteManager {
   private _prevCamX = NaN;
   private _prevCamY = NaN;
   private _prevCamZ = NaN;
+  private _prevSkyUp = new THREE.Vector3();
   private _prevFade = NaN;
   private _magBloomTimer = 0;
 
@@ -191,7 +200,16 @@ export class SatelliteManager {
     timeMultiplier: number,
     dt: number,
     maxBatch: number,
+    seeking = false,
   ) {
+    // A new catalogue starts with empty positions. A stopped clock needs
+    // one final sample if the last live frame only updated part of a batch.
+    const count = Math.min(satellites.length, this.maxSats);
+    const replaced = this.sampledCatalogue !== satellites || this.sampledCount !== count;
+    const stopped = currentEpoch === this.sampledEpoch;
+    if (!replaced && stopped && this.completeSample) return;
+    if (replaced) this.drawnCatalogue = undefined;
+
     // Delta-based SGP4 batching: only propagate 1/N satellites per frame.
     // N is derived from sim-time per frame to keep max position staleness under ~1s
     // of sim-time. At 1s staleness, LEO error ≈ 7.5km ≈ 2px at maximum zoom.
@@ -203,22 +221,31 @@ export class SatelliteManager {
     //
     // Adapts to both speed AND framerate: lower FPS means fewer but larger batches.
     // Hovered/selected satellites always update for responsive interaction.
+    // The multiplier doesn't account for clock edits or a sleeping tab.
+    // Keep batching during animated warps and drags, then land all points
+    // together. Elapsed seconds also work across a packed TLE year boundary.
+    const catchUp = replaced || (!seeking && (this.wasSeeking || stopped ||
+      Math.round(Math.abs(epochToUnix(currentEpoch) - epochToUnix(this.sampledEpoch)) * 1000) >= 1000));
     const simDtPerFrame = dt * Math.abs(timeMultiplier);
-    const batchCount = Math.max(1, Math.min(maxBatch, Math.floor(1.0 / Math.max(simDtPerFrame, 0.001))));
+    const batchCount = catchUp ? 1 : Math.max(1, Math.min(maxBatch, Math.floor(1.0 / Math.max(simDtPerFrame, 0.001))));
     const batch = this.updateFrame++ % batchCount;
-    const count = Math.min(satellites.length, this.maxSats);
+    this.sampledCatalogue = satellites;
+    this.sampledCount = count;
+    this.sampledEpoch = currentEpoch;
+    this.completeSample = batchCount === 1;
+    this.wasSeeking = seeking;
 
     for (let i = 0; i < count; i++) {
       const sat = satellites[i];
       if (i % batchCount === batch || sat === hoveredSat || selectedSats.has(sat)) {
         calculatePosition(sat, currentEpoch, this._tmpPos);
         const r2 = this._tmpPos.x * this._tmpPos.x + this._tmpPos.y * this._tmpPos.y + this._tmpPos.z * this._tmpPos.z;
-        if (r2 > EARTH_RADIUS_KM * EARTH_RADIUS_KM) {
-          sat.currentPos.copy(this._tmpPos);
-          sat.decayed = false;
-        } else {
-          sat.decayed = true;
+        const decayed = !Number.isFinite(r2) || r2 <= EARTH_RADIUS_KM * EARTH_RADIUS_KM;
+        if (sat.decayed !== decayed) {
+          this.decayVersion++;
+          sat.decayed = decayed;
         }
+        if (!decayed) sat.currentPos.copy(this._tmpPos);
       }
     }
   }
@@ -248,16 +275,19 @@ export class SatelliteManager {
     skyUp: THREE.Vector3 | null = null,
   ) {
     const count = Math.min(satellites.length, this.maxSats);
+    const replaced = satellites !== this.drawnCatalogue || count !== this.points.geometry.drawRange.count;
+    this.drawnCatalogue = satellites;
     this.points.geometry.drawRange.count = count;
 
     // --- Dirty checks: skip buffer uploads when data hasn't changed ---
     const hiddenVersion = uiStore.hiddenSelectedSatsVersion;
+    const hiddenIds = uiStore.hiddenSelectedSats;
     // Refresh magnitude-based brightness every ~0.5s (triggers bloom when enabled,
     // but also provides visual brightness differentiation without bloom)
     this._magBloomTimer += dt;
     const magBloomTick = sunDir && obsPos && this._magBloomTimer >= 0.5;
     if (magBloomTick) this._magBloomTimer = 0;
-    const colorSizeDirty = hoveredSat !== this._prevHoveredSat
+    const colorSizeDirty = replaced || hoveredSat !== this._prevHoveredSat
       || selectedSatsVersion !== this._prevSelectedVersion
       || bloomEnabled !== this._prevBloomEnabled
       || hiddenVersion !== this._prevHiddenVersion
@@ -267,8 +297,8 @@ export class SatelliteManager {
       || cameraPos.y !== this._prevCamY
       || cameraPos.z !== this._prevCamZ;
 
-    const fadeStable = unselectedFade === 0 || unselectedFade === 1;
-    const alphaDirty = colorSizeDirty || cameraMoved || unselectedFade !== this._prevFade;
+    const horizonMoved = skyUp ? !this._prevSkyUp.equals(skyUp) : this._prevSkyUp.lengthSq() !== 0;
+    const alphaDirty = colorSizeDirty || cameraMoved || horizonMoved || unselectedFade !== this._prevFade;
 
     this._prevHoveredSat = hoveredSat;
     this._prevSelectedVersion = selectedSatsVersion;
@@ -277,27 +307,21 @@ export class SatelliteManager {
     this._prevCamX = cameraPos.x;
     this._prevCamY = cameraPos.y;
     this._prevCamZ = cameraPos.z;
+    if (skyUp) this._prevSkyUp.copy(skyUp);
+    else this._prevSkyUp.set(0, 0, 0);
     this._prevFade = unselectedFade;
 
-    // --- Position + sprite index: always update (propagation changes positions every frame) ---
-    for (let i = 0; i < count; i++) {
-      const sat = satellites[i];
-      if (sat.decayed) continue;
-      this.posAttr.array[i * 3] = sat.currentPos.x / DRAW_SCALE;
-      this.posAttr.array[i * 3 + 1] = sat.currentPos.y / DRAW_SCALE;
-      this.posAttr.array[i * 3 + 2] = sat.currentPos.z / DRAW_SCALE;
-      this.spriteAttr.array[i] = getSpriteIndex(sat);
+    if (replaced) {
+      for (let i = 0; i < count; i++) this.spriteAttr.array[i] = getSpriteIndex(satellites[i]);
+      uploadVertices(this.spriteAttr, count);
     }
-    uploadVertices(this.posAttr, count);
-    uploadVertices(this.spriteAttr, count);
 
     // --- Color + Size: only when hover/selection state changes ---
+    const cNormal = parseHexColor(colorConfig.normal);
+    const cSelected = parseHexColor(colorConfig.selected);
     if (colorSizeDirty) {
-      const cNormal = parseHexColor(colorConfig.normal);
-      const cSelected = parseHexColor(colorConfig.selected);
       const bloomBoost = bloomEnabled ? 2.0 : 1.0;
 
-      const hiddenIds = uiStore.hiddenSelectedSats;
       const selectedColorMap = new Map<Satellite, number[]>();
       let selIdx = 0;
       for (const s of selectedSats) {
@@ -309,8 +333,6 @@ export class SatelliteManager {
 
       for (let i = 0; i < count; i++) {
         const sat = satellites[i];
-        if (sat.decayed) continue;
-
         const isHovered = sat === hoveredSat;
         const rainbow = selectedColorMap.get(sat);
         if (rainbow) {
@@ -330,7 +352,7 @@ export class SatelliteManager {
           // Magnitude-based bloom: sunlit sats with known stdMag get brightness
           // boost proportional to visual magnitude (brighter sat → more bloom).
           // All positions are in render coords (consistent space for dot products / distances).
-          if (sunDir && obsPos && sat.stdMag !== null) {
+          if (!sat.decayed && sunDir && obsPos && sat.stdMag !== null) {
             const sf = earthShadowFactor(sat.currentPos.x, sat.currentPos.y, sat.currentPos.z, sunDir);
             if (sf > 0) {
               const range = slantRange(sat.currentPos, obsPos);
@@ -356,34 +378,32 @@ export class SatelliteManager {
       uploadVertices(this.sizeAttr, count);
     }
 
-    // --- Alpha + occlusion: only when camera moved, fade changed, or color/size dirty ---
-    if (alphaDirty) {
-      const earthRadius = EARTH_RADIUS_KM / DRAW_SCALE;
-      const cNormal = parseHexColor(colorConfig.normal);
-      const cSelected = parseHexColor(colorConfig.selected);
+    // The camera can stand still while satellites cross the limb. Test
+    // changed points against it even when no UI or camera input changed.
+    const earthRadius = EARTH_RADIUS_KM / DRAW_SCALE;
+    const positions = this.posAttr.array;
+    let moved = false, visibilityChanged = false;
+    for (let i = 0; i < count; i++) {
+      const sat = satellites[i];
+      const j = i * 3;
+      const dx = sat.decayed ? 0 : Math.fround(sat.currentPos.x / DRAW_SCALE);
+      const dy = sat.decayed ? 0 : Math.fround(sat.currentPos.y / DRAW_SCALE);
+      const dz = sat.decayed ? 0 : Math.fround(sat.currentPos.z / DRAW_SCALE);
+      if (positions[j] !== dx || positions[j + 1] !== dy || positions[j + 2] !== dz) {
+        positions[j] = dx;
+        positions[j + 1] = dy;
+        positions[j + 2] = dz;
+        moved = true;
+      } else if (!alphaDirty) continue;
 
-      for (let i = 0; i < count; i++) {
-        const sat = satellites[i];
-        if (sat.decayed) {
-          this.alphaAttr.array[i] = 0;
-          continue;
-        }
-
+      let alpha = 0;
+      if (!sat.decayed && !hiddenIds.has(sat.noradId)) {
         const isSelected = selectedSats.has(sat);
-        const c = isSelected ? cSelected : cNormal;
-        let alpha = c.a;
+        alpha = isSelected ? cSelected.a : cNormal.a;
         if (!isSelected && sat !== hoveredSat && !fadingInSats.has(sat)) {
           alpha *= unselectedFade;
         }
-        if (alpha <= 0) {
-          this.alphaAttr.array[i] = 0;
-          continue;
-        }
-
-        const dx = this.posAttr.array[i * 3];
-        const dy = this.posAttr.array[i * 3 + 1];
-        const dz = this.posAttr.array[i * 3 + 2];
-        if (skyUp) {
+        if (alpha > 0 && skyUp) {
           // Sky view: hide satellites below the local horizon
           const toCamX = dx - cameraPos.x;
           const toCamY = dy - cameraPos.y;
@@ -391,15 +411,17 @@ export class SatelliteManager {
           if (toCamX * skyUp.x + toCamY * skyUp.y + toCamZ * skyUp.z < 0) {
             alpha = 0;
           }
-        } else if (this.isOccludedByEarth(cameraPos, dx, dy, dz, earthRadius)) {
+        } else if (alpha > 0 && this.isOccludedByEarth(cameraPos, dx, dy, dz, earthRadius)) {
           alpha = 0;
         }
-
-        this.alphaAttr.array[i] = alpha;
       }
-
-      uploadVertices(this.alphaAttr, count);
+      if (this.alphaAttr.array[i] !== Math.fround(alpha)) {
+        this.alphaAttr.array[i] = alpha;
+        visibilityChanged = true;
+      }
     }
+    if (moved) uploadVertices(this.posAttr, count);
+    if (visibilityChanged) uploadVertices(this.alphaAttr, count);
   }
 
   private isOccludedByEarth(camPos: THREE.Vector3, tx: number, ty: number, tz: number, earthRadius: number): boolean {

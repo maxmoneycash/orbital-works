@@ -101,13 +101,13 @@ for (const epoch of [26355, 26362, 26354]) {
   let mapTarget, globeTarget;
   runInNewContext(lock, {
     TargetLock, ViewMode, viewMode: ViewMode.VIEW_2D, activeLock: TargetLock.MOON, moonScene,
-    epoch, gmstDeg, cfg, getMapCoordinates, orreryCtrl: { isOrreryMode: false },
+    epoch, gmstDeg, cfg, getMapCoordinates, worldStore: { still: false }, orreryCtrl: { isOrreryMode: false },
     camera: {
-      setTarget2dXY(x: number, y: number) { mapTarget = { x, y }; },
+      followMapPoint(x: number, y: number) { mapTarget = { x, y }; },
       setTarget3d(pos: typeof position) { globeTarget = pos.clone(); },
     },
   });
-  assert.deepEqual(mapTarget, expected, 'the map follows the Moon through clock jumps');
+  assert.deepEqual(mapTarget, { x: expected.x, y: -expected.y }, 'the map follows the Moon with north up through clock jumps');
   assert.deepEqual(globeTarget, position, 'return to the same Moon in 3D');
 }
 assert.deepEqual(detailCalls, [], 'the map never starts a detail download');
@@ -394,3 +394,22 @@ for (const onCanvas of [false, true]) {
   assert.deepEqual(actions, onCanvas ? ['mouse pan', 'unlock'] : []);
 }
 console.log('ok   Earth taps, drag, pinch, observer, orbit and interrupted gestures');
+
+// Two rapid picks on opposite sides of the viewport are independent, as
+// are two taps at the same location across a change of projection.
+function click(x: number) {
+  mouse('mousedown', true, x);
+  mouse('mouseup', true, x);
+  canvas.dispatchEvent(Object.assign(new Event('click'), { clientX: x, clientY: 100, pointerType: 'mouse' }));
+  ms += 50;
+}
+actions.length = 0;
+mode = ViewMode.VIEW_2D;
+click(50);
+click(290);
+mode = ViewMode.VIEW_3D;
+click(290);
+click(292);
+console.log('Rapid picks across projections:', actions);
+assert.deepEqual(actions, ['select', 'select', 'select', 'select', 'lock']);
+assert.equal(input.mousePos.x, 292, 'click updates coordinates even without a preceding move');

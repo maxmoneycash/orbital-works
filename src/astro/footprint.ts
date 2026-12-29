@@ -59,26 +59,38 @@ export function computeFootprintGrid(satPos: THREE.Vector3): Grid | null {
 }
 
 /** Preserve the winding and diagonals of the two triangles per cell.
- * The globe shares a static index. Map copies omit cells crossing the seam. */
+ * The globe shares a static index. On the map, use adjacent copies of
+ * existing vertices to close the footprint across the date line. */
 export function writeFootprintIndices(
-  indices: Uint16Array | Uint32Array, offset: number, base: number, projected?: Grid,
+  indices: Uint16Array | Uint32Array, offset: number, base: number, projected?: Grid, copy = 0,
 ): number {
   for (let i = 0; i < FP_RINGS; i++) {
     for (let k = 0; k < FP_PTS; k++) {
       const next = (k + 1) % FP_PTS;
+      const a = base + k;
+      let b = base + next, c = a + FP_PTS, d = b + FP_PTS;
       if (projected) {
         const inner = projected[i], outer = projected[i + 1];
-        if (Math.abs(inner[k].x - inner[next].x) > MAP_W * 0.4 ||
-            Math.abs(inner[k].x - outer[k].x) > MAP_W * 0.4 ||
-            Math.abs(inner[next].x - outer[next].x) > MAP_W * 0.4) continue;
+        const x = inner[k].x, xb = inner[next].x, xc = outer[k].x, xd = outer[next].x;
+        if (Math.max(x, xb, xc, xd) - Math.min(x, xb, xc, xd) > MAP_W * 0.4) {
+          const sb = Math.round((x - xb) / MAP_W);
+          const sc = Math.round((x - xc) / MAP_W);
+          const sd = Math.round((x - xd) / MAP_W);
+          // Don't index outside this satellite's three copies or span a pole.
+          if (Math.abs(copy + sb) > 1 || Math.abs(copy + sc) > 1 || Math.abs(copy + sd) > 1) continue;
+          const bx = xb + sb * MAP_W, cx = xc + sc * MAP_W, dx = xd + sd * MAP_W;
+          if (Math.max(x, bx, cx, dx) - Math.min(x, bx, cx, dx) > MAP_W * 0.4) continue;
+          b += sb * FP_VERTICES;
+          c += sc * FP_VERTICES;
+          d += sd * FP_VERTICES;
+        }
       }
-      const a = base + k, b = base + next;
       indices[offset++] = a;
-      indices[offset++] = a + FP_PTS;
+      indices[offset++] = c;
       indices[offset++] = b;
       indices[offset++] = b;
-      indices[offset++] = a + FP_PTS;
-      indices[offset++] = b + FP_PTS;
+      indices[offset++] = c;
+      indices[offset++] = d;
     }
     base += FP_PTS;
   }

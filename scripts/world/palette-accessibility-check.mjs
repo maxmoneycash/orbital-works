@@ -24,7 +24,8 @@ const fixture = readFileSync(filename, 'utf8') + `
     // Track the option as the template does, only while visible.
     $effect(() => { if (uiStore.commandPaletteOpen) void activeId; });
     controls = {
-      handleKeydown, showPalette, worldStore,
+      handleKeydown, showPalette, worldStore, ViewMode,
+      ids() { return allActions.map(a => a.id); },
       get active() { return activeId; },
       get satellite() { return satMode; },
       get epoch() { return epochMode; },
@@ -67,6 +68,13 @@ env.document = page;
 const { uiStore: ui, mount, flushSync, tick } = env.module.exports;
 const stop = mount();
 const { controls } = env.module.exports;
+for (const mode of [controls.ViewMode.VIEW_3D, controls.ViewMode.VIEW_2D, controls.ViewMode.VIEW_3D]) {
+  ui.viewMode = mode;
+  for (const id of ['view-orbits', 'view-clouds']) {
+    assert.equal(controls.ids().includes(id), mode !== controls.ViewMode.VIEW_2D);
+  }
+  assert(controls.ids().includes('view-spotlight'));
+}
 const selected = [];
 ui.satelliteList = [{ noradId: 25544, name: 'ISS (ZARYA)' }, { noradId: 12345, name: 'ISS fixture' }];
 ui.onSelectSatellite = id => selected.push(id);

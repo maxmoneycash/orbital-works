@@ -165,5 +165,60 @@ controls.deselect(a.noradId, { detail: 0 });
 assert.equal(doc.activeElement, 'list-sat-25545 .expand-btn', 'keyboard removal leaves a safe adjacent target');
 controls.clearAll({ detail: 0 });
 assert.equal(doc.activeElement, input, 'the empty mobile sheet returns to Add satellite');
+
+// Change the view between actions. Hiding the camera's subject should
+// release it, while hiding a neighbour leaves the flight alone.
+ui.orreryMode = false;
+let locksReleased = 0, staleMasks = 0, duplicateChoices = 0, exactMatches = 0;
+for (const mobile of [false, true]) {
+  ui.isMobile = mobile;
+  for (const mode of [controls.ViewMode.VIEW_2D, controls.ViewMode.VIEW_3D]) {
+    ui.viewMode = mode;
+    ui.selectedSatellites = new Set([a, b]);
+    ui.selectedSatData = [a, b];
+    for (const bulk of [false, true]) {
+      const hide = () => bulk ? controls.toggleAll() : ui.toggleSatVisibility(a.noradId);
+      controls.toggleFollow(a.noradId);
+      ui.toggleSatVisibility(b.noradId);
+      assert.equal(ui.lockedSatNoradId, a.noradId);
+      ui.toggleSatVisibility(b.noradId);
+      hide();
+      if (ui.lockedSatNoradId === null) locksReleased++;
+      else controls.toggleFollow(a.noradId);
+      hide();
+      assert.equal(ui.lockedSatNoradId, null, 'showing a satellite does not restart Follow');
+      assert.equal(ui.hiddenSelectedSats.size, 0);
+    }
+
+    controls.toggleAll();
+    const replacement = { ...a };
+    // Catalogue changes precede the next selection snapshot. Recreated
+    // objects with the same ID must not be offered as new satellites.
+    ui.satelliteList = [replacement];
+    duplicateChoices += ui.satelliteMatches('', 10, true).length;
+    ui.selectedSatellites = new Set([replacement]);
+    assert(ui.hiddenSelectedSats.has(a.noradId), 'same satellite stays hidden across a refresh');
+    ui.selectedSatellites = new Set([replacement, b]);
+    if (ui.hiddenSelectedSats.has(b.noradId)) staleMasks++;
+    controls.toggleAll();
+
+    // A pasted #ID can occur in a name or within a longer catalogue ID,
+    // even when its exact match is beyond the first page.
+    ui.selectedSatellites = new Set();
+    ui.satelliteList = [{ name: 'Fixture 25544', noradId: 12345 }, { name: a.name, noradId: 125544 }, a];
+    for (const query of [' #25544 ', '25544']) {
+      if (ui.satelliteMatches(query, 1)[0] === a) exactMatches++;
+    }
+    assert.equal(ui.satelliteMatches('255', 10).length, 3, 'keep partial name and number search');
+  }
+}
+console.log({ locksReleased, staleMasks, duplicateChoices, exactMatches });
+assert.equal(locksReleased, 8);
+assert.equal(staleMasks, 0);
+assert.equal(duplicateChoices, 0);
+assert.equal(exactMatches, 8);
+assert.equal(ui.satelliteMatches('25544', 10).filter(s => s === a).length, 1, 'show the exact result once');
+ui.selectedSatellites = new Set([a]);
+assert.equal(ui.satelliteMatches('#25544', 10, true).length, 0, 'never substitute an unrelated ID for a selected one');
 stop();
 console.log('Selection keyboard, catalogue refresh, delayed focus, camera follow and visibility passed.');

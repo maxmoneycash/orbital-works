@@ -47,6 +47,7 @@ export class UIUpdater {
     viewMode: ViewMode;
     camera3d: THREE.PerspectiveCamera;
     camera2d: THREE.OrthographicCamera;
+    pointerX: number;
     currentEpoch: number;
     periSprite3d: THREE.Sprite;
     apoSprite3d: THREE.Sprite;
@@ -205,12 +206,12 @@ export class UIUpdater {
           );
         } else {
           const mc = getMapCoordinates(hSat.currentPos, gmstDeg, cfg.earthRotationOffset);
-          const camCX = (camera2d.left + camera2d.right) / 2;
-          let bestX = mc.x;
-          for (const off of [-MAP_W, MAP_W]) {
-            if (Math.abs(mc.x + off - camCX) < Math.abs(bestX - camCX)) bestX = mc.x + off;
-          }
-          const nx = (bestX - camera2d.left) / (camera2d.right - camera2d.left);
+          // At wide scales the hovered copy can be a full world away
+          // from the one nearest the center of the screen.
+          const span = camera2d.right - camera2d.left;
+          const pointer = camera2d.left + params.pointerX / window.innerWidth * span;
+          const copy = Math.round((pointer - mc.x) / MAP_W);
+          const nx = (mc.x + copy * MAP_W - camera2d.left) / span;
           const ny = (camera2d.top + mc.y) / (camera2d.top - camera2d.bottom);
           screenPos = new THREE.Vector2(nx * window.innerWidth, ny * window.innerHeight);
         }

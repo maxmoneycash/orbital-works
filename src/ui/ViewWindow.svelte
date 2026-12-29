@@ -15,6 +15,7 @@
   // The game's marker groups are listed only while a mission is planned or flying.
   const markerGroups = $derived(defaultConfig.markerGroups.filter(g => g.id !== 'observer' && (gameStore.phase !== 'off' || !g.id.startsWith('game-'))));
 
+  const map = $derived(uiStore.viewMode === ViewMode.VIEW_2D);
   let utcTitle = $derived(settingsStore.isUtc ? 'Switch to local time' : 'Switch to UTC');
 
   function toggleRtx() {
@@ -43,11 +44,13 @@
         onchange={() => uiStore.setToggle('hideUnselected', uiStore.hideUnselected)} />
       Spotlight
     </label>
-    <label class="toggle-label" title="Show orbit trajectories">
-      <Checkbox bind:checked={uiStore.showOrbits}
-        onchange={() => uiStore.setToggle('showOrbits', uiStore.showOrbits)} />
-      Orbits
-    </label>
+    {#if !map}
+      <label class="toggle-label" title="Show background orbit trajectories">
+        <Checkbox bind:checked={uiStore.showOrbits}
+          onchange={() => uiStore.setToggle('showOrbits', uiStore.showOrbits)} />
+        Orbits
+      </label>
+    {/if}
   </div>
 {/snippet}
 {#snippet windowContent()}
@@ -57,19 +60,21 @@
     {/if}
     <div class="section">
       <div class="section-header">Rendering</div>
-      {#if isCustomized}
-        <button type="button" class="toggle-label" title={rtxTitle} onclick={toggleRtx}>Customized…</button>
-      {:else}
-        <label class="toggle-label" title={rtxTitle}>
-          <Checkbox checked={rtxChecked} onchange={toggleRtx} />
-          RTX
-        </label>
-      {/if}
-      <label class="toggle-label" title="Show star skybox background">
+      {#if !map}
+        {#if isCustomized}
+          <button type="button" class="toggle-label" title={rtxTitle} onclick={toggleRtx}>Customized…</button>
+        {:else}
+          <label class="toggle-label" title={rtxTitle}>
+            <Checkbox checked={rtxChecked} onchange={toggleRtx} />
+            RTX
+          </label>
+        {/if}
+        <label class="toggle-label" title="Show star skybox background">
           <Checkbox bind:checked={uiStore.showSkybox}
             onchange={() => uiStore.setToggle('showSkybox', uiStore.showSkybox)} />
           Skybox
         </label>
+      {/if}
       {#if uiStore.nightToggleVisible}
         <label class="toggle-label" title="Show city lights on dark side">
           <Checkbox bind:checked={uiStore.showNightLights}
@@ -82,11 +87,13 @@
     {#if uiStore.earthTogglesVisible}
       <div class="section">
         <div class="section-header">Earth</div>
-        <label class="toggle-label" title="Show cloud layer on Earth">
-          <Checkbox bind:checked={uiStore.showClouds}
-            onchange={() => uiStore.setToggle('showClouds', uiStore.showClouds)} />
-          Clouds
-        </label>
+        {#if !map}
+          <label class="toggle-label" title="Show cloud layer on Earth">
+            <Checkbox bind:checked={uiStore.showClouds}
+              onchange={() => uiStore.setToggle('showClouds', uiStore.showClouds)} />
+            Clouds
+          </label>
+        {/if}
         <label class="toggle-label" title="Show country border outlines">
           <Checkbox bind:checked={uiStore.showCountries}
             onchange={() => uiStore.setToggle('showCountries', uiStore.showCountries)} />
@@ -113,10 +120,12 @@
                 onchange={() => uiStore.setMarkerGroupVisible('observer', !(uiStore.markerVisibility['observer'] ?? false))} />
               Location
             </label>
-            <label class="toggle-label" title="Show antenna beam cone in 3D view">
-              <Checkbox checked={beamStore.coneVisible} onchange={() => beamStore.setConeVisible(!beamStore.coneVisible)} />
-              Beam Cone
-            </label>
+            {#if !map}
+              <label class="toggle-label" title="Show antenna beam cone in 3D view">
+                <Checkbox checked={beamStore.coneVisible} onchange={() => beamStore.setConeVisible(!beamStore.coneVisible)} />
+                Beam Cone
+              </label>
+            {/if}
           {/if}
           {#if uiStore.viewMode === ViewMode.VIEW_SKY}
             <label class="toggle-label" title="Show azimuth/elevation reference grid">
