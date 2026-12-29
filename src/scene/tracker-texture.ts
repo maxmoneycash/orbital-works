@@ -74,9 +74,15 @@ export function trackerTexture(url: string, kind: ImageKind | null, smaller?: st
       const img = new Image();
       pending.add(img);
       img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        pending.delete(img);
+      img.onload = async () => {
         img.onload = img.onerror = null;
+        // Start decoding optional detail while the flight still has a
+        // preview. Otherwise WebGL can do it synchronously on the first draw.
+        if (!kind && img.decode) {
+          try { await img.decode(); }
+          catch { cancel(); return; }
+        }
+        if (!pending.delete(img)) return; // The deadline may have passed during decode.
         show(img, rank);
         if (rank === 2 || !pending.size) cancel();
       };

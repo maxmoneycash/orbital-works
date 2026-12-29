@@ -165,6 +165,23 @@ try {
   assert.equal(failed.u.hasDisplacement.value, 0);
   assert.equal(failed.moonPaths().length, 3, 'no per-frame retries');
 
+  const decoding = await startup(false);
+  decoding.image(small).onload();
+  await decoding.approach();
+  let finish;
+  decoding.image(color).decode = () => new Promise(resolve => { finish = resolve; });
+  decoding.image(relief).decode = async () => { throw Error('bad image'); };
+  decoding.image(color).onload();
+  decoding.image(relief).onload();
+  await settle();
+  decoding.frame(2);
+  assert.equal(decoding.u.map.value.image.path, small, 'keep drawing the preview during decode');
+  assert.equal(decoding.u.hasDisplacement.value, 0);
+  finish();
+  await settle();
+  decoding.frame(2);
+  assert.equal(decoding.u.map.value.image.path, color);
+
   const direct = await startup(false, 'base');
   direct.image(small).onload();
   await settle();
@@ -173,7 +190,10 @@ try {
   let freed = 0;
   direct.u.map.value.addEventListener('dispose', () => freed++);
   direct.image(color).onload();
+  direct.image(relief).decode = () => new Promise(resolve => { finish = resolve; });
+  direct.image(relief).onload();
   mock.timers.tick(45000);
+  finish();
   await settle();
   assert.equal(freed, 0, 'keep the preview until the replacement is bound');
   direct.frame(2);
