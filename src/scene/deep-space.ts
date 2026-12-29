@@ -102,6 +102,7 @@ export class DeepSpaceLayer {
   /** Another mission is being flown: leave Roman's downlink unlabelled. */
   quiet = false;
   onPickRoman: (() => void) | null = null;
+  onLoadModel: (() => void) | null = null;
 
   private ds: DeepSpace | null = null;
   /** What the tables hold as published, and the longer path the Roman mission flies while it is on. */
@@ -233,6 +234,7 @@ export class DeepSpaceLayer {
   loadModel(retry = false) {
     if (uiStore.romanModel !== (retry ? 'failed' : 'idle')) return;
     uiStore.romanModel = 'loading';
+    this.onLoadModel?.();
     this.orbit.load(this.camera).then(
       () => { this.orbit.setLive(this.live); uiStore.romanModel = 'ready'; },
       (e) => { console.warn('[deep-space] Roman model unavailable', e); uiStore.romanModel = 'failed'; },

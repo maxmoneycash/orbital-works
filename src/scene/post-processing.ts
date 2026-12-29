@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import type { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import type { AntiAliasing } from '../graphics';
 
 export class PostProcessing {
@@ -17,6 +17,8 @@ export class PostProcessing {
    * Off unless asked for (the Roman story's close shots).
    */
   private aoPass: GTAOPass | null = null;
+  private aoType: typeof GTAOPass | 'idle' | 'loading' | 'failed' = 'idle';
+  private aoRequested = false;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -58,14 +60,36 @@ export class PostProcessing {
     this.composer.render();
   }
 
+  /** Fetch the shaders alongside Roman. Only a live close-up frame may
+   * allocate render targets, so an interrupted flight can't turn AO on. */
+  prepareAO() {
+    if (this.aoType !== 'idle') return;
+    this.aoType = 'loading';
+    void import('three/examples/jsm/postprocessing/GTAOPass.js').then(
+      ({ GTAOPass }) => { this.aoType = GTAOPass; },
+      (error) => { this.aoType = 'failed'; console.warn('Ambient occlusion unavailable', error); },
+    );
+  }
+
   /** Ambient occlusion over `radius` world units, or off. */
   setAO(on: boolean, radius = 0.01) {
-    if (!on) { if (this.aoPass) this.aoPass.enabled = false; return; }
+    if (!on) {
+      this.aoRequested = false;
+      if (this.aoPass) this.aoPass.enabled = false;
+      return;
+    }
     if (!this.aoPass) {
+      // Retry a failed import on a fresh approach, never on every frame.
+      if (!this.aoRequested) {
+        this.aoRequested = true;
+        if (this.aoType === 'failed') this.aoType = 'idle';
+        this.prepareAO();
+      }
+      if (typeof this.aoType !== 'function') return;
       const size = new THREE.Vector2();
       this.composer.renderer.getSize(size);
-      this.aoPass = new GTAOPass(this.scene, this.camera, size.x, size.y);
-      this.aoPass.output = GTAOPass.OUTPUT.Default;
+      this.aoPass = new this.aoType(this.scene, this.camera, size.x, size.y);
+      this.aoPass.output = this.aoType.OUTPUT.Default;
       this.composer.insertPass(this.aoPass, 1);
       this.composer.setSize(size.x, size.y);
     }

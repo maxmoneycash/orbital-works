@@ -17,7 +17,7 @@
   import RomanStory from './roman/RomanStory.svelte';
   import GuideRing from './GuideRing.svelte';
   import StarshipFilm from './StarshipFilm.svelte';
-  import VoyageView from './VoyageView.svelte';
+  import VoyageEntry from './VoyageEntry.svelte';
   import MoonBase from './MoonBase.svelte';
   import Flight from './Flight.svelte';
   import { worldStore } from '../stores/world.svelte';
@@ -105,7 +105,7 @@
     load={() => import('./telemetry/TelemetryPanel.svelte')} />
   <Flight />
   <MoonBase />
-  <VoyageView />
+  <VoyageEntry />
   <StarshipFilm />
 </div>
 

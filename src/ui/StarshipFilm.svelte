@@ -22,7 +22,7 @@
   import { gameStore } from '../stores/game.svelte';
   import { careerStore } from '../stores/career.svelte';
   import { isLite } from '../lite';
-  import CatchGame from './CatchGame.svelte';
+  import { loadDeadline } from '../voyage/deadline';
 
   const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const CLOSE = svg('<path d="M4 4l8 8M12 4l-8 8"/>'), SKIP = svg('<path d="M3.500 3.500L9 8l-5.500 4.500zM12.300 3.500v9"/>');
@@ -50,6 +50,20 @@
   /** The 3D cannot run here: the picture stays, and the button goes straight to the mission. */
   let failed = $state(false);
   const retryable = $derived(failed && (mode === 'free' || (mode === 'pad' && catching)));
+  // Start the game and its pad together. Keep the same request across
+  // visits, including its stylesheet. Vite can't retry failed CSS in place.
+  let CatchGame = $state<typeof import('./CatchGame.svelte').default>();
+  let gameRequest: Promise<typeof import('./CatchGame.svelte')> | undefined;
+  let gameFailed = $state(false);
+  function loadGame() {
+    if (!catching || failed || CatchGame) return;
+    gameFailed = false;
+    const deadline = loadDeadline(document, () => { gameFailed = true; });
+    gameRequest ??= import('./CatchGame.svelte');
+    void gameRequest.then(m => { if (deadline.stop()) CatchGame = m.default; }, deadline.fail);
+    return () => { deadline.stop(); };
+  }
+  $effect(loadGame);
   let handedOff = $state(false);
   let queuedLaunch = 0;
   let phase = $state('');
@@ -324,10 +338,10 @@
     else if (e.data.phase === 'fail' && mode === 'launch') leave();
   }
   function onKey(e: KeyboardEvent) {
-    if (!mode || (catching && !failed) || (mode === 'pad' && worldStore.scene !== 'pad')) return;
+    if (!mode || (catching && CatchGame && !failed) || (mode === 'pad' && worldStore.scene !== 'pad')) return;
     // On the pad the tracker's shortcuts are not there to press.
     if (mode === 'pad') e.stopImmediatePropagation();
-    if (e.key === 'Escape' && !e.repeat && (mode !== 'pad' || queuedLaunch || pressed || retryable)) leave();
+    if (e.key === 'Escape' && !e.repeat && (mode !== 'pad' || queuedLaunch || pressed || catching)) leave();
   }
 
   /** Nothing under a full screen can be reached by the keyboard or a screen reader, but the strip of places can. */
@@ -352,6 +366,13 @@
 
 <svelte:window onmessage={onMessage} onkeydowncapture={onKey} />
 
+{#snippet loading(progress: number)}
+  <div class="catch-title">
+    <h1>Catch</h1>
+    <i role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i>
+  </div>
+{/snippet}
+
 {#if mode}
   <div class="starship" class:door={shown === 'pad' || (shown === 'free' && phase !== 'ready')} class:live class:rest={resting} class:up={shown === 'launch' || worldStore.shown.pad} style="--blend: {BLEND}ms" bind:this={root} role={shown === 'pad' ? undefined : 'dialog'}
     aria-label={shown === 'pad' ? undefined : shown === 'launch' ? 'Starship launch' : 'Starship Evolution'} out:fade={{ duration: still || shown === 'pad' ? 0 : 450 }}>
@@ -366,7 +387,22 @@
         <iframe bind:this={frame} title={shown === 'free' ? 'Starship Evolution' : 'Starship launch'} allow="autoplay; fullscreen" inert={shown === 'pad' && !flying}
           src={address(shown)} onload={frameLoaded}></iframe>
       {/key}
-      {#if shown === 'pad' && catching}<CatchGame {frame} ready={live} lift={climb} leave={() => worldStore.go({ stop: 'pad' })} />{/if}
+      {#if shown === 'pad' && catching}
+        {#if CatchGame}
+          <CatchGame {frame} ready={live} lift={climb} {loading} leave={() => worldStore.go({ stop: 'pad' })} />
+        {:else}
+          {#if gameFailed}
+            <div class="pl unavailable">
+              <h1>Catch</h1>
+              <p role="alert">The game didn’t load.</p>
+              <button class="pl-go" onclick={() => location.reload()}>Reload</button>
+            </div>
+          {:else}
+            {@render loading(0)}
+          {/if}
+          <button class="leave back" aria-label="Back" onclick={() => leave()}>{@html CLOSE}</button>
+        {/if}
+      {/if}
     {/if}
     {#if shown === 'free' || retryable}
       <button class="leave" class:away={inside} aria-label="Back to the launch pad" title="Back to the launch pad" onclick={() => leave()}>{@html CLOSE}</button>
@@ -390,6 +426,15 @@
   .door iframe { opacity: 0; }
   .door.live iframe { opacity: 1; transition: opacity 0.9s ease-out; }
   .door.live:not(.up) iframe { transition: none; }
+  .catch-title { position: absolute; inset: auto 0 0; padding: 200px 40px calc(40px + env(safe-area-inset-bottom)); background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), transparent); pointer-events: none; color: white; }
+  .catch-title h1 { margin: 0; font: 400 clamp(64px, 10.5vw, 168px)/0.88 'Instrument Serif', 'Iowan Old Style', Georgia, serif; letter-spacing: -0.026em; }
+  .catch-title i { display: block; margin-top: 28px; width: min(220px, 50vw); height: 2px; border-radius: 2px; background: linear-gradient(90deg, #fff calc(var(--k) * 100%), rgba(255, 255, 255, 0.22) 0); }
+  .leave.back { top: calc(18px + env(safe-area-inset-top)); left: calc(26px + env(safe-area-inset-left)); right: auto; }
+  @media (max-width: 760px) {
+    .catch-title { padding: 200px 22px calc(24px + env(safe-area-inset-bottom)); }
+    .leave.back { left: calc(8px + env(safe-area-inset-left)); }
+  }
+  @media (max-height: 480px) { .catch-title { padding-bottom: calc(16px + env(safe-area-inset-bottom)); } }
   .unavailable {
     position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 16px;
     padding: 22px calc(22px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(22px + env(safe-area-inset-left));

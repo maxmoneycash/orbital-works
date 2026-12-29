@@ -6,7 +6,7 @@
   high, how fast, what fuel is left, and nothing else.
 -->
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import { fade } from 'svelte/transition';
   import { AHEAD, HELD, STEP, type Craft, type End, type Flight, type Hand, type Wreck } from '../catch/flight';
   import { SHIP, type ShipReturn } from '../catch/ship';
@@ -18,7 +18,15 @@
   import { ShareFeedback } from './shared/share-feedback.svelte';
   import { ICON_SOUND_OFF, ICON_SOUND_ON } from './shared/icons';
 
-  let { frame, ready, lift = 0, leave }: { frame: HTMLIFrameElement | undefined; /** The launch site is there to be drawn on. */ ready: boolean; /** Leaving: how far the camera has climbed away, 0 to 1. */ lift?: number; leave: () => void } = $props();
+  let { frame, ready, lift = 0, leave, loading }: {
+    frame: HTMLIFrameElement | undefined;
+    /** The launch site is there to be drawn on. */
+    ready: boolean;
+    /** Leaving: how far the camera has climbed away, 0 to 1. */
+    lift?: number;
+    leave: () => void;
+    loading: Snippet<[number]>;
+  } = $props();
 
   interface Site { catchBegin(o: object): object | false; catchFrame(s: object, dt: number, real: number): object | null; catchCue(k: string): void; catchSound(on: boolean): void; g3: { v: { progress?: number } | null; etx: boolean; spPre: boolean } }
   // A network error page has a window but no document readable by the game.
@@ -217,7 +225,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="hands" class:fly={stage === 'fly'} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onlostpointercapture={up} oncontextmenu={(e) => e.preventDefault()}></div>
   {#if dark && begun}<div class="dark" transition:fade={{ duration: calm ? 0 : 260 }}></div>{/if}
-  {#if !begun}<div class="title" out:fade={{ duration: 400 }}><h1>Catch</h1><i class="load" role="progressbar" aria-label="Loading" aria-valuenow={Math.round(progress * 100)} style="--k: {0.06 + progress * 0.94}"></i></div>{/if}
+  {#if !begun}<div out:fade={{ duration: calm ? 0 : 400 }}>{@render loading(progress)}</div>{/if}
 
   {#if stage === 'fly'}
     <div class="read"><b bind:this={high}></b><span><i bind:this={speed}></i> m/s</span><div class="tank"><i bind:this={tank}></i></div></div>
@@ -248,13 +256,11 @@
 
 <style>
   .catch { --edge: 40px; --low: calc(40px + env(safe-area-inset-bottom)); position: absolute; inset: 0; color: #fff; font: 400 16px/1.5 'Geist', ui-sans-serif, system-ui, sans-serif; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; overflow: hidden; }
-  h1, h2 { margin: 0; font: 400 clamp(64px, 10.5vw, 168px)/0.88 'Instrument Serif', 'Iowan Old Style', Georgia, serif; letter-spacing: -0.026em; text-wrap: balance; }
+  h2 { margin: 0; font: 400 clamp(64px, 10.5vw, 168px)/0.88 'Instrument Serif', 'Iowan Old Style', Georgia, serif; letter-spacing: -0.026em; text-wrap: balance; }
   p { margin: 0; } i, em { font-style: normal; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; } button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 27px; }
   .hands { position: absolute; inset: 0; touch-action: none; } .hands.fly { cursor: none; }
   .dark { position: absolute; inset: 0; background: #000; pointer-events: none; }
-  .title { position: absolute; left: 0; right: 0; bottom: 0; padding: 200px var(--edge) var(--low); background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), transparent); pointer-events: none; }
-  .load { display: block; margin-top: 28px; width: min(220px, 50vw); height: 2px; border-radius: 2px; background: linear-gradient(90deg, #fff calc(var(--k) * 100%), rgba(255, 255, 255, 0.22) 0); }
 
   .read { position: absolute; left: calc(var(--edge) + env(safe-area-inset-left)); bottom: var(--low); pointer-events: none; font-variant-numeric: tabular-nums; text-shadow: 0 0 30px rgba(0, 0, 0, 0.45); }
   .read b { display: block; font-size: clamp(64px, 7.6vw, 122px); font-weight: 600; line-height: 0.84; letter-spacing: -0.055em; } .read span { display: block; margin-top: 16px; font-size: 21px; font-weight: 500; line-height: 1.2; transition: color 0.2s; } .read :global(.late) { color: #ffb35c; }

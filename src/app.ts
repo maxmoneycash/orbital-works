@@ -951,6 +951,7 @@ export class App {
 
     // Deep space: Roman's trajectory to L2, its neighbours there, its downlink.
     this.deepSpace = new DeepSpaceLayer(this.camera3d, overlay, this.renderer);
+    this.deepSpace.onLoadModel = () => { if (!uiStore.isMobile) this.postProcessing.prepareAO(); };
     this.scene3d.add(this.deepSpace.group);
     this.deepSpace.onPickRoman = () => worldStore.go({ stop: 'roman' });
     // The launch pad, where it stands.

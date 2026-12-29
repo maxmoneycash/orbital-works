@@ -1,8 +1,11 @@
 // Drive the page's own listeners on both sides of the Starship mount.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mock } from 'node:test';
+import { setImmediate as turn } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import { transformSync } from 'esbuild';
+import { loadDeadline } from '../../src/voyage/deadline';
 
 const html = readFileSync('index.html', 'utf8');
 const inline = html.match(/<\/nav>\s*<script>([\s\S]*?)<\/script>/)![1];
@@ -45,7 +48,12 @@ function pad(still = false) {
     return event.defaultPrevented;
   };
   return {
-    trips, send, credits, worldStore, dataset, door, mount: () => runInNewContext(code + '\n({ onKey, leave })', context),
+    trips, send, credits, worldStore, dataset, door,
+    mount: (fetchChunk?: (path: string) => Promise<unknown>) => runInNewContext(
+      code.replaceAll('import(', 'fetchChunk(') + `
+      ({ onKey, leave, loadGame, open: worldStore.pad.open, get game() { return CatchGame; }, get failed() { return gameFailed; } })`,
+      Object.assign(context, { loadDeadline, fetchChunk, isLite: true }),
+    ),
     flush: () => timers.forEach(fn => fn()),
     wheel: (deltaY: number, timeStamp = 0, deltaMode = 0) => send('wheel', { deltaX: 0, deltaY, deltaMode, timeStamp }),
     touch: (type: string, ...ys: number[]) => send('touch' + type, { touches: ys.map(clientY => ({ clientX: 10, clientY })) }),
@@ -139,3 +147,44 @@ for (const mounted of [false, true]) {
   assert(!p.worldStore.auto && p.trips[0] === 'pad', 'an early cancellation cannot relaunch');
 }
 console.log('ok   Escape and return before mount, during launch and before the handoff');
+
+// Flush the game's effect at the same boundaries as a real pad change.
+mock.timers.enable({ apis: ['setTimeout'] });
+try {
+  for (const action of ['leave', 'timeout', 'offline', 'play']) {
+    const p = pad(true), module = Promise.withResolvers<object>();
+    let requests = 0;
+    const controls = p.mount(path => {
+      assert.equal(path, './CatchGame.svelte');
+      requests++;
+      return module.promise;
+    });
+    controls.loadGame();
+    assert.equal(requests, 0, 'a pad visit needs no game');
+    await controls.open('catch');
+    const stop = controls.loadGame();
+    assert.equal(requests, 1, 'start before the frame is ready');
+    if (action === 'leave') {
+      controls.onKey({ key: 'Escape', stopImmediatePropagation() {} });
+      assert.deepEqual(p.trips, ['pad']);
+      stop();
+      await controls.open();
+    }
+    if (action === 'timeout') mock.timers.tick(15_000);
+    if (action === 'offline') module.reject(Error('offline'));
+    else module.resolve({ default: true });
+    await turn();
+    assert.equal(controls.failed, action === 'timeout' || action === 'offline');
+    assert.equal(!!controls.game, action === 'play', 'ignore a late game on ' + action);
+    if (action === 'leave') {
+      await controls.open('catch');
+      controls.loadGame();
+      await turn();
+      assert(controls.game && requests === 1, 'reuse the download on return');
+    }
+    stop();
+  }
+} finally {
+  mock.timers.reset();
+}
+console.log('ok   deferred Catch, Escape, return, timeout and offline recovery');

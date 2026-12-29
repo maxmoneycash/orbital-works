@@ -11,6 +11,7 @@
   and nothing to earn.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { uiStore } from '../stores/ui.svelte';
   import { worldStore, BLEND } from '../stores/world.svelte';
@@ -28,6 +29,10 @@
   import { ShareFeedback } from './shared/share-feedback.svelte';
   import { ICON_SOUND_ON, ICON_SOUND_OFF, ICON_STARSHIP } from './shared/icons';
   import { isLite } from '../lite';
+
+  let { firstVisit, isolate }: { isolate: (top: HTMLElement) => void; firstVisit: () => {
+    pending: ((ready: boolean) => void) | null; seen: boolean; hurryOnArrival: boolean;
+  } } = $props();
 
   const svg = (d: string) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const I = {
@@ -155,6 +160,7 @@
   function leave() { worldStore.go({ stop: 'deep', near: mode!, people }); }
   /** Who waits for the picture to be on the screen; and whether it was there before this was, brought by the line. */
   let pending: ((ready: boolean) => void) | null = null, seen = false;
+  ({ pending, seen, hurryOnArrival } = untrack(() => firstVisit()));
   function tell(ready: boolean) {
     pending?.(ready);
     pending = null;
@@ -848,29 +854,6 @@
     dialog.showModal();
     return { destroy: () => dialog.close() };
   }
-
-  // Nothing under a full screen can be reached by the keyboard or a screen reader.
-  $effect(() => {
-    if (!root || worldStore.scene !== 'place') return; const mine = new Set<HTMLElement>(), top = root;
-    // The tracker mounts panels behind the picture. Watch only the
-    // ancestors whose new children could receive focus outside the scene.
-    const hush = () => {
-      for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) {
-        for (const el of up.parentElement.children) {
-          if (el !== up && el instanceof HTMLElement && !el.inert && !('world' in el.dataset)) {
-            el.inert = true;
-            mine.add(el);
-          }
-        }
-      }
-    };
-    const observer = new MutationObserver(hush);
-    for (let up: Element = top; up.parentElement && up !== document.body; up = up.parentElement) {
-      observer.observe(up.parentElement, { childList: true });
-    }
-    hush();
-    return () => { observer.disconnect(); for (const el of mine) el.inert = false; delete document.documentElement.dataset.sky; };
-  });
 </script>
 
 <svelte:document onvisibilitychange={visibilityChanged} />
@@ -879,7 +862,7 @@
 {#snippet bit(label: string, html: string, press: () => void)}<button class="bit" aria-label={label} data-tip={touch ? undefined : label} onclick={press}>{@html html}</button>{/snippet}
 
 {#if mode}
-  <div class="deep" class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root}
+  <div class="deep" use:isolate class:quiet inert={!worldStore.shown.place} class:up={worldStore.shown.place} style="--blend: {BLEND}ms" bind:this={root}
     onpointerdowncapture={beginTap} onclickcapture={guardClick} onfocusin={stir}
     role="dialog" aria-label={place ? `${place.name}, from the inside` : 'Deep space'}>
     {#if !place}

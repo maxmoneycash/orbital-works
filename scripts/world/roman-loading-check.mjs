@@ -43,7 +43,10 @@ for (const direct of [false, true]) {
   const shadow = layer.orbit.sunLight.shadow;
   assert(!shadow.autoUpdate && !shadow.needsUpdate, 'no Roman shadow target on construction');
   const loads = [];
+  let preparations = 0;
+  layer.onLoadModel = () => { preparations++; };
   layer.orbit.load = async () => {
+    assert.equal(preparations, loads.length + 1, 'preparation starts alongside the model');
     const job = Promise.withResolvers();
     loads.push(job);
     await job.promise;
@@ -67,6 +70,7 @@ for (const direct of [false, true]) {
   assert(layer.trackHead(1).distanceTo(layer.roman.draw) < 1e-6);
   assert(marker.visible && marker.position.equals(layer.roman.draw));
   assert.equal(loads.length, direct ? 1 : 0, 'tracking Roman from Earth needs only its trajectory');
+  assert.equal(preparations, loads.length, 'no extra shading on Earth');
   assert.equal(uiStore.romanModel, direct ? 'loading' : 'idle');
   assert(!shadow.autoUpdate && !shadow.needsUpdate);
   layer.setLive('#22aa22');
@@ -111,6 +115,7 @@ for (const direct of [false, true]) {
   assert(marker.visible && !layer.orbit.holder.visible && !shadow.autoUpdate);
   layer.loadModel();
   assert.equal(loads.length, direct ? 1 : 2, 'reuse the installed model');
+  assert.equal(preparations, loads.length, 'one preparation per model request');
   layer.dispose();
 }
 console.log('Roman tracks without its model, loads once on intent or approach, and recovers on explicit retry.');
