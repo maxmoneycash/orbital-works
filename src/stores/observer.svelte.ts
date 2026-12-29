@@ -64,6 +64,19 @@ class ObserverStore {
     return this.setLocation({ lat, lon, alt: alt ?? 0, name: '' });
   }
 
+  /** Keep a measured altitude, including zero. If the device has none, use
+   * the same terrain lookup and late-edit protection as a dropped pin. */
+  setFromPosition(coords: GeolocationCoordinates) {
+    const lat = Number(coords.latitude.toFixed(4));
+    const lon = Number(coords.longitude.toFixed(4));
+    if (coords.altitude == null) {
+      void this.prepareElevation();
+      this.setFromSurface(lat, lon);
+    } else {
+      this.setFromLatLon(lat, lon, Math.max(0, Math.round(coords.altitude)));
+    }
+  }
+
   private elevation: Promise<void> | null = null;
   private altitudeRequest = -1;
   altitudeStatus = $state<'idle' | 'loading' | 'unavailable'>('idle');
@@ -121,12 +134,17 @@ class ObserverStore {
       this.locating = false;
       this.locationFailed = true;
     };
-    if (!navigator.geolocation) return fail();
-    navigator.geolocation.getCurrentPosition(pos => {
-      if (this.request !== request) return;
-      this.locating = false;
-      apply(pos);
-    }, fail, { enableHighAccuracy: true, timeout: 15000 });
+    try {
+      const geo = navigator.geolocation;
+      if (!geo) return fail();
+      geo.getCurrentPosition(pos => {
+        if (this.request !== request) return;
+        this.locating = false;
+        apply(pos);
+      }, fail, { enableHighAccuracy: true, timeout: 15000 });
+    } catch {
+      fail();
+    }
   }
 
   /** Format location as a display string (for UI, not the name field) */

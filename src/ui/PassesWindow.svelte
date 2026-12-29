@@ -8,7 +8,7 @@
   import { sourcesStore } from '../stores/sources.svelte';
   import { timeStore } from '../stores/time.svelte';
   import { ICON_PASSES, ICON_DOPPLER, ICON_ECLIPSE, ICON_SUN, ICON_FILTER, ICON_EDIT } from './shared/icons';
-  import { formatMHz, formatMHzRange, fmtDuration, dayKeyTz, nextDayKeyTz, getDateComponentsTz } from '../format';
+  import { formatMHz, formatMHzRange, formatPassElevation, fmtDuration, dayKeyTz, nextDayKeyTz, getDateComponentsTz } from '../format';
   import { satColorCss } from '../constants';
   import { epochToUnix } from '../astro/epoch';
   import { passEpoch, passTimeRange } from '../passes/pass-time';
@@ -268,14 +268,14 @@
         <div class="day-header" style="top:{headerH}px">{dayLabel(pass.aosEpoch)} · {settingsStore.timezoneAbbrAt(epochToUnix(pass.aosEpoch))}</div>
       {/if}
       <div class="pass-row" class:active class:selected>
-        <button type="button" class="pass-plot" title="Show polar plot" aria-pressed={selected} aria-current={active ? 'time' : undefined} onclick={() => openPolar(pass, sourceIndex)}>
+        <button type="button" class="pass-plot" class:clock-change={times.zoneChanged} title="Show polar plot" aria-pressed={selected} aria-current={active ? 'time' : undefined} onclick={() => openPolar(pass, sourceIndex)}>
           <span class="td td-sat">
             <svg class="color-dot" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill={satColorCss(uiStore.passColorIndex(pass))}/></svg>
             <span class="sat-name" title={pass.satName}>{pass.satName}</span>
           </span>
           <span class="td td-time" title={times.detail}>{times.start} <span class="arrow">&rarr;</span> {times.end}{times.suffix}</span>
           <span class="td td-dur">{fmtDuration(pass.durationSec)}</span>
-          <span class="td td-el {elClass(pass.maxEl)}">{#if uiStore.isMobile}Max&nbsp;{/if}{pass.maxEl.toFixed(1)}&deg;</span>
+          <span class="td td-el {elClass(pass.maxEl)}">{#if uiStore.isMobile}Max&nbsp;{/if}{formatPassElevation(pass.maxEl)}</span>
           <span class="td td-mag {magClass(pass)}" title={magTooltip(pass)}>
             {#if uiStore.isMobile}Mag&nbsp;{/if}
             {#if pass.sunAlt > 0 && !pass.eclipsed}<span class="sun-icon">{@html ICON_SUN}</span>{/if}
@@ -612,6 +612,7 @@
   /* Column widths — shared between header and body */
   .th-sat, .td-sat { flex: 1; min-width: 0; }
   .th-time, .td-time { width: 140px; text-align: center; flex-shrink: 0; }
+  .td-time { min-width: max-content; padding-inline: 5px; }
   .th-dur, .td-dur { width: 52px; text-align: right; flex-shrink: 0; }
   .th-el,  .td-el  { width: 48px; text-align: right; flex-shrink: 0; }
   .th-mag, .td-mag { width: 46px; text-align: right; flex-shrink: 0; }
@@ -719,7 +720,8 @@
     }
     .td-sat { grid-area: sat; }
     .sat-name { font-size: 12px; color: var(--text); }
-    .td-time { grid-area: time; width: auto; text-align: right; }
+    .td-time { grid-area: time; width: auto; padding: 0; text-align: right; }
+    :global(.sheet) .filter-bar-row :global(.sel) { field-sizing: content; }
     .td-dur { grid-area: dur; width: auto; text-align: left; color: var(--text-ghost); }
     .td-el { grid-area: el; width: auto; }
     .td-mag { grid-area: mag; width: auto; }
@@ -744,6 +746,17 @@
     .sat-name { font-size: 11.5px; }
     .td-time { text-align: left; font-size: 10.5px; }
     .td-dur { text-align: right; }
+  }
+
+  /* A change such as GMT+11 to GMT+10:30 needs the entire time line.
+     Keep the same two rows so the virtual list and actions stay aligned. */
+  @media (max-width: 449px) {
+    .pass-plot.clock-change {
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
+      grid-template-areas: "sat dur el mag" "time time time time";
+      column-gap: 4px;
+    }
+    .clock-change .td-time { text-align: left; }
   }
 
   .pass-progress {

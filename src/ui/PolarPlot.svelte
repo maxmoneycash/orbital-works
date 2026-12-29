@@ -9,9 +9,10 @@
   import { initHiDPICanvas } from './shared/canvas';
   import { chart, pointerHitRadius } from './shared/touch-metrics';
   import { moonPositionECI } from '../astro/moon-observer';
-  import { sunDirectionECI } from '../astro/sun-core';
+  import { sunPositionECI } from '../astro/sun-core';
   import { getAzEl } from '../astro/az-el';
   import { epochToDate, epochToGmst } from '../astro/epoch';
+  import { formatPassElevation } from '../format';
   import { passEpoch } from '../passes/pass-time';
   import { observerStore } from '../stores/observer.svelte';
 
@@ -235,8 +236,8 @@
         const ep = epoch;
         const gmstRad = epochToGmst(ep) * DEG2RAD;
         const obs = observerStore.location;
-        const sunDir = sunDirectionECI(ep);
-        const sunAzEl = getAzEl(sunDir.x * 1e6, sunDir.y * 1e6, sunDir.z * 1e6, gmstRad, obs.lat, obs.lon, obs.alt);
+        const sun = sunPositionECI(ep);
+        const sunAzEl = getAzEl(sun.x, sun.y, sun.z, gmstRad, obs.lat, obs.lon, obs.alt);
         if (sunAzEl.el > 0) {
           const moonEci = moonPositionECI(ep);
           const moonAzEl = getAzEl(moonEci.x, moonEci.y, moonEci.z, gmstRad, obs.lat, obs.lon, obs.alt);
@@ -336,7 +337,7 @@
         </div>
         <div class="line">
           <span class="name" title={pass.satName}><i></i>{pass.satName}</span>
-          <span>Max {pass.maxEl.toFixed(0)}°</span>
+          <span>Max {formatPassElevation(pass.maxEl)}</span>
         </div>
         {#if now < pass.aosEpoch}
           <div>AOS in {countdown((pass.aosEpoch - now) * 86400)}</div>

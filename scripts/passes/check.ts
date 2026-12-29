@@ -1,7 +1,10 @@
 /** Predictable worker replies and the real Svelte store, without a browser.
  * Run with npx tsx scripts/passes/check.ts from the repository root. */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mock } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { transformSync } from 'esbuild';
 import { ui } from '../world/ui-fixture';
 import { defaultDopplerPassIndex, passTimeRange } from '../../src/passes/pass-time';
 import { dateToEpoch } from '../../src/astro/epoch';
@@ -13,11 +16,13 @@ import type { PassRequest, PassResponse, PassPartial, PassProgress, SatellitePas
 
 class TestWorker {
   static latest: TestWorker;
+  static requests = 0;
+  request!: PassRequest;
   terminated = false;
   onerror?: (error: { message: string }) => void;
   onmessage?: (event: { data: PassResponse | PassPartial | PassProgress }) => void;
   constructor() { TestWorker.latest = this; }
-  postMessage() {}
+  postMessage(data: PassRequest) { this.request = data; TestWorker.requests++; }
   terminate() { this.terminated = true; }
   reply(data: PassResponse | PassPartial | PassProgress) { this.onmessage?.({ data }); }
 }
@@ -147,13 +152,13 @@ function range(from: string, to: string) {
   return passTimeRange({ aosEpoch: dateToEpoch(new Date(from)), losEpoch: dateToEpoch(new Date(to)) }, west);
 }
 assert.deepEqual(range('2027-01-01T07:57:00Z', '2027-01-01T08:04:00Z'), {
-  start: '23:57:00', end: '00:04:00', suffix: ' +1',
+  start: '23:57:00', end: '00:04:00', zoneChanged: false, suffix: ' +1',
   detail: '2026-12-31 23:57:00 PST → 2027-01-01 00:04:00 PST',
 });
 assert.equal(passTimeRange({ aosEpoch: 26365.999, losEpoch: 26366.001 }, west).suffix, '',
   'midnight UTC does not change a Pacific calendar day');
 assert.deepEqual(range('2026-11-01T08:55:00Z', '2026-11-01T09:05:00Z'), {
-  start: '01:55:00', end: '01:05:00', suffix: ' PST',
+  start: '01:55:00', end: '01:05:00', zoneChanged: true, suffix: ' PST',
   detail: '2026-11-01 01:55:00 PDT → 2026-11-01 01:05:00 PST',
 });
 assert.equal(range('2026-03-08T09:55:00Z', '2026-03-08T10:05:00Z').suffix, ' PDT');
@@ -299,6 +304,7 @@ try {
   assert.ok(ui.passChoicePending && ui.nearbyComputing && ui.passesComputing);
   mock.timers.tick(250);
   ui.passFilterInteracting = true;
+  mock.timers.tick(300); // The second control is held before its first move.
   ui.setPassHorizonMask([{ az: 0, minEl: 10 }]);
   mock.timers.tick(1000);
   assert.equal(refreshes, 1, 'the previous timer must not interrupt a drag');
@@ -322,6 +328,110 @@ try {
   ui.resetPassFilters();
 }
 console.log('ok   mobile chart visibility, immediate invalidation and one replacement per group of edits');
+
+// Drive the real selection actions and frame update independently. A worker
+// message can land after a click but before the next frame, especially on a phone.
+{
+  const app = readFileSync('src/app.ts', 'utf8');
+  const methods = app.slice(app.indexOf('private selectSat('), app.indexOf('private activeLock =')) +
+    app.slice(app.indexOf('private passFilterParams('), app.indexOf('\n  }', app.indexOf('private requestPasses(')) + 4);
+  const callbacks = app.slice(app.indexOf('this.forecasts.selected.onResult ='), app.indexOf('// Nearby pass predictor'));
+  const code = transformSync('class Tracker {' + methods + ' attach() {' + callbacks + '} } Tracker', { loader: 'ts' }).code;
+  const timeStore = { epoch: request.startEpoch, paused: true };
+  const Tracker = runInNewContext(code, {
+    uiStore: ui, timeStore, observerStore: { location: site, isSet: true }, performance,
+    TargetLock: { SAT: 1 }, feedbackStore: { fire() {} }, FeedbackEvent: {},
+  });
+  const tracker = Object.assign(new Tracker(), {
+    forecasts, selectedSats: new Set(), selectedSatsVersion: 0, lastPassSatsVersion: -1,
+  });
+  const station = old[1], telescope = old[0];
+  tracker.attach();
+  ui.setPassesTab('selected');
+  ui.singleSelectMode = false;
+  const frame = () => { ui.selectedSatCount = tracker.selectedSats.size; tracker.updatePassForecasts(); };
+  forecasts.watchInputs(site, () => tracker.requestPasses());
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const before = TestWorker.requests;
+    tracker.selectSat(station);
+    frame();
+    for (let i = 0; i < 4; i++) {
+      ui.onRequestPasses?.();
+      tracker.selectSat(station);
+      frame();
+    }
+    const scans = TestWorker.requests - before;
+    const late = TestWorker.latest;
+    tracker.deselectSat(station);
+    late.reply({ type: 'result', passes: [iss] });
+    const stale = ui.passes.length;
+    assert.ok(!ui.passesComputing && ui.selectedSatCount === 0);
+    frame();
+
+    tracker.selectSat(station);
+    frame();
+    TestWorker.latest.reply({ type: 'result', passes: [iss] });
+    ui.selectedPassIdx = 0;
+    ui.setPassMinEl(5);
+    tracker.clearSelection();
+    frame();
+    tracker.selectSat(station);
+    frame();
+    mock.timers.tick(500);
+    TestWorker.latest.reply({ type: 'result', passes: [iss] });
+    const restored = ui.selectedPass !== null;
+    console.log('     pending scans, stale rows, restored choice:', scans, stale, restored);
+    assert.equal(scans, 1);
+    assert.ok(late.terminated && stale === 0);
+    assert.equal(restored, false, 'a filter delay must not swallow a deselection');
+
+    tracker.selectSat(telescope);
+    frame();
+    const both = TestWorker.latest;
+    assert.equal(ui.passes[0], iss, 'rows for satellites still selected remain visible');
+    assert.deepEqual(Array.from(both.request.satellites, sat => sat.noradId), [25544, 20580]);
+    ui.singleSelectMode = true;
+    tracker.selectSat(telescope);
+    both.reply({ type: 'result', passes: [early, iss] });
+    assert.ok(both.terminated && !ui.passes.length);
+    frame();
+    const december = TestWorker.latest;
+    assert.equal(december.request.satellites[0].colorIndex, 0);
+    ui.toggleSatVisibility(telescope.noradId);
+    const hiddenVersion = ui.hiddenSelectedSatsVersion;
+    tracker.selectSat(telescope);
+    frame();
+    assert.ok(!ui.hiddenSelectedSats.size && ui.hiddenSelectedSatsVersion > hiddenVersion);
+    assert.equal(TestWorker.latest, december, 'revealing a hidden orbit keeps its scan');
+    timeStore.epoch = 27001.5;
+    frame();
+    assert.ok(december.terminated && TestWorker.latest.request.startEpoch === timeStore.epoch);
+    const january = TestWorker.latest;
+    timeStore.epoch += 4;
+    ui.onRequestPasses?.();
+    assert.ok(january.terminated && TestWorker.latest.request.startEpoch === timeStore.epoch);
+    console.warn = () => {};
+    TestWorker.latest.onerror?.({ message: 'test failure' });
+    assert.ok(ui.passesFailed);
+    ui.onRequestPasses?.();
+    const fresh = pass(telescope.noradId, timeStore.epoch + 0.5);
+    TestWorker.latest.reply({ type: 'result', passes: [fresh] });
+    assert.ok(!ui.passesFailed && ui.passes[0] === fresh);
+    ui.setPassesTab('nearby');
+    ui.nearbyPasses = [fresh];
+    ui.selectedPassIdx = 0;
+    tracker.clearSelection();
+    assert.equal(ui.selectedPass, fresh, 'a Nearby choice is independent of selection');
+  } finally {
+    console.warn = warn;
+    forecasts.selected.dispose();
+    ui.onFiltersChanged = null;
+    ui.resetPassFilters();
+    mock.timers.reset();
+  }
+}
+console.log('ok   reselection shares pending work, removal rejects late replies, time jumps and retry start fresh scans');
 
 class FilterChart extends EventTarget {
   captured: number | null = null;

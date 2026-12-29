@@ -62,13 +62,7 @@
 
   function useMyLocation() {
     locationHint = '';
-    observerStore.requestLocation(({ coords }) => {
-      observerStore.setFromLatLon(
-        Number(coords.latitude.toFixed(4)),
-        Number(coords.longitude.toFixed(4)),
-        Math.max(0, Math.round(coords.altitude ?? 0)),
-      );
-    });
+    observerStore.requestLocation(({ coords }) => observerStore.setFromPosition(coords));
   }
 
   // --- Beam width ---
@@ -166,7 +160,7 @@
         <span class="sky-label">Sun</span>
         <span class="sky-value">{sunEl !== null ? `${sunEl.toFixed(1)}\u00b0` : '\u2014'}</span>
         <span class="sky-note">{sunEl !== null ? sunLabel(sunEl) : ''}</span>
-        <Button size="xs" disabled={sunEl === null || sunEl < 0}
+        <Button size="xs" disabled={!sunTracking && (sunEl === null || sunEl < 0)}
           active={sunTracking}
           onclick={() => { if (sunTracking) { beamStore.unlock(); } else { beamStore.lockToBody('sun'); uiStore.rotatorOpen = true; if (uiStore.isMobile) uiStore.openMobileSheet('rotator'); } }}
         >{@html ICON_RADAR} {sunTracking ? 'Untrack' : 'Track'}</Button>
@@ -174,7 +168,7 @@
         <span class="sky-label">Moon</span>
         <span class="sky-value">{moonData ? `${moonData.el.toFixed(1)}\u00b0` : '\u2014'}</span>
         <span class="sky-note">{moonData ? `${moonData.illum.toFixed(0)}% illuminated` : ''}</span>
-        <Button size="xs" disabled={!moonData || moonData.el < 0}
+        <Button size="xs" disabled={!moonTracking && (!moonData || moonData.el < 0)}
           active={moonTracking}
           onclick={() => { if (moonTracking) { beamStore.unlock(); } else { beamStore.lockToBody('moon'); uiStore.rotatorOpen = true; if (uiStore.isMobile) uiStore.openMobileSheet('rotator'); } }}
         >{@html ICON_RADAR} {moonTracking ? 'Untrack' : 'Track'}</Button>

@@ -61,6 +61,7 @@ const app = readFileSync('src/app.ts', 'utf8');
   for (const action of ['deselectSat', 'clearSelection']) {
     const selection = Object.assign(new Selection(), {
       selectedSats: new Set([iss]), selectedSatsVersion: 0, activeLock: TargetLock.SAT, lockedSat: iss,
+      forecasts: { selectionChanged() {} },
       cfg: { earthRotationOffset: 12 }, orreryCtrl: { isOrreryMode: false },
       camera: { angleX: 1, setAngleX(x: number) { this.angleX = x; } },
     });

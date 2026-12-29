@@ -70,6 +70,7 @@ import { observerStore } from './stores/observer.svelte';
 import { themeStore } from './stores/theme.svelte';
 import { UIUpdater } from './ui/ui-updater';
 import { GeoOverlay } from './scene/geo-overlay';
+import { nearbyCandidates } from './passes/pass-filters';
 import { PassForecasts } from './passes/pass-forecasts';
 import { passEpoch } from './passes/pass-time';
 import { getAzEl, renderToEci } from './astro/az-el';
@@ -207,6 +208,7 @@ export class App {
 
   /** Add a satellite to selection, respecting single-select mode. */
   private selectSat(sat: Satellite) {
+    const changed = !this.selectedSats.has(sat) || (uiStore.singleSelectMode && this.selectedSats.size > 1);
     if (uiStore.singleSelectMode) {
       // Properly clean up each deselected satellite (release locks, hidden state)
       for (const prev of this.selectedSats) {
@@ -214,10 +216,13 @@ export class App {
         if (this.lockedSat === prev) this.exitSatLock();
       }
       this.selectedSats.clear();
-      if (uiStore.hiddenSelectedSats.size > 0) uiStore.hiddenSelectedSats = new Set();
+      if (uiStore.hiddenSelectedSats.size > 0) {
+        uiStore.hiddenSelectedSats = new Set();
+        uiStore.hiddenSelectedSatsVersion++;
+      }
     }
     this.selectedSats.add(sat);
-    this.selectedSatsVersion++;
+    if (changed) this.selectionChanged();
     uiStore.lastAddedSatNoradId = sat.noradId;
     feedbackStore.fire(FeedbackEvent.SatelliteSelected);
   }
@@ -232,7 +237,7 @@ export class App {
   private deselectSat(sat: Satellite) {
     if (!this.selectedSats.has(sat)) return;
     this.selectedSats.delete(sat);
-    this.selectedSatsVersion++;
+    this.selectionChanged();
     if (this.lockedSat === sat) {
       this.exitSatLock();
     }
@@ -252,9 +257,14 @@ export class App {
     if (this.activeLock === TargetLock.SAT && !this.orreryCtrl.isOrreryMode) this.exitSatLock();
     else this.lockedSat = null;
     this.selectedSats.clear();
-    this.selectedSatsVersion++;
+    this.selectionChanged();
     uiStore.hiddenSelectedSats = new Set();
     if (hadSats) feedbackStore.fire(FeedbackEvent.SatelliteDeselected);
+  }
+
+  private selectionChanged() {
+    this.selectedSatsVersion++;
+    this.forecasts.selectionChanged([...this.selectedSats]);
   }
   private activeLock = TargetLock.EARTH;
   private lockedSat: Satellite | null = null;
@@ -1552,7 +1562,12 @@ export class App {
     this.forecasts.selected.onProgress = (pct) => {
       uiStore.passesProgress = pct;
     };
-    uiStore.onRequestPasses = () => this.requestPasses();
+    uiStore.onRequestPasses = () => {
+      // Reopening Passes can share a running scan. Selection, observer,
+      // filter and element changes cancel it before another request.
+      if (this.forecasts.selected.isComputing() && this.forecasts.selectedClock.covers(timeStore.epoch)) return;
+      this.requestPasses();
+    };
 
     // Nearby pass predictor
     this.forecasts.nearby.onPartial = (passes) => {
@@ -1685,13 +1700,7 @@ export class App {
       );
       sats = sats.filter(s => freqSet.has(s.noradId));
     }
-    // Drop deselected satellites immediately while the new forecast runs.
-    if (!this.forecasts.selectedClock.covers(timeStore.epoch)) {
-      uiStore.passes = [];
-    } else if (uiStore.passes.length) {
-      const requested = new Set(sats.map(s => s.noradId));
-      uiStore.passes = uiStore.passes.filter(p => requested.has(p.satNoradId));
-    }
+    if (!this.forecasts.selectedClock.covers(timeStore.epoch)) uiStore.passes = [];
     uiStore.passesComputing = true;
     this.forecasts.selected.compute({
       type: 'compute',
@@ -1703,16 +1712,6 @@ export class App {
       durationDays: this.forecasts.selectedClock.days,
       minElevation: uiStore.passMinEl,
       ...this.passFilterParams(),
-    });
-  }
-
-  private filterByInclination(sats: Satellite[], observerLatDeg: number): Satellite[] {
-    const obsLatRad = Math.abs(observerLatDeg) * DEG2RAD;
-    return sats.filter(sat => {
-      // Use apogee distance for conservative bound (satellite is highest → largest footprint)
-      const apogee = sat.semiMajorAxis * (1 + sat.eccentricity);
-      const reachAngle = Math.acos(Math.min(1, EARTH_RADIUS_KM / apogee));
-      return sat.inclination + reachAngle >= obsLatRad;
     });
   }
 
@@ -1738,7 +1737,7 @@ export class App {
     }
     this.nearbyStartTime = performance.now();
 
-    const filtered = this.filterByInclination(this.satellites, observerStore.location.lat);
+    const filtered = nearbyCandidates(this.satellites, observerStore.location);
     uiStore.nearbyFilteredCount = filtered.length;
     uiStore.nearbyTotalCount = this.satellites.length;
 

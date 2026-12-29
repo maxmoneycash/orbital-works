@@ -85,10 +85,7 @@
 
     // Observer
     actions.push({ id: 'obs-geolocation', category: 'Observer', label: 'Use My Location', keywords: 'gps geolocation browser position', execute: () => {
-      void observerStore.prepareElevation();
-      observerStore.requestLocation(({ coords }) => {
-        observerStore.setFromSurface(coords.latitude, coords.longitude, Math.round(coords.altitude ?? 0));
-      });
+      observerStore.requestLocation(({ coords }) => observerStore.setFromPosition(coords));
       close();
     } });
 

@@ -11,7 +11,7 @@ import { propagate } from 'satellite.js';
 import { getAzEl, renderToEci } from '../astro/az-el';
 import { epochToUnix, epochToGmst } from '../astro/epoch';
 import { observerEci, slantRange } from '../astro/magnitude';
-import { sunDirectionECI } from '../astro/sun-core';
+import { sunPositionECI } from '../astro/sun-core';
 import { moonPositionECI } from '../astro/moon-observer';
 import { beamStore } from '../stores/beam.svelte';
 import { uiStore } from '../stores/ui.svelte';
@@ -168,8 +168,8 @@ export class Tracker {
 
         let az: number, el: number;
         if (beamStore.lockedBodyType === 'sun') {
-          const sunDir = sunDirectionECI(epoch);
-          ({ az, el } = bodyAzEl(sunDir.x * 1e6, sunDir.y * 1e6, sunDir.z * 1e6, gmstRad, obsLat, obsLon, obsAlt));
+          const sun = sunPositionECI(epoch);
+          ({ az, el } = bodyAzEl(sun.x, sun.y, sun.z, gmstRad, obsLat, obsLon, obsAlt));
         } else {
           const moonEci = moonPositionECI(epoch);
           ({ az, el } = bodyAzEl(moonEci.x, moonEci.y, moonEci.z, gmstRad, obsLat, obsLon, obsAlt));
@@ -278,8 +278,8 @@ export class Tracker {
     // ── Celestial body positions for radar ──
     const showCelestial = uiStore.radarShowCelestial || beamStore.lockedBodyType !== 'satellite';
     if (showCelestial) {
-      const sunDir = sunDirectionECI(epoch);
-      const sunAE = bodyAzEl(sunDir.x * 1e6, sunDir.y * 1e6, sunDir.z * 1e6, gmstRad, obsLat, obsLon, obsAlt);
+      const sun = sunPositionECI(epoch);
+      const sunAE = bodyAzEl(sun.x, sun.y, sun.z, gmstRad, obsLat, obsLon, obsAlt);
       uiStore.radarSunAzEl = sunAE.el >= 0 ? sunAE : null;
 
       const moonEci = moonPositionECI(epoch);

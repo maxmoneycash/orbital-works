@@ -11,7 +11,7 @@ const { outputFiles } = await build({
     export { sourcesStore } from './stores/sources.svelte';
     export { evictExpiredTLECaches, fetchTLEData, fetchCustomTLE, cachedTleSatCount, cachedTleHasNorad } from './data/tle-loader';
     export { applyStdmag, onCatalogRefresh, loadSatnogs, loadStdmag } from './data/catalog';
-    export { getSatnogsSearchIndex, getTransmitters } from './data/satnogs';
+    export { getSatnogsSearchIndex, getTransmitters, getSatellitesByFreqRange } from './data/satnogs';
     export { cache } from './data/cache-db';
   `, resolveDir: 'src' },
   bundle: true, platform: 'node', format: 'esm', write: false,
@@ -35,7 +35,7 @@ const { outputFiles } = await build({
 });
 export const { getEpochAgeInfo, SourceLoader, sourcesStore: store, evictExpiredTLECaches, cache,
   fetchTLEData, fetchCustomTLE, cachedTleSatCount, cachedTleHasNorad,
-  applyStdmag, onCatalogRefresh, loadSatnogs, loadStdmag, getSatnogsSearchIndex, getTransmitters } =
+  applyStdmag, onCatalogRefresh, loadSatnogs, loadStdmag, getSatnogsSearchIndex, getTransmitters, getSatellitesByFreqRange } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
 export const clock = { now: Date.UTC(2026, 11, 26, 12) };

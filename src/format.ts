@@ -121,18 +121,18 @@ export function formatFreqHz(hz: number): string {
   return trimNum(hz, 0) + ' Hz';
 }
 
-/** Format frequency in MHz to a human-readable string (e.g. "8 GHz", "144 MHz"). */
+/** Keep filter limits distinct down to 1 Hz in either display unit. */
 export function formatMHz(mhz: number): string {
-  if (mhz >= 1000) return trimNum(mhz / 1000, 2) + ' GHz';
-  return trimNum(mhz, 1) + ' MHz';
+  if (mhz >= 1000) return trimNum(mhz / 1000, 9) + ' GHz';
+  return trimNum(mhz, 6) + ' MHz';
 }
 
 /** Format a frequency range in MHz, sharing unit when both values fall in the same tier. */
 export function formatMHzRange(minMHz: number, maxMHz: number): string {
   const bothGHz = minMHz >= 1000 && maxMHz >= 1000;
   const bothMHz = minMHz < 1000 && maxMHz < 1000;
-  if (bothGHz) return trimNum(minMHz / 1000, 2) + '–' + trimNum(maxMHz / 1000, 2) + ' GHz';
-  if (bothMHz) return trimNum(minMHz, 1) + '–' + trimNum(maxMHz, 1) + ' MHz';
+  if (bothGHz) return trimNum(minMHz / 1000, 9) + '–' + trimNum(maxMHz / 1000, 9) + ' GHz';
+  if (bothMHz) return trimNum(minMHz, 6) + '–' + trimNum(maxMHz, 6) + ' MHz';
   return formatMHz(minMHz) + '–' + formatMHz(maxMHz);
 }
 
@@ -154,6 +154,11 @@ export function fmtCountdownCompact(sec: number): string {
   const d = Math.floor(sec / 86400);
   const h = Math.floor((sec % 86400) / 3600);
   return `${d}d ${h}h`;
+}
+
+/** Leave a shallow pass distinguishable from a track on the horizon. */
+export function formatPassElevation(degrees: number): string {
+  return degrees > 0 && degrees < 0.05 ? '<0.1°' : degrees.toFixed(1) + '°';
 }
 
 /** Format seconds as pass duration: "5m30s". */

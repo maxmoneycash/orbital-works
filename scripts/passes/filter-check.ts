@@ -1,5 +1,6 @@
 /** Pass filter edits and persistence, using isolated preferences and the real UI store. */
 import assert from 'node:assert/strict';
+import { formatMHz, formatMHzRange } from '../../src/format';
 import { ui } from '../world/ui-fixture';
 import { elevationLimit, filterValue, frequencyBand, horizonAt, maskPoints } from '../../src/passes/pass-filters';
 
@@ -58,3 +59,10 @@ ui.loadPassFilters();
 assert.equal(ui.hasActivePassFilters, false);
 assert.equal(values.size, 0);
 console.log('ok   narrow windows and edited directions survive a reload and reset cleanly');
+
+assert.equal(formatMHz(145.825), '145.825 MHz');
+assert.equal(formatMHzRange(145.825, 145.826), '145.825–145.826 MHz');
+assert.equal(formatMHzRange(1024.003, 1024.003001), '1.024003–1.024003001 GHz');
+assert.equal(formatMHzRange(999.999, 1000), '999.999 MHz–1 GHz');
+assert.equal(formatMHzRange(1240, 1300), '1.24–1.3 GHz');
+console.log('ok   narrow filter bands keep distinct MHz and GHz limits down to a single hertz');

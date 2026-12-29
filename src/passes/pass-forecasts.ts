@@ -19,6 +19,22 @@ export class PassForecasts {
 
   get moving() { return this.pending; }
 
+  /** Discard stale replies at the click, even if a frame or a pending filter
+   * edit delays the next scan. Keep rows for the remaining satellites. */
+  selectionChanged(selected: readonly { noradId: number }[]) {
+    this.ui.selectedSatCount = selected.length;
+    this.ui.forgetDeselectedPass(selected);
+    if (!selected.length) return this.clearSelected();
+    this.selected.cancel();
+    this.ui.passesComputing = true;
+    this.ui.passesFailed = false;
+    this.ui.passesProgress = 0;
+    if (this.ui.passes.length) {
+      const ids = new Set(selected.map(s => s.noradId));
+      this.ui.passes = this.ui.passes.filter(p => ids.has(p.satNoradId));
+    }
+  }
+
   clearSelected() {
     this.selected.cancel();
     this.selectedClock.clear();
@@ -59,6 +75,7 @@ export class PassForecasts {
       if (this.ui.passFilterInteracting) return;
       this.timer = setTimeout(() => {
         this.timer = null;
+        if (this.ui.passFilterInteracting) return;
         this.pending = false;
         refresh();
       }, 500);

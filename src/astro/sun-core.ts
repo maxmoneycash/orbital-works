@@ -7,6 +7,8 @@
 import { DEG2RAD } from '../constants';
 import { epochToJulianDateTT, normalizeEpoch } from './epoch';
 
+export const AU_KM = 149_597_870.7;
+
 export interface SunEcliptic {
   /** Apparent ecliptic longitude (radians), includes nutation + aberration */
   lambdaApp: number;
@@ -73,8 +75,22 @@ export function computeSunEcliptic(epoch: number): SunEcliptic {
  * No THREE.js dependency — safe for Web Workers.
  */
 export function sunDirectionECI(epoch: number): { x: number; y: number; z: number } {
-  const { lambdaApp, epsilonApp } = computeSunEcliptic(epoch);
+  return equatorialDirection(computeSunEcliptic(epoch));
+}
 
+/** Geocentric position in km. Local sky angles need the Sun's actual
+ * distance because the observer is displaced from Earth's centre. */
+export function sunPositionECI(epoch: number) {
+  const sun = computeSunEcliptic(epoch);
+  const position = equatorialDirection(sun);
+  const km = sun.rAU * AU_KM;
+  position.x *= km;
+  position.y *= km;
+  position.z *= km;
+  return position;
+}
+
+function equatorialDirection({ lambdaApp, epsilonApp }: SunEcliptic) {
   // Ecliptic to equatorial (ECI). Sun's ecliptic latitude β ≈ 0.
   const cosLam = Math.cos(lambdaApp);
   const sinLam = Math.sin(lambdaApp);

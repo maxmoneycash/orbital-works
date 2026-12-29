@@ -1,4 +1,25 @@
 import type { uiStore } from '../stores/ui.svelte';
+import { DEG2RAD, WGS84_A, WGS84_E2 } from '../constants';
+
+/** Screen out unreachable orbits before sending the catalogue to the worker.
+ * It tests height along the geodetic normal, so use the same horizon plane.
+ * At a pole that plane is 14 km closer to Earth's centre than the mean radius. */
+export function nearbyCandidates<T extends { inclination: number; semiMajorAxis: number; eccentricity: number }>(
+  satellites: T[], observer: { lat: number; alt: number },
+) {
+  const latitude = Math.abs(observer.lat) * DEG2RAD;
+  const horizonKm = WGS84_A * Math.sqrt(1 - WGS84_E2 * Math.sin(latitude) ** 2) + observer.alt / 1000;
+  return satellites.filter(sat => {
+    // A retrograde orbit reaches the same latitudes as its prograde mirror.
+    // Allow a degree for variations from the mean elements. SGP4 decides
+    // borderline passes, including shallow crossings near either pole.
+    const tilt = Math.min(sat.inclination, Math.PI - sat.inclination);
+    const separation = latitude - tilt - DEG2RAD;
+    if (separation <= 0) return true;
+    const apogeeKm = sat.semiMajorAxis * (1 + sat.eccentricity);
+    return apogeeKm * Math.cos(separation) >= horizonKm;
+  });
+}
 
 export const MASK_AZIMUTHS = [0, 45, 90, 135, 180, 225, 270, 315];
 

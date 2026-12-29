@@ -18,6 +18,7 @@ const DEG2RAD = Math.PI / 180;
 
 const EARTH_RATE = 360.98564736629 * DEG2RAD / 86400; // derivative of GMST in rad/s
 const EDGE_DAYS = 1; // allow long passes, but bound searches for continuously visible satellites
+const NEAR_ZENITH = 80; // degrees above the horizon
 
 function stateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {
   return propagateAtMillis(satrec, epochToUnix(epoch) * 1000);
@@ -83,9 +84,15 @@ function inViewingWindow(
     const hi = rise ? (maxElevation - p.el) / rise : 1;
     const start = Math.max(0, Math.min(lo, hi)), end = Math.min(1, Math.max(lo, hi));
     const sweep = azDelta(p.az, q.az);
+    // A track straight through zenith flips bearing without sweeping
+    // through the intervening sectors. Split its time at the crossing.
+    const flip = Math.abs(sweep) > 179.99 && Math.min(p.el, q.el) > NEAR_ZENITH
+      ? (90 - p.el) / (180 - p.el - q.el) : null;
     cuts.length = 0;
     cuts.push(start, end);
-    if (sweep) {
+    if (flip !== null) {
+      if (flip > start && flip < end) cuts.push(flip);
+    } else if (sweep) {
       for (const edge of azEdges) {
         const f = azDelta(p.az, edge) / sweep;
         if (f > start && f < end) cuts.push(f);
@@ -94,7 +101,7 @@ function inViewingWindow(
     if (cuts.length > 2) cuts.sort((a, b) => a - b);
     for (let j = 1; j < cuts.length; j++) {
       const a = cuts[j - 1], b = cuts[j];
-      const az = (p.az + sweep * (a + b) / 2 + 360) % 360;
+      const az = flip === null ? (p.az + sweep * (a + b) / 2 + 360) % 360 : (a < flip ? p.az : q.az);
       if (azFrom <= azTo ? az < azFrom || az > azTo : az < azFrom && az > azTo) continue;
       let fraction = b - a;
       if (horizon.length) {
@@ -149,6 +156,15 @@ function computePassesForSat(
     currentMaxEl = sample.el;
     currentMaxElEpoch = epoch;
     currentMaxElAz = sample.az;
+  }
+
+  // Retain the best real sample and return squared distance from zenith.
+  function samplePeak(epoch: number) {
+    const p = propagateAtEpoch(satrec, epoch);
+    if (!p) return NaN;
+    const ae = getAzEl(p.x, p.y, p.z, epochToGmst(epoch) * DEG2RAD, obsLat, obsLon, obsAlt);
+    updatePeak(epoch, ae);
+    return (90 - ae.el) ** 2;
   }
 
   // A scan starting in contact has no rise bracket yet. Wait until a set
@@ -222,16 +238,19 @@ function computePassesForSat(
         inPass = false;
         const losEpoch = refineCrossing(satrec, lastAbove, t, obsLat, obsLon, obsAlt, false);
 
-        // A three-minute sample can miss the peak by tens of degrees. Locate
-        // it within a second before deciding whether the pass clears the mask.
+        // A three-minute sample can miss the peak by tens of degrees.
         for (let delta = minuteStep / 2; delta >= 0.5 / 86400; delta /= 2) {
           const center = currentMaxElEpoch;
-          for (const test of [center - delta, center + delta]) {
-            if (test <= currentAosEpoch || test >= losEpoch) continue;
-            const p = propagateAtEpoch(satrec, test);
-            if (!p) continue;
-            const ae = getAzEl(p.x, p.y, p.z, epochToGmst(test) * DEG2RAD, obsLat, obsLon, obsAlt);
-            updatePeak(test, ae);
+          const middle = (90 - currentMaxEl) ** 2;
+          const left = center - delta > currentAosEpoch ? samplePeak(center - delta) : NaN;
+          const right = center + delta < losEpoch ? samplePeak(center + delta) : NaN;
+
+          // Near zenith even half a second can shift the bearing by tens
+          // of degrees. Squared angular distance is nearly quadratic here.
+          // Probe its minimum with SGP4 in the final subsecond bracket.
+          if (currentMaxEl > NEAR_ZENITH && delta < 1 / 86400) {
+            const offset = (left - right) / (2 * (left + right - 2 * middle));
+            if (Math.abs(offset) < 1) samplePeak(center + offset * delta);
           }
         }
 
@@ -246,6 +265,9 @@ function computePassesForSat(
           // Use ten-second samples for short passes and limit the points
           // kept for multi-hour orbits. Refine quick turns for azimuth cuts.
           const subStep = Math.max(10 / 86400, (losEpoch - currentAosEpoch) / 240);
+          const refineTurn = currentMaxEl > NEAR_ZENITH && filters && (
+            filters.azEdges.length > 0 || (filters.minDuration > 0 && (minEl > 0 || filters.maxElevation < 90))
+          );
           const currentSkyPath: SatellitePass['skyPath'] = [];
           // Include the refined peak and exact horizon crossings.
           for (let st = currentAosEpoch; ; ) {
@@ -255,6 +277,10 @@ function computePassesForSat(
               const sg = epochToGmst(st) * DEG2RAD;
               const sae = getAzEl(sp.x, sp.y, sp.z, sg, obsLat, obsLon, obsAlt);
               if (filters?.azEdges.length && sae.el > 45) step /= 3;
+              // Tighten sampling geometrically around a fast turn. This
+              // resolves one-second viewing windows without resampling
+              // the entire pass at a tenth of a second.
+              if (refineTurn) step = Math.min(step, Math.max(0.1 / 86400, Math.abs(st - currentMaxElEpoch) / 5));
               let sf = earthShadowFactor(sp.x, sp.y, sp.z, passSunDir);
               if (sf >= 1.0 && passSolarEcl && isSolarEclipsed(sp.x, sp.y, sp.z, passMoonPos, passSunDir)) sf = 0.0;
               currentSkyPath.push({ az: sae.az, el: sae.el, t: st, shadowFactor: sf });

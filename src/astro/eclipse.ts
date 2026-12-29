@@ -5,14 +5,13 @@
  */
 import { DEG2RAD, RAD2DEG, EARTH_RADIUS_KM, MOON_RADIUS_KM } from '../constants';
 import { getAzEl } from './az-el';
-import { sunDirectionECI } from './sun-core';
+import { AU_KM, sunPositionECI } from './sun-core';
 
 // Sun angular radius as seen from Earth (radians)
-const SUN_DISTANCE_KM = 149597870.7;
 const SUN_RADIUS_KM = 696000;
 // Half-angles of umbra and penumbra cones
-const UMBRA_HALF = Math.asin((SUN_RADIUS_KM - EARTH_RADIUS_KM) / SUN_DISTANCE_KM);
-const PENUMBRA_HALF = Math.asin((SUN_RADIUS_KM + EARTH_RADIUS_KM) / SUN_DISTANCE_KM);
+const UMBRA_HALF = Math.asin((SUN_RADIUS_KM - EARTH_RADIUS_KM) / AU_KM);
+const PENUMBRA_HALF = Math.asin((SUN_RADIUS_KM + EARTH_RADIUS_KM) / AU_KM);
 
 /**
  * Compute Earth shadow factor for a satellite position (km).
@@ -104,22 +103,14 @@ export function solarEclipsePossible(
 /**
  * Compute Sun elevation angle (degrees) at the observer's location.
  * Positive = above horizon, negative = below.
- *
- * Uses Meeus Ch.25 ephemeris via sunDirectionECI(), scaled to a
- * large distance so getAzEl()'s range math works correctly.
  */
 export function sunAltitude(
   epoch: number,
   obsLatDeg: number, obsLonDeg: number, obsAltM: number,
   gmstRad: number,
 ): number {
-  const sunDir = sunDirectionECI(epoch);
-  // Sun at "infinity" — scale to 1e6 km
-  const { el } = getAzEl(
-    sunDir.x * 1e6, sunDir.y * 1e6, sunDir.z * 1e6,
-    gmstRad, obsLatDeg, obsLonDeg, obsAltM,
-  );
-  return el;
+  const sun = sunPositionECI(epoch);
+  return getAzEl(sun.x, sun.y, sun.z, gmstRad, obsLatDeg, obsLonDeg, obsAltM).el;
 }
 
 /**

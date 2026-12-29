@@ -8,6 +8,12 @@ const bundle = await build({
   stdin: { resolveDir: process.cwd(), contents: [
     "export { render } from 'svelte/server';",
     "export { default as PassesWindow } from './src/ui/PassesWindow.svelte';",
+    "export { default as ObserverWindow } from './src/ui/ObserverWindow.svelte';",
+    "export { default as PolarPlot } from './src/ui/PolarPlot.svelte';",
+    "export { beamStore as beam } from './src/stores/beam.svelte';",
+    "export { timeStore as clock } from './src/stores/time.svelte';",
+    "export { observerStore as observer } from './src/stores/observer.svelte';",
+    "export { settingsStore as settings } from './src/stores/settings.svelte';",
     "export { uiStore as ui } from './src/stores/ui.svelte';",
     "export { sourcesStore as sources } from './src/stores/sources.svelte';",
   ].join('\n') },
@@ -28,7 +34,7 @@ const bundle = await build({
 });
 
 globalThis.matchMedia = () => ({ matches: false });
-const { ui, render, PassesWindow, sources } =
+const { ui, render, PassesWindow, sources, ObserverWindow, PolarPlot, beam, clock, observer, settings } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 const panel = () => render(PassesWindow).body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -81,3 +87,33 @@ for (const mobile of [false, true]) {
   }
 }
 console.log('ok   both pass tabs distinguish pending, failed and empty sources and keep available rows on refresh');
+
+for (const mobile of [false, true]) {
+  ui.isMobile = mobile;
+  if (mobile) ui.openMobileSheet('passes');
+  settings.timezone = 'America/Los_Angeles';
+  clock.epoch = ui.passListEpoch = 27001 + 8 / 24;
+  // The worker started on 31 Dec UTC. This pass straddles local midnight.
+  ui.nearbyPasses = [{ ...pass, aosEpoch: 26366 + 477 / 1440, losEpoch: 26366 + 484 / 1440,
+    durationSec: 420, maxEl: 0.3, skyPath: [] }];
+  ui.setPassesTab('nearby');
+  ui.selectedPassIdx = 0;
+  ui.setPassFreqRange(145.825, 145.826);
+  assert.match(panel(), /145.825–145.826 MHz.*Thu 31 Dec · PST.*23:57:00.*00:04:00 \+1.*0\.3°/);
+  ui.polarPlotOpen = true;
+  if (mobile) ui.openMobileSheet('polar-plot');
+  assert.match(render(PolarPlot).body, /Max 0\.3°[\s\S]*LIVE/);
+
+  ui.observerWindowOpen = true;
+  if (mobile) ui.switchMobileSheet('observer');
+  clock.epoch = 26362.5;
+  for (const [body, lat] of [['sun', 90], ['moon', -90]]) {
+    observer.setLocation({ lat });
+    beam.lockToBody(body);
+    const html = render(ObserverWindow).body;
+    const untrack = html.match(/<button[^>]*>.*?<\/button>/gs)?.find(button => button.includes('Untrack'));
+    assert(untrack, body);
+    assert.doesNotMatch(untrack, /disabled/);
+  }
+}
+console.log('ok   local midnight, grazing peaks, narrow bands and releasing a set target on phone and desktop');

@@ -11,7 +11,7 @@ export function passTimeRange(pass: Pick<SatellitePass, 'aosEpoch' | 'losEpoch'>
   const fromDate = from.slice(0, 10), toDate = to.slice(0, 10);
   const days = fromDate === toDate ? 0 : (Date.parse(toDate) - Date.parse(fromDate)) / 86400000;
   return {
-    start: from.slice(11), end: to.slice(11),
+    start: from.slice(11), end: to.slice(11), zoneChanged: fromZone !== toZone,
     suffix: (days ? ` +${days}` : '') + (fromZone === toZone ? '' : ' ' + toZone),
     detail: `${from} ${fromZone} → ${to} ${toZone}`,
   };

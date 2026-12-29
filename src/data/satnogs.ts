@@ -172,6 +172,10 @@ export function getSatnogsSearchIndex(): SatnogsSearchEntry[] {
 
 /** Get set of NORAD IDs that have transmitters in the given frequency range (Hz). */
 export function getSatellitesByFreqRange(minHz: number, maxHz: number): Set<number> {
+  // Decimal MHz inputs can miss an inclusive boundary when scaled to Hz
+  // (1024.003 * 1e6 is just below 1024003000). Allow only rounding error.
+  minHz -= Math.abs(minHz) * Number.EPSILON;
+  maxHz += Math.abs(maxHz) * Number.EPSILON;
   const result = new Set<number>();
   const data = getData();
   if (!data) return result;
