@@ -79,7 +79,6 @@ import { sunDirectionECI } from './astro/sun-core';
 import { earthShadowFactor, isSolarEclipsed, solarEclipsePossible } from './astro/eclipse';
 import { moonPositionECI } from './astro/moon-observer';
 import { computePhaseAngle, observerEci, slantRange, estimateVisualMagnitude } from './astro/magnitude';
-import { loadElevation, getElevation, isElevationLoaded } from './astro/elevation';
 import { palette } from './ui/shared/theme';
 import { chart } from './ui/shared/touch-metrics';
 import { soundStore } from './stores/sound.svelte';
@@ -404,11 +403,12 @@ export class App {
     this.animate();
     // She is about to fly past the planets: the globe can wait until somebody wants it.
     if (worldStore.toFly) { this.loadingScreen.style.visibility = 'hidden'; worldStore.wantOut(); await uiStore.trackerReleased; }
-    if (worldStore.scene === 'line') {
+    // Back out of a direct picture wakes this renderer during the fold,
+    // before the scene switches to the gallery. Only leaving needs Earth.
+    if (worldStore.scene === 'line' || worldStore.scene === 'place') {
       this.loadingScreen.style.visibility = 'hidden';
       worldStore.wantLine();
-      await this.line!.ready;
-      if (this.liteMode) await uiStore.trackerReleased; else await Promise.race([uiStore.trackerReleased, new Promise((next) => setTimeout(next, 3500))]);
+      await uiStore.trackerReleased;
     }
 
     if (document.hidden && !this.stepping) await whenVisible(document);
@@ -1491,8 +1491,6 @@ export class App {
       this.updateObserverMarker();
       locationChanged(location);
     };
-    // Load elevation grid in background (skip in lite mode — getElevation() returns 0m)
-    if (!this.liteMode) loadElevation();
     this.updateObserverMarker();
 
     this.orreryCtrl.updatePlanetPickerUI();
@@ -1733,14 +1731,15 @@ export class App {
   }
 
   private tryStartObserverDrag(): boolean {
-    return this.hitTestObserver();
+    if (!this.hitTestObserver()) return false;
+    void observerStore.prepareElevation();
+    return true;
   }
 
   private handleObserverDrag() {
     const ll = uiStore.cursorLatLon;
     if (!ll) return;
-    const elev = isElevationLoaded() ? getElevation(ll.lat, ll.lon) : 0;
-    observerStore.setFromLatLon(ll.lat, ll.lon, elev);
+    observerStore.setFromSurface(ll.lat, ll.lon);
     this.updateObserverMarker();
     feedbackStore.fire(FeedbackEvent.ObserverDrag);
   }

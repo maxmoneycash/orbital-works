@@ -20,6 +20,28 @@ import { getSpriteIndex } from './sprite-config';
 import { uploadVertices } from './upload-vertices';
 
 const _yAxis = new THREE.Vector3(0, 1, 0);
+const MAX_HIGHLIGHTS = 20;
+const MAX_TRACK_SEGMENTS = 4000;
+const FILL_VERTICES = FP_RINGS * FP_PTS * 6 * 3; // Two triangles per quad, three map copies
+const BORDER_VERTICES = FP_PTS * 2 * 3;
+
+/** Reserve only what the first visible highlight needs, then grow geometrically.
+ * Keep the allocation between hovers. Three can't resize an uploaded attribute,
+ * so dispose of the old geometry with both attributes still attached. */
+function highlightBuffers(layer: THREE.LineSegments | THREE.Mesh, needed: number, limit: number) {
+  const capacity = layer.geometry.getAttribute('position')?.count ?? 0;
+  if (needed > capacity) {
+    const count = Math.min(limit, Math.max(needed, capacity * 2));
+    const geometry = new THREE.BufferGeometry();
+    for (const name of ['position', 'color']) {
+      const attr = new THREE.BufferAttribute(new Float32Array(count * 3), 3);
+      geometry.setAttribute(name, attr.setUsage(THREE.DynamicDrawUsage));
+    }
+    layer.geometry.dispose();
+    layer.geometry = geometry;
+  }
+  return layer.geometry.attributes as { position: THREE.BufferAttribute; color: THREE.BufferAttribute };
+}
 
 export interface MapRendererInit {
   dayTex: THREE.Texture;
@@ -54,16 +76,8 @@ export class MapRenderer {
   private satSpriteBuffer2d!: THREE.BufferAttribute;
   private maxSatVerts2d = 25000 * 3; // 3 offsets per sat
   private hlTrack2d!: THREE.LineSegments;
-  private hlTrackBuffer2d!: THREE.BufferAttribute;
-  private hlTrackColorBuffer2d!: THREE.BufferAttribute;
-  private maxTrackVerts2d = 4001 * 3 * 2 * 20; // 3 offsets, 2 verts per segment, 20 sats
-  // 2D footprint
   private footprint2dMesh!: THREE.Mesh;
-  private footprint2dPosBuffer!: THREE.BufferAttribute;
-  private footprint2dColorBuffer!: THREE.BufferAttribute;
   private footprint2dBorder!: THREE.LineSegments;
-  private footprint2dBorderBuffer!: THREE.BufferAttribute;
-  private footprint2dBorderColorBuffer!: THREE.BufferAttribute;
   // 2D markers
   private markerPoints2d!: THREE.Points;
   private markerPosBuffer2d!: THREE.BufferAttribute;
@@ -232,51 +246,28 @@ export class MapRenderer {
     this.satPoints2d.frustumCulled = false;
     scene2d.add(this.satPoints2d);
 
-    // Pre-allocate 2D highlight track buffer
-    const hlGeo2d = new THREE.BufferGeometry();
-    this.hlTrackBuffer2d = new THREE.BufferAttribute(new Float32Array(this.maxTrackVerts2d * 3), 3);
-    this.hlTrackBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    this.hlTrackColorBuffer2d = new THREE.BufferAttribute(new Float32Array(this.maxTrackVerts2d * 3), 3);
-    this.hlTrackColorBuffer2d.setUsage(THREE.DynamicDrawUsage);
-    hlGeo2d.setAttribute('position', this.hlTrackBuffer2d);
-    hlGeo2d.setAttribute('color', this.hlTrackColorBuffer2d);
-    hlGeo2d.setDrawRange(0, 0);
-    this.hlTrack2d = new THREE.LineSegments(hlGeo2d, new THREE.LineBasicMaterial({ transparent: true, vertexColors: true }));
+    // The tracker starts in 3D. No map tracks or footprints until a visible selection or hover.
+    this.hlTrack2d = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ transparent: true, vertexColors: true }));
+    this.hlTrack2d.visible = false;
     this.hlTrack2d.frustumCulled = false;
     scene2d.add(this.hlTrack2d);
 
     // 2D footprint mesh (dynamic triangle fill + border, per-vertex color)
-    const maxFpVerts = FP_RINGS * FP_PTS * 6 * 3 * 20; // 20 footprints × 3 offsets
-    const fpGeo = new THREE.BufferGeometry();
-    this.footprint2dPosBuffer = new THREE.BufferAttribute(new Float32Array(maxFpVerts * 3), 3);
-    this.footprint2dPosBuffer.setUsage(THREE.DynamicDrawUsage);
-    this.footprint2dColorBuffer = new THREE.BufferAttribute(new Float32Array(maxFpVerts * 3), 3);
-    this.footprint2dColorBuffer.setUsage(THREE.DynamicDrawUsage);
-    fpGeo.setAttribute('position', this.footprint2dPosBuffer);
-    fpGeo.setAttribute('color', this.footprint2dColorBuffer);
-    fpGeo.setDrawRange(0, 0);
     const cFpFill = parseHexColor(cfg.footprintBg);
-    this.footprint2dMesh = new THREE.Mesh(fpGeo, new THREE.MeshBasicMaterial({
+    this.footprint2dMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true, opacity: cFpFill.a, side: THREE.DoubleSide, depthWrite: false,
     }));
+    this.footprint2dMesh.visible = false;
     this.footprint2dMesh.frustumCulled = false;
     scene2d.add(this.footprint2dMesh);
 
-    const maxFpBorderVerts = FP_PTS * 2 * 3 * 20;
-    const fpBorderGeo = new THREE.BufferGeometry();
-    this.footprint2dBorderBuffer = new THREE.BufferAttribute(new Float32Array(maxFpBorderVerts * 3), 3);
-    this.footprint2dBorderBuffer.setUsage(THREE.DynamicDrawUsage);
-    this.footprint2dBorderColorBuffer = new THREE.BufferAttribute(new Float32Array(maxFpBorderVerts * 3), 3);
-    this.footprint2dBorderColorBuffer.setUsage(THREE.DynamicDrawUsage);
-    fpBorderGeo.setAttribute('position', this.footprint2dBorderBuffer);
-    fpBorderGeo.setAttribute('color', this.footprint2dBorderColorBuffer);
-    fpBorderGeo.setDrawRange(0, 0);
     const cFpBorder = parseHexColor(cfg.footprintBorder);
-    this.footprint2dBorder = new THREE.LineSegments(fpBorderGeo, new THREE.LineBasicMaterial({
+    this.footprint2dBorder = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true, opacity: cFpBorder.a,
     }));
+    this.footprint2dBorder.visible = false;
     this.footprint2dBorder.frustumCulled = false;
     scene2d.add(this.footprint2dBorder);
 
@@ -316,7 +307,7 @@ export class MapRenderer {
     scene2d.add(this.markerPoints2d);
 
     // 2D apsis points (peri/apo markers on map)
-    const maxApsisVerts = 20 * 2 * 3; // 20 sats × 2 apsis × 3 offsets
+    const maxApsisVerts = MAX_HIGHLIGHTS * 2 * 3; // 20 sats × 2 apsis × 3 offsets
     const apsisGeo2d = new THREE.BufferGeometry();
     this.apsisPosBuffer2d = new THREE.BufferAttribute(new Float32Array(maxApsisVerts * 3), 3);
     this.apsisPosBuffer2d.setUsage(THREE.DynamicDrawUsage);
@@ -430,19 +421,22 @@ export class MapRenderer {
     const hiddenIds = uiStore.hiddenSelectedSats;
     const hlSats: Satellite[] = [];
     for (const sat of selectedSats) {
-      if (hlSats.length >= 20) break;
+      if (hlSats.length >= MAX_HIGHLIGHTS) break;
       hlSats.push(sat);
     }
-    if (hoveredSat && !selectedSats.has(hoveredSat) && hlSats.length < 20) {
+    if (hoveredSat && !selectedSats.has(hoveredSat) && hlSats.length < MAX_HIGHLIGHTS) {
       hlSats.push(hoveredSat);
     }
 
-    const cHL = parseHexColor(cfg.orbitHighlighted);
+    const visibleCount = hlSats.reduce((n, sat) => hiddenIds.has(sat.noradId) ? n : n + 1, 0);
 
     // Ground tracks for all highlighted sats (rainbow colors, eclipse-dimmed)
-    if (hlSats.length > 0) {
-      const arr = this.hlTrackBuffer2d.array as Float32Array;
-      const col = this.hlTrackColorBuffer2d.array as Float32Array;
+    if (visibleCount && Number.isFinite(cfg.orbitsToDraw)) {
+      const cHL = parseHexColor(cfg.orbitHighlighted);
+      const segments = Math.min(MAX_TRACK_SEGMENTS, Math.max(50, Math.floor(400 * cfg.orbitsToDraw)));
+      const track = highlightBuffers(this.hlTrack2d, visibleCount * segments * 6, MAX_HIGHLIGHTS * MAX_TRACK_SEGMENTS * 6);
+      const arr = track.position.array as Float32Array;
+      const col = track.color.array as Float32Array;
       let vi = 0;
 
       // Sun direction + Moon position in render-space for eclipse checks
@@ -457,7 +451,6 @@ export class MapRenderer {
         const sat = hlSats[si];
         if (hiddenIds.has(sat.noradId)) continue;
         const [cr, cg, cb] = satColorGl(si);
-        const segments = Math.min(4000, Math.max(50, Math.floor(400 * cfg.orbitsToDraw)));
         const periodDays = TWO_PI / sat.meanMotion / 86400.0;
         const timeStep = (periodDays * cfg.orbitsToDraw) / segments;
 
@@ -476,7 +469,7 @@ export class MapRenderer {
         for (let off = -1; off <= 1; off++) {
           const xOff = off * MAP_W;
           for (let j = 1; j <= segments; j++) {
-            if (vi + 6 > this.maxTrackVerts2d * 3) break;
+            if (vi + 6 > arr.length) break;
             if (Math.abs(trackPts[j].x - trackPts[j - 1].x) < MAP_W * 0.6) {
               const d0 = eclipseDim[j - 1], d1 = eclipseDim[j];
               arr[vi] = trackPts[j - 1].x + xOff; arr[vi+1] = -trackPts[j - 1].y; arr[vi+2] = 0.02;
@@ -490,8 +483,8 @@ export class MapRenderer {
         }
       }
 
-      uploadVertices(this.hlTrackBuffer2d, vi / 3);
-      uploadVertices(this.hlTrackColorBuffer2d, vi / 3);
+      uploadVertices(track.position, vi / 3);
+      uploadVertices(track.color, vi / 3);
       this.hlTrack2d.geometry.setDrawRange(0, vi / 3);
       const mat = this.hlTrack2d.material as THREE.LineBasicMaterial;
       mat.color.setRGB(1, 1, 1); // vertex colors handle tinting
@@ -502,11 +495,13 @@ export class MapRenderer {
     }
 
     // 2D footprints for highlighted sats (per-sat orbit color)
-    {
-      const fpArr = this.footprint2dPosBuffer.array as Float32Array;
-      const fpCol = this.footprint2dColorBuffer.array as Float32Array;
-      const bArr = this.footprint2dBorderBuffer.array as Float32Array;
-      const bCol = this.footprint2dBorderColorBuffer.array as Float32Array;
+    if (visibleCount) {
+      const fill = highlightBuffers(this.footprint2dMesh, visibleCount * FILL_VERTICES, MAX_HIGHLIGHTS * FILL_VERTICES);
+      const border = highlightBuffers(this.footprint2dBorder, visibleCount * BORDER_VERTICES, MAX_HIGHLIGHTS * BORDER_VERTICES);
+      const fpArr = fill.position.array as Float32Array;
+      const fpCol = fill.color.array as Float32Array;
+      const bArr = border.position.array as Float32Array;
+      const bCol = border.color.array as Float32Array;
       let fvi = 0, bvi = 0;
 
       for (let si = 0; si < hlSats.length; si++) {
@@ -572,15 +567,18 @@ export class MapRenderer {
         }
       }
 
-      uploadVertices(this.footprint2dPosBuffer, fvi / 3);
-      uploadVertices(this.footprint2dColorBuffer, fvi / 3);
+      uploadVertices(fill.position, fvi / 3);
+      uploadVertices(fill.color, fvi / 3);
       this.footprint2dMesh.geometry.setDrawRange(0, fvi / 3);
       this.footprint2dMesh.visible = fvi > 0;
 
-      uploadVertices(this.footprint2dBorderBuffer, bvi / 3);
-      uploadVertices(this.footprint2dBorderColorBuffer, bvi / 3);
+      uploadVertices(border.position, bvi / 3);
+      uploadVertices(border.color, bvi / 3);
       this.footprint2dBorder.geometry.setDrawRange(0, bvi / 3);
       this.footprint2dBorder.visible = bvi > 0;
+    } else {
+      this.footprint2dMesh.visible = false;
+      this.footprint2dBorder.visible = false;
     }
 
     // 2D markers (pin-shaped, offset up so tip = actual position)

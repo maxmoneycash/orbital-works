@@ -421,7 +421,8 @@ export abstract class Ways {
       const id = a.at!;
       // From one picture straight into the next, and between NASA's and people's of the same one.
       if (g.stop === 'deep' && g.at) { await this.place!.open(g.at, !!g.people); this.near = g.at; this.at = { stop: 'deep', at: g.at, people: g.people }; return there(); }
-      this.host.release();
+      if (g.stop === 'deep') this.host.wake();
+      else this.host.release();
       await this.place!.fold();
       await this.patient(this.lineUp());
       this.line!.enter(id);
@@ -434,10 +435,11 @@ export abstract class Ways {
     }
     if (s === 'line' && g.stop !== 'deep') {
       this.host.release();
-      await Promise.all([this.line!.back(), this.patient(this.waitForScene(this.spaceUp()))]);
+      // Back can precede the first preview, even the renderer attaching.
+      await Promise.all([this.line?.back(), this.patient(this.waitForScene(this.spaceUp()))]);
       if (!there()) return false;
       this.space!.put('far');
-      this.line!.leave();
+      this.line?.leave();
       this.scene = 'space';
       this.at = { stop: 'earth' };
       return false;
@@ -448,7 +450,7 @@ export abstract class Ways {
     }
     // ── Among the pictures, and into one ──
     if (s === 'line') {
-      await this.patient(this.lineUp());
+      await this.patient(this.waitForScene(this.lineUp()));
       if (!there()) return false;
       this.line!.people = !!g.people;
       await this.line!.go(g.near!);

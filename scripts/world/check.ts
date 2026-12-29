@@ -113,6 +113,79 @@ class Fake extends Ways {
   need(ok: boolean, what: string) { if (!ok) this.said.push(what); }
   get resting() { return !this.going && !this.goal; }
 }
+// The gallery uses the same renderer as Earth. Run the real handoff from
+// App.init with a slow tracker, without loading maps, catalogues or a GPU.
+{
+  const was = bad;
+  const app = fs.readFileSync('src/app.ts', 'utf8');
+  const start = app.indexOf('if (worldStore.toFly)');
+  const end = app.indexOf('cleanupLocalStorage();', start);
+  if (start < 0 || end < 0) throw Error('Missing tracker startup');
+  const boot = app.slice(start, end);
+  const turn = () => new Promise<void>(done => setImmediate(done));
+  for (const path of ['/sky', '/found', '/sky/tree', '/found/lmc']) {
+    const spot = spotOf(path), w = new Fake(spot, () => 0, false);
+    w.near = spot.at ?? firstInLine(spot.people);
+    const release = Promise.withResolvers<void>(), ready = Promise.withResolvers<void>();
+    w.space!.ready = ready.promise;
+    const timers: (() => void)[] = [];
+    let renderer = false, tracker = false;
+    const wake = () => {
+      if (renderer) return;
+      renderer = true;
+      const loaded = vm.runInNewContext('(async () => {' + boot + '})()', {
+        worldStore: w, uiStore: { trackerReleased: release.promise }, liteMode: !!spot.people,
+        get line() { return w.line; }, loadingScreen: { style: {} }, document: { hidden: false },
+        setTimeout(fn: () => void) { timers.push(fn); },
+      });
+      void loaded.then(() => { tracker = true; });
+    };
+    w['host'].wake = wake;
+    w['host'].release = () => { wake(); release.resolve(); };
+    const arrive = () => new Promise<Spot>(done => w.onArrive = done);
+    const gallery: Spot = { stop: 'deep', near: w.near, people: spot.people };
+    const opened = arrive();
+    if (spot.at) w.go(gallery);
+    else { wake(); w.begin(); }
+    await opened;
+    await turn();
+    for (const run of timers) run();
+    await turn();
+    is(renderer && w.L.on && !tracker, path + ' keeps Earth asleep while browsing the gallery');
+
+    // A return via history can refer to Command. Back during a cold load
+    // must still move the camera immediately, and preserve the final URL.
+    const target = spot.people ? '/command' : '/earth';
+    const exit = () => { w.addr.now = target; w.go(spotOf(target), false); };
+    exit();
+    await turn();
+    is(tracker, path + ' starts the tracker when leaving for ' + target);
+    const reversed = arrive();
+    w.addr.now = addressOf(gallery);
+    w.go(gallery, false);
+    await reversed;
+    is(w.L.on && !w.steps.includes('put far'), path + ' cancels a cold return to Earth');
+    ready.resolve();
+    const landed = arrive();
+    exit();
+    is((await landed).stop === 'earth' && w.where === 'earth' && w.addr.now === target && !w.said.length, 'return to ' + target + ' from ' + path);
+  }
+  const early = new Fake(spotOf('/found'), () => 0, false);
+  const firstCard = Promise.withResolvers<void>();
+  early.wantLine!();
+  early.line!.ready = firstCard.promise;
+  let requested = false;
+  early['host'].release = () => { requested = true; };
+  const arrival = new Promise<Spot>(done => early.onArrive = done);
+  early.begin();
+  early.addr.now = '/command';
+  early.go(spotOf(early.addr.now), false);
+  await turn();
+  is(requested, 'Back to Command starts Earth without waiting for a stalled first card');
+  firstCard.resolve();
+  is((await arrival).stop === 'earth' && !early.L.on && !early.said.length, 'no late preview after Back to Command');
+  part('defer the tracker during Sky, Found and Back out until a trip to Earth', was);
+}
 {
   const was = bad, w = new Fake({ stop: 'earth' }, () => 0.1, false);
   const first = w.ride();

@@ -8,7 +8,6 @@
   import { beamStore } from '../stores/beam.svelte';
   import { timeStore } from '../stores/time.svelte';
   import { ICON_OBSERVER, ICON_RADAR } from './shared/icons';
-  import { getElevation, isElevationLoaded } from '../astro/elevation';
   import { sunAltitude, sunLabel } from '../astro/eclipse';
   import { epochToGmst } from '../astro/epoch';
   import { settingsStore } from '../stores/settings.svelte';
@@ -47,13 +46,18 @@
     },
   };
 
-  function lookupAlt() {
-    if (!isElevationLoaded()) {
-      locationHint = 'Elevation data unavailable.';
-      return;
+  $effect(() => {
+    if (uiStore.isMobile ? uiStore.activeMobileSheet === 'observer' : uiStore.observerWindowOpen) {
+      void observerStore.prepareElevation();
     }
-    const { lat, lon } = observerStore.location;
-    observerStore.setLocation({ alt: getElevation(lat, lon) });
+  });
+
+  const altitudeHint = $derived(observerStore.altitudeStatus === 'loading' ? 'Loading elevation…'
+    : observerStore.altitudeStatus === 'unavailable' ? 'Elevation data unavailable.' : '');
+
+  function lookupAlt() {
+    locationHint = '';
+    observerStore.lookupAltitude();
   }
 
   function useMyLocation() {
@@ -131,15 +135,15 @@
         <Input id="observer-longitude" aria-label="Longitude" class="obs-input" type="number" min="-180" max="180" step="0.0001" bind:value={draft.lon} {...editLocation} />
       </div>
       <div class="obs-field">
-        <div class="alt-label"><label for="observer-altitude">Alt (m)</label> <button aria-label="Look up altitude from coordinates" class="alt-auto" onclick={lookupAlt} title="Auto-detect from coordinates">&#8635;</button></div>
+        <div class="alt-label"><label for="observer-altitude">Alt (m)</label> <button aria-label="Look up altitude from coordinates" class="alt-auto" disabled={observerStore.altitudeStatus === 'loading'} onclick={lookupAlt} title="Auto-detect from coordinates">&#8635;</button></div>
         <Input id="observer-altitude" aria-label="Altitude in metres" class="obs-input" type="number" min="0" step="1" bind:value={draft.alt} {...editLocation} />
       </div>
     </div>
     <Button class="geo-btn" onclick={useMyLocation} disabled={observerStore.locating}>
       {observerStore.locating ? 'Locating…' : 'Use my location'}
     </Button>
-    {#if locationHint || observerStore.locationFailed}
-      <div class="window-hint" role="status">{locationHint || 'Location unavailable. Enter coordinates above.'}</div>
+    {#if locationHint || altitudeHint || observerStore.locationFailed}
+      <div class="window-hint" role="status">{locationHint || altitudeHint || 'Location unavailable. Enter coordinates above.'}</div>
     {/if}
 
     <!-- Antenna -->

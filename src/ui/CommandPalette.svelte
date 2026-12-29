@@ -11,7 +11,6 @@
   import { PLANETS } from '../bodies';
   import { defaultConfig } from '../config';
   import { observerStore } from '../stores/observer.svelte';
-  import { getElevation, isElevationLoaded } from '../astro/elevation';
   import { parseUnixInput } from './shared/time-input';
   import { unixToEpoch } from '../astro/epoch';
   import { formatDatetimeTz } from '../format';
@@ -86,9 +85,9 @@
 
     // Observer
     actions.push({ id: 'obs-geolocation', category: 'Observer', label: 'Use My Location', keywords: 'gps geolocation browser position', execute: () => {
+      void observerStore.prepareElevation();
       observerStore.requestLocation(({ coords }) => {
-        const alt = isElevationLoaded() ? getElevation(coords.latitude, coords.longitude) : Math.round(coords.altitude ?? 0);
-        observerStore.setFromLatLon(coords.latitude, coords.longitude, alt);
+        observerStore.setFromSurface(coords.latitude, coords.longitude, Math.round(coords.altitude ?? 0));
       });
       close();
     } });

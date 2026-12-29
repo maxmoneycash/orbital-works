@@ -1,4 +1,7 @@
 import { preferences } from '../data/preferences';
+import { getElevation, isElevationLoaded, loadElevation } from '../astro/elevation';
+import { isLite } from '../lite';
+
 export interface ObserverLocation {
   name: string;
   lat: number;    // degrees, -90 to 90
@@ -58,20 +61,61 @@ class ObserverStore {
   }
 
   setFromLatLon(lat: number, lon: number, alt?: number) {
-    this.setLocation({ lat, lon, alt: alt ?? 0, name: '' });
+    return this.setLocation({ lat, lon, alt: alt ?? 0, name: '' });
+  }
+
+  private elevation: Promise<void> | null = null;
+  private altitudeRequest = -1;
+  altitudeStatus = $state<'idle' | 'loading' | 'unavailable'>('idle');
+
+  /** Start the 18 MB lookup on observer intent only. One completion handles
+   * even a long drag, applying only to its latest position. */
+  prepareElevation() {
+    if (isLite || isElevationLoaded()) return;
+    return this.elevation ??= loadElevation().then(() => {
+      this.elevation = null;
+      if (this.altitudeRequest === this.request) this.applyAltitude();
+      else if (isElevationLoaded()) this.altitudeStatus = 'idle';
+      this.altitudeRequest = -1;
+    });
+  }
+
+  /** Move the pin immediately, using the sensor altitude or sea level while waiting. */
+  setFromSurface(lat: number, lon: number, fallback = 0) {
+    const alt = isElevationLoaded() ? getElevation(lat, lon) : fallback;
+    if (this.setFromLatLon(lat, lon, alt) && this.elevation) this.altitudeRequest = this.request;
+  }
+
+  lookupAltitude() {
+    this.cancelLocationRequest();
+    this.altitudeStatus = 'loading';
+    if (this.prepareElevation()) this.altitudeRequest = this.request;
+    else this.applyAltitude();
+  }
+
+  private applyAltitude() {
+    const explicit = this.altitudeStatus === 'loading';
+    if (!isElevationLoaded()) {
+      if (explicit) this.altitudeStatus = 'unavailable';
+      return;
+    }
+    const { lat, lon, alt } = this.location;
+    const metres = getElevation(lat, lon);
+    if (explicit || metres !== alt) this.setLocation({ alt: metres });
   }
 
   // A permission prompt can outlive the panel. A later edit, pin drag or
   // request from the command palette always supersedes the previous one.
   cancelLocationRequest() {
     this.request++;
+    this.altitudeStatus = 'idle';
     this.locating = this.locationFailed = false;
   }
 
   requestLocation(apply: PositionCallback) {
-    const request = ++this.request;
+    this.cancelLocationRequest();
+    const request = this.request;
     this.locating = true;
-    this.locationFailed = false;
     const fail = () => {
       if (this.request !== request) return;
       this.locating = false;

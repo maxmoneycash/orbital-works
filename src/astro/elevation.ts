@@ -10,28 +10,24 @@ const ROWS = 2160; // 180° × 12 pts/deg
 const PTS_PER_DEG = 12; // 5 arc-minute = 12 points per degree
 
 let grid: DataView | null = null;
-let loading = false;
 let loadPromise: Promise<void> | null = null;
 
 export function isElevationLoaded(): boolean {
   return grid !== null;
 }
 
+async function readGrid() {
+  const response = await fetch('/data/elevation.bin');
+  if (!response.ok) return;
+  const buffer = await response.arrayBuffer();
+  // A partial grid would throw while sampling the cursor, potentially every frame.
+  if (buffer.byteLength === COLS * ROWS * 2) grid = new DataView(buffer);
+}
+
 export function loadElevation(): Promise<void> {
   if (grid) return Promise.resolve();
-  if (loadPromise) return loadPromise;
-  loading = true;
-  loadPromise = fetch('/data/elevation.bin')
-    .then(r => r.arrayBuffer())
-    .then(buf => {
-      grid = new DataView(buf);
-      loading = false;
-    })
-    .catch(() => {
-      loading = false;
-      loadPromise = null;
-    });
-  return loadPromise;
+  // Offline or malformed responses leave lookup available for another attempt.
+  return loadPromise ??= readGrid().catch(() => {}).finally(() => { loadPromise = null; });
 }
 
 function sample(row: number, col: number): number {
