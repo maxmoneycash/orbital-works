@@ -35,7 +35,7 @@ export function detectFormat(text: string): DataFormat {
 // ---------------------------------------------------------------------------
 
 /** Parse RFC 4180 CSV line, handling quoted fields. */
-function parseCSVLine(line: string): string[] {
+export function parseCSVLine(line: string): string[] {
   const fields: string[] = [];
   let i = 0;
   while (i <= line.length) {
@@ -64,14 +64,17 @@ function parseCSVLine(line: string): string[] {
   return fields;
 }
 
-export function parseCSV(text: string): Record<string, unknown>[] {
+export function parseCSV(text: string, onIncomplete?: () => void): Record<string, unknown>[] {
   const lines = text.split('\n').map(l => l.trimEnd()).filter(l => l.length > 0);
   if (lines.length < 2) return [];
   const headers = parseCSVLine(lines[0]);
   const records: Record<string, unknown>[] = [];
   for (let i = 1; i < lines.length; i++) {
     const values = parseCSVLine(lines[i]);
-    if (values.length < headers.length) continue;
+    if (values.length < headers.length) {
+      onIncomplete?.();
+      continue;
+    }
     const rec: Record<string, unknown> = {};
     for (let j = 0; j < headers.length; j++) {
       rec[headers[j]] = values[j];
@@ -91,7 +94,7 @@ function childText(parent: Element, tag: string): string | undefined {
   return el?.textContent?.trim() || undefined;
 }
 
-export function parseXML(text: string): Record<string, unknown>[] {
+export function parseXML(text: string, onIncomplete?: () => void): Record<string, unknown>[] {
   const doc = new DOMParser().parseFromString(text, 'text/xml');
   const parseError = doc.querySelector('parsererror');
   if (parseError) return [];
@@ -132,7 +135,7 @@ export function parseXML(text: string): Record<string, unknown>[] {
 
     if (rec.OBJECT_NAME || rec.NORAD_CAT_ID) {
       records.push(rec);
-    }
+    } else onIncomplete?.();
   }
   return records;
 }
@@ -187,12 +190,12 @@ export function parseKVN(text: string): Record<string, unknown>[] {
  * Attempt to normalize any text input into OMM JSON records.
  * Returns null if the format is TLE (caller should use TLE parser instead).
  */
-export function normalizeToOMM(text: string): Record<string, unknown>[] | null {
+export function normalizeToOMM(text: string, onIncomplete?: () => void): Record<string, unknown>[] | null {
   const fmt = detectFormat(text);
   switch (fmt) {
     case 'json': return JSON.parse(text);
-    case 'csv': return parseCSV(text);
-    case 'xml': return parseXML(text);
+    case 'csv': return parseCSV(text, onIncomplete);
+    case 'xml': return parseXML(text, onIncomplete);
     case 'kvn': return parseKVN(text);
     case 'tle': return null;
   }

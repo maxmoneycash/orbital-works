@@ -154,7 +154,10 @@
     // Run async search outside reactive tracking
     untrack(() => {
       const gen = ++sourceSearchGen;
-      if (!id || inTle) { availableSources = []; return; }
+      // While IndexedDB answers, never offer a source from the previous
+      // satellite or one that was just enabled.
+      availableSources = [];
+      if (!id || inTle) return;
       (async () => {
         const results: { id: string; name: string; satCount: number }[] = [];
         for (const src of sources) {
@@ -183,7 +186,7 @@
   });
 
   function enableSource(sourceId: string) {
-    sourcesStore.toggleSource(sourceId);
+    if (!sourcesStore.enabledIds.has(sourceId)) sourcesStore.toggleSource(sourceId);
   }
 
   function useDoppler(freqHz: number) {

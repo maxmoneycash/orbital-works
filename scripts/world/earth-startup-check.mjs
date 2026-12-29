@@ -18,13 +18,14 @@ async function exercise(cached, superseded) {
   const context = {
     renderer: {}, uiStore: {}, sourcesStore: { load() {} }, evictExpiredTLECaches() {},
     loadTextures() { return maps.promise; },
+    watchSourceRecovery() {},
     sourceLoader: { load() { events.push('fetch'); return source.promise; } },
     setLoading() {}, OrreryController: class {},
     wireStores() { events.push('wire'); },
     InputHandler: class { constructor() { events.push('input'); } },
     warm() { events.push('warm'); return warm.promise; },
     allLoaded() { events.push('travel'); },
-    mergeAndApply(value) {
+    applySources(value) {
       assert.equal(value, result);
       assert.equal(context.loaded, true);
       events.push('apply');

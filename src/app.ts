@@ -445,7 +445,7 @@ export class App {
     // Parse cached TLE data while textures download (CPU-bound but hidden behind network wait)
     sourcesStore.load();
     void evictExpiredTLECaches(sourcesStore.enabledSources);
-    uiStore.satCount = -1;
+    this.watchSourceRecovery();
     const tleFetchDone = this.sourceLoader.load();
 
     await texturesDone;
@@ -501,7 +501,7 @@ export class App {
     // scene is wired. SourceLoader returns null for a superseded request.
     this.loaded = true;
     await Promise.all([
-      tleFetchDone.then(results => { if (results) this.mergeAndApply(results); }),
+      tleFetchDone.then(results => { if (results) this.applySources(results); }),
       this.warm().then(() => {
         this.allLoaded();
         if (this.stepping) this.exposeRecorder();
@@ -1059,11 +1059,52 @@ export class App {
   }
 
   private sourceLoader = new SourceLoader(sourcesStore);
+  private sourceChangeTimer?: ReturnType<typeof setTimeout>;
+  private reconnectPending = false;
+  private appliedSources?: Map<string, Satellite[]>;
 
-  async loadSources(refresh = false) {
-    uiStore.satCount = -1;
+  private watchSourceRecovery() {
+    // Listen before the maps finish. A reconnect can precede the controls
+    // or arrive while a disconnected request is still reading its fallback.
+    window.addEventListener('online', () => {
+      this.reconnectPending = true;
+      this.recoverSources();
+    });
+    document.addEventListener('visibilitychange', () => this.recoverSources());
+  }
+
+  private recoverSources() {
+    if (!this.reconnectPending || !this.loaded || document.hidden || navigator.onLine === false ||
+        sourcesStore.loading || this.sourceChangeTimer) return;
+    this.reconnectPending = false;
+    void loadStdmag();
+    void loadSatnogs();
+    sourcesStore.sampleAge();
+    const ids = new Set<string>();
+    for (const src of sourcesStore.enabledSources) {
+      if (src.type === 'text') continue;
+      const state = sourcesStore.loadStates.get(src.id);
+      if (state && (state.status === 'error' || state.partial || sourcesStore.staleReason(state))) ids.add(src.id);
+    }
+    if (ids.size) void this.loadSources(ids);
+  }
+
+  async loadSources(refresh: boolean | ReadonlySet<string> = false) {
+    if (refresh === true) this.reconnectPending = false;
     const results = await this.sourceLoader.load(refresh);
-    if (results) this.mergeAndApply(results);
+    if (results) this.applySources(results);
+  }
+
+  private applySources(results: Map<string, Satellite[]>) {
+    // The loader keeps the same arrays for a failed refresh. Updating the
+    // warning needs no orbit rebuild, camera change or new pass prediction.
+    const previous = this.appliedSources;
+    if (!previous || previous.size !== results.size ||
+        [...results].some(([id, sats]) => previous.get(id) !== sats)) {
+      this.mergeAndApply(results);
+      this.appliedSources = results;
+    }
+    this.recoverSources();
   }
 
   private mergeAndApply(results: Map<string, Satellite[]>) {
@@ -1126,7 +1167,6 @@ export class App {
     }
     uiStore.satStatusExtra = dupsRemoved > 0 ? `${dupsRemoved} dups` : '';
 
-    uiStore.tleLoadState = sourcesStore.loadState;
     if (deduped.length > 0) feedbackStore.fire(FeedbackEvent.TLELoaded);
   }
 
@@ -1299,11 +1339,10 @@ export class App {
     };
 
     // Multi-source loading (debounced: rapid toggles coalesce into one loadSources call)
-    let sourceChangeTimer: ReturnType<typeof setTimeout> | null = null;
     sourcesStore.onSourcesChange = (editedId) => {
       this.sourceLoader.invalidate(editedId);
-      if (sourceChangeTimer) clearTimeout(sourceChangeTimer);
-      sourceChangeTimer = setTimeout(() => { sourceChangeTimer = null; this.loadSources(); }, 150);
+      clearTimeout(this.sourceChangeTimer);
+      this.sourceChangeTimer = setTimeout(() => { this.sourceChangeTimer = undefined; this.loadSources(); }, 150);
     };
 
     // Planet button clicked
@@ -1490,8 +1529,8 @@ export class App {
 
     // TLE refresh/retry
     uiStore.onRefreshTLE = () => {
-      if (sourceChangeTimer) clearTimeout(sourceChangeTimer);
-      sourceChangeTimer = null;
+      clearTimeout(this.sourceChangeTimer);
+      this.sourceChangeTimer = undefined;
       return this.loadSources(true);
     };
 
@@ -1909,13 +1948,9 @@ export class App {
   private lastFrameTime = 0;
   private frames = new VisibleFrames(document);
   private readonly resumeFrame = () => {
-    this.sampleSourceAge();
+    sourcesStore.sampleAge();
     this.animate();
   };
-
-  private sampleSourceAge() {
-    if (sourcesStore.sampleAge()) uiStore.tleLoadState = sourcesStore.loadState;
-  }
 
   /** Nothing has been drawn since the page loaded, or Starship has the screen: the clock stands still. */
   private covered = true;
@@ -2051,7 +2086,7 @@ export class App {
     this.fpsFrames++;
     this.fpsTime += dt;
     if (this.fpsTime >= 0.5) {
-      this.sampleSourceAge();
+      sourcesStore.sampleAge();
       this.fpsDisplay = Math.round(this.fpsFrames / this.fpsTime);
       this.fpsFrames = 0;
       this.fpsTime = 0;

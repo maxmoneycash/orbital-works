@@ -10,10 +10,25 @@
     return `${Math.abs(val).toFixed(1)}°${dir}`;
   }
 
-  let showButton = $derived(sourcesStore.enabledSources.some(src => src.type !== 'text'));
-  let buttonTitle = $derived(uiStore.tleLoadState === 'failed' ? 'Retry TLE fetch' : 'Refresh TLE data');
-  let staleAt = $derived(sourcesStore.oldestStaleAt);
-  const futureTimestamp = $derived(staleAt != null && sourcesStore.ageSince(staleAt) < 0);
+  const enabled = $derived(sourcesStore.enabledSources);
+  const states = $derived(enabled.map(src => sourcesStore.loadStates.get(src.id)));
+  const retry = $derived(states.some(s => s?.status === 'error' || s?.partial));
+  const showButton = $derived(retry || enabled.some(src => src.type !== 'text'));
+  const buttonTitle = $derived(retry ? 'Retry loading sources' : 'Refresh TLE data');
+  const refreshing = $derived(states.some(s => s?.status === 'loading' && s.fetchedAt != null));
+  // An older fallback from a second feed must not hide a future timestamp.
+  const clockAt = $derived(states.find(s => s && sourcesStore.staleReason(s) === 'clock')?.fetchedAt);
+  const staleAt = $derived(clockAt ?? sourcesStore.oldestStaleAt);
+  const warning = $derived.by(() => {
+    const missing = states.filter(s => s?.status === 'error').length;
+    const partial = states.some(s => s?.partial);
+    if (clockAt != null) return partial || missing ? 'Partial · check clock' : 'Check clock';
+    if (partial) return staleAt != null ? 'Partial data · stale' : 'Partial data';
+    if (staleAt != null) return missing ? `Stale · ${missing} missing` : 'Stale data';
+    if (!missing) return '';
+    if (missing === enabled.length) return missing === 1 ? 'Source unavailable' : 'Sources unavailable';
+    return missing === 1 ? '1 source missing' : `${missing} sources missing`;
+  });
   let cachedTime = $derived(staleAt == null ? '' : new Date(staleAt).toLocaleString(undefined, {
     month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
   }));
@@ -27,12 +42,10 @@
 <div class="stats-panel" class:phone={uiStore.isMobile}>
   <span class="hud-line">
     <span role="status">
-      {#if sourcesStore.loading}
-        Loading
-      {:else if cachedTime}
-        <span class="warning" title={'Data fetched ' + cachedTime}>{futureTimestamp ? 'Check clock' : 'Stale data'}<span class="timestamp"> · {cachedTime}</span></span>
-      {:else if uiStore.tleLoadState === 'failed'}
-        <span class="warning">Source unavailable</span>
+      {#if sourcesStore.loading && enabled.length}
+        {refreshing ? 'Refreshing' : 'Loading'}
+      {:else if warning}
+        <span class="warning" title={cachedTime ? 'Data fetched ' + cachedTime : undefined}>{warning}{#if cachedTime}<span class="timestamp"> · {cachedTime}</span>{/if}</span>
       {/if}
     </span>
     {#if showButton}

@@ -1,108 +1,107 @@
-/**
- * Runtime catalog data loader.
- * Fetches satnogs + stdmag from the data mirror, caches in IndexedDB.
- */
+/** Optional brightness and radio metadata. Neither blocks the tracker. */
 import { getMirrorCatalogUrl, type CatalogName } from './tle-sources';
-import { cacheGet, cachePut, type CacheEntry } from './cache-db';
+import { cacheGet, cachePut } from './cache-db';
+import { fetchCatalogText } from './catalog-request';
 
-const CACHE_PREFIX = 'threescope_catalog_';
-const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const REFRESH_AGE_MS = 24 * 60 * 60 * 1000; // 1 day — background refresh
-
-// ── IndexedDB cache helpers ──
-
-async function catalogCacheRead(name: string): Promise<{ text: string; age: number } | null> {
-  const entry = await cacheGet(CACHE_PREFIX + name);
-  if (!entry) return null;
-  return { text: entry.data, age: Date.now() - entry.ts };
-}
-
-async function catalogCacheWrite(name: string, text: string) {
-  await cachePut(CACHE_PREFIX + name, { ts: Date.now(), data: text });
-}
-
-// ── stdmag (visual magnitudes) ──
-
-let _stdmagMap: Map<number, number> | null = null;
-let _stdmagPromise: Promise<Map<number, number>> | null = null;
-let _onRefresh: ((name: CatalogName) => void) | null = null;
+const DAY = 24 * 60 * 60 * 1000;
+const listeners = new Set<(name: CatalogName) => void>();
 
 /** Cached or newly fetched metadata can arrive after the first prediction. */
 export function onCatalogRefresh(cb: (name: CatalogName) => void) {
-  _onRefresh = cb;
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
 }
 
-/** Get the stdmag map (synchronous — returns null if not yet loaded). */
-export function getStdmagMap(): Map<number, number> | null {
-  return _stdmagMap;
-}
+function catalog<T extends object>(name: CatalogName, parse: (text: string) => T, empty: T) {
+  const key = 'threescope_catalog_' + name;
+  let current: T | null = null;
+  let initial: Promise<T> | undefined;
+  let pending: Promise<T> | undefined;
+  let needsRefresh = false;
 
-/** Look up stdmag for a NORAD ID. Returns null if data not loaded or unknown. */
-export function getStdmag(noradId: number): number | null {
-  return _stdmagMap?.get(noradId) ?? null;
-}
-
-function parseStdmag(json: string): Map<number, number> {
-  const raw = JSON.parse(json) as Record<string, number>;
-  const map = new Map<number, number>();
-  for (const [k, v] of Object.entries(raw)) {
-    map.set(Number(k), v);
+  function publish(value: T) {
+    current = value;
+    for (const listener of listeners) listener(name);
+    return value;
   }
+
+  async function download(saved?: T): Promise<T> {
+    needsRefresh = true;
+    if (navigator.onLine !== false) {
+      let text: string, value: T;
+      try {
+        text = await fetchCatalogText(getMirrorCatalogUrl(name));
+        value = parse(text);
+      } catch {
+        return current ?? (saved ? publish(saved) : empty);
+      }
+      needsRefresh = false;
+      void cachePut(key, { ts: Date.now(), data: text });
+      return publish(value);
+    }
+    return current ?? (saved ? publish(saved) : empty);
+  }
+
+  async function read() {
+    const entry = await cacheGet(key);
+    let saved: T | undefined;
+    if (entry) {
+      try { saved = parse(entry.data); } catch { /* Try the mirror instead. */ }
+      const age = Date.now() - entry.ts;
+      if (saved && age >= 0 && age < 7 * DAY) {
+        publish(saved);
+        // Show recent data immediately. A day-old copy can update in place.
+        if (age > DAY) void refresh();
+        return saved;
+      }
+    }
+    // Even a week-old copy is preferable to an empty catalogue on failure.
+    return refresh(saved);
+  }
+
+  function refresh(saved?: T) {
+    return pending ??= download(saved).finally(() => { pending = undefined; });
+  }
+
+  return {
+    get: () => current,
+    load() {
+      if (needsRefresh) return refresh();
+      if (current) return Promise.resolve(current);
+      return initial ??= read().finally(() => { initial = undefined; });
+    },
+  };
+}
+
+function parseStdmag(text: string): Map<number, number> {
+  const raw = JSON.parse(text);
+  const map = new Map<number, number>();
+  for (const [key, value] of Object.entries(raw)) {
+    const id = Number(key);
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new Error('Invalid magnitude');
+    }
+    map.set(id, value);
+  }
+  if (!map.size) throw new Error('Empty magnitude catalogue');
   return map;
 }
 
-/** Load stdmag data: localStorage cache → mirror fetch → cache. */
-export async function loadStdmag(): Promise<Map<number, number>> {
-  if (_stdmagMap) return _stdmagMap;
-  if (_stdmagPromise) return _stdmagPromise;
+const magnitudes = catalog('stdmag', parseStdmag, new Map<number, number>());
+export const getStdmagMap = magnitudes.get;
+export const loadStdmag = magnitudes.load;
 
-  _stdmagPromise = (async () => {
-    // Try IndexedDB cache
-    const cached = await catalogCacheRead('stdmag');
-    if (cached && cached.age < CACHE_MAX_AGE_MS) {
-      try {
-        _stdmagMap = parseStdmag(cached.text);
-        _onRefresh?.('stdmag');
-        // Refresh in background if older than 1 day
-        if (cached.age > REFRESH_AGE_MS) {
-          fetchAndCacheStdmag().catch(() => {});
-        }
-        return _stdmagMap;
-      } catch { /* corrupt cache */ }
-    }
-
-    // Fetch from mirror
-    return fetchAndCacheStdmag();
-  })();
-
-  return _stdmagPromise;
+export function getStdmag(noradId: number): number | null {
+  return getStdmagMap()?.get(noradId) ?? null;
 }
 
-async function fetchAndCacheStdmag(): Promise<Map<number, number>> {
-  try {
-    const resp = await fetch(getMirrorCatalogUrl('stdmag'));
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const text = await resp.text();
-    _stdmagMap = parseStdmag(text);
-    catalogCacheWrite('stdmag', text);
-    _onRefresh?.('stdmag');
-    return _stdmagMap;
-  } catch {
-    // If fetch fails and we have no data, return empty map
-    if (!_stdmagMap) _stdmagMap = new Map();
-    return _stdmagMap;
-  }
-}
-
-/**
- * Apply stdmag values to satellites that were parsed before data was available.
- * Call after loadStdmag() resolves.
- */
+/** Backfill satellites parsed before the magnitude catalogue arrived. */
 export function applyStdmag(satellites: { noradId: number; stdMag: number | null }[]) {
-  if (!_stdmagMap) return false;
+  const map = getStdmagMap();
+  if (!map) return false;
   let changed = false;
   for (const sat of satellites) {
-    const magnitude = _stdmagMap.get(sat.noradId);
+    const magnitude = map.get(sat.noradId);
     if (magnitude != null && magnitude !== sat.stdMag) {
       sat.stdMag = magnitude;
       changed = true;
@@ -111,53 +110,21 @@ export function applyStdmag(satellites: { noradId: number; stdMag: number | null
   return changed;
 }
 
-// ── satnogs (satellite metadata + transmitters) ──
-
 type RawSatnogsData = Record<string, { sat?: (string | null)[]; tx: (string | number | null)[][] }>;
 
-let _satnogsData: RawSatnogsData | null = null;
-let _satnogsPromise: Promise<RawSatnogsData> | null = null;
-
-/** Get satnogs data (synchronous — returns null if not yet loaded). */
-export function getSatnogsRaw(): RawSatnogsData | null {
-  return _satnogsData;
-}
-
-/** Load satnogs data: localStorage cache → mirror fetch → cache. */
-export async function loadSatnogs(): Promise<RawSatnogsData> {
-  if (_satnogsData) return _satnogsData;
-  if (_satnogsPromise) return _satnogsPromise;
-
-  _satnogsPromise = (async () => {
-    const cached = await catalogCacheRead('satnogs');
-    if (cached && cached.age < CACHE_MAX_AGE_MS) {
-      try {
-        _satnogsData = JSON.parse(cached.text) as RawSatnogsData;
-        _onRefresh?.('satnogs');
-        if (cached.age > REFRESH_AGE_MS) {
-          fetchAndCacheSatnogs().catch(() => {});
-        }
-        return _satnogsData;
-      } catch { /* corrupt cache */ }
-    }
-
-    return fetchAndCacheSatnogs();
-  })();
-
-  return _satnogsPromise;
-}
-
-async function fetchAndCacheSatnogs(): Promise<RawSatnogsData> {
-  try {
-    const resp = await fetch(getMirrorCatalogUrl('satnogs'));
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const text = await resp.text();
-    _satnogsData = JSON.parse(text) as RawSatnogsData;
-    catalogCacheWrite('satnogs', text);
-    _onRefresh?.('satnogs');
-    return _satnogsData;
-  } catch {
-    if (!_satnogsData) _satnogsData = {};
-    return _satnogsData;
+function parseSatnogs(text: string): RawSatnogsData {
+  const raw: RawSatnogsData = JSON.parse(text);
+  const ids = Object.keys(raw);
+  if (!ids.length || Array.isArray(raw)) throw new Error('Empty satellite database');
+  for (const id of ids) {
+    const row = raw[id];
+    if (!row || !Array.isArray(row.tx) || !row.tx.every(Array.isArray) ||
+        (row.sat != null && !Array.isArray(row.sat)) ||
+        (row.sat?.[0] != null && typeof row.sat[0] !== 'string')) throw new Error('Invalid satellite metadata');
   }
+  return raw;
 }
+
+const satnogs = catalog<RawSatnogsData>('satnogs', parseSatnogs, {});
+export const getSatnogsRaw = satnogs.get;
+export const loadSatnogs = satnogs.load;

@@ -1,9 +1,10 @@
 /**
  * SatNOGS data utilities.
- * Data is fetched at runtime from the data mirror and cached in localStorage.
+ * Data is fetched at runtime from the data mirror and cached in IndexedDB.
  */
 
-import { getSatnogsRaw } from './catalog';
+import { createSubscriber } from 'svelte/reactivity';
+import { getSatnogsRaw, onCatalogRefresh } from './catalog';
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -49,8 +50,15 @@ type RawEntry = {
   tx: (string | number | null)[][];
 };
 
+// Recompute open search results and details on late arrivals, without
+// turning the whole transmitter database into a reactive object.
+const subscribe = createSubscriber(update => onCatalogRefresh(name => {
+  if (name === 'satnogs') update();
+}));
+
 /** Get the raw data object, or null if not yet loaded. */
 function getData(): Record<string, RawEntry> | null {
+  subscribe();
   return getSatnogsRaw() as Record<string, RawEntry> | null;
 }
 

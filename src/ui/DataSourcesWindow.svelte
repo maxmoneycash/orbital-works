@@ -104,7 +104,7 @@
   });
   let customSources = $derived(sourcesStore.sources.filter(s => !s.builtin));
   let allSources = $derived(sourcesStore.sources);
-  let enabledCount = $derived(sourcesStore.enabledIds.size);
+  let enabledCount = $derived(sourcesStore.enabledSources.length);
   let allEnabled = $derived(enabledCount === allSources.length && allSources.length > 0);
   let someEnabled = $derived(enabledCount > 0 && !allEnabled);
 
@@ -138,8 +138,8 @@
   function getStatus(id: string): string {
     const state = sourcesStore.loadStates.get(id);
     if (!state) return '';
-    if (state.status === 'loading') return '...';
-    if (state.status === 'error') return 'Unavailable';
+    if (state.status === 'loading') return state.fetchedAt == null ? 'Loading' : `${state.satCount} · Refreshing`;
+    if (state.status === 'error') return state.rateLimited ? 'Rate limited' : 'Unavailable';
     if (state.status === 'loaded') return `${state.satCount}`;
     return '';
   }
@@ -221,7 +221,7 @@
 
   function hasCachedData(src: TLESourceConfig): boolean {
     const state = sourcesStore.loadStates.get(src.id);
-    return src.type === 'text' || state?.status === 'loaded';
+    return src.type === 'text' || (!state?.partial && state?.fetchedAt != null);
   }
 </script>
 

@@ -5,7 +5,8 @@ import type { TLESourceConfig } from '../stores/sources.svelte';
 import { parseTLE, parseOMM } from '../astro/propagator';
 import { getMirrorUrl, getCelestrakUrl, getSourceByGroup, tleCacheMaxAgeMs } from './tle-sources';
 import { applyStdmag } from './catalog';
-import { detectFormat, normalizeToOMM } from './omm-formats';
+import { fetchCatalogText } from './catalog-request';
+import { detectFormat, normalizeToOMM, parseCSVLine } from './omm-formats';
 import { cacheGet, cacheGetRaw, cachePut, cacheDelete, cacheKeys } from './cache-db';
 
 const CACHE_KEY_PREFIX = 'orbital_tle_';
@@ -17,6 +18,7 @@ export interface FetchResult {
   fetchedAt: number;
   cacheAge?: number;
   rateLimited?: boolean;
+  partial?: boolean; // Readable rows from an incomplete group, only as a last resort.
 }
 
 // A CelesTrak cooldown must not block the independent mirror, or vice versa.
@@ -56,13 +58,6 @@ function setCooldown(provider: Provider, key: string, retryAfter: string | null)
   }
 }
 
-// ── Format auto-detection ──
-
-/** Detect if text is OMM JSON (starts with '[') or TLE text. */
-function isOMMJson(text: string): boolean {
-  return text.trimStart()[0] === '[';
-}
-
 // ── Unified parsing (auto-detects JSON, CSV, XML, KVN, TLE) ──
 
 /** Parse OMM records (already-parsed objects) via satellite.js json2satrec. */
@@ -93,25 +88,16 @@ export function parseSatelliteData(text: string): Satellite[] {
 // ── TLE text parsing ──
 
 export function parseTLEText(text: string): Satellite[] {
-  const lines = text.split('\n').map(l => l.trimEnd()).filter(l => l.length > 0);
+  return parseTLEEntries(extractTLEEntries(text));
+}
+
+type TLEEntry = [string, string, string];
+function parseTLEEntries(entries: TLEEntry[]): Satellite[] {
   const satellites: Satellite[] = [];
-
-  let i = 0;
-  while (i < lines.length) {
-    if (i + 2 < lines.length && lines[i + 1].startsWith('1 ') && lines[i + 2].startsWith('2 ')) {
-      const sat = parseTLE(lines[i], lines[i + 1], lines[i + 2]);
-      if (sat) satellites.push(sat);
-      i += 3;
-    } else if (i + 1 < lines.length && lines[i].startsWith('1 ') && lines[i + 1].startsWith('2 ')) {
-      const noradId = lines[i].substring(2, 7).trim();
-      const sat = parseTLE(noradId, lines[i], lines[i + 1]);
-      if (sat) satellites.push(sat);
-      i += 2;
-    } else {
-      i++;
-    }
+  for (const [name, line1, line2] of entries) {
+    const sat = parseTLE(name, line1, line2);
+    if (sat) satellites.push(sat);
   }
-
   return satellites;
 }
 
@@ -183,35 +169,24 @@ function parserPool(chunks: number) {
 }
 
 /** Extract [name, line1, line2] triplets from TLE text without running twoline2satrec. */
-function extractTLEEntries(text: string): [string, string, string][] {
+function extractTLEEntries(text: string, onIncomplete?: () => void): TLEEntry[] {
   const lines = text.split('\n').map(l => l.trimEnd()).filter(l => l.length > 0);
-  const entries: [string, string, string][] = [];
+  const entries: TLEEntry[] = [];
   let i = 0;
   while (i < lines.length) {
     if (i + 2 < lines.length && lines[i + 1].startsWith('1 ') && lines[i + 2].startsWith('2 ')) {
+      if (/^[12] [A-Z 0-9][ 0-9]{4}/.test(lines[i])) onIncomplete?.(); // Orphan line consumed as a name.
       entries.push([lines[i], lines[i + 1], lines[i + 2]]);
       i += 3;
     } else if (i + 1 < lines.length && lines[i].startsWith('1 ') && lines[i + 1].startsWith('2 ')) {
       entries.push([lines[i].substring(2, 7).trim(), lines[i], lines[i + 1]]);
       i += 2;
     } else {
+      if (/^[12]( |$)/.test(lines[i])) onIncomplete?.();
       i++;
     }
   }
   return entries;
-}
-
-/** Count satellites in data text (auto-detects format). */
-function countSatellites(text: string): number {
-  if (isOMMJson(text)) {
-    // Quick count without full parse — count array elements
-    try {
-      return JSON.parse(text).length;
-    } catch {
-      return 0;
-    }
-  }
-  return countTleLines(text);
 }
 
 function countTleLines(text: string): number {
@@ -224,29 +199,23 @@ function countTleLines(text: string): number {
   return count;
 }
 
-/** Parse satellite data, dispatching to web workers for large datasets. */
-export async function parseSatelliteDataParallel(text: string): Promise<Satellite[]> {
-  const fmt = detectFormat(text);
-  const isOMM = fmt !== 'tle';
+/** Track dropped rows through normalization and both parsers, without decoding JSON twice. */
+export async function parseSatelliteDataParallel(text: string, onIncomplete?: () => void): Promise<Satellite[]> {
+  let omm;
+  try { omm = normalizeToOMM(text, onIncomplete); } catch { return []; }
+  const entries = omm ? [] : extractTLEEntries(text, onIncomplete);
+  const rows = omm ?? entries;
+  const local = () => omm ? parseOMMRecords(omm) : parseTLEEntries(entries);
+  const satellites = await parseRows(rows, omm !== null, local);
+  if (satellites.length !== rows.length) onIncomplete?.();
+  return satellites;
+}
 
-  // Normalize CSV/XML/KVN upfront into OMM records (lightweight text parsing)
-  // For JSON, parse once; for TLE, use cheap line scan
-  let items: unknown[] | null = null;
-  if (fmt === 'json') {
-    try { items = JSON.parse(text); } catch { return []; }
-  } else if (fmt === 'csv' || fmt === 'xml' || fmt === 'kvn') {
-    items = normalizeToOMM(text);
-    if (!items?.length) return [];
-  } else if (typeof Worker !== 'undefined' && countTleLines(text) >= PARALLEL_THRESHOLD) {
-    items = extractTLEEntries(text);
-  }
-
-  const local = () => isOMM && items ? parseOMMRecords(items as Record<string, unknown>[]) : parseTLEText(text);
-  if (!items || items.length < PARALLEL_THRESHOLD || typeof Worker === 'undefined') return local();
+async function parseRows(rows: unknown[], isOMM: boolean, local: () => Satellite[]): Promise<Satellite[]> {
+  if (rows.length < PARALLEL_THRESHOLD || typeof Worker === 'undefined') return local();
 
   // Limit both the number of workers and the size of each message. With a
   // small pool, copying half a constellation at once can stall the UI.
-  const rows = items;
   const count = Math.ceil(rows.length / MAX_CHUNK_ROWS);
   const size = Math.ceil(rows.length / count);
   const pool = parserPool(count);
@@ -273,28 +242,63 @@ export async function parseSatelliteDataParallel(text: string): Promise<Satellit
 
 // ── Cache (IndexedDB) ──
 
-// A truncated list can parse to zero satellites and missing elements can produce
-// NaN even when satellite.js returns a record. Treat only an explicit [] as empty.
-// Apply the same check to groups cached by older versions.
+// Keep hand-entered lists permissive. Only an explicit [] represents an empty group.
 export async function parseSatelliteGroup(text: string): Promise<Satellite[]> {
-  const satellites = (await parseSatelliteDataParallel(text)).filter(s =>
-    Number.isFinite(s.noradId) && Number.isFinite(s.epochDays) &&
-    Number.isFinite(s.meanMotion) && s.meanMotion > 0 && Number.isFinite(s.semiMajorAxis) &&
-    Number.isFinite(s.eccentricity) && Number.isFinite(s.inclination) &&
-    Number.isFinite(s.raan) && Number.isFinite(s.argPerigee) && Number.isFinite(s.meanAnomaly)
-  );
+  const satellites = (await parseSatelliteDataParallel(text)).filter(readableOrbit);
   if (!satellites.length && !/^\s*\[\s*\]\s*$/.test(text)) throw new Error('No readable satellite data');
   return satellites;
 }
 
-async function loadFromCache(key: string, stale = false): Promise<FetchResult | null> {
+function readableOrbit(s: Satellite): boolean {
+  return Number.isFinite(s.noradId) && Number.isFinite(s.epochDays) &&
+    Number.isFinite(s.meanMotion) && s.meanMotion > 0 && Number.isFinite(s.semiMajorAxis) &&
+    Number.isFinite(s.eccentricity) && Number.isFinite(s.inclination) &&
+    Number.isFinite(s.raan) && Number.isFinite(s.argPerigee) && Number.isFinite(s.meanAnomaly);
+}
+
+// The propagator turns null and empty OMM fields into zero and accepts short
+// TLEs if even the first digit of mean motion survives. Neither is a complete orbit.
+const requiredElements = [
+  'NORAD_CAT_ID', 'MEAN_MOTION', 'INCLINATION', 'RA_OF_ASC_NODE', 'ECCENTRICITY', 'ARG_OF_PERICENTER',
+  'MEAN_ANOMALY', 'MEAN_MOTION_DOT', 'BSTAR',
+];
+function completeOrbit(s: Satellite): boolean {
+  if (!readableOrbit(s) || !Number.isSafeInteger(s.noradId) || s.noradId <= 0 ||
+      !Number.isFinite(s.ndot) || !Number.isFinite(s.satrec.bstar)) return false;
+  if (s.omm) {
+    for (const field of requiredElements) {
+      const value = s.omm[field];
+      if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return false;
+    }
+    return true;
+  }
+  const { tleLine1, tleLine2 } = s;
+  return !!tleLine1 && !!tleLine2 && tleLine1.length >= 61 && tleLine2.length >= 63 &&
+    Number(tleLine2.slice(2, 7)) === s.noradId;
+}
+
+async function parseDownload(text: string, expectedCount?: number) {
+  let partial = false;
+  const parsed = await parseSatelliteDataParallel(text, () => { partial = true; });
+  const satellites = parsed.filter(completeOrbit);
+  partial ||= parsed.length !== satellites.length || (expectedCount != null && expectedCount !== satellites.length);
+  if (!satellites.length && (partial || !/^\s*\[\s*\]\s*$/.test(text))) throw new Error('No readable satellite data');
+  return { satellites, partial };
+}
+
+async function loadFromCache(key: string, stale = false, newerThan?: number): Promise<FetchResult | null> {
   const entry = await cacheGet(key);
   if (!entry || !Number.isFinite(entry.ts) || typeof entry.data !== 'string') return null;
+  // A failed refresh shouldn't send an entire constellation through the
+  // parser again just to discard it in favor of the same copy in memory.
+  if (newerThan != null && entry.ts <= newerThan) return null;
   const age = Date.now() - entry.ts;
   if (!stale && (age < 0 || age > tleCacheMaxAgeMs())) return null;
   try {
-    const satellites = await parseSatelliteGroup(entry.data);
-    return { satellites, fetchedAt: entry.ts, cacheAge: age, source: stale ? 'stale-cache' : 'cache' };
+    const { satellites, partial } = await parseDownload(entry.data, entry.count);
+    // Offline, reuse these parsed rows instead of reopening an identical fallback.
+    if (partial && !stale && navigator.onLine !== false) return null;
+    return { satellites, fetchedAt: entry.ts, cacheAge: age, source: stale || partial ? 'stale-cache' : 'cache', partial };
   } catch { return null; } // A damaged entry must not prevent a network fetch.
 }
 
@@ -321,41 +325,39 @@ export async function evictExpiredTLECaches(enabled: TLESourceConfig[] = []) {
   }
 }
 
-/** Read cached data text from IndexedDB (supports both CacheEntry and raw string). */
-async function readCachedText(cacheKey: string): Promise<string | null> {
-  // Try CacheEntry first (JSON-wrapped), then raw string
-  const entry = await cacheGet(cacheKey);
-  if (entry?.data) return entry.data;
-  const raw = await cacheGetRaw(cacheKey);
-  return raw;
+/** Text imports are stored as strings. Avoid reopening every cache miss as text. */
+async function cachedGroup(cacheKey: string): Promise<{ data: string; count?: number } | null> {
+  const entry = cacheKey.startsWith('orbital_source_text_') ? await cacheGetRaw(cacheKey) : await cacheGet(cacheKey);
+  if (typeof entry === 'string') return { data: entry };
+  return typeof entry?.data === 'string' ? entry : null;
 }
 
-/** Check if a NORAD ID exists in cached data (auto-detects format). */
+/** Match the ID field exactly, without decoding every disabled catalogue. */
 export async function cachedTleHasNorad(cacheKey: string, noradId: number): Promise<boolean> {
-  const text = await readCachedText(cacheKey);
-  if (!text) return false;
-  // JSON/CSV: search for NORAD ID as value
-  if (text.includes(`"NORAD_CAT_ID":${noradId}`) || text.includes(`"NORAD_CAT_ID": ${noradId}`)) return true;
-  // TLE: search for line-1 pattern
-  const padded = String(noradId).padStart(5, '0');
-  const needle = '1 ' + padded;
-  if (text.includes('\n' + needle) || text.startsWith(needle)) return true;
-  // CSV (unquoted): NORAD ID appears as a bare value after comma
-  if (text.includes(`,${noradId},`) || text.includes(`,${noradId}\n`)) return true;
-  return false;
+  const text = (await cachedGroup(cacheKey))?.data;
+  const id = String(noradId);
+  if (!text || !Number.isSafeInteger(noradId) || noradId <= 0 || !text.includes(id)) return false;
+  switch (detectFormat(text)) {
+    case 'json': return new RegExp(`"NORAD_CAT_ID"\\s*:\\s*"?0*${id}"?\\s*[,}]`).test(text);
+    case 'tle': return new RegExp(`^1 [ 0]*${id}(?!\\d)`, 'm').test(text);
+    case 'kvn': return new RegExp(`^\\s*NORAD_CAT_ID\\s*=\\s*0*${id}\\s*$`, 'm').test(text);
+    case 'xml': return new RegExp(`<NORAD_CAT_ID>\\s*0*${id}\\s*</NORAD_CAT_ID>`).test(text);
+    case 'csv': {
+      const lines = text.trimStart().split('\n');
+      const col = parseCSVLine(lines[0].trimEnd()).indexOf('NORAD_CAT_ID');
+      return col >= 0 && lines.some(line => line.includes(id) && Number(parseCSVLine(line)[col]) === noradId);
+    }
+  }
 }
 
 /** Get satellite count from a cached source. */
 export async function cachedTleSatCount(cacheKey: string): Promise<number> {
-  const entry = await cacheGet(cacheKey);
-  if (entry) {
-    if (typeof entry.count === 'number') return entry.count;
-    return countSatellites(entry.data);
-  }
-  // Raw string (text-type sources)
-  const raw = await cacheGetRaw(cacheKey);
-  if (raw) return countSatellites(raw);
-  return 0;
+  const entry = await cachedGroup(cacheKey);
+  if (!entry) return 0;
+  if (typeof entry.count === 'number') return entry.count;
+  // Only matching hand-entered lists and legacy downloads lack a saved count.
+  try { return normalizeToOMM(entry.data)?.length ?? countTleLines(entry.data); }
+  catch { return 0; }
 }
 
 // ── Fetching with mirror-first chain ──
@@ -365,39 +367,28 @@ async function fetchGroup(
 ): Promise<FetchResult> {
   const host = cooldownKey(source, url);
   if (coolingDown(source, host)) throw Object.assign(new Error('Rate limited'), { rateLimited: true });
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  const timer = setTimeout(abort, 10000);
-  signal?.addEventListener('abort', abort);
-  let text: string;
-  try {
-    const resp = await fetch(url, { signal: controller.signal, cache: refresh ? 'no-cache' : 'default' });
+  const text = await fetchCatalogText(url, refresh, signal, resp => {
     if (resp.status === 429 || (source === 'network' && resp.status === 403)) {
       setCooldown(source, host, resp.headers.get('Retry-After'));
       throw Object.assign(new Error('HTTP ' + resp.status + ' — rate limited'), { rateLimited: true });
     }
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    text = await resp.text(); // The body can stall after the headers arrive.
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
-  }
+  });
 
-  const satellites = await parseSatelliteGroup(text);
+  const { satellites, partial } = await parseDownload(text);
   signal?.throwIfAborted();
   const fetchedAt = Date.now();
-  await cachePut(key, { ts: fetchedAt, data: text, count: satellites.length });
-  return { satellites, source, fetchedAt };
+  if (!partial) await cachePut(key, { ts: fetchedAt, data: text, count: satellites.length });
+  return { satellites, source, fetchedAt, partial };
 }
 
 export async function fetchTLEData(
-  group: string, onStatus?: (msg: string) => void, refresh = false, signal?: AbortSignal,
+  group: string, onStatus?: (msg: string) => void, refresh = false, signal?: AbortSignal, newerThan?: number,
 ): Promise<FetchResult> {
   const key = CACHE_KEY_PREFIX + group;
   if (!refresh) {
     const cached = await loadFromCache(key);
     if (cached) {
-      onStatus?.('Loading cached data...');
+      onStatus?.(cached.partial ? 'Unavailable, using cached data' : 'Loading cached data...');
       return cached;
     }
   }
@@ -406,38 +397,49 @@ export async function fetchTLEData(
   return fetchWithFallback(key, [
     ['mirror', getMirrorUrl(group, special)],
     ['network', getCelestrakUrl(group, special)],
-  ], refresh, signal, onStatus);
+  ], refresh, signal, newerThan, onStatus);
 }
 
 // Custom URLs have no fixed expiry. Continue checking them on each load.
-export function fetchCustomTLE(id: string, url: string, refresh: boolean, signal: AbortSignal) {
-  return fetchWithFallback(CACHE_KEY_PREFIX + 'custom_' + id, [['url', url]], refresh, signal);
+export function fetchCustomTLE(id: string, url: string, refresh: boolean, signal: AbortSignal, newerThan?: number) {
+  return fetchWithFallback(CACHE_KEY_PREFIX + 'custom_' + id, [['url', url]], refresh, signal, newerThan);
 }
 
 async function fetchWithFallback(
   key: string, providers: [Provider, string][], refresh: boolean,
-  signal?: AbortSignal, onStatus?: (msg: string) => void,
+  signal?: AbortSignal, newerThan?: number, onStatus?: (msg: string) => void,
 ): Promise<FetchResult> {
   let lastError: unknown = new Error('Offline');
   let rateLimited = false;
+  let partial: FetchResult | undefined;
   if (refresh || navigator.onLine !== false) {
     for (const [source, url] of providers) {
       signal?.throwIfAborted();
       try {
         onStatus?.(source === 'mirror' ? 'Fetching from mirror...' : 'Fetching from CelesTrak...');
-        return await fetchGroup(key, source, url, refresh, signal);
+        const result = await fetchGroup(key, source, url, refresh, signal);
+        if (!result.partial) return result;
+        // On a first visit keep usable rows only if no complete provider
+        // or saved copy can help. Never persist a partial response.
+        if (!partial || result.satellites.length > partial.satellites.length) partial = result;
       } catch (error) {
         rateLimited ||= !!(error as { rateLimited?: boolean })?.rateLimited;
         lastError = error;
+        if (navigator.onLine === false) break;
       }
     }
   }
   signal?.throwIfAborted();
-  const stale = await loadFromCache(key, true);
+  const stale = await loadFromCache(key, true, newerThan);
   if (stale) {
     onStatus?.('Unavailable, using cached data');
     return { ...stale, rateLimited };
   }
+  if (partial) {
+    onStatus?.('Incomplete satellite data');
+    return { ...partial, rateLimited };
+  }
   onStatus?.('Unavailable, no cached data');
+  if (rateLimited) throw Object.assign(new Error('Rate limited'), { rateLimited });
   throw lastError;
 }

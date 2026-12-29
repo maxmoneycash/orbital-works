@@ -29,6 +29,7 @@ export interface SourceLoadState {
   source?: FetchResult['source'];
   fetchedAt?: number;
   rateLimited?: boolean;
+  partial?: boolean;
   epochAge?: EpochAgeStats;
   error?: string;
 }
@@ -97,6 +98,7 @@ class SourcesStore {
     const states = this.enabledSources.map(src => this.loadStates.get(src.id));
     if (states.some(s => s && this.staleReason(s))) return 'stale';
     if (states.some(s => s?.status === 'error')) return 'failed';
+    if (states.some(s => s?.partial)) return 'partial';
     if (states.some(s => s?.source === 'cache')) return 'cached';
     return states.some(s => s?.status === 'loaded') ? 'fresh' : 'none';
   }

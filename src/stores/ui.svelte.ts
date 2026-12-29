@@ -74,7 +74,6 @@ class UIStore {
   fpsColor = $state('#00ff00');
   satCount = $state(0);
   satStatusExtra = $state('');
-  tleLoadState = $state<'fresh' | 'cached' | 'stale' | 'failed' | 'none'>('none');
   cursorLatLon = $state<{ lat: number; lon: number } | null>(null);
 
   // View
