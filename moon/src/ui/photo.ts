@@ -42,7 +42,7 @@ export class PhotoMode {
   private button: HTMLButtonElement;
   private idleTimer = 0;
   private doneTimer = 0;
-  private press: { x: number; y: number } | null = null;
+  private press: { id: number; x: number; y: number } | null = null;
 
   constructor(
     root: HTMLElement,
@@ -58,22 +58,27 @@ export class PhotoMode {
       if (!this.active) return;
       this.wake();
       const { press } = this;
-      if (press && e.isPrimary && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= TAP_SLOP) this.press = null;
+      if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= TAP_SLOP) this.press = null;
     });
     window.addEventListener('pointerdown', (e) => {
       // A second finger makes it a pinch, however still the first one rests.
       const isTap = this.active && e.isPrimary && e.button === 0 && !this.bar.contains(e.target as Node);
-      this.press = isTap ? { x: e.clientX, y: e.clientY } : null;
+      this.press = isTap ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
     });
-    window.addEventListener('pointerup', () => {
-      const isTap = this.active && this.press !== null;
-      this.press = null;
-      if (isTap) this.set(false);
+    window.addEventListener('pointerup', (e) => {
+      if (this.press?.id === e.pointerId) this.set(false);
     });
+    const cancel = () => { this.press = null; };
+    window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('lostpointercapture', cancel, true);
+    window.addEventListener('blur', cancel);
+    window.addEventListener('pagehide', cancel);
+    document.addEventListener('visibilitychange', cancel);
   }
 
   set(active: boolean) {
     if (active === this.active) return;
+    this.press = null;
     this.active = active;
     this.bar.hidden = !active;
     document.body.classList.toggle('photo-mode', active);
@@ -130,7 +135,8 @@ export class PhotoMode {
     }
     e.preventDefault();
     e.stopImmediatePropagation();
-    this.set(false);
+    // Holding the shortcut or a pedal across the pause isn't a new command.
+    if (!e.repeat) this.set(false);
   }
 
   private wake() {

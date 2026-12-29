@@ -68,7 +68,10 @@
       if (!ready) return;
       // The descent already revealed the shared view. Keep its controls visible.
       if (!at && src !== page) at = 'explore';
-      if (at === 'explore') worldStore.hold('base', true);
+      // The action buttons belong to the parent. Hand keys to the surface
+      // immediately, including Escape while the game code is still loading.
+      if (at === 'explore' || at === 'land') frame?.focus({ preventScroll: true });
+      if (at !== 'land') worldStore.hold('base', at === 'explore');
       ground()?.open(at);
     },
   };

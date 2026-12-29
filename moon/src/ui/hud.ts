@@ -240,7 +240,7 @@ export class Hud {
     if (!this.store.state.selectedId) this.hint.show();
   }
 
-  /** Keeps focus and shortcuts out of the interface while the intro plays over it. */
+  /** Keeps focus and shortcuts out of the interface during the intro and the bare view from orbit. */
   setCovered(on: boolean) {
     this.covered = on;
     this.root.inert = on || this.suspended;
@@ -437,7 +437,7 @@ export class Hud {
   private escape(target: EventTarget | null): boolean {
     const { store } = this;
     const s = store.state;
-    if (!this.revealed || this.suspended) return false;
+    if (!this.revealed || this.suspended || this.covered) return false;
     if (this.closeHelp) this.closeHelp();
     else if (this.menuPanel.open) this.setMenu(false);
     else if (isTextEntry(target)) {

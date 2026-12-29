@@ -96,10 +96,26 @@ const PEDAL_SLACK = 24;
 const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
 const curve = (v: number) => (Math.abs(v) < DEADZONE ? 0 : (Math.sign(v) * (Math.abs(v) - DEADZONE)) / (1 - DEADZONE));
 
+/** Five bits per device: left, right, go, reverse and handbrake. */
+function demand(steer: number, go: boolean, back: boolean, handbrake = false): number {
+  const turn = steer > STEER_NOISE ? 1 : steer < -STEER_NOISE ? 2 : 0;
+  return turn | (go ? 4 : 0) | (back ? 8 : 0) | (handbrake ? 16 : 0);
+}
+
 interface Finger {
   id: number;
   x: number;
   y: number;
+}
+
+/** A queued press may reach the page after the contact has already ended. */
+function capture(target: HTMLElement, id: number) {
+  try {
+    target.setPointerCapture(id);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -124,10 +140,13 @@ export class DriveControls {
   private readonly feet = new Map<number, Pedal>();
   /** Fingers, or the mouse button, on the scene. */
   private readonly fingers: Finger[] = [];
-  private readonly demand = { steer: 0, go: false, back: false, handbrake: false };
+  private previousDemand = 0;
   private paused = false;
   private readonly touch = { steer: 0, go: 0, brake: 0, boost: false };
   private readonly pad = { steer: 0, go: 0, brake: 0, handbrake: false, boost: false, connected: false, taps: 0 };
+  private resumePad = false;
+  private centreStick = false;
+  private readonly heldButtons = new Set<number>();
   private keySteer = 0;
 
   /** @param surface element that holds the canvas and the labels over it */
@@ -143,6 +162,9 @@ export class DriveControls {
     window.addEventListener('keydown', (e) => this.onKeyDown(e), { capture: true, signal });
     window.addEventListener('keyup', (e) => this.onKeyUp(e), { capture: true, signal });
     window.addEventListener('blur', () => this.release(), { signal });
+    window.addEventListener('pagehide', () => this.release(), { signal });
+    window.addEventListener('resize', () => this.releasePointers(), { signal });
+    document.addEventListener('visibilitychange', () => document.hidden && this.release(), { signal });
     window.addEventListener('gamepadconnected', () => (this.pad.connected = true), { signal });
     this.pad.connected = this.gamepads().some((p) => p?.connected);
     this.bindLook(signal);
@@ -154,7 +176,7 @@ export class DriveControls {
     this.listeners?.abort();
     this.listeners = null;
     this.release();
-    this.used = this.paused = false;
+    this.used = this.usesPad = this.paused = false;
   }
 
   /**
@@ -168,6 +190,7 @@ export class DriveControls {
 
   /** Merges every device into `state`. Call once per frame with the speed along the nose (m/s). */
   poll(dt: number, forwardSpeed: number) {
+    if (this.paused) return;
     if (this.pad.connected) this.readGamepad(dt);
     const { state, touch, pad } = this;
     const keys = this.axis('left', 'right');
@@ -175,30 +198,28 @@ export class DriveControls {
     this.keySteer += Math.max(-rate * dt, Math.min(rate * dt, keys - this.keySteer));
     state.steer = clamp1(this.keySteer + touch.steer + pad.steer);
 
-    const pedal = Math.max(this.isHeld('forward') ? 1 : 0, touch.go, pad.go);
-    const back = Math.max(this.isHeld('back') ? 1 : 0, touch.brake, pad.brake);
+    const forward = this.isHeld('forward');
+    const reverse = this.isHeld('back');
+    const handbrake = this.isHeld('handbrake');
+    const pedal = Math.max(forward ? 1 : 0, touch.go, pad.go);
+    const back = Math.max(reverse ? 1 : 0, touch.brake, pad.brake);
     state.boost = this.isHeld('boost') || touch.boost || pad.boost;
-    state.handbrake = this.isHeld('handbrake') || pad.handbrake;
+    state.handbrake = handbrake || pad.handbrake;
     // The boost button alone also means "go", which leaves one thumb free on a phone.
     const go = touch.boost || pad.boost ? 1 : pedal;
     const wanted = go - back;
-    this.watchGrab(keys + touch.steer + pad.steer, go > 0, back > 0, state.handbrake);
+    // Auto-drive ignores an already held pedal, but a new press on another
+    // device takes the wheel even if the combined throttle never changed.
+    const requested =
+      demand(keys, forward, reverse, handbrake) |
+      (demand(touch.steer, touch.go > 0 || touch.boost, touch.brake > 0) << 5) |
+      (demand(pad.steer, pad.go > 0 || pad.boost, pad.brake > 0, pad.handbrake) << 10);
+    this.grabbed = (requested & ~this.previousDemand) !== 0;
+    this.previousDemand = requested;
     const against = wanted * forwardSpeed < 0 && Math.abs(forwardSpeed) > GEAR_CHANGE;
     state.throttle = against ? 0 : wanted;
     state.brake = against ? Math.abs(wanted) : 0;
     if (wanted !== 0 || state.steer !== 0) this.used = true;
-  }
-
-  /** Compares what the driver asks for with the frame before, so a key that is simply still down is no news. */
-  private watchGrab(steer: number, go: boolean, back: boolean, handbrake: boolean) {
-    const { demand } = this;
-    const turn = Math.abs(steer) > STEER_NOISE ? Math.sign(steer) : 0;
-    this.grabbed =
-      (turn !== 0 && turn !== demand.steer) || (go && !demand.go) || (back && !demand.back) || (handbrake && !demand.handbrake);
-    demand.steer = turn;
-    demand.go = go;
-    demand.back = back;
-    demand.handbrake = handbrake;
   }
 
   private axis(plus: Held, minus: Held): number {
@@ -210,14 +231,27 @@ export class DriveControls {
     return false;
   }
 
-  private release() {
-    this.held.clear();
+  /** A turn of the phone invalidates the stick origin and the pedal rectangles. */
+  private releasePointers() {
+    if (this.pads) {
+      const { stick, pedals } = this.pads;
+      if (this.thumb.id !== -1 && stick.hasPointerCapture(this.thumb.id)) stick.releasePointerCapture(this.thumb.id);
+      for (const id of this.feet.keys()) if (pedals.hasPointerCapture(id)) pedals.releasePointerCapture(id);
+    }
+    for (const { id } of this.fingers) if (this.surface.hasPointerCapture(id)) this.surface.releasePointerCapture(id);
     this.dropStick();
     this.feet.clear();
-    this.showPedals();
+    this.applyPedals();
     this.fingers.length = 0;
+  }
+
+  private release() {
+    this.held.clear();
+    this.releasePointers();
     this.keySteer = 0;
-    Object.assign(this.touch, { steer: 0, go: 0, brake: 0, boost: false });
+    this.grabbed = false;
+    this.resumePad = this.pad.connected;
+    this.previousDemand = 0;
     Object.assign(this.pad, { steer: 0, go: 0, brake: 0, handbrake: false, boost: false, taps: 0 });
     Object.assign(this.state, { throttle: 0, steer: 0, brake: 0, handbrake: false, boost: false });
   }
@@ -231,11 +265,12 @@ export class DriveControls {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // A focused button of the drive interface keeps its own activation keys.
     const onButton = e.target instanceof Element && e.target.closest('button') !== null;
-    if (onButton && (e.code === 'Space' || e.code === 'Enter')) return;
+    if (onButton && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) return;
     this.usesPad = false;
     if (e.code in HOLD_KEYS) {
       e.preventDefault();
-      this.held.add(e.code);
+      // A key still down after blur or a pause is not a new press.
+      if (!e.repeat) this.held.add(e.code);
       return;
     }
     const command = TAP_KEYS[e.code];
@@ -267,8 +302,7 @@ export class DriveControls {
       );
     listen('pointerdown', (e) => {
       if (!this.host.ownsView() || fingers.length === (e.pointerType === 'mouse' ? 1 : 2)) return;
-      fingers.push({ id: e.pointerId, x: e.clientX, y: e.clientY });
-      surface.setPointerCapture(e.pointerId);
+      if (capture(surface, e.pointerId)) fingers.push({ id: e.pointerId, x: e.clientX, y: e.clientY });
     });
     listen('pointermove', (e) => {
       const finger = fingers.find((f) => f.id === e.pointerId);
@@ -287,6 +321,7 @@ export class DriveControls {
     };
     listen('pointerup', end);
     listen('pointercancel', end);
+    surface.addEventListener('lostpointercapture', end, { capture: true, signal });
     surface.addEventListener('click', (e) => !this.paused && e.stopPropagation(), { capture: true, signal });
     surface.addEventListener(
       'wheel',
@@ -320,12 +355,11 @@ export class DriveControls {
   private bindStick(stick: HTMLElement, signal: AbortSignal) {
     const { thumb } = this;
     stick.addEventListener('pointerdown', (e) => {
-      if (thumb.id !== -1) return;
+      if (this.paused || thumb.id !== -1 || !capture(stick, e.pointerId)) return;
       e.preventDefault();
       thumb.id = e.pointerId;
       thumb.x = e.clientX;
       thumb.reach = stick.clientWidth * 0.36;
-      stick.setPointerCapture(e.pointerId);
       stick.classList.add('held');
     }, { signal });
     stick.addEventListener('pointermove', (e) => {
@@ -336,6 +370,7 @@ export class DriveControls {
     };
     stick.addEventListener('pointerup', end, { signal });
     stick.addEventListener('pointercancel', end, { signal });
+    stick.addEventListener('lostpointercapture', end, { signal });
   }
 
   /** @param value -1 left to 1 right */
@@ -363,18 +398,18 @@ export class DriveControls {
       this.applyPedals();
     };
     const lift = (e: PointerEvent) => {
-      feet.delete(e.pointerId);
-      this.applyPedals();
+      if (feet.delete(e.pointerId)) this.applyPedals();
     };
     pedals.addEventListener('pointerdown', (e) => {
+      if (this.paused || !capture(pedals, e.pointerId)) return;
       e.preventDefault();
       boxes = PEDALS.map((name) => pads[name].getBoundingClientRect());
-      pedals.setPointerCapture(e.pointerId);
       press(e);
     }, { signal });
     pedals.addEventListener('pointermove', (e) => feet.has(e.pointerId) && press(e), { signal });
     pedals.addEventListener('pointerup', lift, { signal });
     pedals.addEventListener('pointercancel', lift, { signal });
+    pedals.addEventListener('lostpointercapture', lift, { signal });
     pedals.addEventListener('contextmenu', (e) => e.preventDefault(), { signal });
   }
 
@@ -400,21 +435,38 @@ export class DriveControls {
   // Gamepad
 
   private readGamepad(dt: number) {
-    const gamepad = this.gamepads().find((p) => p?.connected && p.mapping === 'standard');
+    const focused = !document.hidden && document.hasFocus();
+    const gamepad = focused && this.gamepads().find(
+      (p) => p?.connected && p.mapping === 'standard' && p.axes.length >= 4 && p.buttons.length >= 8,
+    );
     const { pad } = this;
     if (!gamepad) {
-      // Unplugged or out of battery: nothing it was holding may stay held.
+      // A disconnected pad or unfocused frame cannot keep the throttle open.
       pad.steer = pad.go = pad.brake = pad.taps = 0;
       pad.boost = pad.handbrake = false;
+      this.resumePad = !focused;
+      this.centreStick = false;
+      this.heldButtons.clear();
       this.usesPad = false;
       return;
     }
     const { axes, buttons } = gamepad;
-    pad.steer = -curve(axes[0]);
-    pad.go = buttons[PAD.go].value;
-    pad.brake = buttons[PAD.brake].value;
-    pad.boost = buttons[PAD.boost].pressed;
-    pad.handbrake = buttons[PAD.handbrake].pressed;
+    // Gamepads have no keyup events. Wait for each held control separately so a
+    // stale throttle cannot drive, but a fresh brake still works immediately.
+    const steer = -curve(axes[0]);
+    const held = this.heldButtons;
+    if (this.resumePad) {
+      held.clear();
+      for (const i of Object.values(PAD)) if (buttons[i].value || buttons[i].pressed) held.add(i);
+      this.centreStick = steer !== 0;
+    }
+    for (const i of held) if (!buttons[i].value && !buttons[i].pressed) held.delete(i);
+    if (!steer) this.centreStick = false;
+    pad.steer = this.centreStick ? 0 : steer;
+    pad.go = held.has(PAD.go) ? 0 : buttons[PAD.go].value;
+    pad.brake = held.has(PAD.brake) ? 0 : buttons[PAD.brake].value;
+    pad.boost = !held.has(PAD.boost) && buttons[PAD.boost].pressed;
+    pad.handbrake = !held.has(PAD.handbrake) && buttons[PAD.handbrake].pressed;
     const lookX = curve(axes[2]);
     const lookY = curve(axes[3]);
     if (lookX || lookY) this.host.look(-lookX * PAD_LOOK * dt, -lookY * PAD_LOOK * 0.6 * dt);
@@ -423,7 +475,8 @@ export class DriveControls {
     PAD_TAPS.forEach(([button], i) => {
       if (buttons[button]?.pressed) taps |= 1 << i;
     });
-    const fresh = taps & ~pad.taps;
+    const fresh = this.resumePad ? 0 : taps & ~pad.taps;
+    this.resumePad = false;
     if (taps || lookX || lookY || pad.steer || pad.go || pad.brake || pad.boost || pad.handbrake) this.usesPad = true;
     pad.taps = taps;
     PAD_TAPS.forEach(([, command], i) => {

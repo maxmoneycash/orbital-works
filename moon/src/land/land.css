@@ -60,7 +60,7 @@
   inset: 0;
   touch-action: none;
 }
-.land[data-stage='fly'] .land-hands {
+.land[data-stage='fly']:has(.land-cross:not([hidden])) .land-hands {
   cursor: none;
 }
 .land-dark {
@@ -305,14 +305,6 @@
     --edge: 22px;
     --low: calc(24px + env(safe-area-inset-bottom));
   }
-  .land-read {
-    left: 0;
-    right: 0;
-    top: calc(20px + env(safe-area-inset-top));
-    bottom: auto;
-    display: grid;
-    justify-items: center;
-  }
   .land-read b {
     font-size: 48px;
     line-height: 1;
@@ -340,14 +332,48 @@
   .land .land-glass {
     margin-left: auto;
   }
+}
+/* Keep the top centre clear for the descent name on a short landscape screen. */
+@media (max-width: 760px) and (min-height: 481px), (max-width: 479px) {
+  .land-read {
+    left: 0;
+    right: 0;
+    top: calc(20px + env(safe-area-inset-top));
+    bottom: auto;
+    display: grid;
+    justify-items: center;
+  }
   .land-name {
-    top: calc(17% + env(safe-area-inset-top));
+    top: calc(max(17%, 116px) + env(safe-area-inset-top));
   }
   .land-tell {
     bottom: calc(var(--low) + 150px);
   }
 }
-@media (max-height: 480px) {
+/* Allow for both icons after a successful landing without shrinking their tap targets. */
+@media (max-width: 389px) {
+  .land-end {
+    --edge: 16px;
+  }
+  .land-act {
+    gap: 8px;
+  }
+  .land-act .land-bit {
+    flex: none;
+    width: 44px;
+  }
+  .land-act .land-bit:first-child {
+    margin-left: -10px;
+  }
+  .land .land-glass,
+  .land .land-go {
+    height: 48px;
+    padding: 0 14px;
+    font-size: 16px;
+    gap: 8px;
+  }
+}
+@media (min-width: 480px) and (max-height: 480px) {
   .land {
     --low: calc(16px + env(safe-area-inset-bottom));
   }
@@ -358,8 +384,21 @@
     margin-top: 8px;
     font-size: 17px;
   }
+  .land-tell {
+    left: calc(154px + env(safe-area-inset-left));
+    right: calc(154px + env(safe-area-inset-right));
+  }
+  .land-tell.now {
+    font-size: 22px;
+  }
   .land-end h2 {
-    font-size: 72px;
+    font-size: min(12vw, 72px);
+  }
+  .land-act {
+    margin-top: 16px;
+  }
+  .land-end p {
+    margin-top: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

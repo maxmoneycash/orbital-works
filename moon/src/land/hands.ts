@@ -16,11 +16,13 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 /** Mouse, fingers, keys or a gamepad: one hand steers, the other burns. The same as in the catch at home. */
 export class Hands {
   readonly touch = window.matchMedia('(pointer: coarse)').matches;
+  paused = false;
   /** Where the thumb rests and how far it has been pushed, for the stick on screen. */
   stick: { x: number; y: number; dx: number; dy: number } | null = null;
   private readonly keys = new Set<string>();
   private readonly gamepads = gamepadReader();
-  private readonly fingers = new Set<number>();
+  private readonly contacts = new Map<number, HTMLElement>();
+  private waitForNeutral = false;
   private readonly aim = { x: 0, y: 0 };
   private lead: number | null = null;
   private held = 0;
@@ -29,39 +31,60 @@ export class Hands {
     field: HTMLElement,
     burn: HTMLElement,
     private readonly cross: HTMLElement,
+    canFly = () => true,
   ) {
-    field.addEventListener('pointerdown', (e) => {
-      field.setPointerCapture(e.pointerId);
-      this.fingers.add(e.pointerId);
-      if (e.pointerType !== 'mouse' && this.lead === null) {
+    const down = (e: PointerEvent) => {
+      if (!canFly() || e.button !== 0) return;
+      const target = e.currentTarget as HTMLElement;
+      const drag = target === field && e.pointerType !== 'mouse';
+      // On a mouse-first screen a second touch can burn even before the disc appears.
+      if (drag && this.lead !== null && this.touch) return;
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        return; // Contact already ended.
+      }
+      this.paused = false;
+      this.contacts.set(e.pointerId, target);
+      if (drag && this.lead === null) {
+        this.clearAim();
+        burn.hidden = false;
         this.lead = e.pointerId;
         this.stick = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
       }
-    });
+    };
     field.addEventListener('pointermove', (e) => {
       if (e.pointerId === this.lead && this.stick) {
         this.stick.dx = e.clientX - this.stick.x;
         this.stick.dy = e.clientY - this.stick.y;
-      } else if (e.pointerType === 'mouse') this.point(e);
+      } else if (e.pointerType === 'mouse' && !this.stick && !this.paused && canFly()) {
+        if (!e.buttons || this.contacts.has(e.pointerId)) this.point(e);
+      }
     });
     const up = (e: PointerEvent) => {
-      this.fingers.delete(e.pointerId);
+      if (this.contacts.get(e.pointerId) !== e.currentTarget) return;
+      this.contacts.delete(e.pointerId);
+      if (e.type !== 'pointerup' && e.pointerType === 'mouse') this.clearAim();
       if (e.pointerId !== this.lead) return;
       this.lead = null;
       this.stick = null;
     };
-    field.addEventListener('pointerup', up);
-    field.addEventListener('pointercancel', up);
-    field.addEventListener('contextmenu', (e) => e.preventDefault());
-    burn.addEventListener('pointerdown', (e) => {
-      burn.setPointerCapture(e.pointerId);
-      this.keys.add('button');
-    });
-    for (const type of ['pointerup', 'pointercancel']) burn.addEventListener(type, () => this.keys.delete('button'));
-    burn.addEventListener('contextmenu', (e) => e.preventDefault());
+    for (const target of [field, burn]) {
+      target.addEventListener('pointerdown', down);
+      target.addEventListener('pointerup', up);
+      target.addEventListener('pointercancel', up);
+      target.addEventListener('lostpointercapture', up);
+      target.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+  }
+
+  private clearAim() {
+    this.aim.x = this.aim.y = 0;
+    this.cross.hidden = true;
   }
 
   private point(e: PointerEvent) {
+    this.cross.hidden = false;
     this.cross.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
     const share = (d: number, r: number) => {
       const k = d / r;
@@ -74,23 +97,39 @@ export class Hands {
   /** Returns true if the key flies her. */
   key(e: KeyboardEvent): boolean {
     if (!(e.code in WAYS) && e.code !== 'Space') return false;
-    if (e.type === 'keyup') this.keys.delete(e.code);
-    else this.keys.add(e.code);
+    if (e.type === 'keyup') {
+      if (!this.keys.delete(e.code)) return false;
+    } else if (!e.repeat) {
+      this.paused = false;
+      this.keys.add(e.code);
+    }
+    if (e.code !== 'Space' && !e.repeat) this.clearAim();
     return true;
   }
 
-  letGo() {
-    this.keys.clear();
-    this.fingers.clear();
+  releasePointers() {
+    for (const [id, target] of this.contacts) {
+      if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
+    }
+    this.contacts.clear();
     this.lead = null;
     this.stick = null;
-    this.held = this.aim.x = this.aim.y = 0;
+    this.clearAim();
+  }
+
+  letGo(paused = false) {
+    this.keys.clear();
+    this.releasePointers();
+    this.held = 0;
+    this.paused = paused;
+    this.waitForNeutral = true;
   }
 
   read(dt: number): Hand {
     let x = 0;
     let y = 0;
-    let burn = this.keys.has('Space') || this.keys.has('button') || (!this.touch && this.fingers.size > 0);
+    // Every captured contact except the steering thumb is a separate burn.
+    let burn = this.keys.has('Space') || this.contacts.size > (this.stick ? 1 : 0);
     for (const k of this.keys) {
       const way = WAYS[k];
       if (way) {
@@ -98,18 +137,26 @@ export class Hands {
         y += way[1];
       }
     }
-    const pad = this.gamepads().find((p) => p?.connected && p.axes.length > 1);
+    const pad = document.hasFocus() && this.gamepads().find((p) => p?.connected && p.axes.length > 1);
     if (pad) {
       const axis = (v: number) => (Math.abs(v) < 0.14 ? 0 : (v - Math.sign(v) * 0.14) / 0.86);
-      x += axis(pad.axes[0]);
-      y -= axis(pad.axes[1]);
-      burn ||= !!pad.buttons[0]?.pressed || (pad.buttons[7]?.value ?? 0) > 0.3;
+      const dx = axis(pad.axes[0]);
+      const dy = axis(pad.axes[1]);
+      const pressed = !!pad.buttons[0]?.pressed || (pad.buttons[7]?.value ?? 0) > 0.3;
+      if (!dx && !dy && !pressed) this.waitForNeutral = false;
+      else if (!this.waitForNeutral) {
+        this.paused = false;
+        if ((dx || dy) && !this.cross.hidden) this.clearAim();
+        x += dx;
+        y -= dy;
+        burn ||= pressed;
+      }
     }
     if (this.stick) {
       const r = Math.min(innerWidth, innerHeight) * 0.15;
       x += this.stick.dx / r;
       y -= this.stick.dy / r;
-    } else if (!x && !y && !pad) {
+    } else if (!x && !y && !this.paused) {
       // A mouse that happens to rest off the middle does not throw her about the moment it begins.
       const k = Math.min(1, (this.held += dt) / 2);
       x = this.aim.x * k;

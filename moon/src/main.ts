@@ -96,7 +96,7 @@ let entered = false;
 let resumePlaying = false;
 /** Starship, flown down to her pad by hand (src/land); `?land` in the address goes straight there. */
 let landing: LandMode | null = null;
-let approaching = false;
+let approaching: symbol | null = null;
 const landsFirst = new URLSearchParams(location.search).has('land');
 /**
  * Shown inside Orbital Works, as the ground under the Moon's south pole (src/ui/MoonBase.svelte there). The view comes down from space onto
@@ -112,7 +112,7 @@ const GROUND: typeof OVERVIEW = { ...OVERVIEW, id: 'ground', target: { x: SHIP.x
 function setBare(on: boolean) {
   bare = on;
   document.body.classList.toggle('bare', on);
-  document.getElementById('ui')!.inert = on;
+  hud?.setCovered(on);
   if (!on) {
     hud?.reveal();
     prefetchDrive();
@@ -230,45 +230,79 @@ function callOff() {
   boardAgain = false;
   askForPatience(false);
   driving?.exit();
+  backInGame.update();
   return true;
 }
 
-/** Neither the map nor the drive listens to Escape while the rover is being prepared. */
-function onBoardingKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !callOff()) return;
+/** A module can finish loading long after Back, or even after a second visit. */
+function cancelLanding() {
+  if (!approaching) return false;
+  approaching = null;
+  backInGame.update();
+  return true;
+}
+
+function leaveGames(explore = false) {
+  cancelLanding();
+  callOff();
+  driving?.exit(true);
+  landing?.exit(explore);
+}
+
+function cancelEntry() {
+  if (!cancelLanding()) return callOff();
+  if (framed) tell({ open: bare ? null : 'explore' });
+  return true;
+}
+
+/** Escape during either lazy load belongs to that request. */
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !cancelEntry()) return;
   e.preventDefault();
   e.stopImmediatePropagation();
-}
+}, true);
 
 /** Takes the wheel. */
 async function drive() {
-  if (!world || !hud || !entered || landing?.active) return;
+  if (!world || !hud || !entered || landing?.active || driving?.active) return;
+  cancelLanding();
   if (boarding) {
     // Called off and wanted again, before the first attempt has come to its end.
     boardAgain = calledOff;
-    if (boardAgain) askForPatience(true);
+    if (boardAgain) {
+      askForPatience(true);
+      backInGame.update();
+    }
     return;
   }
   boarding = true;
   calledOff = boardAgain = false;
-  window.addEventListener('keydown', onBoardingKey, true);
+  backInGame.update();
   askForPatience(true);
   try {
     await board(world, hud);
+  } catch (error) {
+    // Failed preparation must give the keyboard and the timeline back too.
+    if (!calledOff) {
+      driving?.exit(true);
+      throw error;
+    }
   } finally {
     boarding = false;
-    window.removeEventListener('keydown', onBoardingKey, true);
+    backInGame.update();
     // After it was called off, the message on screen is another one.
     if (!calledOff || boardAgain) askForPatience(false);
   }
   if (boardAgain) await drive();
 }
 
-/** Android's Back during a drive. Everywhere else it is up to the interface and the history. */
-const backInDrive = new CloseRequest(
-  () => driving?.active === true,
+/** Android's Back can interrupt preparation as well as an active game. */
+const backInGame = new CloseRequest(
+  () => !!approaching || (boarding && (!calledOff || boardAgain)) || !!landing?.active || !!driving?.active,
   () => {
-    if (!callOff()) driving?.goBack();
+    if (cancelEntry()) return;
+    if (landing?.active) landing.exit();
+    else driving?.goBack();
   },
 );
 
@@ -282,7 +316,7 @@ async function board(world: World, app: Hud) {
       mount: document.getElementById('app')!,
       onChange: (active, departure) => {
         app.setSuspended(active);
-        backInDrive.update();
+        backInGame.update();
         if (active) return;
         survey = loadSurvey();
         paintDriveButton();
@@ -319,18 +353,23 @@ async function board(world: World, app: Hud) {
 
 /** Flies Starship down to her pad, on the base as it is when she stands there. */
 async function land() {
-  if (!world || !hud || !entered || boarding || approaching || driving?.active || landing?.active) return;
+  if (!world || !hud || !entered || approaching || driving?.active || landing?.active) return;
   const app = hud;
   const w = world;
   const ship = data.assets.find((a) => a.model === 'starship-hls');
   if (!ship) return;
-  approaching = true;
+  callOff();
+  const request = Symbol();
+  approaching = request;
+  backInGame.update();
   try {
     const { LandMode } = await import('./land/land');
+    if (approaching !== request) return;
     landing ??= new LandMode(w, ship, {
       mount: document.getElementById('app')!,
       onChange: (active, landed, look) => {
         app.setSuspended(active);
+        backInGame.update();
         if (framed) {
           if (!active) setBare(!look);
           tell({ open: active ? 'land' : look ? 'explore' : null });
@@ -358,9 +397,17 @@ async function land() {
       ...(isHidden && { category: 'all', statuses: [], phases: [], search: '' }),
     });
     w.assets.finish();
-    if (!landing.enter()) app.toast('Starship is not there to be flown.');
+    if (!landing.enter()) {
+      if (beforeLanding.lent) store.set({ buildMode: 'year' });
+      app.toast('Starship is not there to be flown.');
+    }
+  } catch (error) {
+    if (approaching === request) throw error;
   } finally {
-    approaching = false;
+    if (approaching === request) {
+      cancelLanding();
+      if (framed && !landing?.active) tell({ open: bare ? null : 'explore' });
+    }
   }
 }
 /** The landing borrowed the full base, and what was selected before it. */
@@ -470,14 +517,18 @@ async function fromSpace(w: World) {
       }
     },
     up: async () => {
-      landing?.exit();
-      driving?.exit(true);
+      leaveGames();
       setBare(true);
       await way.up();
     },
     open: (at?: string) => {
-      if (at === 'land') void land();
-      else setBare(at !== 'explore');
+      if (at === 'land') {
+        driving?.exit(true);
+        actions.land();
+      } else {
+        leaveGames(at === 'explore');
+        setBare(at !== 'explore');
+      }
     },
     stop: () => w.stop(),
     // Back at the top, for the next time somebody comes down.
@@ -487,6 +538,7 @@ async function fromSpace(w: World) {
   document.addEventListener('click', (e) => {
     if (!(e.target as Element).closest?.('a[href="/"]')) return;
     e.preventDefault();
+    leaveGames();
     setBare(true);
     if (store.state.selectedId) store.set({ selectedId: null });
     w.rig.flyToView(GROUND);
@@ -527,6 +579,7 @@ async function boot() {
         onHover: (id) => store.set({ hoveredId: id }),
         onSelect: (id) => {
           if (bare) {
+            cancelLanding();
             setBare(false);
             tell({ open: 'explore' });
           }
@@ -568,11 +621,7 @@ async function boot() {
     if (survey && isOtherBase && !driving?.active) paintDriveButton();
   });
   // Drive mode hides the messages about it, and may be showing a base that is not the visitor's choice.
-  w.renderer.domElement.addEventListener('webglcontextlost', () => {
-    callOff();
-    driving?.exit(true);
-    landing?.exit();
-  });
+  w.renderer.domElement.addEventListener('webglcontextlost', () => leaveGames());
   recoverFromContextLoss(w.renderer.domElement, hud);
   await w.warmUp(true);
   loader.set(1, 'Ready');
@@ -625,9 +674,7 @@ window.addEventListener('popstate', () => {
   if (!entered || !world || !hud) return;
   resumePlaying = false;
   intro.skip();
-  callOff();
-  driving?.exit(true);
-  landing?.exit();
+  leaveGames();
   hud.closeOverlays();
   // The tour gives back the filters it had put aside, which must not end up on top of what follows.
   store.set({ tourStep: -1 });

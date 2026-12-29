@@ -42,8 +42,8 @@ const CAMERA = svg('<path d="M2.200 5h2.500l1.100-1.700h4.400L11.300 5h2.500v7.7
 const markup = `
   <div class="land-hands"></div>
   <div class="land-read"><b></b><span></span><div class="land-tank"><i></i></div></div>
-  <p class="land-name"></p><p class="land-tell"></p>
-  <div class="land-cross"></div><div class="land-stick" hidden><i></i></div>
+  <p class="land-name"></p><p class="land-tell" role="status"></p>
+  <div class="land-cross" hidden></div><div class="land-stick" hidden><i></i></div>
   <button class="land-burn" type="button" aria-label="Burn"></button>
   <div class="land-end" role="status" hidden>
     <div><h2></h2><p></p></div>
@@ -89,6 +89,7 @@ export class LandMode {
   private lit = false;
   private burst = false;
   private gone = false;
+  private events?: AbortController;
   private timers: number[] = [];
   private kept = loadSetting<Kept>('land', { landed: 0, off: Infinity, fast: Infinity });
   private readonly calm = prefersReducedMotion();
@@ -125,9 +126,8 @@ export class LandMode {
     this.root.setAttribute('aria-label', 'Land Starship');
     options.mount.append(this.root);
     if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__land = this;
-    this.hands = new Hands(this.$('.land-hands'), this.$('.land-burn'), this.$('.land-cross'));
+    this.hands = new Hands(this.$('.land-hands'), this.$('.land-burn'), this.$('.land-cross'), this.canFly);
     this.$('.land-burn').hidden = !this.hands.touch;
-    this.$('.land-cross').hidden = this.hands.touch;
     this.root.addEventListener('click', (e) => {
       const act = (e.target as HTMLElement).closest<HTMLElement>('[data-land]')?.dataset.land;
       if (act === 'leave') this.exit();
@@ -155,9 +155,14 @@ export class LandMode {
     this.options.onChange(true, false);
     this.root.hidden = false;
     document.body.classList.add('driving');
-    window.addEventListener('keydown', this.onKey, true);
-    window.addEventListener('keyup', this.onKey, true);
-    window.addEventListener('blur', this.onBlur);
+    this.events = new AbortController();
+    const { signal } = this.events;
+    window.addEventListener('keydown', this.onKey, { capture: true, signal });
+    window.addEventListener('keyup', this.onKey, { capture: true, signal });
+    window.addEventListener('blur', this.pause, { signal });
+    window.addEventListener('pagehide', this.pause, { signal });
+    window.addEventListener('resize', () => this.hands.releasePointers(), { signal });
+    document.addEventListener('visibilitychange', () => document.hidden && this.pause(), { signal });
     this.n = 1;
     this.begin();
     return true;
@@ -168,11 +173,9 @@ export class LandMode {
     if (!this.active) return;
     const landed = this.g?.end === 'landed';
     this.stage = 'off';
-    for (const t of this.timers) window.clearTimeout(t);
-    window.removeEventListener('keydown', this.onKey, true);
-    window.removeEventListener('keyup', this.onKey, true);
-    window.removeEventListener('blur', this.onBlur);
-    this.hands.letGo();
+    this.clearTimers();
+    this.events?.abort();
+    this.release();
     this.group.visible = false;
     this.wreck.clear();
     this.world.assets.pilot(this.asset.id, false);
@@ -190,11 +193,21 @@ export class LandMode {
     this.timers.push(window.setTimeout(then, ms));
   }
 
+  private clearTimers() {
+    for (const t of this.timers) window.clearTimeout(t);
+    this.timers.length = 0;
+  }
+
   private begin() {
+    // A keyboard retry can beat the previous result's delayed reveal.
+    this.clearTimers();
     this.stage = 'wait';
     this.root.dataset.stage = 'wait';
     this.$('.land-dark').classList.add('on');
     this.$('.land-end').hidden = true;
+    this.$('.land-kept').hidden = true;
+    this.say('.land-tell', '');
+    if (document.hidden) this.pause();
     this.after(this.g ? 320 : 60, () => {
       const d = descent(this.n);
       const { terrain } = this.world;
@@ -203,7 +216,6 @@ export class LandMode {
       this.passed = [];
       this.lit = this.burst = this.gone = false;
       this.eye.cut = true;
-      this.hands.letGo();
       this.wreck.clear();
       this.rings.hide();
       this.craft!.touchdown.settle();
@@ -212,14 +224,14 @@ export class LandMode {
       this.stage = 'fly';
       this.root.dataset.stage = 'fly';
       this.$('.land-read').hidden = false;
-      this.say('.land-name', d.twist || (this.n === 1 ? '' : `Descent ${this.n}`));
+      if (!this.hands.paused) this.say('.land-name', d.twist || (this.n === 1 ? '' : `Descent ${this.n}`));
       this.after(2100, () => this.say('.land-name', ''));
       this.after(120, () => this.$('.land-dark').classList.remove('on'));
     });
   }
 
   private next() {
-    if (this.stage !== 'end' || this.since < 0.7) return;
+    if (this.stage !== 'end' || (this.since < 0.7 && this.$('.land-end').hidden)) return;
     if (this.g?.end === 'landed') this.n += 1;
     this.begin();
   }
@@ -228,11 +240,11 @@ export class LandMode {
     const how = g.end!;
     this.stage = 'end';
     this.root.dataset.stage = 'end';
+    this.release();
     this.since = 0;
     this.say('.land-name', '');
     this.say('.land-tell', '');
     this.$('.land-read').hidden = true;
-    this.$('.land-stick').hidden = true;
     if (this.hands.touch) navigator.vibrate?.(how === 'landed' ? 40 : 160);
     if (how === 'landed') {
       const { kept } = this;
@@ -260,11 +272,16 @@ export class LandMode {
 
   update(dt: number) {
     const { g, craft } = this;
-    if (!g || !craft || this.stage === 'off' || this.stage === 'wait') return;
+    if (!g || !craft || this.stage === 'off' || this.stage === 'wait' || document.hidden) return;
+    const hand = this.stage === 'fly' ? this.hands.read(dt) : null;
+    if (this.hands.paused) {
+      // An interruption during the opening fade still needs its first pose.
+      if (!this.eye.cut) return;
+      dt = 0;
+    }
     this.time += dt;
     this.since += dt;
-    if (this.stage === 'fly') {
-      const hand = this.hands.read(dt);
+    if (hand) {
       this.acc += Math.min(dt, 0.1);
       while (this.acc >= STEP && !g.end) {
         g.step(hand);
@@ -326,7 +343,7 @@ export class LandMode {
   /** From behind her, looking along the way in: the pad below, the base beyond it, and the Earth over the hills. */
   private look(dt: number, camera: THREE.PerspectiveCamera) {
     const { g, eye, middle, tmp } = this;
-    if (!g) return;
+    if (!g || document.hidden || (this.hands.paused && !eye.cut)) return;
     const tall = innerHeight > innerWidth;
     const h = Math.max(0, g.y);
     const done = g.end === 'landed';
@@ -375,6 +392,8 @@ export class LandMode {
   private say(selector: string, text: string, now = false) {
     const e = this.$(selector);
     if (text) this.put(selector, text);
+    const hidden = text ? 'false' : 'true';
+    if (e.ariaHidden !== hidden) e.ariaHidden = hidden;
     e.classList.toggle('on', text !== '');
     e.classList.toggle('now', now);
   }
@@ -394,31 +413,53 @@ export class LandMode {
     }
     // Only until it has been done once.
     const teach = this.n === 1 && this.kept.landed === 0;
+    if (this.hands.paused) return;
     if (teach && !this.lit && this.since > 0.8) this.say('.land-tell', 'Hold to burn', true);
-    else if (teach && this.since > 0.8 && this.since < 9 && this.lit) this.say('.land-tell', this.hands.touch ? 'Drag to steer' : 'Mouse to steer');
+    else if (teach && this.since > 0.8 && this.since < 9 && this.lit) this.say('.land-tell', this.$('.land-burn').hidden ? 'Mouse to steer' : 'Drag to steer');
     else this.say('.land-tell', '');
   }
 
   // ---------------------------------------------------------------------------
 
-  private readonly onBlur = () => this.hands.letGo();
+  private readonly canFly = () => !document.hidden && (this.stage === 'wait' || this.stage === 'fly');
+
+  private release(paused = false) {
+    this.hands.letGo(paused);
+    this.$('.land-stick').hidden = true;
+    this.$('.land-burn').classList.remove('on');
+  }
+
+  private readonly pause = () => {
+    if (this.stage !== 'wait' && this.stage !== 'fly') return;
+    this.release(true);
+    this.say('.land-name', '');
+    this.say('.land-tell', 'Hold to resume', true);
+  };
 
   private readonly onKey = (e: KeyboardEvent) => {
+    // Focus and modifiers may have changed since the press.
+    if (e.type === 'keyup') {
+      this.hands.key(e);
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const button = e.target instanceof HTMLButtonElement;
     // Nothing of the map listens while she is flown.
     e.stopImmediatePropagation();
-    if (e.type === 'keydown' && e.key === 'Escape') {
+    if (e.key === 'Escape') {
       e.preventDefault();
       this.exit();
       return;
     }
     if (this.stage === 'end') {
-      if (e.type === 'keydown' && !e.repeat && !button && (e.code === 'Space' || e.key === 'Enter')) this.next();
+      if ((e.code === 'Space' || e.key === 'Enter') && (!button || e.repeat)) {
+        e.preventDefault();
+        if (!e.repeat) this.next();
+      }
       return;
     }
-    if (button && e.code !== 'Space') return;
-    if (this.hands.key(e)) e.preventDefault();
+    if (button && e.code === 'Space' && e.target !== this.$('.land-burn')) return;
+    if (this.canFly() && this.hands.key(e)) e.preventDefault();
   };
 
   private notice(text: string) {

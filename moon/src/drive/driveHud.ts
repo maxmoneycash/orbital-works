@@ -386,6 +386,13 @@ export class DriveHud {
   private measureCard() {
     if (this.message === 'none') return;
     const { card } = this.nodes;
+    // Keep the site name and count above the thumbs. Restore the full fact
+    // when there's room again, without measuring during the driving loop.
+    card.classList.remove('brief');
+    if (this.pads && this.message === 'site') {
+      const limit = Math.min(this.pads.stick.offsetTop, this.pads.pedals.offsetTop) - 8;
+      if (card.offsetTop + card.offsetHeight > limit) card.classList.add('brief');
+    }
     const { left, right } = card.getBoundingClientRect();
     this.cardBox.left = left;
     this.cardBox.right = right;
@@ -543,7 +550,7 @@ function markup(touch: boolean): string {
       <div class="drive-done-actions">
         <button class="btn primary" type="button" data-drive="dismiss">Keep driving <kbd class="hide-touch">Enter</kbd></button>
         <button class="btn" type="button" data-drive="restart">Drive again</button>
-        <button class="btn" type="button" data-drive="exit">Back to the map</button>
+        <button class="btn" type="button" data-drive="exit">Back to map</button>
       </div>
     </div>`;
 }

@@ -4,7 +4,7 @@ import { DriveControls, type DriveInputHost } from '../../moon/src/drive/input';
 import { Hands } from '../../moon/src/land/hands';
 
 const view = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: true }) });
-Object.assign(globalThis, { window: view, Element: class {} });
+Object.assign(globalThis, { window: view, document: Object.assign(new EventTarget(), { hasFocus: () => true }), Element: class {} });
 const surface = () => Object.assign(new EventTarget(), { setPointerCapture() {} }) as HTMLElement;
 const dt = 1 / 60;
 const pad = {
@@ -15,14 +15,14 @@ let denied = true, attempts = 0;
 Object.defineProperty(globalThis, 'navigator', { value: { getGamepads() {
   attempts++;
   if (denied) throw new DOMException('Blocked by policy', 'SecurityError');
-  return [null, { ...pad, mapping: '', axes: [-1, 0] }, pad];
+  return [null, { ...pad, mapping: '', axes: [-1, 0] }, { ...pad, buttons: pad.buttons.slice(0, 4) }, pad];
 } } });
 
 const burn = surface();
 const hands = new Hands(surface(), burn, surface());
-burn.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1 }));
+burn.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1, button: 0, pointerType: 'touch' }));
 assert.equal(hands.read(dt).burn, true);
-burn.dispatchEvent(new Event('pointerup'));
+burn.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
 assert.equal(hands.read(dt).burn, false);
 assert.equal(attempts, 1, 'do not retry a denied request every frame');
 

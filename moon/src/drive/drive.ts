@@ -80,7 +80,7 @@ const COLLISION = { from: 1.5, range: 8 };
 /** Pushing on for so long (s) without getting this far (m) means that something is in the way. */
 const BLOCKED = { seconds: 4, metres: 1.5, pause: 30 };
 /** The first piece of advice stays until the rover has gone this far (m), and then a little longer (s). */
-const GOAL = { text: 'Drive to the marker. Getting close logs the site.', metres: 15, seconds: 3 };
+const GOAL = { text: 'Drive to the marker to log the site.', metres: 15, seconds: 3 };
 
 const BRAKING: Readonly<DriveInput> = { throttle: 0, steer: 0, brake: 1, handbrake: false, boost: false };
 const STANDSTILL = 0.3;
@@ -244,15 +244,21 @@ export class DriveMode {
     // The interface of the map stays in sight until there is something to see instead.
     document.body.classList.add('driving');
     this.prepareSurvey(parts);
-    const { position } = parts.physics;
+    parts.group.visible = parts.dust.object.visible = true;
+    this.setLights(this.lightsOn);
+    this.beginDrive(parts);
+    this.arrive(parts);
+  }
+
+  /** A new run starts with its own controls, departure point and double-press windows. */
+  private beginDrive({ physics, dust }: Rig) {
+    const { position } = physics;
     Object.assign(this.boarded, { x: position.x, z: position.z, distance: this.survey.distance });
     this.blocked.seconds = 0;
-    parts.group.visible = parts.dust.object.visible = true;
-    parts.dust.clear();
-    this.setLights(this.lightsOn);
+    this.lastBack = this.lastReset = -Infinity;
+    dust.clear();
     this.controls.attach(this.hud.pads);
     this.hud.show(this.survey, this.best());
-    this.arrive(parts);
   }
 
   /**
@@ -361,13 +367,13 @@ export class DriveMode {
     const { logged, sites, distance } = this.survey;
     const isNew = moved === null && logged === 0;
     this.opening = {
-      text: moved ?? (isNew ? GOAL.text : `Survey continued: ${logged} of ${sites.length} sites logged.`),
+      text: moved ?? (isNew ? GOAL.text : `Resuming with ${logged} of ${sites.length} sites logged.`),
       options: {
         hold: isNew,
         aside:
           this.returnYear === null
             ? undefined
-            : `You are driving through the full planned base. The timeline returns to ${this.returnYear} when you leave.`,
+            : `Full base shown. Back to ${this.returnYear} on exit.`,
       },
     };
     this.goalSeen = isNew ? distance + GOAL.metres : Infinity;
@@ -406,7 +412,7 @@ export class DriveMode {
     if (!site) return null;
     const seconds = this.survey.charge(Math.hypot(site.x - position.x, site.z - position.z));
     this.placeAtStart(parts, site);
-    return `Rover moved to ${site.asset.shortName}. ${inMinutes(seconds)} added to the survey time.`;
+    return `Moved to ${site.asset.shortName}. ${inMinutes(seconds)} added.`;
   }
 
   /** Sets the rover down some way off a site, facing it. */
@@ -716,8 +722,7 @@ export class DriveMode {
     this.survey = this.newSurvey(this.survey.sites.map((s) => s.asset));
     // Always from the same place, so the times can be compared.
     this.placeAtStart(this.parts, this.roverPark() ?? this.startSite());
-    this.parts.dust.clear();
-    this.hud.show(this.survey, this.best());
+    this.beginDrive(this.parts);
     this.setView('chase', false);
   }
 
