@@ -329,6 +329,8 @@ export class App {
     this.renderer.domElement.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       worldStore.graphicsLost = true;
+      this.moonScene?.releaseMaps();
+      this.postProcessing?.releaseTargets();
       this.out?.releaseMaps();
       this.line?.releasePictures();
       this._lead?.clearLight();
@@ -698,7 +700,12 @@ export class App {
   /** The angles from right over it, a little short of straight down, in the frame that turns with the Earth. */
   private overPole(): [number, number] { const { x, y } = RomanStory.anglesOf(this.southward); return [x - (epochToGmst(timeStore.epoch) + this.cfg.earthRotationOffset) * DEG2RAD, y + 0.02]; }
   /** The photographs of the ground there, on their way; it is waited for them, but not long. */
-  private async prepare(where: 'pad' | 'pole') { const p = where === 'pad' ? this.coast : this.pole; p.load(); for (let n = 0; !p.ready && n < 40; n++) await new Promise((next) => setTimeout(next, 60)); }
+  private async prepare(where: 'pad' | 'pole') {
+    if (where === 'pole') this.moonScene.loadDetail(true);
+    const p = where === 'pad' ? this.coast : this.pole;
+    p.load();
+    for (let n = 0; !p.ready && n < 40; n++) await new Promise((next) => setTimeout(next, 60));
+  }
   /** What is seen of them from here. */
   private photograph(sun: THREE.Vector3, turn: number) {
     const eye = this.camera3d.position, km = this.overPad ? (eye.length() - EARTH_R) * DRAW_SCALE : 1e9, off = this._off.copy(eye).sub(this.moonAt), high = off.length();
@@ -825,7 +832,7 @@ export class App {
 
   private async loadTextures() {
     const lite = this.liteMode;
-    const map = (path: string, kind: 'earth' | 'moon' | 'blank') => {
+    const map = (path: string, kind: 'earth' | 'blank') => {
       const small = '/textures/' + path + '.lite.webp';
       const backup = kind === 'blank' ? undefined : '/textures/' + kind + '/thumb.lite.webp';
       return lite ? trackerTexture(small, kind, backup) : trackerTexture('/textures/' + path + '.webp', kind, small);
@@ -835,13 +842,16 @@ export class App {
       map('earth/night', 'blank'),
       trackerTexture('/textures/ui/sat_sprites.png', 'sprite', '/textures/ui/sat_icon.png'),
       map('earth/clouds', 'blank'),
-      map('moon/color', 'moon'),
       ...(lite ? [] : [
         trackerTexture('/textures/earth/normal.webp', 'normal'),
         trackerTexture('/textures/earth/displacement.webp', 'blank'),
-        trackerTexture('/textures/moon/displacement.webp', 'blank'),
       ]),
     ];
+    // Even the preview can stall. Keep it off Earth's critical path, but
+    // start detail immediately for a handoff from the lunar base.
+    const detail = settingsStore.graphics.sphereDetail;
+    this.moonScene = new MoonScene(lite, detail);
+    if (worldStore.scene === 'base') this.moonScene.loadDetail();
     let loaded = 0;
     const total = textures.length;
     this.setLoading(0.1, 'Loading textures (0/' + total + ')...');
@@ -851,12 +861,9 @@ export class App {
       this.setLoading(0.1 + (loaded / total) * 0.35, 'Loading textures (' + loaded + '/' + total + ')...');
       return texture;
     })]);
-    const [dayTex, nightTex, satTex, cloudTex, moonTex] = results;
-    const earthNormal = lite ? null : results[5];
-    const earthDisp = lite ? null : results[6];
-    const moonDisp = lite ? null : results[7];
-
-    for (const tex of [dayTex, nightTex, cloudTex, moonTex, ...(lite ? [] : [earthNormal!, earthDisp!, moonDisp!])]) {
+    const [dayTex, nightTex, satTex, cloudTex, earthNormal, earthDisp] = results;
+    for (const tex of [dayTex, nightTex, cloudTex, earthNormal, earthDisp]) {
+      if (!tex) continue;
       tex.flipY = false;
       tex.colorSpace = THREE.NoColorSpace;
     }
@@ -867,7 +874,7 @@ export class App {
     this.scene3d.background = starTex;
     { const e = new THREE.Euler().setFromQuaternion(this.skyTurn.clone().invert()); this.scene3d.backgroundRotation.set(-e.x, -e.y, -e.z); }
 
-    // Pre-upload all textures to GPU behind the loading screen
+    // Pre-upload the tracker textures to GPU behind the loading screen
     for (const tex of results) {
       if (document.hidden && !this.stepping) await whenVisible(document);
       this.renderer.initTexture(tex);
@@ -879,7 +886,6 @@ export class App {
     this.setLoading(0.5, 'Building scene...');
 
     // Earth
-    const detail = settingsStore.graphics.sphereDetail;
     this.earth = new Earth(dayTex, nightTex, earthNormal ?? null, earthDisp ?? null, cloudTex, detail);
     this.scene3d.add(this.earth.mesh);
 
@@ -929,7 +935,6 @@ export class App {
     this.scene3d.add(this.cloudLayer.mesh);
 
     // Moon
-    this.moonScene = new MoonScene(moonTex, moonDisp ?? null, detail);
     this.scene3d.add(this.moonScene.mesh);
     this.scene3d.add((this.coast = new Coast(this.liteMode, this.renderer)).group);
     this.moonScene.mesh.add((this.pole = new Pole(this.liteMode, this.renderer)).group);
@@ -2053,16 +2058,21 @@ export class App {
     const earthRotRad = (gmstDeg + this.cfg.earthRotationOffset) * DEG2RAD;
     const isSkyView = this.viewMode === ViewMode.VIEW_SKY;
 
-    // Target lock
+    // Target lock follows the current epoch on both cameras, even when
+    // the clock jumps while the 2D map is open.
+    if (!this.orreryCtrl.isOrreryMode && (this.viewMode !== ViewMode.VIEW_2D || this.activeLock === TargetLock.MOON)) {
+      this.moonScene.update(epoch);
+    }
     if (this.activeLock === TargetLock.EARTH) {
       if (this.viewMode === ViewMode.VIEW_2D) this.camera.setTarget2dXY(0, 0);
       else this.camera.setTarget3dXYZ(0, 0, 0);
     } else if (this.activeLock === TargetLock.MOON) {
+      this.camera.setTarget3d(this.moonScene.drawPos);
       if (this.viewMode === ViewMode.VIEW_2D) {
-        const mc = getMapCoordinates(this.moonScene.drawPos.clone().multiplyScalar(DRAW_SCALE), gmstDeg, this.cfg.earthRotationOffset);
+        const mc = getMapCoordinates(this.moonScene.drawPos, gmstDeg, this.cfg.earthRotationOffset);
         this.camera.setTarget2dXY(mc.x, mc.y);
-      } else {
-        this.camera.setTarget3d(this.moonScene.drawPos);
+      } else if (this.viewMode === ViewMode.VIEW_3D) {
+        this.moonScene.loadDetail(this.prevLock !== TargetLock.MOON);
       }
     } else if (this.activeLock === TargetLock.SUN) {
       if (this.viewMode === ViewMode.VIEW_3D) {
@@ -2367,9 +2377,8 @@ export class App {
         this.earth.update(epoch, gmstDeg, this.cfg.earthRotationOffset, this.cfg.showNightLights, this.cfg.showClouds, this.camera3d.position);
         if (earthMode) this.cloudLayer.update(epoch, gmstDeg, this.cfg.earthRotationOffset, this.cfg.showClouds, this.cfg.showNightLights);
       }
-      // Moon + sun update in both orbital and sky view
+      // The sun is visible in both orbital and sky view.
       if (!this.orreryCtrl.isOrreryMode) {
-        this.moonScene.update(epoch);
         this.sunScene.update(epoch, !isSkyView && this.camera3d.position.length() > 60);
       }
 

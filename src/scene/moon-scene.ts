@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { globeGeometry } from './globe-geometry';
 import { MOON_RADIUS_KM, DRAW_SCALE } from '../constants';
 import { calculateMoonPosition } from '../astro/moon';
+import { placeholder, trackerTexture } from './tracker-texture';
 
 const _dirToEarth = new THREE.Vector3();
 const _mZ = new THREE.Matrix4();
@@ -115,30 +116,87 @@ void main() {
 }
 `;
 
+type DetailState = 'idle' | 'loading' | 'ready' | 'failed';
+
 export class MoonScene {
   mesh: THREE.Mesh;
   drawPos = new THREE.Vector3();
   private material: THREE.ShaderMaterial;
 
-  constructor(moonTex: THREE.Texture, displacementTex: THREE.Texture | null, segments: number) {
+  private color: DetailState = 'idle';
+  private relief: DetailState = 'idle';
+  private readonly pending: (() => void)[] = [];
+
+  constructor(private readonly lite: boolean, segments: number) {
     const radius = MOON_RADIUS_KM / DRAW_SCALE;
     const geometry = globeGeometry('moon', radius, segments);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
-        map: { value: moonTex },
-        displacementMap: { value: displacementTex },
+        map: { value: new THREE.CanvasTexture(placeholder('moon')) },
+        displacementMap: { value: null },
         sunDir: { value: new THREE.Vector3(1, 0, 0) },
         moonWorldPos: { value: new THREE.Vector3(0, 0, 0) },
         showNight: { value: 1.0 },
         bumpStrength: { value: 1.5 },
         aoEnabled: { value: 1.0 },
         displacementScale: { value: 0.006 },
-        hasDisplacement: { value: displacementTex ? 1.0 : 0.0 },
+        hasDisplacement: { value: 0.0 },
       },
       vertexShader: MOON_VERT,
       fragmentShader: MOON_FRAG,
     });
     this.mesh = new THREE.Mesh(geometry, this.material);
+    void trackerTexture('/textures/moon/color.lite.webp', 'moon', '/textures/moon/thumb.lite.webp').then(texture => {
+      if (this.color !== 'ready') this.setColor(texture);
+    });
+
+    // Three has already culled offscreen objects. At 80 render pixels across,
+    // start sharpening well before the 1024-wide preview runs out of detail.
+    // This also catches zooming in the observer's sky without a Moon lock.
+    if (!lite) this.mesh.onBeforeRender = (renderer, _scene, camera) => {
+      // Bind at most one large map per draw, even if both finished offscreen.
+      this.pending.shift()?.();
+      if (this.color !== 'idle' || !(camera instanceof THREE.PerspectiveCamera)) return;
+      const diameter = renderer.domElement.height * camera.projectionMatrix.elements[5] * radius / camera.position.distanceTo(this.drawPos);
+      if (diameter >= 80) this.loadDetail();
+    };
+  }
+
+  private setColor(texture: THREE.Texture) {
+    texture.flipY = false;
+    const map = this.material.uniforms.map;
+    map.value.dispose();
+    map.value = texture;
+  }
+
+  /** Drop the old context's handles before a late upgrade replaces the
+   * preview. Three keeps the images and uploads them again on restoration. */
+  releaseMaps() {
+    this.material.uniforms.map.value.dispose();
+    this.material.uniforms.displacementMap.value?.dispose();
+  }
+
+  /** Start both maps on approach. A new trip can retry just the missing one. */
+  loadDetail(retry = false) {
+    if (this.lite) return;
+    if (this.color === 'idle' || (retry && this.color === 'failed')) {
+      this.color = 'loading';
+      void trackerTexture('/textures/moon/color.webp', null).then(texture => {
+        this.color = texture ? 'ready' : 'failed';
+        if (texture) this.pending.push(() => this.setColor(texture));
+      });
+    }
+    if (this.relief === 'idle' || (retry && this.relief === 'failed')) {
+      this.relief = 'loading';
+      void trackerTexture('/textures/moon/displacement.webp', null).then(texture => {
+        this.relief = texture ? 'ready' : 'failed';
+        if (texture) this.pending.push(() => {
+          texture.flipY = false;
+          this.material.uniforms.displacementMap.value = texture;
+          this.material.uniforms.hasDisplacement.value = 1;
+        });
+      });
+    }
   }
 
   updateSunDir(sunDir: THREE.Vector3) {

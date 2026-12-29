@@ -56,6 +56,24 @@ export class PostProcessing {
     this.composer.setPixelRatio(ratio);
   }
 
+  /** Detach the lost context's dispose listeners before the next resize.
+   * Keep the passes and their shared fullscreen geometry intact. */
+  releaseTargets() {
+    const bloom = this.bloomPass, aa = this.smaaPass, ao = this.aoPass;
+    for (const target of [
+      this.composer.renderTarget1, this.composer.renderTarget2,
+      bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical,
+      aa.edgesRT, aa.weightsRT,
+    ]) target.dispose();
+    if (ao) {
+      ao.gtaoRenderTarget.dispose();
+      ao.pdRenderTarget.dispose();
+      if ('normalRenderTarget' in ao && ao.normalRenderTarget instanceof THREE.WebGLRenderTarget) {
+        ao.normalRenderTarget.dispose();
+      }
+    }
+  }
+
   render() {
     this.composer.render();
   }

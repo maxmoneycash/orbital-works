@@ -8,7 +8,7 @@ const STOP_LOADING = 45000;
 
 type ImageKind = 'earth' | 'moon' | 'normal' | 'sprite' | 'blank' | 'sky';
 
-function placeholder(kind: ImageKind) {
+export function placeholder(kind: ImageKind) {
   const canvas = document.createElement('canvas');
   canvas.width = 32;
   canvas.height = kind === 'sprite' ? 32 : 16;
@@ -28,14 +28,17 @@ function placeholder(kind: ImageKind) {
 
 /** Keep a usable texture even with a bad response, a missing file or a
  * stalled connection. Use an image element so WebGL can re-upload it after
- * a context reset. A late response may only improve the current image. */
-export function trackerTexture(url: string, kind: ImageKind, smaller?: string): Promise<Texture> {
+ * a context reset. A late response may only improve the current image.
+ * For optional detail (null), keep the working map until a real image arrives. */
+export function trackerTexture(url: string, kind: ImageKind, smaller?: string): Promise<Texture>;
+export function trackerTexture(url: string, kind: null): Promise<Texture | null>;
+export function trackerTexture(url: string, kind: ImageKind | null, smaller?: string): Promise<Texture | null> {
   return new Promise((ready) => {
     const texture = new Texture();
     const pending = new Set<HTMLImageElement>();
     let quality = -1;
     let triedSmall = false;
-    const fallback = setTimeout(() => show(placeholder(kind), 0), SHOW_SCENE);
+    const fallback = kind ? setTimeout(() => show(placeholder(kind), 0), SHOW_SCENE) : undefined;
     const backup = smaller ? setTimeout(trySmall, TRY_SMALL) : undefined;
     const stop = setTimeout(cancel, STOP_LOADING);
 
@@ -47,6 +50,7 @@ export function trackerTexture(url: string, kind: ImageKind, smaller?: string): 
         img.removeAttribute('src');
       }
       pending.clear();
+      if (!kind && quality < 0) ready(null);
     }
 
     function show(image: HTMLImageElement | HTMLCanvasElement, rank: number) {
@@ -81,7 +85,7 @@ export function trackerTexture(url: string, kind: ImageKind, smaller?: string): 
         img.onload = img.onerror = null;
         trySmall();
         if (!pending.size) {
-          if (quality < 0) show(placeholder(kind), 0);
+          if (kind && quality < 0) show(placeholder(kind), 0);
           cancel();
         }
       };

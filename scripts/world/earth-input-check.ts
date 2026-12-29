@@ -4,7 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
-import { ViewMode } from '../../src/types';
+import { getMapCoordinates } from '../../src/astro/coordinates';
+import { epochToGmst } from '../../src/astro/epoch';
+import { calculateMoonPosition } from '../../src/astro/moon';
+import { DRAW_SCALE } from '../../src/constants';
+import { TargetLock, ViewMode } from '../../src/types';
 
 const { outputFiles } = await build({
   entryPoints: ['src/interaction/input-handler.ts'],
@@ -38,9 +42,44 @@ const camera = {
   pinchZoom3d: record('pinch'), startInertia: record('coast'), stopInertia: record('stop'),
   updateCamera2dProjection() {},
 };
+const app = readFileSync('src/app.ts', 'utf8');
+
+// M retains a double-clicked Moon lock. Follow the clock on both cameras
+// without asking for surface detail while the map is up.
+const lock = app.slice(app.indexOf('// Target lock'), app.indexOf('if (this.trip) this.advance'));
+const detailCalls: boolean[] = [];
+const moonScene = {
+  drawPos: calculateMoonPosition(26355).clone().divideScalar(DRAW_SCALE),
+  update(epoch: number) { this.drawPos.copy(calculateMoonPosition(epoch)).divideScalar(DRAW_SCALE); },
+  loadDetail(retry: boolean) { detailCalls.push(retry); },
+};
+for (const epoch of [26355, 26362, 26354]) {
+  const gmstDeg = epochToGmst(epoch), cfg = { earthRotationOffset: 12 };
+  const position = calculateMoonPosition(epoch).clone().divideScalar(DRAW_SCALE);
+  const expected = getMapCoordinates(position, gmstDeg, cfg.earthRotationOffset);
+  let mapTarget, globeTarget;
+  runInNewContext(lock, {
+    TargetLock, ViewMode, viewMode: ViewMode.VIEW_2D, activeLock: TargetLock.MOON, moonScene,
+    epoch, gmstDeg, cfg, getMapCoordinates, orreryCtrl: { isOrreryMode: false },
+    camera: {
+      setTarget2dXY(x: number, y: number) { mapTarget = { x, y }; },
+      setTarget3d(pos: typeof position) { globeTarget = pos.clone(); },
+    },
+  });
+  assert.deepEqual(mapTarget, expected, 'the map follows the Moon through clock jumps');
+  assert.deepEqual(globeTarget, position, 'return to the same Moon in 3D');
+}
+assert.deepEqual(detailCalls, [], 'the map never starts a detail download');
+for (const prevLock of [TargetLock.EARTH, TargetLock.MOON]) {
+  runInNewContext(lock, {
+    TargetLock, ViewMode, viewMode: ViewMode.VIEW_3D, activeLock: TargetLock.MOON, prevLock,
+    moonScene, epoch: 26362, orreryCtrl: { isOrreryMode: false }, camera: { setTarget3d() {} },
+  });
+}
+assert.deepEqual(detailCalls, [true, false], 'only a fresh 3D lock can retry missing detail');
+
 // The app can wait indefinitely for trackerReleased while the shared canvas
 // is drawing the planet route or gallery. Rotate before input is attached.
-const app = readFileSync('src/app.ts', 'utf8');
 const resize = app.indexOf("window.addEventListener('resize'");
 assert(resize > 0 && resize < app.indexOf('worldStore.attach('));
 const sizes: number[][] = [];
