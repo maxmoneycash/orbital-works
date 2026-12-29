@@ -13,7 +13,7 @@ export const SUN_DIR = new THREE.Vector3(0.42, 0.34, 1).normalize();
  * way a studio would, while the sky itself stays black.
  */
 /** `soft`: a brighter, even surround for a flight watched from any side, where foil would otherwise mirror black space. */
-export function makeL2Environment(renderer: THREE.WebGLRenderer, soft = false): THREE.Texture {
+export function makeL2Environment(renderer: THREE.WebGLRenderer, soft = false): THREE.WebGLRenderTarget {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const env = new THREE.Scene();
   const sky = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({
@@ -40,11 +40,14 @@ export function makeL2Environment(renderer: THREE.WebGLRenderer, soft = false): 
   if (soft) (sun.material as THREE.MeshBasicMaterial).color.setScalar(9);
   sun.position.copy(SUN_DIR).multiplyScalar(44);
   env.add(sun);
-  const tex = pmrem.fromScene(env, 0.02).texture;
-  pmrem.dispose();
-  env.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
-  });
-  return tex;
+  try {
+    // Keep the framebuffer with its texture so the orbit can release both.
+    return pmrem.fromScene(env, 0.02);
+  } finally {
+    pmrem.dispose();
+    env.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    });
+  }
 }

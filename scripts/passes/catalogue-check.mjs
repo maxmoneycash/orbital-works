@@ -85,6 +85,18 @@ for (const mobile of [false, true]) {
     sources.loading = true;
     assert.match(panel(), /LOCAL/);
     assert.doesNotMatch(panel(), /Loading satellites/);
+
+    // A daylight peak does not rule out a useful view later in the pass.
+    ui.passes = ui.nearbyPasses = [{ ...pass, sunAlt: 4.3, peakMag: 4.73 }];
+    assert.match(render(PassesWindow).body, /Sky too bright/);
+    for (const visibility of ['observable', 'visible']) {
+      ui.passVisibility = visibility;
+      const html = render(PassesWindow).body;
+      assert.match(html, /mag-mid/);
+      assert.match(html, /Sun at max elevation 4.3°[\s\S]*Best magnitude in view 4.7/);
+      assert.doesNotMatch(html, /Sky too bright|sun-icon|mag-daylight/);
+    }
+    ui.passVisibility = 'all';
   }
 }
 console.log('ok   both pass tabs distinguish pending, failed and empty sources and keep available rows on refresh');

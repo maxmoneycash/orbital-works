@@ -35,7 +35,7 @@ const size = path => statSync('public' + path).size;
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 mock.timers.enable({ apis: ['setTimeout'] });
-async function startup(lite, scene = 'space') {
+async function startup(lite, scene = 'space', [width, height, dpr] = [390, 844, 2]) {
   const requests = [];
   class Image {
     set src(path) {
@@ -47,7 +47,7 @@ async function startup(lite, scene = 'space') {
   }
   const page = {
     module: {}, performance, setTimeout, clearTimeout, Image,
-    window: { innerWidth: 390, innerHeight: 844 },
+    window: { innerWidth: width, innerHeight: height },
     document: { createElement: () => ({ getContext: () => ({ fillRect() {} }) }) },
     settingsStore: { graphics: { sphereDetail: 32 } }, uiStore: {}, worldStore: { scene },
   };
@@ -56,8 +56,8 @@ async function startup(lite, scene = 'space') {
   const tracker = Object.assign(new App(), {
     liteMode: lite, loadStars() {}, setLoading() {}, skyTurn: new THREE.Quaternion(),
     scene3d: new THREE.Scene(), pole: { ready: true, load() {} }, renderer: {
-      domElement: Object.assign(new EventTarget(), { height: 1688 }),
-      getSize: size => size.set(390, 844), getPixelRatio: () => 2,
+      domElement: Object.assign(new EventTarget(), { height: height * dpr }),
+      getSize: size => size.set(width, height), getPixelRatio: () => dpr,
       initTexture(t) { assert(!t.image.path.startsWith('/textures/moon/')); },
     },
   });
@@ -77,7 +77,7 @@ async function startup(lite, scene = 'space') {
   moon.update(26362);
   moon.mesh.updateMatrixWorld(true);
   function frame(distance, fov = 45) {
-    const camera = new THREE.PerspectiveCamera(fov, 390 / 844);
+    const camera = new THREE.PerspectiveCamera(fov, width / height);
     camera.position.copy(moon.drawPos);
     camera.position.z += distance;
     camera.updateMatrixWorld();
@@ -120,6 +120,37 @@ try {
   assert.deepEqual(lite.moonPaths(), [small, thumb]);
   assert.equal(lite.u.map.value.image.path, thumb);
 
+  // Turn back to Earth while both detail maps are in flight. Even if they
+  // finish before the preview, the distant Moon should only bind its preview.
+  let distant = 0, restored = 0;
+  for (const viewport of [[390, 844, 2], [844, 390, 2], [1366, 768, 1]]) {
+    const { u, frame, approach, image, moonPaths, loseContext } = await startup(false, 'space', viewport);
+    await approach();
+    image(color).onload();
+    image(relief).onload();
+    await settle();
+    image(small).onload();
+    await settle();
+    const largeMaps = () => Number(u.map.value.image === image(color)) + Number(!!u.displacementMap.value);
+    for (const recovery of [false, true]) {
+      if (recovery) loseContext();
+      frame(128);
+      frame(128);
+      if (recovery) restored += largeMaps();
+      else distant += largeMaps();
+      assert.equal(u.map.value.image, image(small), 'a late preview replaces the placeholder at Earth');
+      assert.equal(u.hasDisplacement.value, 0);
+      frame(2);
+      assert.equal(largeMaps(), 1, 'spread full detail over two close draws');
+      frame(2);
+      assert.equal(largeMaps(), 2);
+      assert.equal(u.hasDisplacement.value, 1);
+      assert.equal(moonPaths().length, 3, 'reuse the decoded maps on the next approach');
+    }
+  }
+  console.log('Large Moon maps bound at Earth across three viewports:', { distant, restored });
+  assert.equal(distant + restored, 0);
+
   const zoom = await startup(false);
   // At the same range in a phone viewport, narrowing the field of view
   // increases the apparent diameter from 30 to 140 pixels without a lock.
@@ -133,18 +164,26 @@ try {
   zoom.image(color).onload();
   zoom.image(relief).onload();
   await settle();
-  late();
-  await settle();
   assert.notEqual(zoom.u.map.value.image, zoom.image(color), 'wait for a visible draw');
   assert.equal(zoom.u.hasDisplacement.value, 0);
   zoom.moon.setSphereDetail(64);
   zoom.frame(2);
   assert.equal(zoom.u.map.value.image.path, color);
   assert.equal(zoom.u.hasDisplacement.value, 0, 'spread simultaneous upgrades across draws');
+  late();
+  await settle();
+  zoom.frame(80);
+  assert.equal(zoom.u.map.value.image.path, color, 'keep already bound detail after zooming out');
+  assert.equal(zoom.u.hasDisplacement.value, 0, 'leave the second map pending until zooming back in');
   zoom.frame(2);
   assert.equal(zoom.moonPaths().length, 3);
   assert.equal(zoom.u.hasDisplacement.value, 1);
   zoom.loseContext(true);
+  zoom.frame(80);
+  assert.equal(zoom.u.map.value.image, zoom.image(small), 'restore at Earth from the late preview');
+  zoom.frame(80, 10);
+  assert.equal(zoom.u.hasDisplacement.value, 0);
+  zoom.frame(80, 10);
   for (const [uniform, path] of [[zoom.u.map, color], [zoom.u.displacementMap, relief]]) {
     assert.equal(uniform.value.image, zoom.image(path), 'retain the decoded image for graphics recovery');
     assert.equal(uniform.value.flipY, false);

@@ -335,7 +335,7 @@
 
       <section class="ch" bind:this={sections.image} style={styleOf('image')}>
         <h2>{@render lines(['300 million', '<em>pixels</em>'])}</h2>
-        <p class="body">Eighteen detectors, 4,096 pixels square, at −183 °C. Ahead of them a wheel turns eight filters, a grism or a prism into the beam, from visible red to 2.3 microns in the infrared.</p>
+        <p class="body">Eighteen detectors, 4,096 pixels square, at −183&nbsp;°C. Ahead of them a wheel turns eight filters, a grism or a prism into the beam, from visible red to 2.3&nbsp;microns in the infrared.</p>
         <div class="spectrum body" aria-label="Filter bands from 0.48 to 2.3 microns">
           <div class="bands">
             {#each FILTERS as f, i (f.id)}
@@ -642,7 +642,12 @@
      it there) and the words sit below it, over a scrim, clear of the home bar. */
   @media (max-width: 760px) and (orientation: portrait) {
     .model-note { left: 50%; top: 26%; }
-    .scrim, .scrim.deep { background: linear-gradient(to top, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0.78) 30%, rgba(0, 0, 0, 0.35) 48%, rgba(0, 0, 0, 0) 60%); }
+    /* On a short phone the two-line heading can reach halfway up the
+       screen. Keep the light path dim behind it, clear above the words. */
+    .scrim, .scrim.deep {
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.94), rgba(0, 0, 0, 0.78) max(30%, 290px),
+        rgba(0, 0, 0, 0.35) max(48%, 340px), transparent max(60%, 390px));
+    }
     .ch {
       top: auto; bottom: calc(26px + var(--safe-b)); transform: none;
       left: calc(22px + var(--safe-l)); width: calc(100vw - 44px - var(--safe-l) - var(--safe-r));

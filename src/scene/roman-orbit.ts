@@ -18,8 +18,8 @@
  */
 import * as THREE from 'three';
 import { loadRomanModel, boundsOf, subsystemOf, partOf, LENGTH, type RomanModel } from '../roman/model';
-import { LightPath } from '../roman/lightpath';
-import { Exposure, type FieldKind } from '../roman/imaging';
+import type { LightPath } from '../roman/lightpath';
+import type { Exposure, FieldKind } from '../roman/imaging';
 import { num } from '../roman/dims';
 import { SUN_DIR, makeL2Environment } from '../roman/l2-light';
 
@@ -219,8 +219,6 @@ export class RomanInOrbit {
   readonly body = new THREE.Group();
   model: RomanModel | null = null;
   light: LightPath | null = null;
-  /** Set by the owner: whether the model is drawn at all this frame. */
-  visible = false;
   /** Where each subsystem sits, assembled, in the model's metres. */
   readonly centres = new Map<string, THREE.Vector3>();
 
@@ -230,6 +228,7 @@ export class RomanInOrbit {
   private scanXray = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private scanBand = { value: new THREE.Vector4(0, 1, 0, 1e6) };
   private xrayMat: THREE.ShaderMaterial;
+  private xrayTwins: THREE.Mesh[] = [];
   /** The light's front as it travels in: a bright point leading the lit path. */
   private front: THREE.Sprite;
   /**
@@ -238,7 +237,7 @@ export class RomanInOrbit {
    * as they would in a photograph, and the blankets glitter where it hits.
    */
   /** What the hull reflects: hard L2 light for the story, a softer surround for the mission. */
-  private envs: THREE.Texture[] = [];
+  private envs: THREE.WebGLRenderTarget[] = [];
   private sunLight = new THREE.DirectionalLight(0xfff4e6, 5.6);
   private sky = new THREE.HemisphereLight(0xc4d4ee, 0x1a1714, 0.24);
   private fill = new THREE.DirectionalLight(0xd6e0f0, 0.2);
@@ -262,6 +261,7 @@ export class RomanInOrbit {
   private wheelGhost = false;
   private linings: THREE.MeshStandardMaterial[] = [];
   private mats: THREE.MeshStandardMaterial[] = [];
+  private prepareExposure: (() => void) | null = null;
   private exposure: Exposure | null = null;
   private exposureTex: THREE.CanvasTexture | null = null;
   private skyCam: { P: THREE.Matrix4; local: THREE.Matrix4 } | null = null;
@@ -341,7 +341,9 @@ export class RomanInOrbit {
   /* ------------------------------------------------------------- loading -- */
 
   async load(camera: THREE.Camera) {
-    const model = await loadRomanModel();
+    // Use the decoder's chunk for the light path and detector simulation too.
+    // That keeps its noise table off the tracker path without another fetch.
+    const [model, { Exposure, LightPath }] = await Promise.all([loadRomanModel(), import('../roman/model-detail')]);
     const root = model.root;
     root.updateMatrixWorld(true);
 
@@ -410,16 +412,20 @@ export class RomanInOrbit {
         return { x: (p.x * 0.5 + 0.5) * W, y: (-p.y * 0.5 + 0.5) * H };
       });
     });
-    this.exposure = new Exposure(outlines, W, H, { scale: 1 });
-    this.exposureTex = new THREE.CanvasTexture(this.exposure.canvas);
-    this.exposureTex.colorSpace = THREE.SRGBColorSpace;
-    model.sky.map.value = this.exposureTex;
+    // Measure the chips before parenting the model, but leave the mosaic
+    // and its canvases unallocated until the camera can look inside.
+    this.prepareExposure = () => {
+      this.exposure = new Exposure(outlines, W, H, { scale: 1 });
+      this.exposureTex = new THREE.CanvasTexture(this.exposure.canvas);
+      this.exposureTex.colorSpace = THREE.SRGBColorSpace;
+      model.sky.map.value = this.exposureTex;
+    };
     this.skyCam = { P: cam.projectionMatrix.clone(), local: cam.matrixWorld.clone() };
     this.centres.set('focal-plane', c.clone().setY(bb.max.y));
 
     // Fix every material's variant now, once.
-    const env = makeL2Environment(this.renderer);
-    this.envs = [env, makeL2Environment(this.renderer, true)];
+    const lost = this.renderer.getContext().isContextLost();
+    const env = lost ? null : this.environment(false);
     for (const mesh of model.meshes) {
       const mat = mesh.material as THREE.MeshStandardMaterial;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -439,6 +445,8 @@ export class RomanInOrbit {
         x.renderOrder = 8;
         x.castShadow = x.receiveShadow = false;
         x.userData.xray = true;
+        x.visible = false;
+        this.xrayTwins.push(x);
         mesh.add(x);
       }
       mat.needsUpdate = true;
@@ -453,6 +461,7 @@ export class RomanInOrbit {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.model = model;
+    if (lost) return; // The first visible frame will recreate the lights and compile.
 
     // Three traverses hidden meshes too. Leave visibility to the current
     // frame throughout compilation, even if the flight changes course.
@@ -503,6 +512,32 @@ export class RomanInOrbit {
 
   /* --------------------------------------------------------------- frame -- */
 
+  private environment(soft: boolean) {
+    const i = soft ? 1 : 0;
+    return (this.envs[i] ??= makeL2Environment(this.renderer, soft)).texture;
+  }
+
+  /** Reflections and shadows are generated on the GPU and have no image to
+   * re-upload after a context loss. Keep the decoded model for the return. */
+  releaseTargets() {
+    for (const target of this.envs) target?.dispose();
+    this.envs.length = 0;
+    for (const mat of this.mats) mat.envMap = null;
+    this.sunLight.shadow.dispose();
+    this.sunLight.shadow.map = null;
+  }
+
+  /** Three updates world matrices even inside invisible groups. Keep only
+   * the camera's reference frame attached between visits. */
+  setVisible(on: boolean) {
+    const m = this.model;
+    if (!m) return;
+    this.holder.visible = this.sunLight.shadow.autoUpdate = on;
+    if (!on) this.tagHost.style.display = 'none';
+    if (on && !m.root.parent) this.body.add(m.root, this.light!.group);
+    if (!on && m.root.parent) this.body.remove(m.root, this.light!.group);
+  }
+
   update(o: {
     draw: THREE.Vector3; toSun: THREE.Vector3; toEarth: THREE.Vector3;
     camera: THREE.PerspectiveCamera; dt: number; w: number; h: number; showTags: boolean;
@@ -519,15 +554,16 @@ export class RomanInOrbit {
     this.holder.quaternion.copy(this.attitude(o.toSun, this.baseQ));
     this.frame.quaternion.setFromAxisAngle(SUN_DIR, s.roll);
     if (s.pitch) this.frame.quaternion.multiply(this.tmpQ.setFromAxisAngle(PITCH_AXIS, s.pitch));
-    this.holder.updateMatrixWorld(true);
+    // getWorldQuaternion updates this frame and its ancestors. The renderer
+    // will update the parts once, after the deployment and gimbal changes.
     this.body.getWorldQuaternion(this.tmpQ);
-    this.earthLocal.copy(o.toEarth).applyQuaternion(this.tmpQ.clone().invert()).normalize();
+    this.earthLocal.copy(o.toEarth).applyQuaternion(this.tmpQ.invert()).normalize();
 
-    const on = this.visible && !!m;
-    this.holder.visible = on;
-    this.sunLight.shadow.autoUpdate = on;
-    this.tagHost.style.display = on && o.showTags ? '' : 'none';
-    if (!on || !m) return;
+    // Only a mission uses the soft work light. Warm it on the way in so
+    // changing between a hull view and the cutaway costs no rendering.
+    if (m && s.work && !this.envs[1]) this.environment(true);
+    if (!this.holder.visible || !m) return;
+    this.tagHost.style.display = o.showTags ? '' : 'none';
     const dt = Math.min(o.dt, 0.1);
     this.clock += dt;
 
@@ -561,8 +597,8 @@ export class RomanInOrbit {
     this.body.getWorldQuaternion(this.tmpQ);
     this.euler.setFromQuaternion(this.tmpQ, 'ZYX');
     // Both surrounds are the same kind of texture, so the change costs no new shader.
-    const surround = this.envs[w > 0.5 ? 1 : 0];
-    if (surround && this.mats[0]?.envMap !== surround) for (const mat of this.mats) mat.envMap = surround;
+    const surround = this.environment(w > 0.5);
+    if (this.mats[0]?.envMap !== surround) for (const mat of this.mats) mat.envMap = surround;
     for (const mat of this.mats) mat.envMapRotation.set(this.euler.x, this.euler.y, this.euler.z, 'XYZ');
 
     this.applyParts(o.camera, s);
@@ -609,6 +645,13 @@ export class RomanInOrbit {
   }
 
   private paintExposure(s: OrbitState) {
+    // The cutaway opens before the first photons arrive. Prepare then, or
+    // immediately if the story jumps straight to an exposure.
+    if (s.cut <= 0 && s.frames <= 0) return;
+    if (this.prepareExposure) {
+      this.prepareExposure();
+      this.prepareExposure = null;
+    }
     const e = this.exposure;
     if (!e || !this.exposureTex) return;
     const frames = Math.round(s.frames), read = Math.round(s.readout * 100) / 100;
@@ -617,7 +660,7 @@ export class RomanInOrbit {
       e.setScene(s.field.kind, s.field.seed);
       d.kind = s.field.kind; d.seed = s.field.seed; d.frames = -1;
     }
-    if (d.frames === frames && d.readout === read) return;
+    if (s.frames <= 0 || (d.frames === frames && d.readout === read)) return;
     e.drawAt(frames, read);
     this.exposureTex.needsUpdate = true;
     d.frames = frames; d.readout = read;
@@ -647,7 +690,13 @@ export class RomanInOrbit {
     this.scanXray.setFromNormalAndCoplanarPoint(down.clone().negate(), at);
     const moving = s.xray > 0.001 && s.xray < 0.999;
     this.scanBand.value.set(down.x, down.y, down.z, moving ? this.scanSolid.constant : 1e6);
-    this.xrayMat.uniforms.uOpacity.value = s.xray > 0.001 ? 0.9 : 0;
+    // Zero opacity still submits every copy of the hull. The element wheel
+    // shares this material, so only toggle the duplicate meshes.
+    const scan = s.xray > 0.001;
+    if (scan !== (this.xrayMat.uniforms.uOpacity.value > 0)) {
+      this.xrayMat.uniforms.uOpacity.value = scan ? 0.9 : 0;
+      for (const x of this.xrayTwins) x.visible = scan;
+    }
 
     const e = s.explode;
     for (const mesh of m.meshes) {
@@ -772,6 +821,7 @@ export class RomanInOrbit {
   }
 
   dispose() {
+    this.releaseTargets();
     this.light?.dispose();
     this.sunlight.dispose();
     this.downlink?.dispose();

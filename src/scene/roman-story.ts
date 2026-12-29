@@ -313,8 +313,6 @@ export class RomanStory {
         if (prev) add('stop-prev', prev.label, lp.stopPoints[i - 1], alpha * 0.45);
       }
     }
-    // The picture.
-    add('fp', '18 detectors · 300 million pixels', c('focal-plane'), span(t, 12.05, 12.25, 13.4, 13.55), true);
     // The coronagraph.
     add('cgi', 'Coronagraph Instrument', c('CORONAGRAPH_INSTRUMENT'), span(t, 13.85, 14.05, 15.0, 15.15), true);
     add('cgi-wfi', 'Wide Field Instrument', c('WIDE_FIELD_INSTRUMENT'), span(t, 13.85, 14.05, 14.5, 14.65));

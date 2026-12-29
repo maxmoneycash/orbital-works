@@ -345,6 +345,7 @@ export class App {
       event.preventDefault();
       worldStore.graphicsLost = true;
       this.moonScene?.releaseMaps();
+      this.deepSpace?.orbit.releaseTargets();
       this.postProcessing?.releaseTargets();
       this.out?.releaseMaps();
       this.line?.releasePictures();

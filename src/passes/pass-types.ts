@@ -20,8 +20,8 @@ export interface SatellitePass {
   maxElAz: number;        // azimuth at max elevation (degrees)
   durationSec: number;
   skyPath: PassSkyPoint[];
-  eclipsed: boolean;        // satellite in Earth's shadow at max elevation
-  peakMag: number | null;   // estimated visual magnitude at max elevation (null if eclipsed)
+  eclipsed: boolean;        // no sunlit sample during the pass
+  peakMag: number | null;   // brightest estimate, restricted to the viewing window for optical filters
   sunAlt: number;           // sun altitude at observer at max-el time (degrees, negative = below horizon)
   elongation: number;       // solar elongation at max-el time (degrees, 0-180)
 }

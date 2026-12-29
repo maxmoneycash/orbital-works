@@ -42,7 +42,7 @@ for (const path of initial) {
 console.log('Static JavaScript across', shells.length, 'shells:', bytes, 'bytes,', gzip, 'gzip');
 
 const assets = readdirSync(join(dir, 'assets'));
-for (const name of ['CatchGame', 'VoyageView', 'engine', 'GTAOPass', 'encounter']) {
+for (const name of ['CatchGame', 'VoyageView', 'engine', 'GTAOPass', 'encounter', 'model-detail']) {
   const files = assets.filter(file => file.startsWith(name + '-') && /\.(js|css)$/.test(file));
   assert(files.some(file => file.endsWith('.js')), name + ' should have a separate chunk');
   for (const file of files) assert(!initial.has('/assets/' + file), 'Loaded on entry: ' + file);

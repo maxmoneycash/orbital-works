@@ -6,23 +6,53 @@ import { build } from 'esbuild';
 
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: `
-    export { PerspectiveCamera } from 'three';
+    export * as THREE from 'three';
+    export * as model from './src/roman/model';
     export { DeepSpaceLayer, TRACKER_VIEW } from './src/scene/deep-space';
     export { uiStore } from './src/stores/ui.svelte';
   ` },
-  write: false, bundle: true, format: 'cjs', define: { 'import.meta.env.BASE_URL': '"/"' },
+  write: false, bundle: true, format: 'cjs', external: ['../roman/model'], define: { 'import.meta.env.BASE_URL': '"/"' },
 });
 const same = v => v;
-const ctx = { createRadialGradient: () => ({ addColorStop() {} }), beginPath() {}, arc() {}, stroke() {}, fillRect() {} };
+const noop = () => {};
+const pixels = (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) });
+const ctx = new Proxy({
+  createRadialGradient: () => ({ addColorStop: noop }), createImageData: pixels,
+  getImageData: (x, y, w, h) => pixels(w, h),
+}, { get: (o, key) => o[key] ?? noop });
 const element = () => ({
   style: {}, firstElementChild: {}, lastElementChild: {}, getContext: () => ctx,
   prepend() {}, append() {}, addEventListener() {}, remove() {},
 });
 const settle = () => new Promise(done => setImmediate(done));
+// Use the shipped part list and materials, with a box in place of each
+// compressed primitive. Exercise the actual loading and scene graph code.
+const bytes = readFileSync('public/models/roman.glb');
+const gltf = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+function fixtureModel(T) {
+  const root = new T.Group(), box = new T.BoxGeometry(), byPart = new Map();
+  const meshes = gltf.nodes.filter(n => n.mesh != null).map(n => {
+    const name = gltf.materials[gltf.meshes[n.mesh].primitives[0].material].name;
+    const mesh = new T.Mesh(box, new T.MeshStandardMaterial({ name }));
+    if (n.translation) mesh.position.fromArray(n.translation);
+    mesh.userData = { ...n.extras, basePosition: mesh.position.clone() };
+    byPart.set(n.extras?.part, mesh);
+    root.add(mesh);
+    return mesh;
+  });
+  return {
+    root, meshes, byPart, bySubsystem: new Map(), deployables: [],
+    detectors: meshes.filter(m => m.material.name === 'Detector'),
+    sky: { gain: {}, map: { value: null }, vp: { value: new T.Matrix4() } },
+  };
+}
 for (const direct of [false, true]) {
   const [w, h] = direct ? [1366, 768] : [390, 844];
   let requests = 0;
+  const loader = {};
   const page = {
+    require(id) { assert.equal(id, '../roman/model'); return loader; },
+    setTimeout: noop,
     module: {}, performance, devicePixelRatio: 2, window: { innerWidth: w, innerHeight: h },
     URLSearchParams, location: { pathname: direct ? '/roman' : '/earth', search: '' },
     document: { createElement: element, createElementNS: element },
@@ -36,10 +66,23 @@ for (const direct of [false, true]) {
     },
   };
   runInNewContext(outputFiles[0].text, page);
-  const { DeepSpaceLayer, PerspectiveCamera, TRACKER_VIEW, uiStore } = page.module.exports;
-  const camera = new PerspectiveCamera();
+  const { DeepSpaceLayer, THREE, TRACKER_VIEW, uiStore } = page.module.exports;
+  Object.assign(loader, page.module.exports.model);
+  const camera = new THREE.PerspectiveCamera();
   camera.position.z = 8;
-  const layer = new DeepSpaceLayer(camera, element(), {});
+  const twins = [], targets = new Set();
+  let renders = 0;
+  const layer = new DeepSpaceLayer(camera, element(), {
+    shadowMap: {}, xr: { enabled: false }, getClearColor: noop, compile: noop, render() { renders++; },
+    getContext: () => ({ isContextLost: () => false }),
+    getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    setRenderTarget(target) {
+      if (!target || targets.has(target)) return;
+      targets.add(target);
+      target.addEventListener('dispose', () => targets.delete(target));
+    },
+    async compileAsync(holder) { holder.traverse(o => { if (o.userData.xray) twins.push(o); }); },
+  });
   // Sample on a published timestamp, so the drawn path ends at Roman exactly.
   const draw = view => layer.update(Date.UTC(2026, 11, 28, 13), 0, 1 / 60, w, h, view);
   const close = { ...TRACKER_VIEW, marks: false };
@@ -49,15 +92,12 @@ for (const direct of [false, true]) {
   const loads = [];
   let preparations = 0;
   layer.onLoadModel = () => { preparations++; };
-  layer.orbit.load = async () => {
+  loader.loadRomanModel = async () => {
     assert.equal(preparations, loads.length + 1, 'preparation starts alongside the model');
     const job = Promise.withResolvers();
     loads.push(job);
     await job.promise;
-    layer.orbit.model = { meshes: [], deployables: [], sky: { gain: {} } };
-    layer.orbit.light = {
-      length: 1, setLive(color) { this.color = color.getHex(); }, setResolution() {}, set() {}, tick() {}, dispose() {},
-    };
+    return fixtureModel(THREE);
   };
 
   if (direct) {
@@ -138,7 +178,7 @@ for (const direct of [false, true]) {
   await settle();
   draw();
   assert.equal(uiStore.romanModel, 'ready');
-  assert.equal(layer.orbit.light.color, 0x22aa22, 'late model picks up the active theme');
+  assert.equal(layer.orbit.light.cgiTrail.color.getHex(), 0x22aa22, 'late model picks up the active theme');
   if (direct) {
     assert(marker.visible && !layer.orbit.holder.visible);
     camera.position.copy(layer.roman.draw);
@@ -147,9 +187,58 @@ for (const direct of [false, true]) {
   }
   assert(!marker.visible && !layer.pulse.visible && layer.orbit.holder.visible);
   assert(shadow.autoUpdate);
+  const { model, exposure } = layer.orbit;
+  const submitted = () => twins.filter(o => o.visible && o.material.visible).length;
+  const idleTwins = submitted();
+  assert(twins.length > 100, 'compile includes the X-ray variant');
+  const detectorBytes = exposure ? exposure.rate.byteLength + exposure.acc.byteLength + exposure.mask.byteLength +
+    exposure.tileOf.byteLength + exposure.img.data.byteLength : 0;
+  let updates = 0;
+  for (const mesh of model.meshes) {
+    const update = mesh.updateMatrixWorld;
+    mesh.updateMatrixWorld = function (force) { updates++; update.call(this, force); };
+  }
   camera.position.set(0, 0, 8);
-  draw();
+  for (let i = 0; i < 60; i++) { draw(); layer.group.updateMatrixWorld(); }
+  console.log('Hidden primitive matrix updates over 60 frames:', updates, 'of', model.meshes.length,
+    'parts. Idle X-ray meshes:', idleTwins, 'of', twins.length, 'detector bytes:', detectorBytes);
+  assert.equal(updates, 0);
+  assert.equal(idleTwins, 0);
+  assert.equal(detectorBytes, 0);
   assert(marker.visible && !layer.orbit.holder.visible && !shadow.autoUpdate);
+  const initial = renders;
+  console.log('Roman arrival lighting renders:', initial, 'persistent targets:', targets.size);
+  assert.equal(targets.size, 1, 'only the hard L2 surround is needed for a visit');
+  const hard = model.meshes[0].material.envMap;
+  const mission = { ...close, model: { ...close.model, work: 1 } };
+  draw(mission);
+  assert.equal(targets.size, 2, 'prepare the mission surround on approach');
+  camera.position.copy(layer.roman.draw);
+  camera.position.z += 1;
+  draw(mission);
+  assert.notEqual(model.meshes[0].material.envMap, hard);
+  draw({ ...close, model: { ...close.model, xray: 0.5 } });
+  assert.equal(model.meshes[0].material.envMap, hard);
+  assert.equal(renders, initial * 2, 'switching back reuses the first surround');
+  layer.group.updateMatrixWorld();
+  assert.equal(submitted(), twins.length, 'the scanner can still draw every twin');
+  assert(updates >= model.meshes.length && model.root.parent === layer.orbit.body && shadow.autoUpdate);
+  draw({ ...close, model: { ...close.model, frames: 1, cut: 1, light: 1 } });
+  const sky = model.sky.map.value;
+  assert.equal(submitted(), 0);
+  assert(sky && model.sky.gain.value > 0 && layer.orbit.light.group.visible);
+  draw(close);
+  assert.equal(model.sky.gain.value, 0);
+  draw({ ...close, model: { ...close.model, frames: 42 } });
+  assert.equal(model.sky.map.value, sky, 'reuse the detector canvas');
+  layer.setVisible(false);
+  assert(!shadow.autoUpdate && !model.root.parent);
+  layer.orbit.releaseTargets();
+  assert.equal(targets.size, 0);
+  layer.setVisible(true);
+  draw(close);
+  assert.equal(targets.size, 1, 'rebuild only the active reflection after context loss');
+  assert.notEqual(model.meshes[0].material.envMap, hard);
   layer.loadModel();
   assert.equal(loads.length, direct ? 1 : 2, 'reuse the installed model');
   assert.equal(preparations, loads.length, 'one preparation per model request');
@@ -157,5 +246,6 @@ for (const direct of [false, true]) {
   beam.geometry.addEventListener('dispose', () => released++);
   layer.dispose();
   assert.equal(released, 1);
+  assert.equal(targets.size, 0);
 }
 console.log('Roman tracks without its model, loads once on intent or approach, and recovers on explicit retry.');

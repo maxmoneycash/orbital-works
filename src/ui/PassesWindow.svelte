@@ -47,30 +47,35 @@
     return 'el-high';
   }
 
+  // A long pass can peak in daylight but still have a usable dark window.
+  const optical = $derived(uiStore.passVisibility !== 'all');
+
   function magClass(pass: SatellitePass): string {
-    if (pass.sunAlt > 0) return 'mag-daylight';
-    if (pass.sunAlt > -6 && !pass.eclipsed) return 'mag-twilight';
+    if (!optical && pass.sunAlt > 0) return 'mag-daylight';
+    if (!optical && pass.sunAlt > -6 && !pass.eclipsed) return 'mag-twilight';
     if (pass.eclipsed) return 'mag-eclipsed';
     if (pass.peakMag === null) return 'mag-unknown';
-    if (pass.elongation < 20) return 'mag-nearsun';
+    if (!optical && pass.elongation < 20) return 'mag-nearsun';
     if (pass.peakMag < 2) return 'mag-bright';
     if (pass.peakMag <= 5) return 'mag-mid';
     return 'mag-faint';
   }
 
   function magTooltip(pass: SatellitePass): string {
-    let tip = `Sun: ${pass.sunAlt.toFixed(1)}\u00b0 (${sunLabel(pass.sunAlt)})`;
+    let tip = `Sun at max elevation ${pass.sunAlt.toFixed(1)}\u00b0 (${sunLabel(pass.sunAlt)})`;
     tip += `\nFrom sun: ${pass.elongation.toFixed(0)}\u00b0`;
-    if (pass.sunAlt > 0) tip += '\nSky too bright for observation';
+    if (!optical && pass.sunAlt > 0) tip += '\nSky too bright for observation';
     else if (pass.eclipsed) tip += '\nSatellite in Earth\u2019s shadow';
     else if (pass.peakMag !== null) {
       if (isActive(pass) && pass === uiStore.selectedPass && uiStore.livePass?.mag != null) {
         tip += `\nMagnitude: ${uiStore.livePass.mag.toFixed(1)} / ${pass.peakMag.toFixed(1)} peak`;
+      } else if (optical) {
+        tip += `\nBest magnitude in view ${pass.peakMag.toFixed(1)}`;
       } else {
         tip += `\nPeak magnitude: ${pass.peakMag.toFixed(1)}`;
       }
     }
-    if (!pass.eclipsed && pass.elongation < 20) tip += '\nClose to sun \u2014 observation difficult';
+    if (!pass.eclipsed && pass.elongation < 20) tip += '\nClose to the Sun at max elevation';
     return tip;
   }
 
@@ -278,7 +283,7 @@
           <span class="td td-el {elClass(pass.maxEl)}">{#if uiStore.isMobile}Max&nbsp;{/if}{formatPassElevation(pass.maxEl)}</span>
           <span class="td td-mag {magClass(pass)}" title={magTooltip(pass)}>
             {#if uiStore.isMobile}Mag&nbsp;{/if}
-            {#if pass.sunAlt > 0 && !pass.eclipsed}<span class="sun-icon">{@html ICON_SUN}</span>{/if}
+            {#if !optical && pass.sunAlt > 0 && !pass.eclipsed}<span class="sun-icon">{@html ICON_SUN}</span>{/if}
             {#if pass.eclipsed}<span class="eclipse-icon">{@html ICON_ECLIPSE}</span>{:else if pass.peakMag !== null}{pass.peakMag.toFixed(1)}{:else}?{/if}
           </span>
         </button>

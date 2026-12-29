@@ -116,7 +116,7 @@ void main() {
 }
 `;
 
-type DetailState = 'idle' | 'loading' | 'ready' | 'failed';
+type DetailState = 'idle' | 'loading' | 'failed' | THREE.Texture;
 
 export class MoonScene {
   mesh: THREE.Mesh;
@@ -125,14 +125,14 @@ export class MoonScene {
 
   private color: DetailState = 'idle';
   private relief: DetailState = 'idle';
-  private readonly pending: (() => void)[] = [];
+  private preview: THREE.Texture = new THREE.CanvasTexture(placeholder('moon'));
 
   constructor(private readonly lite: boolean, segments: number) {
     const radius = MOON_RADIUS_KM / DRAW_SCALE;
     const geometry = globeGeometry('moon', radius, segments);
     this.material = new THREE.ShaderMaterial({
       uniforms: {
-        map: { value: new THREE.CanvasTexture(placeholder('moon')) },
+        map: { value: this.preview },
         displacementMap: { value: null },
         sunDir: { value: new THREE.Vector3(1, 0, 0) },
         moonWorldPos: { value: new THREE.Vector3(0, 0, 0) },
@@ -146,34 +146,49 @@ export class MoonScene {
       fragmentShader: MOON_FRAG,
     });
     this.mesh = new THREE.Mesh(geometry, this.material);
+    const { map, displacementMap, hasDisplacement } = this.material.uniforms;
     void trackerTexture('/textures/moon/color.lite.webp', 'moon', '/textures/moon/thumb.lite.webp').then(texture => {
-      if (this.color !== 'ready') this.setColor(texture);
+      texture.flipY = false;
+      if (map.value === this.preview) {
+        this.preview.dispose();
+        map.value = texture;
+      }
+      this.preview = texture;
     });
 
     // Three has already culled offscreen objects. At 80 render pixels across,
     // start sharpening well before the 1024-wide preview runs out of detail.
     // This also catches zooming in the observer's sky without a Moon lock.
     if (!lite) this.mesh.onBeforeRender = (renderer, _scene, camera) => {
-      // Bind at most one large map per draw, even if both finished offscreen.
-      this.pending.shift()?.();
-      if (this.color !== 'idle' || !(camera instanceof THREE.PerspectiveCamera)) return;
+      if (map.value === this.color && displacementMap.value === this.relief) return;
+      if (!(camera instanceof THREE.PerspectiveCamera)) return;
       const diameter = renderer.domElement.height * camera.projectionMatrix.elements[5] * radius / camera.position.distanceTo(this.drawPos);
-      if (diameter >= 80) this.loadDetail();
+      if (diameter < 80) return;
+      if (this.color === 'idle') this.loadDetail();
+
+      // A flight may have turned back before decode finished. Bind at most
+      // one large map per close draw, including after graphics recovery.
+      if (this.color instanceof THREE.Texture && map.value !== this.color) {
+        map.value.dispose();
+        this.color.flipY = false;
+        map.value = this.color;
+      } else if (this.relief instanceof THREE.Texture && !displacementMap.value) {
+        this.relief.flipY = false;
+        displacementMap.value = this.relief;
+        hasDisplacement.value = 1;
+      }
     };
   }
 
-  private setColor(texture: THREE.Texture) {
-    texture.flipY = false;
-    const map = this.material.uniforms.map;
-    map.value.dispose();
-    map.value = texture;
-  }
-
-  /** Drop the old context's handles before a late upgrade replaces the
-   * preview. Three keeps the images and uploads them again on restoration. */
+  /** Drop lost handles. Keep the images, but make the restored camera
+   * decide whether the full maps need uploading again. */
   releaseMaps() {
-    this.material.uniforms.map.value.dispose();
-    this.material.uniforms.displacementMap.value?.dispose();
+    const { map, displacementMap, hasDisplacement } = this.material.uniforms;
+    map.value.dispose();
+    displacementMap.value?.dispose();
+    map.value = this.preview;
+    displacementMap.value = null;
+    hasDisplacement.value = 0;
   }
 
   /** Start both maps on approach. A new trip can retry just the missing one. */
@@ -182,19 +197,13 @@ export class MoonScene {
     if (this.color === 'idle' || (retry && this.color === 'failed')) {
       this.color = 'loading';
       void trackerTexture('/textures/moon/color.webp', null).then(texture => {
-        this.color = texture ? 'ready' : 'failed';
-        if (texture) this.pending.push(() => this.setColor(texture));
+        this.color = texture ?? 'failed';
       });
     }
     if (this.relief === 'idle' || (retry && this.relief === 'failed')) {
       this.relief = 'loading';
       void trackerTexture('/textures/moon/displacement.webp', null).then(texture => {
-        this.relief = texture ? 'ready' : 'failed';
-        if (texture) this.pending.push(() => {
-          texture.flipY = false;
-          this.material.uniforms.displacementMap.value = texture;
-          this.material.uniforms.hasDisplacement.value = 1;
-        });
+        this.relief = texture ?? 'failed';
       });
     }
   }

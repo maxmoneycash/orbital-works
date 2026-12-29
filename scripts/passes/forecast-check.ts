@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { json2satrec, propagate } from 'satellite.js';
 import { getAzEl } from '../../src/astro/az-el';
+import { earthShadowFactor, sunAltitude } from '../../src/astro/eclipse';
 import { epochToGmst, epochToUnix, normalizeEpoch, unixToEpoch } from '../../src/astro/epoch';
+import { computePhaseAngle, estimateVisualMagnitude, observerEci, slantRange } from '../../src/astro/magnitude';
 import { sunDirectionECI } from '../../src/astro/sun-core';
 import { launchOrbit, orbitOmm } from '../../src/game/sim';
 import { ForecastClock, nextPassIndex, passEpoch } from '../../src/passes/pass-time';
@@ -127,6 +129,58 @@ for (const stepMinutes of [1, 3]) {
   }
 }
 console.log('ok   active multi-hour passes retain their full orbit across a year boundary and a short forecast');
+
+// Full passes sampled independently every second in medium orbit or every
+// tenth of a second in low orbit. Include dusk, dawn, and a shadow entry
+// that leaves the spacecraft lit only while it is low above the horizon.
+for (const [altKm, plane, offsetSec] of [
+  [20200, 14, 0], [20200, 9, 66000], [525, 13, 25200], [525, 21, 16400],
+  [525, 20, 16650], [525, 21, 22200], [525, 0, 23500],
+]) {
+  const low = altKm === 525;
+  const orbit = { altKm, incDeg: low ? 97 : 55, t0: epochToUnix(start), raanDeg: 43 * plane, u0Deg: 25 * plane };
+  const sat = { ...lookout(altKm), stdMag: low ? 1.5 : -1.4, omm: orbitOmm(orbit, 'local', 99001) };
+  const job = { satellites: [sat], startEpoch: start + offsetSec / 86400, durationDays: 1 / 1440, observerAlt: 46 };
+  const [pass] = predict(job);
+  const orbitRec = json2satrec(sat.omm as never);
+  const step = low ? 0.1 : 1;
+  const lit = [];
+  for (let s = step / 2; s < pass.durationSec; s += step) {
+    const t = pass.aosEpoch + s / 86400, gmst = epochToGmst(t) * Math.PI / 180;
+    if (sunAltitude(t, 51.4769, 0, 46, gmst) >= -6) continue;
+    const pos = propagate(orbitRec, new Date(Math.round(epochToUnix(t) * 1000)))!.position;
+    const dir = sunDirectionECI(t);
+    if (earthShadowFactor(pos.x, pos.y, pos.z, dir) <= 0) continue;
+    const { az, el } = getAzEl(pos.x, pos.y, pos.z, gmst, 51.4769, 0, 46);
+    const obs = observerEci(51.4769, 0, 46, gmst);
+    const mag = estimateVisualMagnitude(sat.stdMag, slantRange(pos, obs), computePhaseAngle(pos, dir, obs), el);
+    lit.push({ az, el, mag });
+  }
+  assert.ok(lit.length);
+  if (!low) assert.ok(pass.sunAlt > 0 && lit.length > 3600, 'over an hour in darkness despite a daylight peak');
+  for (const visibility of ['observable', 'visible'] as const) {
+    for (const [minElevation, maxElevation, azFrom, azTo] of [[0, 90, 0, 360], [15, 90, 0, 360], [2, 90, 315, 45], [5, 20, 0, 360]]) {
+      const view = lit.filter(({ az, el, mag }) => el >= minElevation && el <= maxElevation
+        && (azFrom === 0 || az >= azFrom || az <= azTo) && (visibility === 'observable' || mag <= 5));
+      const seconds = view.length * step;
+      for (const stepMinutes of [1, 3]) {
+        const scan = (minDuration: number) => predict({ ...job, visibility, minElevation, maxElevation, azFrom, azTo, stepMinutes, minDuration });
+        const description = JSON.stringify({ altKm, plane, offsetSec, visibility, minElevation, seconds, stepMinutes });
+        const [row] = scan(0);
+        assert.equal(!!row, !!view.length, description);
+        if (!row) continue;
+        near(row.durationSec, pass.durationSec, 0.1);
+        near(row.peakMag!, Math.min(...view.map(p => p.mag)), 0.08);
+        if (seconds > 2) assert.equal(scan(Math.min(3600, Math.floor(seconds - 2))).length, 1, description);
+        if (seconds < 3598) assert.equal(scan(Math.ceil(seconds + 2)).length, 0, description);
+      }
+    }
+  }
+  const unknown = { ...job, satellites: [{ ...sat, stdMag: null }] };
+  assert.equal(predict({ ...unknown, visibility: 'observable' })[0].peakMag, null);
+  assert.equal(predict({ ...unknown, visibility: 'visible' }).length, 0);
+}
+console.log('ok   sunlight, dark sky, magnitude and the allowed angles must overlap for the requested duration');
 
 // One satellite stays up. The other sets during the scan after more than a
 // full day above the horizon. Neither has a rise inside the search bound.

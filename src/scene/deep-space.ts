@@ -454,7 +454,7 @@ export class DeepSpaceLayer {
     // Free flight can come close without choosing Roman on the strip.
     if (near && !this.orbit.model) this.loadModel();
     this.modelShown = near && !!this.orbit.model;
-    this.orbit.visible = near;
+    this.orbit.setVisible(this.modelShown);
     const sun = positionAt(ds, 'sun', now);
     this.orbit.update({
       draw, toSun: sun ? toRender(sun.sub(rk)).normalize() : new THREE.Vector3(1, 0, 0),
@@ -550,6 +550,7 @@ export class DeepSpaceLayer {
 
   setVisible(v: boolean) {
     this.group.visible = v;
+    if (!v || !this.ds) this.orbit.setVisible(false);
     this.labelHost.style.display = v ? '' : 'none';
   }
 

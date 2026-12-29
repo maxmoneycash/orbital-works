@@ -19,6 +19,8 @@ const DEG2RAD = Math.PI / 180;
 const EARTH_RATE = 360.98564736629 * DEG2RAD / 86400; // derivative of GMST in rad/s
 const EDGE_DAYS = 1; // allow long passes, but bound searches for continuously visible satellites
 const NEAR_ZENITH = 80; // degrees above the horizon
+const TWILIGHT = -6; // optical passes require the Sun below civil twilight
+const MAG_LIMIT = 5;
 
 function stateAtEpoch(satrec: ReturnType<typeof twoline2satrec>, epoch: number) {
   return propagateAtMillis(satrec, epochToUnix(epoch) * 1000);
@@ -63,6 +65,34 @@ interface PassFilters {
   minDuration: number;
 }
 
+// Temporary photometry stays in the worker. Only the peak in the allowed
+// part of the pass is needed by the results list.
+interface OpticalWindow {
+  samples: { sunAlt: number; mag: number | null }[];
+  shadowEdge: (lit: number, dark: number) => number;
+  bestMag: number;
+}
+
+type Vector = { x: number; y: number; z: number };
+
+function illumination(pos: Vector, sun: Vector, moon: Vector | null) {
+  const sf = earthShadowFactor(pos.x, pos.y, pos.z, sun);
+  return sf >= 1 && moon && isSolarEclipsed(pos.x, pos.y, pos.z, moon, sun) ? 0 : sf;
+}
+
+// The shadow factor saturates at zero. Locate the edge with SGP4 instead
+// of counting a whole 10–100 s segment as lit.
+function refineShadow(satrec: ReturnType<typeof twoline2satrec>, moon: Vector | null, lit: number, dark: number) {
+  while (Math.abs(dark - lit) > 0.05 / 86400) {
+    const epoch = (lit + dark) / 2;
+    const pos = propagateAtEpoch(satrec, epoch);
+    if (!pos) break;
+    if (illumination(pos, sunDirectionECI(epoch), moon) > 0) lit = epoch;
+    else dark = epoch;
+  }
+  return lit;
+}
+
 function azDelta(from: number, to: number) {
   return (to - from + 540) % 360 - 180;
 }
@@ -71,7 +101,7 @@ function azDelta(from: number, to: number) {
  * sector edges and horizon handles. Within each part, the clearance
  * above the sloping horizon is linear and can cross zero at most once. */
 function inViewingWindow(
-  path: { az: number; el: number; t: number }[], minEl: number, filters: PassFilters,
+  path: SatellitePass['skyPath'], minEl: number, filters: PassFilters, optical?: OpticalWindow,
 ): boolean {
   const { azFrom, azTo, azEdges, horizon, maxElevation, minDuration } = filters;
   const cuts: number[] = [];
@@ -82,7 +112,30 @@ function inViewingWindow(
     const rise = q.el - p.el;
     const lo = rise ? (minEl - p.el) / rise : 0;
     const hi = rise ? (maxElevation - p.el) / rise : 1;
-    const start = Math.max(0, Math.min(lo, hi)), end = Math.min(1, Math.max(lo, hi));
+    let start = Math.max(0, Math.min(lo, hi)), end = Math.min(1, Math.max(lo, hi));
+    const prev = optical?.samples[i - 1], next = optical?.samples[i];
+    if (optical && prev && next) {
+      // The satellite can enter shadow before dusk, or brighten only
+      // outside the observer's sector. Intersect all conditions in time.
+      const litP = (p.shadowFactor ?? 0) > 0, litQ = (q.shadowFactor ?? 0) > 0;
+      const alt0 = prev.sunAlt, alt1 = next.sunAlt;
+      if ((!litP && !litQ) || (alt0 >= TWILIGHT && alt1 >= TWILIGHT)) continue;
+      if (alt0 >= TWILIGHT) start = Math.max(start, (TWILIGHT - alt0) / (alt1 - alt0));
+      if (alt1 >= TWILIGHT) end = Math.min(end, (TWILIGHT - alt0) / (alt1 - alt0));
+      if (filters.visibility === 'visible') {
+        const m0 = prev.mag, m1 = next.mag;
+        if (m0 === null || m1 === null || (m0 > MAG_LIMIT && m1 > MAG_LIMIT)) continue;
+        if (m0 > MAG_LIMIT) start = Math.max(start, (MAG_LIMIT - m0) / (m1 - m0));
+        if (m1 > MAG_LIMIT) end = Math.min(end, (MAG_LIMIT - m0) / (m1 - m0));
+      }
+      if (litP !== litQ) {
+        const edge = optical.shadowEdge(litP ? p.t : q.t, litP ? q.t : p.t);
+        const fraction = (edge - p.t) / (q.t - p.t);
+        if (litP) end = Math.min(end, fraction);
+        else start = Math.max(start, fraction);
+      }
+      if (start >= end) continue;
+    }
     const sweep = azDelta(p.az, q.az);
     // A track straight through zenith flips bearing without sweeping
     // through the intervening sectors. Split its time at the crossing.
@@ -100,21 +153,25 @@ function inViewingWindow(
     }
     if (cuts.length > 2) cuts.sort((a, b) => a - b);
     for (let j = 1; j < cuts.length; j++) {
-      const a = cuts[j - 1], b = cuts[j];
+      let a = cuts[j - 1], b = cuts[j];
       const az = flip === null ? (p.az + sweep * (a + b) / 2 + 360) % 360 : (a < flip ? p.az : q.az);
       if (azFrom <= azTo ? az < azFrom || az > azTo : az < azFrom && az > azTo) continue;
-      let fraction = b - a;
       if (horizon.length) {
         const left = p.el + rise * a - horizonAt(p.az + sweep * a, horizon);
         const right = p.el + rise * b - horizonAt(p.az + sweep * b, horizon);
         if (left < 0 && right < 0) continue;
-        if (left < 0 || right < 0) fraction *= Math.max(left, right) / Math.abs(right - left);
+        if (left < 0) a += (b - a) * -left / (right - left);
+        else if (right < 0) b -= (b - a) * -right / (left - right);
       }
-      seconds += (q.t - p.t) * 86400 * fraction;
-      if (seconds + 1e-5 >= minDuration) return true;
+      if (optical && b <= a) continue;
+      seconds += (q.t - p.t) * 86400 * (b - a);
+      if (optical && prev?.mag != null && next?.mag != null) {
+        const slope = next.mag - prev.mag;
+        optical.bestMag = Math.min(optical.bestMag, prev.mag + slope * (slope > 0 ? a : b));
+      } else if (seconds + 1e-5 >= minDuration) return true;
     }
   }
-  return false;
+  return seconds > 0 && seconds + 1e-5 >= minDuration;
 }
 
 function computePassesForSat(
@@ -128,6 +185,8 @@ function computePassesForSat(
   omm?: Record<string, unknown>,
 ): SatellitePass[] {
   if (!omm && (!line1 || !line2)) return [];
+  if (filters?.visibility === 'visible' && !Number.isFinite(stdMag)) return [];
+  const opticalOnly = filters && filters.visibility !== 'all';
   const satrec = omm ? json2satrec(omm as any) : twoline2satrec(line1!, line2!);
   const passes: SatellitePass[] = [];
   const minuteStep = stepMinutes / 1440.0;
@@ -255,11 +314,19 @@ function computePassesForSat(
         }
 
         if (currentAosEpoch < endEpoch && currentMaxEl >= minEl) {
-          // Sun/Moon barely move during a pass — compute once at midpoint
           const midEpoch = (currentAosEpoch + losEpoch) / 2;
+          // Bound the change since midpoint by Earth's rotation plus solar
+          // motion. Only passes near twilight need per-sample Sun altitudes.
+          const drift = 182 * (losEpoch - currentAosEpoch);
+          const midAlt = opticalOnly ? sunAltitude(midEpoch, obsLat, obsLon, obsAlt, epochToGmst(midEpoch) * DEG2RAD) : 0;
+          if (opticalOnly && midAlt - drift >= TWILIGHT) { t += minuteStep; continue; }
           const passSunDir = sunDirectionECI(midEpoch);
           const passMoonPos = moonPositionECI(midEpoch);
-          const passSolarEcl = solarEclipsePossible(passMoonPos, passSunDir);
+          const moon = solarEclipsePossible(passMoonPos, passSunDir) ? passMoonPos : null;
+          const optical: OpticalWindow | undefined = opticalOnly ? {
+            samples: [], bestMag: Infinity,
+            shadowEdge: (lit, dark) => refineShadow(satrec, moon, lit, dark),
+          } : undefined;
           let bestMag = Infinity;
           let anySunlit = false;
           // Use ten-second samples for short passes and limit the points
@@ -281,20 +348,23 @@ function computePassesForSat(
               // resolves one-second viewing windows without resampling
               // the entire pass at a tenth of a second.
               if (refineTurn) step = Math.min(step, Math.max(0.1 / 86400, Math.abs(st - currentMaxElEpoch) / 5));
-              let sf = earthShadowFactor(sp.x, sp.y, sp.z, passSunDir);
-              if (sf >= 1.0 && passSolarEcl && isSolarEclipsed(sp.x, sp.y, sp.z, passMoonPos, passSunDir)) sf = 0.0;
+              const dir = optical ? sunDirectionECI(st) : passSunDir;
+              const sf = illumination(sp, dir, moon);
               currentSkyPath.push({ az: sae.az, el: sae.el, t: st, shadowFactor: sf });
-              // Magnitude at this point (only if sunlit and stdMag known)
-              if (sf > 0) {
-                anySunlit = true;
-                if (stdMag !== null) {
-                  const obs = observerEci(obsLat, obsLon, obsAlt, sg);
-                  const range = slantRange(sp, obs);
-                  const phase = computePhaseAngle(sp, passSunDir, obs);
-                  const mag = estimateVisualMagnitude(stdMag, range, phase, sae.el);
-                  if (mag < bestMag) bestMag = mag;
-                }
+              if (sf > 0) anySunlit = true;
+              // For optical filters, interpolate potential brightness up to
+              // the shadow boundary even when one endpoint is in shadow.
+              let mag = null;
+              if ((sf > 0 || optical) && stdMag !== null) {
+                const obs = observerEci(obsLat, obsLon, obsAlt, sg);
+                const range = slantRange(sp, obs);
+                const phase = computePhaseAngle(sp, dir, obs);
+                mag = estimateVisualMagnitude(stdMag, range, phase, sae.el);
+                if (sf > 0 && mag < bestMag) bestMag = mag;
               }
+              if (optical) optical.samples.push({
+                sunAlt: midAlt + drift < TWILIGHT ? midAlt : sunAltitude(st, obsLat, obsLon, obsAlt, sg), mag,
+              });
             }
             if (st >= losEpoch) break;
             const next = Math.min(st + step, losEpoch);
@@ -304,10 +374,11 @@ function computePassesForSat(
           const losAz = currentSkyPath[currentSkyPath.length - 1]?.az
             ?? getAzEl(pos.x, pos.y, pos.z, gmstRad, obsLat, obsLon, obsAlt).az;
           const eclipsed = !anySunlit;
-          const peakMag = bestMag < Infinity ? Math.round(bestMag * 100) / 100 : null;
 
-          if (!filters || inViewingWindow(currentSkyPath, minEl, filters)) {
-            // Sun context at max elevation (sunAlt/elongation barely change during a pass)
+          if (!filters || inViewingWindow(currentSkyPath, minEl, filters, optical)) {
+            if (optical) bestMag = optical.bestMag;
+            const peakMag = bestMag < Infinity ? Math.round(bestMag * 100) / 100 : null;
+            // Keep the Sun context tied to maximum elevation.
             let sunAlt = 0;
             let elongation = 180;
             const maxElPos = propagateAtEpoch(satrec, currentMaxElEpoch);
@@ -319,15 +390,7 @@ function computePassesForSat(
               elongation = solarElongation(maxElPos, sunDirMaxEl, obsMaxEl);
             }
 
-            // Visibility filter (after sun/eclipse are computed)
-            let visOk = true;
-            if (filters && filters.visibility !== 'all') {
-              const observable = sunAlt < -6 && !eclipsed;
-              if (filters.visibility === 'observable') visOk = observable;
-              else visOk = observable && peakMag !== null && peakMag <= 5;
-            }
-
-            if (visOk) passes.push({
+            passes.push({
               satNoradId: noradId,
               satName: name,
               satColorIndex: colorIndex,
